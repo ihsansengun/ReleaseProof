@@ -276,7 +276,15 @@ list of processes of its own but the engine's files are still there for it.
   `/usr`, or a browser installed among the engine's files, makes every launch a refusal (the engine's own
   program would be there for the browser), and does not make an unconfined browser.
 - **Not confined: how much processor time and memory the browser uses.** That is the worker's business
-  when hosted.
+  when hosted. The places the browser can write are kept in memory and have no size set, so writing to them
+  uses the machine's memory like anything else the browser does.
+- **How the browser's own sandboxed processes are ended.** The browser's sandbox gives the processes that
+  handle a page a network of their own, so they are not in the network namespace the engine holds and are
+  not found by its sweep of that namespace. They are ended because the first process of their list of
+  processes is ended, and the kernel then ends everything in that list; that first process is in the
+  namespace held, so the sweep ends it even when it is stopped dead. Shown by the review of this part (with
+  that process and the browser both stopped dead, nothing was left); no test in the repository counts those
+  processes on their own.
 - **Against a fault in the kernel itself this is no protection**; the machine the worker runs on is (when
   hosted, a virtual machine of its own).
 - **The machine must let an ordinary user make these namespaces, the nested ones included**, and mount a
