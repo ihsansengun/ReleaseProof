@@ -48,6 +48,11 @@ const byTestId = (value: string) => ({ source: "page", by: "testid", value, coun
 const api = (responseId: string, field: "status" | "body", jsonPath = "") => ({ source: "api", responseId, field, jsonPath, count: false });
 const scenario = (assertions: Assertion[], over: Partial<Scenario> = {}): Scenario => ({ id: "S4", title: "t", basis: "requirement", requirementIds: [], intent: "i", fixtures: {}, assertions, ...over });
 const check = (run: Run, assertionId: string, target: unknown) => run("check", { assertionId, target, rationale: "r" });
+/** A comparison the test relies on having been made. If the tool refused it, the test fails here, with the tool's own words. */
+const compared = async (run: Run, assertionId: string, target: unknown): Promise<void> => {
+  const answer = await check(run, assertionId, target);
+  assert.ok(answer.ok, `the comparison ${assertionId} was not made: ${answer.output}`);
+};
 const runOf = (results: ScenarioResult[], scenarios: Scenario[], extra: Partial<RunReport> = {}): RunReport =>
   ({
     ticketKey: "T-1", pullRequest: { number: 7, headSha: "a".repeat(40), title: "t" }, environment: { baseUrl: "http://localhost:1", deployedSha: "a".repeat(40) },
@@ -93,10 +98,10 @@ test("a cross-user cancellation is on record with who acted, on what, what the a
     await run("fill", { element: byLabel("Username"), text: "blake.b@example.test", rationale: "sign in as the other member" });
     await run("fill", { element: byLabel("Password"), text: "{{secret:other.password}}", rationale: "sign in as the other member" });
     await run("api_request", { method: "POST", path: "/requests/7/cancel", rationale: "the other member tries to cancel" });
-    await check(run, "A1", api("R1", "status"));
+    await compared(run, "A1", api("R1", "status"));
     await run("navigate", { path: "/", rationale: "look at the request again" });
-    await check(run, "A2", byTestId("status-7"));
-    await check(run, "A3", byTestId("days-left"));
+    await compared(run, "A2", byTestId("status-7"));
+    await compared(run, "A3", byTestId("days-left"));
     // Enough further steps to push everything above out of a "last 12 steps" listing.
     for (let i = 0; i < 14; i++) await run("navigate", { path: "/", rationale: "idle" });
   });
@@ -145,7 +150,7 @@ test("a cross-user cancellation is on record with who acted, on what, what the a
 
 test("evidence says what it does not have: no sign-in, no action", async () => {
   const shown: Assertion = { id: "A1", description: "items shown", kind: "number_equals", expected: { literal: 2 } };
-  const { result } = await withApp(html("<p>Items: <b>2</b></p>"), scenario([shown]), {}, (run) => check(run, "A1", byText("Items:")));
+  const { result } = await withApp(html("<p>Items: <b>2</b></p>"), scenario([shown]), {}, (run) => compared(run, "A1", byText("Items:")));
   const d = buildDiagnostics(runOf([result], [scenario([shown])]));
   assert.deepEqual(d.scenarios[0]!.comparisons[0]!.provenance!.missing, ["requirement", "actor", "action", "final state"]);
   assert.deepEqual(d.completeness, { complete: 0, compared: 1 });
