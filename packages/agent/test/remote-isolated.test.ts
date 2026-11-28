@@ -64,6 +64,27 @@ const descendants = (marked: string) => {
   };
   return [...commands].filter(([pid, command]) => command.includes(marked) && mine(pid)).length;
 };
+/** Something only the engine is told, set before any browser is started here. */
+const SECRET = "rp-secret-told-to-the-engine-only";
+process.env.RP_TEST_SECRET = SECRET;
+/** The processes started from this one, however far down, that are in a list of processes of their own: where, command, and their numbers in each list. */
+const confinedProcesses = () => {
+  const all = new Map<number, { parent: number; numbers: number[]; command: string }>();
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const status = readFileSync(`/proc/${entry}/status`, "utf8");
+      all.set(Number(entry), { parent: Number(/^PPid:\s+(\d+)$/m.exec(status)![1]), numbers: /^NSpid:\s+([\d\s]+)$/m.exec(status)![1]!.trim().split(/\s+/).map(Number), command: readFileSync(`/proc/${entry}/cmdline`, "utf8") });
+    } catch {}
+  }
+  const mine = (pid: number): boolean => {
+    for (let at = all.get(pid)?.parent, hops = 0; at !== undefined && at > 1 && hops < 64; at = all.get(at)?.parent, hops += 1) if (at === process.pid) return true;
+    return false;
+  };
+  return [...all].filter(([pid, one]) => one.numbers.length > 1 && mine(pid)).map(([pid, one]) => ({ pid, ...one }));
+};
+/** Whether a command line is that of a browser's own first process: the browser's program, spoken to by the engine, and no helper of it. */
+const isTheBrowser = (command: string) => /chrom[^/]*$/.test(command.split("\0")[0]!) && command.includes("--remote-debugging-pipe") && !command.includes("--type=");
 /** Browsers started from here that are running. */
 const browsers = () => descendants("--remote-debugging-pipe");
 /** Where a tool is, looked for along the path as it was when the tests began (a shell would answer for its own built-ins). */
@@ -131,6 +152,71 @@ describe("a browser in a network namespace of its own", { skip: can ? false : "t
     await checkpoint?.close();
     outside?.close();
     await new Promise<void>((resolve) => (app.closeAllConnections(), app.close(() => resolve())));
+  });
+
+  test("the engine's files are not there for the browser: not the project, not a home directory, not what the engine was told", async () => {
+    const here = fileURLToPath(import.meta.url);
+    const context = await isolated.browser.newContext();
+    // Asked through the browser itself: a file of the project, and the directory it is in.
+    for (const file of [here, path.dirname(here), path.join(path.dirname(here), "..", "package.json"), "/home", "/root", ownTemporary]) {
+      const asking = await context.newPage();
+      await assert.rejects(asking.goto(`file://${file}`), /ERR_FILE_NOT_FOUND|ERR_ACCESS_DENIED/, `${file} is there for the browser`);
+      await asking.close();
+    }
+    const view = await context.newPage();
+    // The looking works: what was put there for it, it does see. Its root holds what was put in, and nothing else.
+    await view.goto("file:///");
+    const listed = (await view.locator("#tbody a").allTextContents()).map((name) => name.replace(/\/$/, "")).sort();
+    assert.ok(listed.includes("usr") && listed.includes("tmp"), `the browser's root was not read: ${listed}`);
+    assert.deepEqual(listed.filter((name) => !["bin", "sbin", "lib", "lib32", "lib64", "libx32", "usr", "etc", "dev", "proc", "tmp", path.dirname(path.dirname(chromium.executablePath())).split(path.sep)[1]!].includes(name)), []);
+    // And the same from outside, as the kernel has it for the browser's own process.
+    const browser = confinedProcesses().find((one) => isTheBrowser(one.command))!;
+    assert.ok(browser, "the browser was not found among the processes started from here");
+    const root = `/proc/${browser.pid}/root`;
+    assert.equal(existsSync(`${root}${here}`), false);
+    assert.equal(existsSync(`${root}/usr`), true);
+    assert.equal(existsSync(`${root}/tmp/profile`), true);
+    // What the engine was told (its environment) the browser was not: nothing of the engine's is passed on.
+    const told = readFileSync(`/proc/${browser.pid}/environ`, "utf8").split("\0").filter(Boolean);
+    assert.ok(told.includes("HOME=/tmp/home"), `the browser's environment was not read: ${told.length} lines`);
+    assert.equal(told.join("\n").includes(SECRET), false);
+    assert.equal(told.some((line) => line.startsWith("RP_TEST_SECRET=")), false);
+    await view.context().close();
+  });
+
+  test("the worker's processes are not there for the browser, and it is a user without rights with its own sandbox on", async () => {
+    await page.goto(`${origin}/page`);
+    const all = confinedProcesses();
+    const browser = all.find((one) => isTheBrowser(one.command))!;
+    // In a list of processes of its own: every number in it is one of its own, and the engine has no number in it.
+    const view = await (await isolated.browser.newContext()).newPage();
+    await view.goto("file:///proc/");
+    const numbers = (await view.locator("#tbody a").allTextContents()).map((name) => name.replace(/\/$/, "")).filter((name) => /^\d+$/.test(name)).map(Number);
+    assert.ok(numbers.includes(1) && numbers.length >= 2, `the browser's list of processes was not read: ${numbers}`);
+    const own = confinedProcesses();
+    assert.deepEqual(numbers.filter((number) => ![...all, ...own].some((one) => one.numbers[1] === number)), [], "the browser sees a process that is not its own");
+    await view.context().close();
+    for (const kind of ["pid", "mnt", "net", "user"]) assert.notEqual(readlinkSync(`/proc/${browser.pid}/ns/${kind}`), readlinkSync(`/proc/self/ns/${kind}`), `the browser is in the engine's own ${kind} namespace`);
+    // A user without rights: not the administrator of anything in there, and with no capability at all.
+    assert.match(readFileSync(`/proc/${browser.pid}/status`, "utf8"), /^CapEff:\s+0+$/m);
+    // (The kernel shows who that user is underneath as seen from here: the engine's own user. See the design note.)
+    assert.match(readFileSync(`/proc/${browser.pid}/uid_map`, "utf8"), new RegExp(`^\\s*65534\\s+${process.getuid!()}\\s+1\\s*$`));
+    // Its own sandbox is on: it was not told otherwise, and the process that draws the page is held by it.
+    assert.ok(!all.some((one) => /(^|\0)--?no-sandbox(=|\0|$)/.test(one.command)));
+    let held = 0;
+    for (const one of confinedProcesses().filter((process) => process.command.includes("--type=renderer"))) {
+      let status: string, list: string;
+      try {
+        [status, list] = [readFileSync(`/proc/${one.pid}/status`, "utf8"), readlinkSync(`/proc/${one.pid}/ns/pid`)];
+      } catch {
+        // One that ended while it was looked at shows nothing either way.
+        continue;
+      }
+      assert.match(status, /^Seccomp:\s+2$/m);
+      assert.notEqual(list, readlinkSync(`/proc/${browser.pid}/ns/pid`), "the drawing process is not in a list of processes of its own");
+      held += 1;
+    }
+    assert.ok(held > 0, "no process that draws a page was found");
   });
 
   test("it is in a namespace that is not the engine's, and reaches the application through the checkpoint", async () => {
@@ -409,7 +495,7 @@ describe("when the browser cannot be isolated, none is started", () => {
   /** Something that answers to the tool's name, makes no namespace, and does this in place of what it was asked to. */
   const impostor = (body: string) => {
     const directory = temporary("rp-fake-");
-    // $1.. after "--": node, the inside program, the report's path, the port, the socket, the browser, its arguments.
+    // $1.. after "--": node, the inside program, the report's path, the port, the socket, the place for a root, the browser, its arguments.
     writeFileSync(path.join(directory, "unshare"), `#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\n[ "$#" -gt 0 ] && shift\n[ "$#" -eq 0 ] && exit 0\n${body}\n`);
     chmodSync(path.join(directory, "unshare"), 0o755);
     return [directory, ...(path0 ?? "").split(":")];
@@ -442,7 +528,7 @@ describe("when the browser cannot be isolated, none is started", () => {
     // The worst an impostor can do short of making a namespace: it writes down exactly what the engine hopes to
     // read, and starts the browser where the engine is. The browser's processes are found in the engine's own
     // namespace, and it is ended.
-    const forged = (written: string) => impostor(`report="$3"; shift 5; printf '%s' '${written}' > "$report"; exec "$@"`);
+    const forged = (written: string) => impostor(`report="$3"; shift 6; printf '%s' '${written}' > "$report"; exec "$@" --no-sandbox`);
     await withPath(forged('{"namespace":"net:[1]","interfaces":["lo"]}'), async () => refused(["not-isolated"]));
     // The same with the name of the engine's own namespace, with an interface too many, and with a name that is none.
     await withPath(forged(`{"namespace":"${readlinkSync("/proc/self/ns/net")}","interfaces":["lo"]}`), async () => refused(["not-isolated"]));
@@ -450,6 +536,31 @@ describe("when the browser cannot be isolated, none is started", () => {
     await withPath(forged('{"namespace":"somewhere","interfaces":["lo"]}'), async () => refused(["not-isolated"]));
     // What is written down is nothing, or not what is expected: a refusal like any other, and the browser is ended.
     for (const written of ["", "null", "[]", "{", '"text"', "{}"]) await withPath(forged(written), async () => refused(["not-isolated", "browser-not-started"]));
+  });
+
+  test("without a view of the files and a list of processes of its own, no browser is started", { skip: can ? false : "needs a namespace" }, async () => {
+    const real = which("unshare");
+    /** The tool as it is for the network's namespace, and this in place of it when it is asked for the browser's own lists. */
+    const halfway = (body: string) => {
+      const directory = temporary("rp-half-");
+      // $1.. after "--" there: node, the program that makes the view, the place for a root, the browser, its arguments.
+      writeFileSync(path.join(directory, "unshare"), `#!/bin/sh\nif [ "$1" != "--pid" ]; then exec ${real} "$@"; fi\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\n${body}\n`);
+      chmodSync(path.join(directory, "unshare"), 0o755);
+      return [directory, ...(path0 ?? "").split(":")];
+    };
+    // The machine does not let such lists be made.
+    await withPath(halfway("exit 1"), async () => refused(["not-confined"]));
+    // Something says it made them and made nothing: the program that makes the view finds it is not number one.
+    await withPath(halfway('exec "$@"'), async () => refused(["not-confined"]));
+    // A list of processes is made, but no view of the files, and the browser is told to go without its sandbox:
+    // the engine finds that out from the kernel, and the browser is ended.
+    const bare = (extra: string) => halfway(`if [ "$1" = true ]; then exit 0; fi\nshift 3\nexec ${real} --pid --mount --fork --kill-child -- "$@" ${extra}`);
+    await withPath(bare("--no-sandbox"), async () => refused(["not-confined"]));
+    await withPath(bare("-no-sandbox=1"), async () => refused(["not-confined"]));
+    // The same as a user without rights, with its sandbox on and a list of processes of its own, but no view of
+    // the files of its own: the engine's own files are there for it. The engine finds that out, and it is ended.
+    const filesLeft = halfway(`if [ "$1" = true ]; then exit 0; fi\nshift 3\nexec ${real} --pid --mount --fork --kill-child --mount-proc -- ${real} --user --map-user=65534 --map-group=65534 -- "$@"`);
+    await withPath(filesLeft, async () => refused(["not-confined"]));
   });
 
   test("a tool that does not come back is given up on, in time", { skip: can ? false : "needs a namespace" }, async () => {
@@ -532,7 +643,7 @@ describe("when the browser cannot be isolated, none is started", () => {
 test("the isolated browser is used by nothing: not by a run, and not by the check runner", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const remote = path.join(root, "packages", "agent", "src", "remote");
-  const own = [path.join(remote, "isolated.ts"), path.join(remote, "isolated-inside.mjs"), path.join(root, "packages", "agent", "test", "remote-isolated.test.ts"), path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts")];
+  const own = [path.join(remote, "isolated.ts"), path.join(remote, "isolated-inside.mjs"), path.join(remote, "isolated-confined.mjs"), path.join(root, "packages", "agent", "test", "remote-isolated.test.ts"), path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts")];
   assert.ok(own.every((file) => existsSync(file)));
   let files = 0;
   for (const file of await readdir(root, { recursive: true })) {
@@ -540,7 +651,7 @@ test("the isolated browser is used by nothing: not by a run, and not by the chec
     if (!/\.(?:[cm]?[jt]sx?|json|ya?ml|sh)$/.test(file) || parts.includes("node_modules") || parts[0] === ".git") continue;
     files += 1;
     const full = path.join(root, file);
-    if (!own.includes(full)) assert.doesNotMatch(await readFile(full, "utf8"), /isolated(-inside)?\.(ts|mjs)|launchIsolatedBrowser|IsolationRefused|namespaceCommand/, `${file} refers to the isolated browser`);
+    if (!own.includes(full)) assert.doesNotMatch(await readFile(full, "utf8"), /isolated(-inside|-confined)?\.(ts|mjs)|launchIsolatedBrowser|IsolationRefused|namespaceCommand/, `${file} refers to the isolated browser`);
   }
   assert.ok(files > 20);
 });

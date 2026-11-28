@@ -23,11 +23,22 @@
  * loopback and nothing else, the browser is ended and the answer is a
  * refusal.
  *
- * What this does not do: it does not confine the browser's files or its
- * processes, only its network. See the design note.
+ * The network is not all (owner's rule, 28 November 2026). Inside that
+ * namespace the browser is started in a list of processes of its own and a
+ * view of the files of its own, as a user without rights, with its own
+ * sandbox on: `isolated-confined.mjs` says what is in that view. That is not
+ * taken on trust either. The kernel is asked, from outside, about every
+ * process of the browser: that it is in none of the engine's namespaces,
+ * that the engine's own files are not there for it, and that the browser
+ * was not told to go without its sandbox.
+ *
+ * What this does not do: underneath, the browser is still the same user of
+ * the machine as the engine; what keeps it from the engine's files and
+ * processes is that it can neither see nor name them. It does not limit the
+ * processor time or the memory the browser uses. See the design note.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtemp, open, readFile, readdir, readlink, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, readlink, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +60,8 @@ export const ISOLATION_REFUSALS = [
   "browser-not-started",
   /** What was written down does not show a namespace other than the engine's own with only a loopback. */
   "not-isolated",
+  /** A list of processes and a view of the files of its own could not be made for the browser, or could not be shown to be so. */
+  "not-confined",
 ] as const;
 export type IsolationRefusal = (typeof ISOLATION_REFUSALS)[number];
 
@@ -87,6 +100,8 @@ const END_MS = 5_000;
 /** The longest path a socket on the file system can have here, in bytes. */
 const SOCKET_PATH_BYTES = 107;
 const INSIDE = fileURLToPath(new URL("./isolated-inside.mjs", import.meta.url));
+/** How often the browser's processes are looked at before the answer is that they could not be shown confined. */
+const LOOKS = 3;
 
 /**
  * How a namespace is made here: as a user namespace's own administrator, which has no rights over the machine's
@@ -146,6 +161,74 @@ async function end(browser: Browser | undefined, held: Hold | undefined): Promis
   }
 }
 
+/** Whether two answers of the kernel name the same thing. */
+const same = (one: { dev: number; ino: number }, other: { dev: number; ino: number }) => one.dev === other.dev && one.ino === other.ino;
+
+/**
+ * Whether every process of the browser is where it was put, as the kernel says from outside. Undefined if so;
+ * otherwise what could not be shown.
+ *
+ * The browser gives its processes by the numbers they have in its own list. The kernel says, for each process
+ * the engine can see, which numbers it has in the lists it is in, the outermost first: so each number the
+ * browser gave is looked up among what descends from the program that was started inside the namespace. Then,
+ * for every process found there, whether the browser named it or not:
+ *   - its network has the loopback and nothing else, and is not the engine's (the browser's own sandbox gives
+ *     some of its processes a network of their own with nothing in it, which is no way out either);
+ *   - its list of processes and its view of the files are not the engine's;
+ *   - the engine's own program is not among the files it has.
+ * And the browser itself is in the very namespace that is held, and was not told to go without its sandbox.
+ */
+async function confinedAs(named: { type: string; id: number }[], inside: number, held: Hold): Promise<IsolationRefusal | undefined> {
+  const mine = { net: await stat("/proc/self/ns/net"), pid: await stat("/proc/self/ns/pid"), mnt: await stat("/proc/self/ns/mnt") };
+  // Every process the engine can see: its number here, who started it, and its numbers in the lists it is in.
+  const all = new Map<number, { parent: number; numbers: number[] }>();
+  for (const entry of await readdir("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    const status = await readFile(`/proc/${entry}/status`, "utf8").catch(() => "");
+    const parent = /^PPid:\s+(\d+)$/m.exec(status);
+    const numbers = /^NSpid:\s+([\d\s]+)$/m.exec(status);
+    if (parent && numbers) all.set(Number(entry), { parent: Number(parent[1]), numbers: numbers[1]!.trim().split(/\s+/).map(Number) });
+  }
+  const descends = (pid: number): boolean => {
+    for (let at = all.get(pid)?.parent, steps = 0; at !== undefined && at > 1 && steps < 64; at = all.get(at)?.parent, steps++) if (at === inside) return true;
+    return false;
+  };
+  // In a list of processes of its own: the kernel gives such a process more than one number.
+  const confined = [...all].filter(([pid, one]) => one.numbers.length > 1 && descends(pid)).map(([pid, one]) => ({ pid, inner: one.numbers[1]! }));
+
+  let browsers = 0;
+  for (const one of named) {
+    const found = confined.filter((process) => process.inner === one.id);
+    if (found.length !== 1) return "not-isolated";
+    if (one.type !== "browser") continue;
+    browsers++;
+    try {
+      if (!same(await stat(`/proc/${found[0]!.pid}/ns/net`), { dev: held.device, ino: held.inode })) return "not-isolated";
+      if ((await readFile(`/proc/${found[0]!.pid}/cmdline`, "utf8")).split("\0").some((argument) => /^--?no-sandbox(=|$)/.test(argument))) return "not-confined";
+    } catch {
+      return "not-isolated";
+    }
+  }
+  if (browsers !== 1) return "not-isolated";
+
+  for (const { pid } of confined) {
+    try {
+      const interfaces = (await readFile(`/proc/${pid}/net/dev`, "utf8")).split("\n").slice(2).map((line) => line.split(":")[0]!.trim()).filter((name) => name !== "");
+      if (interfaces.length !== 1 || interfaces[0] !== "lo" || same(await stat(`/proc/${pid}/ns/net`), mine.net)) return "not-isolated";
+      if (same(await stat(`/proc/${pid}/ns/pid`), mine.pid) || same(await stat(`/proc/${pid}/ns/mnt`), mine.mnt)) return "not-confined";
+      // The engine's own program, looked for among the files this process has. Not there, and said so plainly:
+      // there is no such file, or (what the browser's own sandbox does to its processes) the place this
+      // process's files begin at is itself gone, and it has no files at all.
+      const there = await stat(`/proc/${pid}/root${INSIDE}`).then(() => "there", (error: NodeJS.ErrnoException) => (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "ESRCH" ? "not-there" : "not-shown"));
+      if (there !== "not-there") return "not-confined";
+    } catch {
+      // A process that has ended since it was listed shows nothing; the look is not to be relied on.
+      return "not-isolated";
+    }
+  }
+  return undefined;
+}
+
 const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 const namespaceOf = (pid: number | "self") => readlink(`/proc/${pid}/ns/net`).catch(() => undefined);
 
@@ -189,8 +272,11 @@ export async function launchIsolatedBrowser(options: IsolatedBrowserOptions): Pr
     directory = await mkdtemp(path.join(tmpdir(), "rp-isolated-"));
     const report = path.join(directory, "report.json");
     const starter = path.join(directory, "browser");
+    // The empty place the browser's own root is put together at.
+    const root = path.join(directory, "root");
+    await mkdir(root);
     // What Playwright starts in place of the browser: the namespace, then the part that runs inside it, then the browser.
-    await writeFile(starter, `#!/bin/sh\nexec ${[...command, "--", process.execPath, INSIDE, report, String(DOOR_PORT), socket, chromium.executablePath()].map(quoted).join(" ")} "$@"\n`, { mode: 0o700 });
+    await writeFile(starter, `#!/bin/sh\nexec ${[...command, "--", process.execPath, INSIDE, report, String(DOOR_PORT), socket, root, chromium.executablePath()].map(quoted).join(" ")} "$@"\n`, { mode: 0o700 });
     /** What was written down inside, if it is something written down. */
     const written = async (): Promise<Record<string, unknown> | undefined> => {
       try {
@@ -204,6 +290,8 @@ export async function launchIsolatedBrowser(options: IsolatedBrowserOptions): Pr
       browser = await chromium.launch({
         executablePath: starter,
         timeout: startIn,
+        // Never told to go without its own sandbox.
+        chromiumSandbox: true,
         proxy: { server: `http://127.0.0.1:${DOOR_PORT}`, bypass: "<-loopback>" },
         // The browser resolves no name itself, and accepts the checkpoint's key and no other in place of verification.
         args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", `--ignore-certificate-errors-spki-list=${keyPin}`],
@@ -224,22 +312,31 @@ export async function launchIsolatedBrowser(options: IsolatedBrowserOptions): Pr
     // And not taken on that word alone. The browser is asked for its processes, and the kernel is asked, from
     // here, which namespace each of them is in: every one in the namespace that was written down.
     // A browser that does not answer in the time it had to start in has not shown where it is.
+    // Without a hold on the namespace nothing in it could be ended for certain later, and nothing in it found.
+    if (held === undefined) throw new IsolationRefused("not-isolated");
     const asked = browser;
-    const processes = await Promise.race([
+    const holding0 = held;
+    const shown = await Promise.race([
       (async () => {
         const session = await asked.newBrowserCDPSession();
-        const { processInfo } = await session.send("SystemInfo.getProcessInfo");
-        await session.detach().catch(() => {});
-        return processInfo;
+        try {
+          // A process that ends while it is looked at makes one look worthless, not the browser unconfined.
+          let last: IsolationRefusal = "not-isolated";
+          for (let look = 0; look < LOOKS; look++) {
+            const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+            const said = await confinedAs(processInfo, found.pid as number, holding0);
+            if (said === undefined) return undefined;
+            last = said;
+          }
+          return last;
+        } finally {
+          await session.detach().catch(() => {});
+        }
       })(),
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), startIn).unref()),
+      new Promise<IsolationRefusal>((resolve) => setTimeout(() => resolve("not-isolated"), startIn).unref()),
     ]);
-    if (processes === undefined) throw new IsolationRefused("not-isolated");
-    const where = await Promise.all(processes.map((one) => namespaceOf(one.id)));
-    if (where.length === 0 || where.some((one) => one !== namespace)) throw new IsolationRefused("not-isolated");
+    if (shown !== undefined) throw new IsolationRefused(shown);
 
-    // Without a hold on the namespace nothing in it could be ended for certain later: no browser is handed over.
-    if (held === undefined) throw new IsolationRefused("not-isolated");
     const [started, kept, holding] = [browser, directory, held];
     // Ended once. A second asking does nothing: by then the namespace is let go of, and its name may be another's.
     let ended: Promise<void> | undefined;
