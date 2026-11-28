@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { readdir, readFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -157,8 +157,21 @@ describe("a browser in a network namespace of its own", { skip: can ? false : "t
   test("the engine's files are not there for the browser: not the project, not a home directory, not what the engine was told", async () => {
     const here = fileURLToPath(import.meta.url);
     const context = await isolated.browser.newContext();
-    // Asked through the browser itself: a file of the project, and the directory it is in.
-    for (const file of [here, path.dirname(here), path.join(path.dirname(here), "..", "package.json"), "/home", "/root", ownTemporary]) {
+    // Something of the engine's user's own, in its home directory, if it has one it can write in.
+    const kept = path.join(homedir(), `.rp-test-kept-${process.pid}`);
+    const hasHome = (() => {
+      try {
+        writeFileSync(kept, SECRET);
+        made.push(kept);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    // Asked through the browser itself: a file of the project, the directory it is in, what is kept in the home
+    // directory, and the tests' own temporary directory. (Where the browser is installed under a home directory,
+    // the directories that lead to its installation are there, with nothing else in them: see below.)
+    for (const file of [here, path.dirname(here), path.join(path.dirname(here), "..", "package.json"), ...(hasHome ? [kept] : []), ownTemporary]) {
       const asking = await context.newPage();
       await assert.rejects(asking.goto(`file://${file}`), /ERR_FILE_NOT_FOUND|ERR_ACCESS_DENIED/, `${file} is there for the browser`);
       await asking.close();
@@ -174,6 +187,10 @@ describe("a browser in a network namespace of its own", { skip: can ? false : "t
     assert.ok(browser, "the browser was not found among the processes started from here");
     const root = `/proc/${browser.pid}/root`;
     assert.equal(existsSync(`${root}${here}`), false);
+    if (hasHome) assert.equal(existsSync(`${root}${kept}`), false);
+    // The directories that lead to the browser's installation hold that way down and nothing else.
+    const installation = path.dirname(path.dirname(chromium.executablePath()));
+    for (let at = path.dirname(installation); at !== "/" && !at.startsWith("/usr"); at = path.dirname(at)) assert.equal(readdirSync(`${root}${at}`).length, 1, `${at} holds more than the way to the browser's installation`);
     assert.equal(existsSync(`${root}/usr`), true);
     assert.equal(existsSync(`${root}/tmp/profile`), true);
     // What the engine was told (its environment) the browser was not: nothing of the engine's is passed on.

@@ -270,7 +270,9 @@ list of processes of its own but the engine's files are still there for it.
   without the administrator can only stand for the user who made it. What keeps the browser from the
   engine's files and processes is that it can neither see nor name them, not that the kernel would refuse
   it if it could. So the list of what is put into its view is the boundary, and it is short on purpose.
-- **What is in its view** is the system's programs and libraries, read-only. An engine installed under
+- **What is in its view** is the system's programs and libraries, read-only, and the browser's
+  installation where it is on the machine: the directories that lead to it are there by name, with nothing
+  else in them (under a home directory, that is the user's name and no more). An engine installed under
   `/usr`, or a browser installed among the engine's files, makes every launch a refusal (the engine's own
   program would be there for the browser), and does not make an unconfined browser.
 - **Not confined: how much processor time and memory the browser uses.** That is the worker's business
