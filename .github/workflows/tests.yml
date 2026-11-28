@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -52,21 +52,6 @@ jobs:
       - name: Test
         working-directory: packages/agent
         run: npm test
-
-      # TEMPORARY, FOR THE INVESTIGATION ONLY (RPAI-33, intermittent evidence test). Removed before this is merged.
-      - name: TEMPORARY repeat the evidence tests
-        if: always()
-        working-directory: packages/agent
-        run: |
-          failed=0
-          for round in $(seq 1 25); do
-            if ! npx tsx --test test/evidence.test.ts > round.txt 2>&1; then
-              failed=$((failed + 1))
-              echo "ROUND $round FAILED"
-              grep -A 25 '^not ok' round.txt | head -60
-            fi
-          done
-          echo "rounds failed: $failed of 25"
 
   # The tests that show a browser cannot get out of its network namespace need a
   # machine that lets one be made. The job above runs on a machine that does not,
