@@ -562,7 +562,7 @@ export const QUESTION_REFUSALS = {
   tooMuchAround: "more text stands around its quote, or is marked as governing it, than the approver can be shown",
   notWholeLines: "its quote is not whole lines of the criteria text",
   governingNotLines: "a text marked as governing it is not whole lines of the criteria text with a line with nothing on it (or an end of the text) on either side, or is nothing but empty lines",
-  besideValue: "a value taken from its quote does not stand between words: a digit, a bracket, a hyphen or a word that multiplies it stands beside it in its block, so that it is not plainly that number",
+  besideValue: "a value taken from its quote does not stand between words: something other than a letter (a digit, a bracket, a hyphen, a sign of a share) or a word that multiplies it stands beside it in its block, so that it is not plainly that number",
   twoNumbers: "its quote, a line of the block it stands in, or a text marked as governing it joins two numbers as a range or a choice",
   governingInBlock: "a text marked as governing it lies in the block its quote stands in, which is judged already",
   valueNotNumber: "a value is not at one whole number of its quote, as the engine reads numbers",
@@ -605,6 +605,19 @@ export function plainLine(line: string): boolean {
   if (sign === undefined && /^\d+[.)](?: |$)/.test(body)) return false;
   if (/--|\.\./.test(body) || /[A-Za-z]-$/.test(body.trimEnd())) return false;
   return true;
+}
+
+/**
+ * Whether a text of one or more lines is plain: every line of it is (`plainLine`), and one thing that is of two
+ * lines does not occur: an item that begins with a number, a sign of money, a bracket or a quotation mark,
+ * directly under a line that is not an item. Written, its sign reads as a minus or a plus after the line above
+ * ("is" and then "- 100"); drawn, it is the mark of an item. Not the same, so not plain.
+ */
+function plainLines(text: string): boolean {
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+  if (!lines.every(plainLine)) return false;
+  const item = /^ {0,3}[-*+] /;
+  return !lines.some((line, index) => index > 0 && /^ {0,3}[-*+] +[0-9$\u00a3\u20ac("']/.test(line) && lines[index - 1]!.trim() !== "" && !item.test(lines[index - 1]!));
 }
 
 /**
@@ -700,10 +713,10 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   // or a second number), not a bracket (a negative amount, or a number put in brackets), not a hyphen (a sign).
   // And the word after it does not multiply it.
   // (Of a block that is plain text: one that is not is refused as that, below, and nothing else is said of it.)
-  const blockPlain = criteria.slice(block.from, block.to).split("\n").every((line) => plainLine(line.replace(/\r$/, "")));
+  const blockPlain = plainLines(criteria.slice(block.from, block.to));
   for (const value of blockPlain ? values : []) {
     const before = blockSaid.slice(0, value.from - block.from).replace(/[\s"'$\u00a3\u20ac.,;:!?]+$/, "");
-    const after = blockSaid.slice(value.to - block.from).replace(/^[\s"'.,;:!?%]+/, "");
+    const after = blockSaid.slice(value.to - block.from).replace(/^[\s"'$\u00a3\u20ac.,;:!?]+/, "");
     const beside = (text: string) => text === "" || /^[A-Za-z]$/.test(text);
     if (!beside(before.slice(-1)) || !beside(after.slice(0, 1)) || /^(?:thousands?|millions?|billions?|trillions?|hundreds?|dozens?|score|lakhs?|crores?|grand|gross)\b/i.test(after)) refusals.add(QUESTION_REFUSALS.besideValue);
   }
@@ -713,15 +726,18 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   const look = (place: WordingPlace, from: number, to: number) => {
     const text = criteria.slice(from, to);
     // Plain text, line by line, or it is not judged.
-    if (!text.split("\n").every((line) => plainLine(line.replace(/\r$/, "")))) return void refusals.add(QUESTION_REFUSALS.notPlain);
+    if (!plainLines(text)) return void refusals.add(QUESTION_REFUSALS.notPlain);
     // The sign of an item or a heading at the beginning of a line is not part of what the line says: a wording
     // that runs from one line to the next is found across it, and the sign of an item is not a hyphen between two numbers.
     const said = unsigned(text);
     // Two numbers joined as a range or a choice: "to", "or" or a hyphen that is not inside a word, with a number
     // within three words of it on either side, and nothing else between but space, the stops of a clause, a
     // sign of money, a bracket or a quotation mark. ("100 units to 200 units"; "100, or 200".)
-    const near = `[\\s,;:()"'$\\u00a3\\u20ac]*(?:[A-Za-z]+[\\s,;:()"'$\\u00a3\\u20ac]+){0,3}`;
-    if (new RegExp(`[0-9]${near}(?:\\bto\\b|\\bor\\b|(?<![A-Za-z])-|-(?![A-Za-z]))${near}[0-9]`, "i").test(said)) refusals.add(QUESTION_REFUSALS.twoNumbers);
+    // (A word may be joined of words by hyphens and end in a full stop: "gold-tier", "pts.". A hyphen joins two
+    // numbers only where no letter stands on either side of it: "2-item" is a word.)
+    const between = `[\\s.,;:!?()"'$\\u00a3\\u20ac]`;
+    const near = `${between}*(?:[A-Za-z]+(?:-[A-Za-z]+)*${between}+){0,3}`;
+    if (new RegExp(`[0-9]${near}(?:\\bto\\b|\\bor\\b|(?<![A-Za-z])-(?![A-Za-z]))${near}[0-9]`, "i").test(said)) refusals.add(QUESTION_REFUSALS.twoNumbers);
     const hits = wordingHits(said);
     if (!hits) return void refusals.add(QUESTION_REFUSALS.notPlaced);
     const refuse = (kind: Exclude<WordingKind, "if">) => void refusals.add(`${WORDING_PLACES[place]} ${WORDING_SAYS[kind]}`);

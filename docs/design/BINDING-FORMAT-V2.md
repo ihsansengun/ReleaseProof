@@ -907,19 +907,29 @@ must cover are written.
      beginning of a line is left out). Going out from the value on either
      side over space, quotation marks, a sign of money and the stops of a
      sentence, the nearest thing must be a letter, or the end of the block.
-     A digit there (a group of a longer number written with spaces, or a
-     second number), a bracket (a negative amount, or a number in
-     brackets), or a hyphen (a sign) refuses; so does a word after it that
+     Anything else there refuses: a digit (a group of a longer number
+     written with spaces, or a second number), a bracket (a negative
+     amount, or a number in brackets), a hyphen (a sign), the sign of a
+     share; so does a word after it that
      multiplies it ("thousand", "million", "dozen" and a few more: a short
      list, not complete). This says what may stand beside a value, not what
      may not, and it refuses some plain writing: "100 (after the first
      one)", "Step 2: 100".
-   - **Two numbers joined are refused**: "to", "or" or a hyphen that is not
-     inside a word, with a number within three words of it on either side
-     and nothing else between but space, the stops of a clause, a sign of
-     money, a bracket or a quotation mark ("$100 to $200", "100 units or
-     200 units", "100, or 200", "USD 100 - USD 200"). The signs of the
-     items of a list are not hyphens between its numbers. Other ways of
+   - **Two numbers joined are refused**: "to", "or" or a hyphen with no
+     letter on either side of it ("2-item" is a word), with a number within
+     three words of it on either side and nothing else between but space,
+     stops, a sign of money, a bracket or a quotation mark ("$100 to $200",
+     "100 units or 200 units", "100, or 200", "USD 100 - USD 200", "100
+     pts. to 200 pts.", "100. Or 200."). A word here may be joined by
+     hyphens and end in a full stop. This also refuses plain sentences in
+     which "to" stands between two unrelated numbers ("adding 2 items to
+     the cart shows 100"): the safe side, at a cost.
+   - **An item that begins with a number under a line that is not an item
+     is not plain.** "The adjustment shown is" and under it "- 100 units":
+     written, the sign reads as a minus; drawn, it is the mark of an item.
+     So is one that begins with a sign of money, a bracket or a quotation
+     mark. A list of such items stands if a line with nothing on it is
+     above it, or if every line above it in its block is an item. Other ways of
      joining two numbers ("and", "through", a comma alone) are gaps of the
      kind in (b) below.
    - The sign of an item or a heading at the beginning of a line is left

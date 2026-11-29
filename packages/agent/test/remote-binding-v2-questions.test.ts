@@ -304,8 +304,31 @@ test("a value is plainly its number only between words: a digit, a bracket, a hy
   for (const line of ["It is - $100.", "It is ( 100 ).", "It is ( $100 ).", "It is ($100).", "It is 100 -.", "It is 100, 000.", "It is 100 ,000.", "It is 100'000.", "It is 100 (000).", "It is 100 (thousand).", "It is 100. 5 of them.", 'It is "100" 000.', "It is 100 (after the first one)."]) refusedBeside([line]);
   // What is plainly the number stands: a sign of money, a unit, a stop, quotation marks, a word in brackets further on.
   for (const line of ["The balance is $100.", "The balance is 100 points.", "The balance is 100, as shown.", "The balance is 100 kilos.", "The track is 100 m long.", 'The balance is "100".', "The balance is 100; it is shown (as a number).", "The balance is £100!"]) assert.deepEqual(asked([line], line), [], line);
-  // The sign of an item or a heading before a value is not a hyphen before it.
-  assert.deepEqual(asked(["Balance:", "- 100"], "- 100"), ["whole-statement:Balance:"]);
+  // A sign of money after the value as before it; a sign of a share anywhere beside it refuses.
+  for (const line of ["The balance is 100 \u20ac.", "The balance is 100$."]) assert.deepEqual(asked([line], line), [], line);
+  for (const line of ["The balance is 100.% of it.", "The balance is 100 .% of it.", 'The badge shows "100" % of the goal.']) refusedBeside([line]);
+});
+
+test("an item that begins with a number, directly under a line that is not an item, is not plain: its sign reads as a minus or a plus written, and as the mark of an item drawn", () => {
+  for (const [lines, quoted] of [
+    [["The adjustment shown is", "- 100 points."], "The adjustment shown is\n- 100 points."],
+    [["The adjustment shown is", "- 100 points."], "- 100 points."],
+    [["The total shown is 50 points", "+ 100 bonus points."], "The total shown is 50 points\n+ 100 bonus points."],
+    [["The total shown is 100 points", "- 20 points."], "The total shown is 100 points"],
+    [["The balance is 100", "* 2 for gold members."], "The balance is 100"],
+    [["The balance is 100", "- $20 for gold members."], "The balance is 100"],
+    [["The balance is 100", "- (20) for gold members."], "The balance is 100"],
+    [["Balance:", "- 100"], "- 100"],
+    [["The tiers are:", "- 50 units", "- 100 units"], "- 100 units"],
+  ] as [string[], string][])
+    assert.deepEqual(asked(lines, quoted), NOT_PLAIN, lines.join(" / "));
+  // In what is marked as governing, too.
+  assert.deepEqual(asked(["Reduced by", "- 20 units", "", Q], Q, undefined, ["Reduced by\n- 20 units"]), NOT_PLAIN);
+  // Not where the item's text begins with a word; not where the line above is an item too, or there is none.
+  assert.deepEqual(asked(["Rules for members:", `- ${Q}`], `- ${Q}`), ["whole-statement:Rules for members:"]);
+  assert.deepEqual(asked(["- 50 units", "- 100 units"], "- 100 units"), ["whole-statement:- 50 units"]);
+  assert.deepEqual(asked(["The tiers are:", "", "- 50 units", "- 100 units"], "- 100 units"), ["whole-statement:- 50 units"]);
+  assert.deepEqual(asked(["- 100 units"], "- 100 units"), []);
 });
 
 test("two numbers joined as a range or a choice are refused, in the spellings plain text leaves", () => {
@@ -313,12 +336,17 @@ test("two numbers joined as a range or a choice are refused, in the spellings pl
     "The fee is $100-$200.", "The fee is £100-£200.", "The fee is $100 - $200.", "The fee is $100 to $200.", "The fee is 100 to $200.", "The fee is $100 or $200.", "The fee is 100 (or 200).", "The fee is 100 - (200).",
     "It is 100 units to 200 units.", "It is 100 units or 200 units.", "It is 100 units - 200 units.", "It is 100 EUR to 200 EUR.",
     // Words on either side of what joins them, and the stops of a clause.
-    "It is 100 to USD 200.", "It is 100 or EUR 200.", "It is USD 100 - USD 200.", "It is USD 100-USD 200.", "It is GBP 100 to GBP 200.", "It is 100-EUR 200.", "It is 100 or maybe 200.", "It is 100 to maybe 200.", "It is 100 big gold units to 200.", "It is 100, or 200.", "It is 100 units, or 200.", "It is 100 or, 200.", "It is 100, to 200.", "It is 100 to: 200.",
+    "It is 100 to USD 200.", "It is 100 or EUR 200.", "It is USD 100 - USD 200.", "It is GBP 100 to GBP 200.", "It is 100 or maybe 200.", "It is 100 to maybe 200.", "It is 100 big gold units to 200.", "It is 100, or 200.", "It is 100 units, or 200.", "It is 100 or, 200.", "It is 100, to 200.", "It is 100 to: 200.",
+    // A word joined by hyphens, or ending in a full stop; and over the end of a sentence.
+    "It is 100 loyalty-units to 200 loyalty-units.", "It is 100 gold-tier units or 200.", "It is 100 or gold-tier 200.", "It is 100 pts. to 200 pts.", "It is 100 pts. or 200 pts.", "It is 100. Or 200.", "It is 100! Or 200.",
   ];
   for (const line of joined) {
     const result = asked([line], line);
     assert.ok(!Array.isArray(result) && result.refused.includes(QUESTION_REFUSALS.twoNumbers), `${line}: ${JSON.stringify(result)}`);
   }
+  // A hyphen with a letter on one side of it makes a word ("2-item"), so it is not what joins these; the value
+  // has a hyphen beside it all the same, and is refused for that.
+  for (const line of ["It is USD 100-USD 200.", "It is 100-EUR 200."]) assert.deepEqual(asked([line], line), { refused: [QUESTION_REFUSALS.besideValue] }, line);
   // Over the end of a line; and in what is marked as governing.
   const over = asked(["The fee is 100 units or", "200 units."], "The fee is 100 units or");
   assert.ok(!Array.isArray(over) && over.refused.includes(QUESTION_REFUSALS.twoNumbers));
@@ -329,7 +357,10 @@ test("two numbers joined as a range or a choice are refused, in the spellings pl
   assert.deepEqual(asked(["After 3 purchases the balance is 100."], "After 3 purchases the balance is 100."), []);
   assert.deepEqual(asked(["On visit 7 the total for the member is 100."], "On visit 7 the total for the member is 100."), []);
   assert.deepEqual(asked(["After 3 well-known steps the balance is 100."], "After 3 well-known steps the balance is 100."), []);
-  assert.deepEqual(asked(["The tiers are:", "- 50 units", "- 100 units"], "- 100 units"), ["whole-statement:The tiers are:\n- 50 units"]);
+  assert.deepEqual(asked(["- 50 units", "- 100 units"], "- 100 units"), ["whole-statement:- 50 units"]);
+  // A hyphen between a number and a word makes a word of them, and joins nothing.
+  assert.deepEqual(asked(["A 2-item cart shows a total of 100."], "A 2-item cart shows a total of 100."), []);
+  assert.deepEqual(asked(["In a 2-item cart the 3-day balance is 100."], "In a 2-item cart the 3-day balance is 100."), []);
 });
 
 test("a quote that is not whole lines, or more text than can be shown, is refused before anything is judged", () => {
