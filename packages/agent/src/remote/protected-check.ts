@@ -37,6 +37,7 @@
  * header or body of any request is kept, written or printed here: the
  * checkpoint's notes, which hold paths, are not read at all.
  */
+import { X509Certificate } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,10 +51,27 @@ export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released"> &
    * Authorities the application's certificate is verified against at the checkpoint, IN PLACE OF the ones this
    * machine trusts. For an application whose certificate comes from an authority of its owner's, and for tests.
    * It can only narrow whom the checkpoint takes the application to be; there is no way to switch the
-   * verification off.
+   * verification off. Given, it must be one certificate or several, each of which reads as one: anything else
+   * (nothing at all, an empty list, text that is no certificate) starts no check, since Node would take some of
+   * those for "use the machine's own" and others for "trust nobody" without a word.
    */
   applicationAuthorities?: string | Buffer | (string | Buffer)[];
 };
+
+/** Whether what was given as authorities is one certificate or several, each of which reads as one. */
+function readableAuthorities(given: unknown): boolean {
+  const list = Array.isArray(given) ? given : [given];
+  if (list.length === 0) return false;
+  return list.every((entry) => {
+    if ((typeof entry !== "string" && !Buffer.isBuffer(entry)) || entry.length === 0) return false;
+    try {
+      new X509Certificate(entry);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 
 /** How many times each thing came about at the checkpoint during the check. Numbers only. */
 export type NetworkCounts = Readonly<Record<CheckpointOutcome, number>>;
@@ -106,6 +124,11 @@ export async function carryOutProtectedCheck({ applicationAuthorities, ...option
     // is refused starts nothing; and before the setup, so that a machine that cannot hold a browser asks nothing
     // of the application.
     const start = async (): Promise<Browser> => {
+      // Nothing is started where the application could not be verified as the note says it is: with authorities
+      // that do not read as certificates, or on a machine told to verify no certificate at all (which the
+      // checkpoint does not heed, and the engine's own setup call would).
+      if (applicationAuthorities !== undefined && !readableAuthorities(applicationAuthorities)) throw new Error("the authorities given for the application are not certificates");
+      if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw new Error("this machine is told to verify no certificate");
       const origin = new URL(options.baseUrl).origin;
       directory = await mkdtemp(path.join(tmpdir(), "rp-check-"));
       const socket = path.join(directory, "c.sock");

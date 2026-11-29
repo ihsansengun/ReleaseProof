@@ -479,10 +479,53 @@ describe("a check in the browser that can reach nothing but the target", { skip:
         const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), ...(given === undefined ? {} : { applicationAuthorities: given }) });
         assert.equal(record.outcome, "unverified", JSON.stringify(record));
         assert.equal(ledger.requests.length, 0, "the application was asked");
-        assert.ok(record.network && record.network.forwarded === 0);
+        // The browser did ask, and the checkpoint did try: it was the application that could not be verified.
+        assert.ok(record.network && record.network.forwarded === 0 && record.network["upstream-failed"] >= 1 && record.requestsSeen >= 1, JSON.stringify(record));
       } finally {
         await close(server);
       }
+    }
+  });
+
+  test("over https a certificate for another name is no certificate for this one", async () => {
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+    const cert = `-----BEGIN CERTIFICATE-----\n${certificateFor("elsewhere", key, 60 * 60_000).toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END CERTIFICATE-----\n`;
+    const { baseUrl, server, ledger } = await app({}, { key: key.export({ type: "pkcs8", format: "pem" }) as string, cert });
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: cert });
+      assert.equal(record.outcome, "unverified", JSON.stringify(record));
+      assert.equal(ledger.requests.length, 0, "the application was asked");
+      assert.ok(record.network && record.network.forwarded === 0 && record.network["upstream-failed"] >= 1, JSON.stringify(record));
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("authorities that are not certificates, or a machine told to verify none, start nothing", async () => {
+    const authority = ownAuthority();
+    const { baseUrl, server, ledger } = await app({}, authority);
+    const [processes, written] = [started(), leftBehind().length];
+    try {
+      for (const given of ["", [], [""], "not a certificate", Buffer.alloc(0), [authority.cert, "not a certificate"], null, 0, {}]) {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: given as never });
+        assert.equal(record.outcome, "unverified", JSON.stringify(given));
+        assert.equal(record.reason, "browser-not-had", JSON.stringify(given));
+        assert.equal(record.network, undefined, JSON.stringify(given));
+      }
+      const before = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+      try {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+        assert.equal(record.reason, "browser-not-had", JSON.stringify(record));
+      } finally {
+        if (before === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+        else process.env.NODE_TLS_REJECT_UNAUTHORIZED = before;
+      }
+      assert.equal(ledger.requests.length, 0, "the application was asked");
+      assert.equal(started(), processes, "a process was left behind");
+      assert.equal(leftBehind().length, written, "something written was left behind");
+    } finally {
+      await close(server);
     }
   });
 

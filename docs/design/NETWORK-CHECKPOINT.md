@@ -477,9 +477,18 @@ none in the record, and holds that nothing is said aloud.
   (from another authority than the one it was given, or from none this machine trusts). The application's
   certificate is verified against this machine's authorities, or against those given in their place
   (`applicationAuthorities`, for an owner's own authority and for tests); the verification cannot be switched
-  off. Not shown: an application on another machine, a real authority's certificate, and a setup call over
+  off. What is given there must read as certificates, or no check is started: an empty text would otherwise
+  have meant "the machine's own" without a word. A certificate for another name is no certificate for this
+  one. "Asked nothing" is of the application as an application: it does see a connection and the start of a
+  handshake, which is not completed. "This machine's authorities" are the ones Node holds and any the machine
+  adds to them, which on a machine behind an inspecting proxy includes that proxy's. No protected check is
+  started on a machine told to verify no certificate at all (`NODE_TLS_REJECT_UNAUTHORIZED=0`): the checkpoint
+  does not heed that, but the engine's own setup call would, and would then send what it sends to whoever
+  answered. Not shown: an application on another machine; a real authority's certificate; a setup call over
   https to an application with an authority of its owner's (the setup call is the engine's own and does not
-  take that option yet).
+  take that option yet); a replayed request inside the secure connection through all three parts (shown at
+  the checkpoint by itself). An application that asks the browser for a certificate of its own cannot be
+  verified.
 - **A page that uses a socket (WebSocket) to its own host** was let through by the runner; behind the
   checkpoint it is refused there, and the check is unverified. So is a page that offers a file to save.
 - **An application that asks for a password in the browser's own way (HTTP authentication) cannot be
