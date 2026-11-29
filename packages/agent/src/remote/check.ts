@@ -107,6 +107,8 @@ export type CheckRecord = {
    * others came from an element in no form, and are told by method and address alone.
    */
   readonly writesFormBound: number;
+  /** How many reads a page asked for by its own script and gave up itself. They stop no check; they are told here. */
+  readonly readsGivenUp: number;
   /** How many requests to the target the browser told the engine of, each step of an answer that sent it on counted. */
   readonly requestsSeen: number;
   /** When the last counted write was answered, in milliseconds since the check began. The settling time runs from here. */
@@ -705,8 +707,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     bindingId: binding.id,
     bindingSha256: bindingSha256(binding),
   };
-  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "writesFormBound" | "requestsSeen" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
-  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0 } as const;
+  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "writesFormBound" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
+  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0, readsGivenUp: 0 } as const;
 
   // Against the criteria text first: a binding for another text is not looked at further.
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
@@ -731,7 +733,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   };
 
   // What the check has come to so far. Kept outside the try so that a stop can report it.
-  const progress: { stepsDone: number; writesCounted: number; writesFormBound: number; requestsSeen: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0, contradictionSeen: false, finalReadings: [] };
+  const progress: { stepsDone: number; writesCounted: number; writesFormBound: number; requestsSeen: number; readsGivenUp: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0, readsGivenUp: 0, contradictionSeen: false, finalReadings: [] };
   let context: BrowserContext | undefined;
   let watching: Watch | undefined;
   const body = async (): Promise<CheckRecord> => {
@@ -768,7 +770,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       context = undefined;
       throw new Stop("time-ran-out");
     }
-    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1));
+    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1), () => void (progress.readsGivenUp += 1));
     watching = watch;
 
     /** Stops the check if anything has gone wrong anywhere in it so far. */
@@ -951,8 +953,6 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const contradicted = !verified && values.every((value) => value === values[0]) && values[0] !== expected;
     // What the page showed may be the engine's own doing, if the engine kept the page from another host.
     if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
-    // Or the page's own: it gave up a read of its own, and what it then showed may be what it shows without it.
-    if (contradicted && watch.readGivenUp) throw new Stop("request-failed");
     if (verified || contradicted) {
       // And it may be what a page shows before it has drawn its value, or before it corrects it. One more reading
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
@@ -1062,8 +1062,6 @@ type Watch = {
   wrong: UnverifiedReason | undefined;
   /** The engine kept the page from another host at least once. */
   blockedOtherHost: boolean;
-  /** The page gave up a read of its own (a request that changes nothing, cancelled by the page that made it) at least once. */
-  readGivenUp: boolean;
   /** A page the engine closed had something registered to do on being left, which the engine kept it from. */
   leaveSuppressed: boolean;
   /**
@@ -1125,13 +1123,12 @@ function formBound(request: Request, form: FormHeld): boolean {
  * way if there is one, something gone wrong if there is none, and passed over
  * only if the binding lists it as background.
  */
-async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void): Promise<Watch> {
+async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void, givenUp: () => void): Promise<Watch> {
   let window: ActWindow | undefined;
   const writes = new Map<Request, Written>();
   const watch: Watch = {
     wrong: undefined,
     blockedOtherHost: false,
-    readGivenUp: false,
     leaveSuppressed: false,
     behindTickets: released !== undefined,
     inFlight: new Set(),
@@ -1291,11 +1288,13 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     if (cancelled && page && watch.closing.has(page)) return;
     if (cancelled && window) return void (window.aborted += 1);
     // A read the page asked for by its own script and gave up itself, as a framework does with pages it had begun
-    // to load ahead for links nobody followed. It changed nothing at the application, and what was asked for was
-    // not the page: the check goes on. What the page then shows could be what it shows without that read, so no
-    // check that has seen one ends failed (see where the verdict is reached). A write given up, a page or
-    // anything of a page (script, style, picture) given up, and anything that fails otherwise, stops the check as before.
-    if (cancelled && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void (watch.readGivenUp = true);
+    // to load ahead for links nobody followed. It is the page's own doing and not the engine's (what the engine
+    // ends is told apart above: a page it closes, an act it carries out; what the engine refuses fails otherwise
+    // than by being cancelled), it changed nothing at the application, and anybody's browser shows the page the
+    // same way. The check goes on, to whatever it comes to, and the record says how many there were. A write
+    // given up, a page or anything of a page (script, style, picture) given up, and anything that fails
+    // otherwise, stops the check as before.
+    if (cancelled && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void givenUp();
     // A request that fails because its answer sent the browser to a host the engine blocks is that, and not a
     // failure of the application's. The browser may tell of the failure before it tells of the answer: the answer
     // is asked for, and until it is known the request counts as in flight, so that no step goes on without it.

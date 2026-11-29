@@ -122,7 +122,7 @@ const butOrdinary = (counts: NetworkCounts): NetworkCounts => ({ ...counts, forw
 function holdsNothingOfARequest(record: ProtectedCheckRecord, baseUrl: string) {
   const text = JSON.stringify(record);
   for (const kept of [TOKEN, "/account", "/purchase", "/buy", new URL(baseUrl).host, new URL(baseUrl).port, CHECKPOINT_MARK_HEADER]) assert.equal(text.includes(kept), false, `the record holds ${kept}`);
-  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "finalReadings", "stepsDone", "writesCounted", "writesFormBound", "requestsSeen", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
+  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "finalReadings", "stepsDone", "writesCounted", "writesFormBound", "requestsSeen", "readsGivenUp", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
   if (record.network) assert.deepEqual(Object.keys(record.network).sort(), [...CHECKPOINT_OUTCOMES].sort());
 }
 
@@ -512,17 +512,18 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       const record = await carry(baseUrl);
       assert.equal(record.outcome, "verified", JSON.stringify(record));
       assert.deepEqual(butOrdinary(record.network!), NONE);
+      assert.ok(record.readsGivenUp > 0);
     } finally {
       await close(server);
     }
   });
 
-  test("but no check that has seen one ends failed: what the page showed may be what it shows without that read", async () => {
+  test("nor one that is failed: it is the page's own doing, and the record says how many there were", async () => {
     const { baseUrl, server } = await app({ account: givesUp, purchase: (held) => void (held.count += 1) });
     try {
       const record = await carry(baseUrl);
-      assert.deepEqual([record.outcome, record.reason], ["unverified", "request-failed"], JSON.stringify(record));
-      assert.equal(record.contradictionSeen, true);
+      assert.equal(record.outcome, "failed", JSON.stringify(record));
+      assert.ok(record.readsGivenUp > 0);
     } finally {
       await close(server);
     }
