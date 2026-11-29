@@ -832,7 +832,9 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
               const { names, submitter } = JSON.parse(held) as { names: unknown; submitter: unknown };
               if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) throw new Error("not names");
               const own = Array.isArray(submitter) && typeof submitter[0] === "string" && typeof submitter[1] === "string" ? ([submitter[0], submitter[1]] as [string, string]) : null;
-              form = { names: names as string[], submitter: own, typed: (typed.get(page) ?? []).filter((one) => (names as string[]).includes(one.name)) };
+              // A form that would send nothing by any name has nothing a request could be told by: its element is
+              // as one in no form, told by method and address as before.
+              if ((names as string[]).length > 0) form = { names: names as string[], submitter: own, typed: (typed.get(page) ?? []).filter((one) => (names as string[]).includes(one.name)) };
             } catch {
               await bound!.release();
               throw new Stop("step-not-done");
