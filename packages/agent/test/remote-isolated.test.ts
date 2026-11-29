@@ -471,12 +471,25 @@ exec ${real} "$@"
     const door = path.join(temporary("rp-door-"), "checkpoint.sock");
     const forThis = await openCheckpoint({ origins: [origin], listen: { path: door } });
     const [processesBefore, directoriesBefore] = [leftovers(), isolatedDirectories()];
+    const browsers = () => readdirSync("/proc").filter((entry) => { try { return /^\d+$/.test(entry) && /chrom|headless/i.test(readFileSync(`/proc/${entry}/comm`, "utf8")); } catch { return false; } }).length;
+    const browsersBefore = browsers();
     const second = await launchIsolatedBrowser({ checkpointSocket: door, keyPin: forThis.keyPin });
     assert.notEqual(second.namespace, isolated.namespace, "two browsers in one namespace");
     assert.equal(Number(leftovers()), Number(processesBefore) + 1);
+    // With a page open, the browser has processes of its own sandbox besides: the ones that draw pages. They run
+    // as another user in namespaces of their own, where the engine cannot ask which namespace they are in; so
+    // they are counted by what they are, across the whole machine, before, during and after.
+    const withOnly = browsers();
+    const page = await (await second.browser.newContext()).newPage();
+    await page.setContent("<p>a page</p>");
+    assert.ok(withOnly > browsersBefore, "a browser was started and no process of a browser was added");
+    assert.ok(browsers() > withOnly, "a page was opened and no process of the browser's was added");
     await second.close();
     await pause(300);
     assert.equal(leftovers(), processesBefore);
+    // Every process of the second browser is gone, the ones of its own sandbox included: what is left is the first
+    // browser, which is still open, as it was.
+    assert.equal(browsers(), browsersBefore, "a process of a browser that was ended is still there");
     assert.equal(isolatedDirectories(), directoriesBefore);
     await second.close();
     await forThis.close();

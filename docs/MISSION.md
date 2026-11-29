@@ -54,7 +54,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    shorter length in about a second and a half (low; classify each line once).
    Also: the CI `test` job takes about fifteen minutes; its limit was raised from 20 to 30 minutes. If it keeps
    growing, split the suite across two jobs.
-3. A test that the browser's sandboxed page processes are gone after it is ended (shown in review only).
+3. (Done.) A test that the browser's sandboxed page processes are gone after it is ended: they are counted
+   across the machine before the browser is started, with a page open, and after it is ended.
 4. A test of the engine's outside check for a browser told to go without its sandbox, on its own.
 5. The protected path is tested on one machine, over plain http and over https (the three parts together). Not
    yet: an application on another machine; a real authority's certificate; a setup call over https to an
