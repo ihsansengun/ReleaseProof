@@ -4,8 +4,10 @@
  * Design: docs/design/BINDING-FORMAT-V2.md, stage 2.
  *
  * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported; no statement can name this version yet; no version 2
- * binding is hashed, authorised or carried out. The format is not final
+ * out or is reported. A statement can name this version and a set of version
+ * 2 bindings can be found to be the set that was signed (stage 3), by a
+ * function nothing calls; no version 2 binding is carried out, and what is
+ * returned is a signed set, never a verified check. The format is not final
  * until stage 4 of the design has been reviewed.
  *
  * The interpretation is written by nobody. It is rendered from the binding's
@@ -15,8 +17,10 @@
  * shown it. The one field it cannot hold is its own hash.
  */
 import { z } from "zod";
-import { Binding, bindingProblems, encodedFields, Offset, Sha256, type Encoded } from "./binding.ts";
+import type { AuthorisedRun, TrustedKeys } from "./authority.ts";
+import { authoriseBindingSets, Binding, bindingProblems, encodedFields, FORMAT_1, Offset, Sha256, type BindingFormat, type Encoded, type SignedSetOf } from "./binding.ts";
 import { sha256Hex } from "./request.ts";
+import { SAFEGUARD_VERSION } from "./safeguard.ts";
 
 export const BINDING_FORMAT_VERSION_2 = 2;
 /** The wording of the interpretation below. Changing a word of it changes this number, and ends every approval made under the old one. */
@@ -72,7 +76,7 @@ export function bindingV2Problems(binding: BindingV2): string[] {
 /**
  * A version 2 binding as it will be hashed: the fields of version 1 in their
  * sequence, then the new ones. Every field of the binding is in it, and
- * nothing else. The hash itself, and its vectors, belong to stage 3.
+ * nothing else.
  */
 export function encodedV2(binding: BindingV2): Encoded {
   return [
@@ -86,6 +90,77 @@ export function encodedV2(binding: BindingV2): Encoded {
     binding.templateVersion,
     binding.interpretationSha256,
   ];
+}
+
+/** The first member of what is hashed for one binding, and for a set: version 2's own, so that neither can be taken for version 1's. */
+const BINDING_DOMAIN_2 = "releaseproof-binding-v2";
+const SET_DOMAIN_2 = "releaseproof-bindings-v2";
+
+/** The hash of one version 2 binding. */
+export function bindingV2Sha256(binding: BindingV2): string {
+  return sha256Hex(JSON.stringify([BINDING_DOMAIN_2, encodedV2(binding)]));
+}
+
+/** The hash of a set of version 2 bindings: what a statement signs. Sorted by id; ids are unique or it is no set. */
+export function bindingsV2Sha256(bindings: readonly BindingV2[]): string {
+  const sorted = [...bindings].sort((x, y) => byCodeUnit(x.id, y.id));
+  if (sorted.some((binding, index) => index > 0 && sorted[index - 1]!.id === binding.id)) throw new Error("two bindings of one set have the same id");
+  return sha256Hex(JSON.stringify([SET_DOMAIN_2, sorted.map(encodedV2)]));
+}
+
+/** Why a version 2 binding that is well formed is refused when its statement is checked. Fixed words. */
+export const V2_REFUSALS = {
+  template: "it was made under another wording of the interpretation than this engine's, and its approval must be renewed",
+  safeguard: "it was made under another list of wordings than this engine's: its approver was not asked what this engine would ask",
+  noCriteria: "the criteria text it is for is not carried by this run, so the text its approver was shown cannot be rendered",
+  notRendered: "the text its approver was shown cannot be rendered",
+  otherText: "the text its approver was shown is not the text this engine renders for it",
+} as const;
+
+/**
+ * Version 2 as the check of a statement needs it. Beyond the shape and the
+ * rules of `bindingV2Problems`: the binding was made under this engine's
+ * wording of the interpretation and this engine's list of wordings, and the
+ * hash it carries is the hash of the text this engine renders for it from the
+ * criteria text. So the control plane and the engine cannot have rendered
+ * differently without it being seen here.
+ *
+ * NOT YET HERE (stage 3, second part): that the confirmations it carries are
+ * exactly the questions the engine's own safeguard raises for its quote, and
+ * the refusals of the design's table. Until then a set that stands here is
+ * not one whose wording has been looked at, and nothing may carry it out.
+ */
+export const FORMAT_2: BindingFormat<BindingV2> = {
+  version: BINDING_FORMAT_VERSION_2,
+  parse: (entry) => {
+    const parsed = BindingV2.safeParse(entry);
+    return parsed.success ? { ok: true, binding: parsed.data } : { ok: false, problem: parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ") };
+  },
+  problems: (binding, criteria) => {
+    const problems = bindingV2Problems(binding);
+    if (binding.templateVersion !== TEMPLATE_VERSION) problems.push(V2_REFUSALS.template);
+    if (binding.safeguardVersion !== SAFEGUARD_VERSION) problems.push(V2_REFUSALS.safeguard);
+    if (problems.length > 0) return problems;
+    if (criteria === undefined) return [V2_REFUSALS.noCriteria];
+    const rendered = interpretationOf(binding, criteria);
+    if (!rendered.ok) return [`${V2_REFUSALS.notRendered}: ${rendered.refusal}`];
+    return rendered.sha256 === binding.interpretationSha256 ? [] : [V2_REFUSALS.otherText];
+  },
+  setSha256: (bindings) => bindingsV2Sha256(bindings),
+};
+
+/**
+ * `authoriseBindings` for a run that may be handed sets of either version. A
+ * set is of one version, the one its statement names. Called by nothing.
+ *
+ * NOTHING MAY CARRY OUT A VERSION 2 SET THIS RETURNS, YET. Until the second
+ * part of stage 3, a version 2 set that stands here is one that was signed
+ * and whose text is the text this engine renders: not one whose wording has
+ * been looked at, and not one whose confirmations have been held against the
+ * engine's own questions.
+ */
+export function authoriseBindingsOfEitherVersion(authorised: AuthorisedRun, evidence: unknown, trusted: TrustedKeys, now: Date = new Date()): SignedSetOf<Binding | BindingV2>[] {
+  return authoriseBindingSets(authorised, evidence, trusted, now, [FORMAT_1, FORMAT_2] as readonly BindingFormat[]) as SignedSetOf<Binding | BindingV2>[];
 }
 
 // ---- the interpretation --------------------------------------------------------
