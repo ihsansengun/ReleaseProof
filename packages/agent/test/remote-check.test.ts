@@ -889,7 +889,7 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     // The moments are close together because the stretch that matters is short: after the last time the engine
     // waits for rest, and before it gives its verdict.
     const moments = Array.from({ length: 36 }, (_unused, index) => 2000 + index * 20);
-    const runs: { after: number; asked: boolean; outcome: string }[] = [];
+    const runs: { after: number; asked: boolean; outcome: string; record: unknown }[] = [];
     for (let start = 0; start < moments.length; start += 4) runs.push(...(await Promise.all(
       moments.slice(start, start + 4).map(async (after) => {
         const { baseUrl, server, ledger } = await app(cut(after));
@@ -901,14 +901,14 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
         });
         try {
           const record = await carry({ browser, baseUrl, runId: `bbbbbbbb-bbbb-4bbb-8bbb-${String(after).padStart(12, "0")}`, binding: binding({ steps: [see("count", "0")] }) });
-          return { after, asked: ledger.requests.includes("GET /cut"), outcome: record.outcome };
+          return { after, asked: ledger.requests.includes("GET /cut"), outcome: record.outcome, record };
         } finally {
           server.closeAllConnections();
           await new Promise((resolve) => server.close(resolve));
         }
       }),
     )));
-    for (const run of runs) if (run.asked) assert.equal(run.outcome, "unverified", `cut off ${run.after} ms after the page loaded`);
+    for (const run of runs) if (run.asked) assert.equal(run.outcome, "unverified", `cut off ${run.after} ms after the page loaded: ${JSON.stringify(run.record)}`);
     assert.ok(runs.some((run) => run.asked), "the server was asked in at least one run");
   });
 
