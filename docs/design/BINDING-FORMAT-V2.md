@@ -375,11 +375,25 @@ For every reading (a `see`, a final reading, the held reading):
      is over. The moment is three tenths of a second. What a page shows for
      less than a tenth of a second or so between two samples is not seen,
      in a reading and in the hold alike.
-   - A page can still keep the browser itself busy. A reading that rests on
-     a sample that took more than a second is not clean; if the engine was
-     held up before the end of the time, the last sample has nothing within
-     the moment before it and the reading is not clean; and a hold in which
-     the engine could not look for more than a second gives no verdict.
+   - **Not closed (third review, 29 November 2026): a page can keep the
+     browser itself busy, and the engine reads through the page's own
+     thread, so the page decides when the engine can read.** As built, a
+     reading that rests on a sample that took more than a second is not
+     clean, and a hold in which the engine could not look for more than a
+     second gives no verdict. That is not enough. Shown with a real browser:
+     a page that blocks its thread across the end of the time and then
+     draws its value was read as clean (the value up to about three tenths
+     of a second late); a page that showed another number while blocking
+     for 0.9 to 1.8 seconds up to just before the end was read as clean; and
+     in the hold a page that blocks for under a second at a time can show
+     another number most of the time unseen. No rule over samples read
+     through the page's thread closes this wholly. **Stage 4a is not
+     merged; what to do is the owner's decision** (docs/MISSION.md).
+   - A page that polls its application (a read every second, say) is not
+     verifiable as built: version 2 closes a page just after a whole-second
+     drawing time, when such a read is often under way, and a read under way
+     at closing ends the check as not at rest. The safe direction, and a
+     loss against version 1.
    - A page whose own read is still under way when the engine closes it
      ends the check as not at rest, as before, whatever was read.
    - The samples themselves are not kept in the record; the record holds
@@ -798,7 +812,9 @@ must cover are written.
    refusals) and that the confirmations signed are exactly that list.
    Until 3b a version 2 set that stands is not one whose wording has been
    looked at.
-4. **4a (done):** the runner carries out a version 2 binding handed to it
+4. **4a (written, reviewed three times, NOT merged: each review found a
+   high-severity way to a reading that should not have been clean; see
+   "As built" under "Drawing"):** the runner carries out a version 2 binding handed to it
    directly, with the drawing time in every reading and the held reading as
    defined here, and refuses one that is not whole or whose text is not the
    text this engine renders. Version 1 is carried out as before, except

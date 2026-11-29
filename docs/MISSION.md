@@ -45,7 +45,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
 | Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
-| Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | in review |
+| Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | written and reviewed three times on `claude/rpai-33-v2-stage4a` (#78); **not merged: waits for the owner's decision below** |
 | Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
@@ -184,6 +184,23 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 
 ## Decisions the owner still has to make
 
+- **Binding format V2, stage 4a (blocks its merge): how strictly a value must be seen to have stayed.** The
+  engine reads a page's value through the page's own thread, so a page that keeps that thread busy decides
+  when the engine can read. Three reviews each found a way to a clean reading that should not have been one;
+  the third, with requests no longer able to hold a sample up, through a busy thread (a value up to 0.3 s late
+  read as in time; another number shown unseen for up to 1.8 s before the end; in the hold, another number
+  shown most of the time in bursts under a second). The final value was the true one in every case found: an
+  honest page gets a reading a little late, and only a page that sets out to deceive gets more. Choices:
+  (a) tighten the rule as far as it goes (a sample that agrees must have been read before the end; no sample
+  the reading rests on, and no gap in the hold, longer than about a third of a second) and state the rest as a
+  limit against a deliberately deceiving page, which the approved threat model already excludes; cost: on a
+  slow or loaded worker more readings end "not drawn in time"; (b) the same, and any stretch in which the
+  engine could not read ends the check unverified, with a looser bound, trading some of the protection for
+  fewer false "not drawn"; (c) read what the browser painted instead of the page's text (screen captures),
+  which a busy thread cannot hold up but which is a new and much larger piece of work. Recommended: (a).
+  With it goes a smaller question: version 2 as built cannot verify a page that polls its application every
+  second or so (a read under way when a page is closed ends the check); the fix is a bounded wait for the
+  page's own reads before closing, once the reading is decided.
 - **Binding format V2, stage 3b (blocks its merge and stages 4b and 5):** how the engine finds text that governs
   a quoted requirement from further up than the block directly above it. Three choices: judge and show a fixed
   window above the requirement; have the approver mark what governs it (recommended); or leave it as a stated
