@@ -762,6 +762,19 @@ must cover are written.
    offsets; a duplicate; an unknown code; another safeguard or template
    version; an interpretation hash that does not match; and each cell of
    the table that refuses.
+   *Done in two parts.* **3a (done):** the two hashes, with vectors
+   (`releaseproof-binding-v2`, `releaseproof-bindings-v2`); a statement may
+   name version 2, and a set is read, judged and hashed by the version its
+   statement names; each version under the other's statement is refused;
+   an engine asked for version 1 alone refuses version 2 as before. A
+   version 2 binding stands only if it was made under this engine's
+   template and safeguard versions and the hash it carries is the hash of
+   the text this engine renders for it. Called by nothing; nothing carries
+   a version 2 binding out. **3b (not started):** the engine's own list of
+   questions for a binding (the safeguard's hits by place, the table's
+   refusals) and that the confirmations signed are exactly that list.
+   Until 3b a version 2 set that stands is not one whose wording has been
+   looked at.
 4. Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for

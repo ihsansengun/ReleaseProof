@@ -274,7 +274,11 @@ test("the single hits are read by nothing yet: only the runner uses the safeguar
   walk(src);
   const mine = path.join(src, "remote", "safeguard.ts");
   const uses = files.filter((file) => file !== mine && /safeguard(\.[cm]?[jt]s)?["'`]|wordingHits|WORDING_KINDS|WORDINGS\b|SAFEGUARD_VERSION/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file));
-  assert.deepEqual(uses, [path.join("remote", "check.ts")]);
+  // And the second binding format, which asks only which version of the list this is.
+  assert.deepEqual(uses, [path.join("remote", "binding-v2.ts"), path.join("remote", "check.ts")]);
+  const second = readFileSync(path.join(src, "remote", "binding-v2.ts"), "utf8");
+  assert.match(second, /import \{ SAFEGUARD_VERSION \} from "\.\/safeguard\.ts";/);
+  assert.doesNotMatch(second, /wordingHits|WORDING_KINDS|WORDINGS\b|NOT_EQUALITY|asRead/);
   const runner = readFileSync(path.join(src, "remote", "check.ts"), "utf8");
   assert.match(runner, /import \{ asRead, NOT_EQUALITY \} from "\.\/safeguard\.ts";/);
   assert.doesNotMatch(runner, /wordingHits|WORDING_KINDS|WORDINGS\b|SAFEGUARD_VERSION/);

@@ -270,7 +270,8 @@ export const BindingApproval = z.strictObject({
   scopeSha256: Sha256,
   snapshotId: SignedLine.max(64),
   snapshotSha256: Sha256,
-  bindingFormatVersion: z.literal(BINDING_FORMAT_VERSION),
+  /** Which layout the bindings of the set have. Whether it is one this engine takes is asked when the statement is checked. */
+  bindingFormatVersion: z.number().int().min(1).max(1_000),
   /** How many bindings the set holds. */
   bindingCount: z.number().int().min(1).max(MAX_BINDINGS),
   /** `bindingsSha256` of the set. */
@@ -323,12 +324,14 @@ export const BindingEvidence = z.strictObject({
  * one criteria snapshot. Signed, and in scope: not yet checked against the
  * criteria text, and not carried out.
  */
-export type SignedBindingSet = {
+export type SignedSetOf<B extends BindingBody> = {
+  /** The layout every binding of the set has. */
+  readonly formatVersion: number;
   readonly snapshotId: string;
   readonly snapshotSha256: string;
   readonly bindingsSha256: string;
   /** Sorted by id. */
-  readonly bindings: readonly Binding[];
+  readonly bindings: readonly B[];
   readonly authority: {
     readonly keyId: string;
     readonly approvedBy: string;
@@ -336,6 +339,31 @@ export type SignedBindingSet = {
     readonly issuedAt: string;
     readonly expiresAt: string;
   };
+};
+export type SignedBindingSet = SignedSetOf<Binding>;
+
+/**
+ * One layout of a binding, as the check of a statement needs it: how an entry
+ * is read, what is wrong with a binding that was read (given the criteria text
+ * of its snapshot, if the run carries it), and how a set is hashed.
+ */
+export type BindingFormat<B extends BindingBody = BindingBody> = {
+  readonly version: number;
+  parse(entry: unknown): { ok: true; binding: B } | { ok: false; problem: string };
+  problems(binding: B, criteria: string | undefined): string[];
+  setSha256(bindings: readonly B[]): string;
+};
+
+const said = (error: z.ZodError) => error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ");
+/** Version 1, as it always was: its rules beyond the shape ask nothing of the criteria text here. */
+export const FORMAT_1: BindingFormat<Binding> = {
+  version: BINDING_FORMAT_VERSION,
+  parse: (entry) => {
+    const parsed = Binding.safeParse(entry);
+    return parsed.success ? { ok: true, binding: parsed.data } : { ok: false, problem: said(parsed.error) };
+  },
+  problems: (binding) => bindingProblems(binding),
+  setSha256: (bindings) => bindingsSha256(bindings),
 };
 
 /**
@@ -353,7 +381,19 @@ export type SignedBindingSet = {
  * for a snapshot whose own approval has verified. Pure apart from reading `now`.
  */
 export function authoriseBindings(authorised: AuthorisedRun, evidence: unknown, trusted: TrustedKeys, now: Date = new Date()): SignedBindingSet[] {
+  return authoriseBindingSets(authorised, evidence, trusted, now, [FORMAT_1]) as SignedBindingSet[];
+}
+
+/**
+ * The same, for the layouts given. A statement names one layout; every binding
+ * of its set has that layout, is read and judged by it, and the set is hashed
+ * by it. A statement or a binding of a layout that is not among those given is
+ * refused. `authoriseBindings` is this with version 1 alone.
+ */
+export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknown, trusted: TrustedKeys, now: Date, formats: readonly BindingFormat[]): SignedSetOf<BindingBody>[] {
   if (evidence === undefined) return [];
+  if (formats.length === 0 || new Set(formats.map((format) => format.version)).size !== formats.length) throw new RemoteRequestRefused(["no binding format, or one twice, was given, so no binding approval can be checked"]);
+  const formatOf = (version: unknown) => formats.find((format) => format.version === version);
   // A time that cannot be read would make every comparison with it false, and nothing would ever have expired.
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new RemoteRequestRefused(["the time now cannot be read, so no binding approval can be checked"]);
   if (trusted.size === 0) throw new RemoteRequestRefused(["no trusted approval key was given, so no binding approval can be checked"]);
@@ -381,6 +421,11 @@ export function authoriseBindings(authorised: AuthorisedRun, evidence: unknown, 
       return;
     }
     const approval = parsed.data;
+    // A layout this engine does not take is no statement to it, as it was while there was one layout only.
+    if (!formatOf(approval.bindingFormatVersion)) {
+      reasons.push(`${label} is malformed: bindingFormatVersion is not a binding format version this engine takes`);
+      return;
+    }
     const key = trusted.get(approval.keyId);
     if (!key) {
       reasons.push(`${label} names a key that is not trusted ("${approval.keyId}")`);
@@ -428,20 +473,24 @@ export function authoriseBindings(authorised: AuthorisedRun, evidence: unknown, 
   });
 
   // Bindings: each well formed, and each for a snapshot that has a statement.
-  const bindings: Binding[] = [];
+  const bindings: BindingBody[] = [];
   lists.data.bindings.forEach((entry, index) => {
     const label = `binding ${index + 1}`;
-    const parsed = Binding.safeParse(entry);
-    if (!parsed.success) {
-      reasons.push(`${label} is malformed: ${parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`);
+    // A binding says which layout it has; it is read by that layout, or it is not read.
+    const version = typeof entry === "object" && entry !== null ? (entry as { formatVersion?: unknown }).formatVersion : undefined;
+    const format = formatOf(version) ?? formats[0]!;
+    const parsed = format.parse(entry);
+    if (!parsed.ok) {
+      reasons.push(`${label} is malformed: ${parsed.problem}`);
       return;
     }
-    const problems = bindingProblems(parsed.data);
+    const carried = authorised.snapshots.find((candidate) => candidate.id === parsed.binding.snapshotId);
+    const problems = format.problems(parsed.binding, carried && sha256Hex(carried.content) === carried.sha256 ? carried.content : undefined);
     if (problems.length > 0) {
       reasons.push(`${label} is refused because ${problems.join(", and ")}`);
       return;
     }
-    bindings.push(parsed.data);
+    bindings.push(parsed.binding);
   });
   // One name, one binding, across every set of the run: a result names a binding by it.
   const ids = bindings.map((binding) => binding.id);
@@ -450,10 +499,11 @@ export function authoriseBindings(authorised: AuthorisedRun, evidence: unknown, 
   // Nothing is compared with a statement unless every statement and every binding stood.
   if (reasons.length > 0) throw new RemoteRequestRefused(reasons);
 
-  const sets: SignedBindingSet[] = [];
+  const sets: SignedSetOf<BindingBody>[] = [];
   for (const binding of bindings) {
     const statement = statements.get(binding.snapshotId);
     if (!statement) reasons.push(`binding "${binding.id}" is for a snapshot that no statement covers`);
+    else if (binding.formatVersion !== statement.bindingFormatVersion) reasons.push(`binding "${binding.id}" has another format version than its statement names`);
     else if (binding.snapshotSha256 !== statement.snapshotSha256) reasons.push(`binding "${binding.id}" is for another revision of the criteria text than its statement`);
   }
   for (const [snapshotId, statement] of statements) {
@@ -463,11 +513,12 @@ export function authoriseBindings(authorised: AuthorisedRun, evidence: unknown, 
       continue;
     }
     if (reasons.length > 0) continue;
-    if (bindingsSha256(mine) !== statement.bindingsSha256) {
+    if (formatOf(statement.bindingFormatVersion)!.setSha256(mine) !== statement.bindingsSha256) {
       reasons.push(`the bindings presented for "${snapshotId}" are not the set its statement covers`);
       continue;
     }
     sets.push({
+      formatVersion: statement.bindingFormatVersion,
       snapshotId,
       snapshotSha256: statement.snapshotSha256,
       bindingsSha256: statement.bindingsSha256,
