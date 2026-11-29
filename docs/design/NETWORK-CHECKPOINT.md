@@ -430,8 +430,9 @@ itself, and the record says how many there were (`readsGivenUp`). What the engin
 up on purpose from one the page stopped waiting for (a page that shows a placeholder until its own numbers
 come, and gives up after a while). Therefore:
 
-- a check that is **verified** stays verified: the expected value was shown, steadily, on pages opened anew;
-- a check whose final readings all showed another value, taken from a page that gave a read up, is **not
+- a check that is **verified** stays verified, as far as this rule goes (behind the checkpoint see the end
+  of this part): the expected value was shown, steadily, on pages opened anew;
+- a check whose final readings all showed another value, in which any page gave a read up, is **not
   failed**: it says nothing (`read-given-up`), and the record keeps that the other value was seen. Something
   not observed is never a failure. (Found by the independent review of this part, with a page that stops
   waiting for a slow answer: the first version called an application with the right balance failed.)

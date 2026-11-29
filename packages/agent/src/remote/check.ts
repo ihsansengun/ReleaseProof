@@ -65,8 +65,8 @@ export const UNVERIFIED_REASONS = [
   "error-answer",
   "request-failed",
   /**
-   * Every final reading showed another value than the expected one, and a page those readings were taken from
-   * had given up a read of its own: what it showed may be what it shows without what it gave up. Not a failure.
+   * Every final reading showed another value than the expected one, and a page of the check had given up a
+   * read of its own: what was shown may be what is shown without what was given up. Not a failure.
    */
   "read-given-up",
   /** The browser the check was to be carried out in could not be had. Nothing was asked of the application. */
@@ -894,8 +894,6 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
 
     // 4. The final readings: the first at once, the last not before the approved time has passed since the last
     // write (in a check with no write, since its first step), the others spread between.
-    // From here on every page that is open is one a final reading is taken from.
-    const givenUpBefore = progress.readsGivenUp;
     const count = binding.settling.readings;
     const from = now();
     const to = Math.max(from, (lastWriteAt ?? firstStepAt) + binding.settling.within * 1_000);
@@ -954,8 +952,9 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     if (verified) return record({ outcome: "verified", expected, ...progress });
     // Or what a page shows when a read of its own was given up: a page that gives up waiting for its own
     // numbers shows what it shows without them. That is something not observed, and is never a failure. Asked
-    // here, when every page is closed and everything it sent is accounted for: the held reading included.
-    if (contradicted && progress.readsGivenUp > givenUpBefore) throw new Stop("read-given-up");
+    // here, when every page is closed and everything it sent is accounted for: the held reading included. Any
+    // read given up anywhere in the check counts: what one page gave up, a later page may show the lack of.
+    if (contradicted && progress.readsGivenUp > 0) throw new Stop("read-given-up");
     if (contradicted) return record({ outcome: "failed", expected, ...progress });
     throw new Stop("final-readings-disagree");
   } catch (error) {

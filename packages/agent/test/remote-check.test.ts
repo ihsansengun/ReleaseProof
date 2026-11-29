@@ -1062,6 +1062,18 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal(timedOut.record.contradictionSeen, true);
     // The same page with an application that answers in time is verified: it is the giving up, and nothing else.
     assert.equal((await check(slow(0), shown)).record.outcome, "verified");
+    // Given up on the last page only, the one a reading is held on: no failure either. (The first version of this
+    // rule asked before that page was opened.)
+    let opened = 0;
+    const lastOnly: Routes = { "GET /account": (ledger) => ((opened += 1), account(ledger, opened >= 7 ? waits : `<p data-testid="shown">0</p>`)), "GET /api/balance": async (ledger) => (await pause(600), json({ balance: ledger.balance })) };
+    const held = await check(lastOnly, shown);
+    assert.deepEqual([held.record.outcome, held.record.reason, held.record.readsGivenUp], ["unverified", "read-given-up", 1], JSON.stringify(held.record));
+    // Given up on the first page only, long before the final readings, none of whose pages gives anything up: no
+    // failure either. What one page gave up, a later page may show the lack of.
+    let early = 0;
+    const firstOnly: Routes = { "GET /account": (ledger) => ((early += 1), account(ledger, early === 1 ? `${givesUp}<p data-testid="shown">0</p>` : `<p data-testid="shown">0</p>`)), ...hint };
+    const before = await check(firstOnly, shown);
+    assert.deepEqual([before.record.outcome, before.record.reason, before.record.readsGivenUp], ["unverified", "read-given-up", 1], JSON.stringify(before.record));
     // Without a read given up, the same other value is a failure, as before.
     const wrong = await check({ "POST /purchase": (ledger) => ((ledger.count += 1), json({ ok: true })) });
     assert.deepEqual([wrong.record.outcome, wrong.record.readsGivenUp], ["failed", 0]);
@@ -1496,7 +1508,7 @@ test("the runner is used by no run, and no source writes a trusted result", asyn
   for (const file of files) {
     const text = await readFile(file, "utf8");
     // But for the part that gives it a browser that can reach nothing but the target, which a tripwire of its own holds to being used by no run.
-    if (file !== runner && !file.endsWith("remote-check.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    if (file !== runner && !file.endsWith("remote-check.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
 });
