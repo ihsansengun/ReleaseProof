@@ -101,6 +101,12 @@ export type CheckRecord = {
   readonly finalReadings: readonly FinalReading[];
   readonly stepsDone: number;
   readonly writesCounted: number;
+  /**
+   * How many of the counted writes were the sending of the form the pressed element belongs to: every field
+   * that form held when it was pressed, and everything the engine had typed into it, was in the request. The
+   * others came from an element in no form, and are told by method and address alone.
+   */
+  readonly writesFormBound: number;
   /** How many requests to the target the browser told the engine of, each step of an answer that sent it on counted. */
   readonly requestsSeen: number;
   /** When the last counted write was answered, in milliseconds since the check began. The settling time runs from here. */
@@ -695,8 +701,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     bindingId: binding.id,
     bindingSha256: bindingSha256(binding),
   };
-  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
-  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0 } as const;
+  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "writesFormBound" | "requestsSeen" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
+  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0 } as const;
 
   // Against the criteria text first: a binding for another text is not looked at further.
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
@@ -721,7 +727,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   };
 
   // What the check has come to so far. Kept outside the try so that a stop can report it.
-  const progress: { stepsDone: number; writesCounted: number; requestsSeen: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, requestsSeen: 0, contradictionSeen: false, finalReadings: [] };
+  const progress: { stepsDone: number; writesCounted: number; writesFormBound: number; requestsSeen: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0, contradictionSeen: false, finalReadings: [] };
   let context: BrowserContext | undefined;
   let watching: Watch | undefined;
   const body = async (): Promise<CheckRecord> => {
@@ -771,6 +777,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     let current: Page | undefined;
     let lastWriteAt: number | undefined;
     const firstStepAt = now();
+    /** What the engine has typed into each page, by the name the field is sent under. */
+    const typed = new Map<Page, { name: string; text: string }[]>();
     for (const step of binding.steps) {
       sound();
       if (step.kind === "open") {
@@ -800,6 +808,9 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
           // if that document is gone, nothing is typed.
           const done = await bound!.act(TYPE_INTO, text, literal ? SECRET_FIELDS : null);
           if (done !== "done") throw new Stop(done === "gone" ? "address-not-bound" : done === "secret" ? "secret-field-literal" : "step-not-done");
+          // Kept for when the form it is in is sent: what was typed must be what is sent.
+          const name = await bound!.act(NAME_OF);
+          if (name !== "" && name !== "gone") typed.set(page, [...(typed.get(page) ?? []).filter((one) => one.name !== name), { name, text }]);
         } finally {
           await bound!.release();
         }
@@ -811,7 +822,24 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       } else if (step.kind === "act") {
         const page = await pageAt(current, origin, step.path);
         const { bound } = await displayed(page, watch, step.locator, deadline, false, true);
-        const window = watch.openWindow(page);
+        // The form the element belongs to, as it stands now, if it belongs to one: a write that follows the press
+        // is let go only if it is the sending of that form.
+        let form: FormHeld | undefined;
+        if (step.expects.write === "one") {
+          const held = await bound!.act(FORM_OF).catch(() => "none");
+          if (held !== "none") {
+            try {
+              const { names, submitter } = JSON.parse(held) as { names: unknown; submitter: unknown };
+              if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) throw new Error("not names");
+              const own = Array.isArray(submitter) && typeof submitter[0] === "string" && typeof submitter[1] === "string" ? ([submitter[0], submitter[1]] as [string, string]) : null;
+              form = { names: names as string[], submitter: own, typed: (typed.get(page) ?? []).filter((one) => (names as string[]).includes(one.name)) };
+            } catch {
+              await bound!.release();
+              throw new Stop("step-not-done");
+            }
+          }
+        }
+        const window = watch.openWindow(page, form);
         const since = writesTold(page);
         // Who else could send into this page: its frames, and the other pages of the context.
         // Asked when the act begins, and counted again when it is over: a frame or a page made as the engine
@@ -843,6 +871,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
           await (page as OpenedPage)[NAVIGATIONS]!.told().catch(() => {});
           if (!writeAttributed(page, since, origin, step.path, { method, path }, binding.background, alone && othersOf(page) === others && context.pages().length === pagesBefore)) throw new Stop("write-not-attributed");
           progress.writesCounted += 1;
+          if (window.form && window.formBound === 1) progress.writesFormBound += 1;
           lastWriteAt = written[0]!.answeredAt ?? now();
           progress.lastWriteAfterMs = Math.ceil(lastWriteAt - began);
           // The settling time is counted from the moment the record gives, so that the record shows all of it.
@@ -1016,7 +1045,9 @@ function fixtureValue(answer: Record<string, unknown> | undefined, field: string
 // ---- requests, seen from the browser -------------------------------------------
 
 type Written = { method: string; path: string; status?: number; answeredAt?: number };
-type ActWindow = { page: Page; written: Written[]; aborted: number; navigated: boolean; onNavigated: (frame: unknown) => void };
+/** The form an element belongs to, as it stood when the element was about to be pressed: what it would send, and what the engine typed into it. */
+type FormHeld = { names: string[]; submitter: [string, string] | null; typed: { name: string; text: string }[] };
+type ActWindow = { page: Page; written: Written[]; aborted: number; navigated: boolean; onNavigated: (frame: unknown) => void; form?: FormHeld; let: number; formBound: number };
 
 type Watch = {
   /** The first thing that went wrong anywhere in the check. */
@@ -1032,9 +1063,50 @@ type Watch = {
   readonly behindTickets: boolean;
   readonly inFlight: Set<Request>;
   readonly closing: Set<Page>;
-  openWindow(page: Page): ActWindow;
+  openWindow(page: Page, form?: FormHeld): ActWindow;
   closeWindow(window: ActWindow): Written[];
 };
+
+/** The fields of a request that is the sending of a form, each name with its values; undefined if it is not sent as a form is. */
+function fieldsOf(request: Request): Map<string, string[]> | undefined {
+  const body = request.postData();
+  // As it was sent: what parts a form's parts from one another is told letter for letter.
+  const kind = request.headers()["content-type"] ?? "";
+  if (body === null) return undefined;
+  const fields = new Map<string, string[]>();
+  const add = (name: string, value: string) => void fields.set(name, [...(fields.get(name) ?? []), value]);
+  if (/^application\/x-www-form-urlencoded\b/i.test(kind)) {
+    for (const [name, value] of new URLSearchParams(body)) add(name, value);
+    return fields;
+  }
+  const boundary = /^multipart\/form-data;.*\bboundary=(?:"([^"]+)"|([^;\s]+))/i.exec(kind);
+  if (!boundary) return undefined;
+  for (const part of body.split(`--${boundary[1] ?? boundary[2]}`)) {
+    const head = part.indexOf("\r\n\r\n");
+    const name = head === -1 ? null : /^content-disposition:\s*form-data;[^\r\n]*?\bname="([^"\r\n]*)"/im.exec(part.slice(0, head));
+    if (name) add(name[1]!, part.slice(head + 4).replace(/\r\n$/, ""));
+  }
+  return fields;
+}
+
+/**
+ * Whether a request is the sending of the form that was held: every field the form would send is in it, under
+ * its own name or under that name with a frame-work's own numbering before it (`_1_` and the like, as one
+ * widely used library sends a form it submits itself); what the engine typed into the form is there as it was
+ * typed; and the pressed element's own name and value, if it has a name. A request with those names from
+ * somewhere else in the page would have to carry what the engine typed, too.
+ */
+function formBound(request: Request, form: FormHeld): boolean {
+  const fields = fieldsOf(request);
+  if (!fields) return false;
+  const under = (name: string): string[] | undefined => {
+    for (const [sent, values] of fields) if (sent === name || (sent.endsWith(name) && /^_\d{1,4}_$/.test(sent.slice(0, sent.length - name.length)))) return values;
+    return undefined;
+  };
+  if (!form.names.every((name) => under(name) !== undefined)) return false;
+  if (!form.typed.every(({ name, text }) => under(name)?.includes(text))) return false;
+  return form.submitter === null || form.submitter[0] === "" || under(form.submitter[0])?.includes(form.submitter[1]) === true;
+}
 
 /**
  * Everything the browser sends for the check, counted from the browser's own
@@ -1053,8 +1125,8 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     behindTickets: released !== undefined,
     inFlight: new Set(),
     closing: new Set(),
-    openWindow(page) {
-      const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)) };
+    openWindow(page, form) {
+      const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)), ...(form ? { form } : {}), let: 0, formBound: 0 };
       page.on("framenavigated", opened.onNavigated);
       window = opened;
       return opened;
@@ -1112,7 +1184,25 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
   });
   await context.route("**/*", (route) => {
     // Let go to the target with the engine's mark and a ticket of its own on it, where there is a mark to put on. Nothing else bears it.
-    if (toTarget(route.request())) {
+    const aimed = toTarget(route.request());
+    if (aimed) {
+      const method = route.request().method();
+      if (method !== "GET" && method !== "HEAD" && !listed(binding.background, method, aimed)) {
+        // A write, held here before it is sent. What is not let go does not reach the application.
+        if (window?.form) {
+          // The element pressed belongs to a form: one write is let go, and only the sending of that form.
+          if (window.let > 0 || !formBound(route.request(), window.form)) {
+            watch.wrong ??= "write-not-as-expected";
+            return route.abort();
+          }
+          window.formBound += 1;
+        } else if (!window && released) {
+          // No act is under way. Behind tickets nothing need be let go to be noticed: it is not sent.
+          watch.wrong ??= "uncounted-write";
+          return route.abort();
+        }
+        if (window) window.let += 1;
+      }
       if (!released) return route.continue();
       const ticket = randomBytes(16).toString("hex");
       tickets.set(route.request(), ticket);
@@ -1634,6 +1724,23 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
  * read what is typed into it in any case: this keeps the engine from typing
  * anywhere else, not the application's own script from looking.
  */
+/** The name a field goes by when its form is sent. Empty if it has none. */
+const NAME_OF = `function () { return typeof this.name === "string" ? this.name : ""; }`;
+/**
+ * The form an element belongs to, as the browser would send it if that element were pressed now: the names of
+ * what it would send, and the element's own name and value. "none" if it belongs to no form. Asked in the
+ * engine's own world, of the element the engine holds.
+ */
+const FORM_OF = `function () {
+  const form = this.form instanceof HTMLFormElement ? this.form : this.closest ? this.closest("form") : null;
+  if (!(form instanceof HTMLFormElement)) return "none";
+  let data;
+  try { data = new FormData(form, this); } catch (error) { data = new FormData(form); }
+  const names = [];
+  for (const name of data.keys()) if (!names.includes(name)) names.push(name);
+  const own = typeof this.name === "string" && (this.localName === "button" || this.localName === "input") ? [this.name, typeof this.value === "string" ? this.value : ""] : null;
+  return JSON.stringify({ names, submitter: own });
+}`;
 const TYPE_INTO = `function (text, secret) {
   const el = this;
   const here = () => el.isConnected && el.ownerDocument === document && !!document.defaultView;

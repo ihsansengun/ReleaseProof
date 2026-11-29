@@ -122,7 +122,7 @@ const butOrdinary = (counts: NetworkCounts): NetworkCounts => ({ ...counts, forw
 function holdsNothingOfARequest(record: ProtectedCheckRecord, baseUrl: string) {
   const text = JSON.stringify(record);
   for (const kept of [TOKEN, "/account", "/purchase", "/buy", new URL(baseUrl).host, new URL(baseUrl).port, CHECKPOINT_MARK_HEADER]) assert.equal(text.includes(kept), false, `the record holds ${kept}`);
-  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "finalReadings", "stepsDone", "writesCounted", "requestsSeen", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
+  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "finalReadings", "stepsDone", "writesCounted", "writesFormBound", "requestsSeen", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
   if (record.network) assert.deepEqual(Object.keys(record.network).sort(), [...CHECKPOINT_OUTCOMES].sort());
 }
 
@@ -401,6 +401,100 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       }
     });
   }
+
+  // ---- which request is the pressed element's own ----
+
+  /** The purchase, taken however it is sent, and counted. */
+  const taking = (seen: string[]) => (key: string, request: IncomingMessage, response: ServerResponse, held: Ledger) => {
+    if (key !== `POST /${TOKEN}/purchase`) return false;
+    seen.push(String(request.headers["content-type"]).split(";")[0]!);
+    held.balance += 100;
+    held.count += 1;
+    return (response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}'), true);
+  };
+  const form = (inside: string, script = "") => `<form method="post" action="/${TOKEN}/purchase" onsubmit="event.preventDefault(); fetch(this.action, { method: 'POST', body: new URLSearchParams(new FormData(this, event.submitter)) })"><input type="hidden" name="item" value="tote">${inside}<button name="go" value="buy">Buy</button></form>${script}`;
+  const withQuantity = { steps: [see("count", "0"), see("balance", "0"), { kind: "open", path: `/${TOKEN}/buy` }, { kind: "fill", path: `/${TOKEN}/buy`, locator: { by: "role", role: "spinbutton", name: "Quantity" }, value: { from: "literal", text: "2" } }, { kind: "act", path: `/${TOKEN}/buy`, locator: { by: "role", role: "button", name: "Buy" }, expects: { write: "one", method: "POST", path: `/${TOKEN}/purchase` } }, see("count", "1")] };
+  const quantity = `<label>Quantity <input type="number" name="quantity"></label>`;
+
+  test("the write of a pressed element that belongs to a form is the sending of that form, with what the engine typed into it", async () => {
+    const seen: string[] = [];
+    const { baseUrl, server } = await app({ buy: form(quantity), more: taking(seen) });
+    try {
+      const record = await carry(baseUrl, withQuantity);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual([record.writesCounted, record.writesFormBound], [1, 1]);
+      assert.deepEqual(seen, ["application/x-www-form-urlencoded"]);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("the same when a library sends the form itself, in parts, with its own numbering before each name", async () => {
+    const seen: string[] = [];
+    const numbered = `<form onsubmit="event.preventDefault(); const sent = new FormData(); for (const [name, value] of new FormData(this, event.submitter)) sent.append('_1_' + name, value); sent.append('0', '[]'); fetch('/${TOKEN}/purchase', { method: 'POST', body: sent })"><input type="hidden" name="$ACTION_ID_4063" value="">${quantity}<button>Buy</button></form>`;
+    const { baseUrl, server } = await app({ buy: numbered, more: taking(seen) });
+    try {
+      const record = await carry(baseUrl, withQuantity);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual([record.writesCounted, record.writesFormBound], [1, 1]);
+      assert.deepEqual(seen, ["multipart/form-data"]);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("an element in no form is told by method and address, as before, and the record says so", async () => {
+    const { baseUrl, server } = await app();
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "verified");
+      assert.deepEqual([record.writesCounted, record.writesFormBound], [1, 0]);
+    } finally {
+      await close(server);
+    }
+  });
+
+  for (const [what, page] of [
+    ["another request to the same address in the form's place, without the form's fields", form(quantity).replace("body: new URLSearchParams(new FormData(this, event.submitter))", "body: new URLSearchParams({ other: '1' })")],
+    ["the form's fields, but not what the engine typed", form(quantity).replace("event.preventDefault();", "event.preventDefault(); this.quantity.value = '7';")],
+    ["the form's fields, but not the pressed element's own name and value", form(quantity).replace("new FormData(this, event.submitter)", "new FormData(this)")],
+    ["not the sending of a form at all", form(quantity).replace("body: new URLSearchParams(new FormData(this, event.submitter))", "headers: { 'content-type': 'application/json' }, body: JSON.stringify({ item: 'tote', quantity: '2', go: 'buy' })")],
+    ["the form sent, and a second write after it", form(quantity).replace("fetch(this.action,", "fetch(this.action, { method: 'POST', body: new URLSearchParams(new FormData(this, event.submitter)) }); fetch(this.action,")],
+  ] as const) {
+    test(`pressed in a form, and what follows is ${what}: it is not let go, and the check says nothing`, async () => {
+      const seen: string[] = [];
+      const { baseUrl, server, ledger } = await app({ buy: page, more: taking(seen) });
+      try {
+        const record = await carry(baseUrl, withQuantity);
+        assert.equal(record.outcome, "unverified", JSON.stringify(record));
+        assert.ok(["write-not-as-expected", "request-failed"].includes(record.reason!), record.reason);
+        // What was not the form's own sending never reached the application.
+        assert.equal(ledger.count, what.startsWith("the form sent") ? 1 : 0);
+        assert.equal(seen.length, ledger.count);
+      } finally {
+        await close(server);
+      }
+    });
+  }
+
+  test("a write sent while no act is under way is not let go at all, and the check says nothing", async () => {
+    let extra = 0;
+    const { baseUrl, server } = await app({
+      account: `<script>fetch('/${TOKEN}/extra', { method: 'POST', body: 'x' })</script>`,
+      more: (key, _request, response) => {
+        if (key !== `POST /${TOKEN}/extra`) return false;
+        extra += 1;
+        return (response.writeHead(204).end(), true);
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "unverified", JSON.stringify(record));
+      assert.equal(extra, 0, "the application heard of a write nobody approved");
+    } finally {
+      await close(server);
+    }
+  });
 
   test("a check that says nothing for a reason of its own keeps that reason", async () => {
     const { baseUrl, server } = await app();
