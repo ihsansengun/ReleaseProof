@@ -371,40 +371,52 @@ For every reading (a `see`, a final reading, the held reading):
      page has a request under way. (As first built, a sample waited for
      rest; two reviews showed that this left to the page how long the
      engine looked away, and it was taken out.)
-   - Samples begin a tenth of a second apart, or as soon as the one before
-     is over. The moment is three tenths of a second. What a page shows for
-     less than a tenth of a second or so between two samples is not seen,
-     in a reading and in the hold alike.
    - Samples begin a tenth of a second apart; the moment is four tenths of
      a second; and the engine may go three tenths of a second without a read.
    - **A page can keep the browser itself busy, and the engine reads through
      the page's own thread, so the page decides when the engine can read.**
      (The third review showed three ways to a clean reading through that.)
-     So the rule asks, besides what is written above, that the engine was
-     looking: the reading rests on every sample that was *read* within the
-     moment before the last began, or since, whenever it began; each is the
-     same number; the first was read no more than three tenths of a second
-     into the moment, each no more than that after the one before, and none
-     took longer than that itself; one of them, other than the last, had
-     been read by the end of the time; and the last began no more than three
-     tenths of a second after the end. In the hold, every sample must be the
-     number of its first reading, and three tenths of a second without a
-     read gives no verdict.
-   - **The limit that remains, stated plainly.** What a page shows for less
-     than three tenths of a second between two reads is not seen, and a
-     page that keeps the browser busy in bursts shorter than that chooses
-     the instants at which it is read. An application that does that to
-     show one number to the engine and another to a person is falsifying
-     what it shows, which the engine does not claim to detect (the threat
-     model of TRUSTED-BINDING.md). An honest page is read as what it shows.
-     **This choice of how far to go is provisional: the owner has not
-     ruled on it** (docs/MISSION.md). The stricter alternative, reading
-     what the browser painted instead of the page's text, is a separate and
-     larger piece of work.
+     So the rule asks, besides what is written above, that the engine kept
+     reading. What counts is when the text itself was read (the instants
+     just before and after the element is asked for it), not when a sample
+     began or was over, since a sample does more than read the text. The
+     reading rests on every sample whose text had been read within the
+     moment before the last read began, or since; each is the same number;
+     the first had been read no more than three tenths of a second into the
+     moment; from the beginning of each read to the end of the next is no
+     more than three tenths of a second; one of them, other than the last,
+     had been read by the end of the time; and the last read began no more
+     than three tenths of a second after the end. In the hold, every sample
+     must be the number of its first reading, and three tenths of a second
+     from the beginning of one read to the end of the next gives no
+     verdict. (The fourth review found that, counted from the ends of
+     samples, the engine could go about twice as long without reading the
+     text; that is what counting the reads themselves closes.)
+   - **The limit that remains, stated plainly (owner's decision, 29
+     November 2026: the strictest practical sampling rule within this
+     architecture, with the limit documented).** Sampling proves what was
+     observed at particular times, not what remained visible between
+     readings. A clean reading says: at every time the engine read the
+     value over the moment, at most three tenths of a second apart, it was
+     this number. It does not say the number was displayed without
+     interruption, and nothing the engine reports may say so. What a page
+     shows for less than three tenths of a second between two reads is not
+     seen, and a page that keeps the browser busy in bursts shorter than
+     that chooses the instants at which it is read. An application that
+     does that to show one number to the engine and another to a person is
+     falsifying what it shows, which the engine does not claim to detect
+     (the threat model of TRUSTED-BINDING.md). An honest page is read as
+     what it shows, or is not read: a page with one long task of its own of
+     a fifth of a second or more near the end of its time or in the hold,
+     or one that moves the value on the page as it is being read, ends
+     with no verdict. Reading what the browser
+     painted instead of the page's text would be a separate and larger
+     piece of work, not decided on.
    - On a slow or loaded worker a sample can take longer than the engine may
      go without a read, and then every reading ends not drawn in time: the
      safe direction, and the page is not at fault. Measured: a sample takes
-     60 to 150 ms on an idle machine.
+     40 to 170 ms on an idle machine (72 at the middle), and with sixteen
+     busy processes on four cores up to 290.
    - A page that polls its application (a read every second, say) is not
      verifiable as built: version 2 closes a page just after a whole-second
      drawing time, when such a read is often under way, and a read under way

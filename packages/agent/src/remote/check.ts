@@ -1596,7 +1596,8 @@ type Facts = { displayed: boolean; value: boolean; secret: boolean; text: string
  * "gone". Nothing here finds the element again.
  */
 type Bound = { act(functionDeclaration: string, ...values: (string | null)[]): Promise<string>; release(): Promise<void> };
-type Shown = { found: Locator; facts: Facts; bound?: Bound };
+/** `asked` and `answered`: the instants just before and just after the element was asked for its text and the rest. */
+type Shown = { found: Locator; facts: Facts; bound?: Bound; asked: number; answered: number };
 
 /**
  * The one element a locator names, displayed: exactly one match in the main
@@ -1674,7 +1675,9 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
       const own = (at: Described): boolean => (at.shadowRoots?.length ?? 0) > 0 || at.contentDocument !== undefined || (at.children ?? []).some(own);
       if (own(described)) throw new Stop("element-not-displayed");
     }
+    const asked = now();
     const facts = (await call(element, FACTS_OF, [{ value: wantText }])) as Facts;
+    const answered = now();
     // Still the node the locator finds, and still at its place.
     if ((await found.count()) !== 1 || (await found.locator(`${ENGINE}=is:${place}`).count()) !== 1) throw new Stop("element-not-displayed");
     if (!facts || facts.displayed !== true || !Array.isArray(facts.places) || facts.places.length === 0) throw new Stop("element-not-displayed");
@@ -1686,12 +1689,14 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
       const held = holder === null ? (await call(element, HOLDS, [{ objectId: hit }])) === true : (await call(hit, HOLDER_PATH, [])) === holder;
       if (!held) throw new Stop("element-not-displayed");
     }
-    if (!keep) return { found, facts };
+    if (!keep) return { found, facts, asked, answered };
     const kept = session;
     session = undefined;
     return {
       found,
       facts,
+      asked,
+      answered,
       bound: {
         async act(functionDeclaration, ...values) {
           try {
@@ -1809,8 +1814,10 @@ const LOADED = new WeakMap<Page, number>();
  * One full reading under all the rules: one element, displayed, a place a value is shown, a number by the strict
  * grammar. With `rest`, the page is waited for to be at rest first, as version 1 reads; without, it is read as it is.
  */
-async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, rest: boolean): Promise<string> {
-  const { facts } = await displayed(page, watch, reading.locator, deadline, true, false, rest);
+async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, rest: boolean, when?: { asked: number; answered: number }): Promise<string> {
+  const { facts, asked, answered } = await displayed(page, watch, reading.locator, deadline, true, false, rest);
+  // When the text was read, for what counts the time between two reads of it.
+  if (when) (when.asked = asked), (when.answered = answered);
   if (!facts.value) throw new Stop("element-not-a-value");
   // Still the page that was opened: nothing has taken it elsewhere while it was read.
   await pageAt(page, origin, reading.path);
@@ -1840,32 +1847,39 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   if (end > deadline) throw new Stop("time-ran-out");
   const samples: DrawnSample[] = [];
   let next = now();
+  // When the engine last began to read the text. (The reading that came before a hold ended a moment ago.)
   let looked = now();
   for (;;) {
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
     await sleepUntil(next);
-    const begun = now();
-    if (begun >= deadline) throw new Stop("time-ran-out");
+    const started = now();
+    if (started >= deadline) throw new Stop("time-ran-out");
     let value: string | undefined;
     let found: UnverifiedReason | undefined;
+    // A sample is more than the reading of the text (the element is found, and looked for under what covers it).
+    // What counts between two reads is when the text itself was read: from just before it was asked for to just
+    // after it was answered. A sample that found no number has no such instants, and counts as a whole.
+    const when = { asked: started, answered: Number.NaN };
     try {
-      value = await sampleOf(page, watch, origin, reading, deadline, false);
+      value = await sampleOf(page, watch, origin, reading, deadline, false, when);
     } catch (stop) {
       if (!(stop instanceof Stop) || (stop.reason !== "element-missing" && stop.reason !== "element-not-displayed" && stop.reason !== "reading-not-a-number")) throw stop;
       found = stop.reason;
     }
-    const read = now();
+    const over = now();
+    const begun = value === undefined ? started : when.asked;
+    const read = value === undefined ? over : when.answered;
     if (held !== undefined) {
       if (value !== held) throw new Differs(value ?? found!);
-      if (read - looked > CHECK_LIMITS.slowMs) throw new Differs("page-not-at-rest");
-      looked = read;
+      if (!(read - looked <= CHECK_LIMITS.slowMs)) throw new Differs("page-not-at-rest");
+      looked = begun;
     } else {
       samples.push(value === undefined ? { begun, read } : { begun, read, value });
     }
-    if (begun >= end) break;
+    if (started >= end) break;
     // The next at the interval, and the one that would begin just short of the end at the end.
-    next = begun + CHECK_LIMITS.sampleMs;
-    if (next > end - CHECK_LIMITS.sampleMs / 2) next = Math.max(end, read);
+    next = started + CHECK_LIMITS.sampleMs;
+    if (next > end - CHECK_LIMITS.sampleMs / 2) next = Math.max(end, over);
   }
   if (held !== undefined) return held;
   const value = stayedNumber(samples, end, CHECK_LIMITS.stableMs, CHECK_LIMITS.slowMs);
@@ -1873,24 +1887,30 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   return value;
 }
 
-/** One sample of a value: when it was begun, when it had been read, and the number it found, if it found one. */
+/**
+ * One sample of a value: the instants just before and just after its text was read, and the number it found; or,
+ * if it found no number, when the sample began and was over.
+ */
 export type DrawnSample = { readonly begun: number; readonly read: number; readonly value?: string };
 
 /**
- * Version 2: the number a run of samples ends on, if it stayed and the engine was looking. The design's rule,
- * and what a page that keeps the browser busy makes necessary besides:
+ * Version 2: the number a run of samples ends on, if it was the number at every read the engine made over the
+ * moment, and the engine kept reading. The design's rule, and what a page that keeps the browser busy makes
+ * necessary besides:
  *
- * - The last sample began at `end` or later, and no more than `gapMs` later; and it is a number.
- * - What the reading rests on is every sample that was read within the moment before the last began, or since.
- *   Each is that same number. Something that is not a number never counts as the same.
- * - The engine was looking over all of that: the first of those samples was read no more than `gapMs` into the
- *   moment, each was read no more than `gapMs` after the one before, and none took longer than `gapMs` itself.
+ * - The last read began at `end` or later, and no more than `gapMs` later; and found a number.
+ * - What the reading rests on is every sample that had been read within the moment before the last began, or
+ *   since. Each is that same number. Something that is not a number never counts as the same.
+ * - The engine kept reading over all of that: the first of those had been read no more than `gapMs` into the
+ *   moment, and from the beginning of each read to the end of the next is no more than `gapMs` (so no read
+ *   took longer than that itself).
  * - One of them, other than the last, had been read by `end`: the number was there before its time was over.
  *
- * So from a moment before the last sample began until it was read, the engine read the value at least every
- * `gapMs`, and it was always the one number. Samples before that may be anything.
+ * This says what was read at those instants, at most `gapMs` apart. It does not say what was shown between
+ * them. Samples before the moment may be anything. A time that is no time gives no number.
  */
 export function stayedNumber(samples: readonly DrawnSample[], end: number, momentMs: number, gapMs: number): string | undefined {
+  if (samples.some((sample) => !Number.isFinite(sample.begun) || !Number.isFinite(sample.read) || sample.read < sample.begun)) return undefined;
   const last = samples[samples.length - 1];
   if (last === undefined || last.value === undefined || !(last.begun >= end) || !(last.begun <= end + gapMs)) return undefined;
   const from = last.begun - momentMs;
@@ -1900,7 +1920,7 @@ export function stayedNumber(samples: readonly DrawnSample[], end: number, momen
   for (let index = 0; index < rests.length; index++) {
     const sample = rests[index]!;
     if (sample.value !== last.value || !(sample.read - sample.begun <= gapMs)) return undefined;
-    if (index > 0 && !(sample.read - rests[index - 1]!.read <= gapMs)) return undefined;
+    if (index > 0 && !(sample.read - rests[index - 1]!.begun <= gapMs)) return undefined;
   }
   return last.value;
 }

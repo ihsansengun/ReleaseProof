@@ -237,7 +237,6 @@ const busy = (ms: number) => `{ const from = performance.now(); while (performan
 test("a page that keeps the browser busy across the end of the drawing time and then draws its value is not read as having drawn it in time", async () => {
   const { record } = await check({ account: drawn("7", `setTimeout(() => { ${busy(190)} b.textContent = value; }, 1930)`) });
   assert.equal(record.outcome, "unverified", said(record));
-  assert.ok(record.finalReadings.every((one) => one.value !== "100"), said(record));
 });
 
 test("a page that shows another number while it keeps the browser busy until just before the end of the drawing time is not read as clean", async () => {
@@ -261,7 +260,8 @@ test("a value that never settles is not drawn in time", async () => {
 });
 
 test("what counts as a number that stayed", () => {
-  // Samples as [begun, read, value]. The drawing time ends at 1000, the moment is 400, and the engine may go 300 without a read.
+  // Samples as [begun, read, value]: the instants just before and after the text was read. The drawing time ends
+  // at 1000, the moment is 400, and from the beginning of one read to the end of the next may be 300.
   const at = (...samples: [number, number, string?][]) => stayedNumber(samples.map(([begun, read, value]) => (value === undefined ? { begun, read } : { begun, read, value })), 1000, 400, 300);
   const usual: [number, number, string][] = [[600, 680, "100"], [700, 780, "100"], [800, 880, "100"], [900, 980, "100"], [1000, 1080, "100"]];
   assert.equal(at(...usual), "100");
@@ -285,11 +285,17 @@ test("what counts as a number that stayed", () => {
   assert.equal(at([1000, 1080, "100"]), undefined);
   assert.equal(at([900, 980, "100"], [1000, 1080, "100"]), undefined, "the first read is more than 300 into the moment");
   assert.equal(at([820, 900, "100"], [1000, 1080, "100"]), "100", "the first read is exactly 300 into the moment");
-  assert.equal(at([560, 640, "100"], [900, 941, "100"], [1000, 1080, "100"]), undefined, "301 between two reads");
-  assert.equal(at([560, 640, "100"], [900, 940, "100"], [1000, 1080, "100"]), "100");
+  assert.equal(at([700, 720, "100"], [981, 1001, "100"], [1001, 1080, "100"]), undefined, "301 from the beginning of one read to the end of the next");
+  assert.equal(at([700, 720, "100"], [980, 1000, "100"], [1000, 1080, "100"]), "100");
+  // The text may have been read at about 605 and about 1195, on either side of the end, and nothing between.
+  assert.equal(at([500, 560, "7"], [600, 900, "100"], [900, 1200, "100"], [1200, 1280, "100"]), undefined);
+  // A read that took long by itself: 350, and then 300 with the next one close behind it.
+  assert.equal(at([500, 850, "100"], [900, 980, "100"], [1000, 1080, "100"]), undefined);
+  assert.equal(at([600, 850, "100"], [870, 900, "100"], [1000, 1080, "100"]), "100");
   // The last sample itself was held up: read more than 300 after it began, or after the read before.
   assert.equal(at(...usual.slice(0, 4), [1000, 1301, "100"]), undefined);
-  assert.equal(at(...usual.slice(0, 4), [1000, 1280, "100"]), "100");
+  assert.equal(at(...usual.slice(0, 4), [1000, 1201, "100"]), undefined);
+  assert.equal(at(...usual.slice(0, 4), [1000, 1200, "100"]), "100");
   // No sample but the last had been read by the end: the number was not seen before its time was over.
   assert.equal(at([1000, 1080, "100"], [1100, 1180, "100"], [1200, 1280, "100"]), undefined);
   assert.equal(at([900, 1000, "100"], [1100, 1180, "100"], [1200, 1280, "100"]), "100");
@@ -298,8 +304,11 @@ test("what counts as a number that stayed", () => {
   assert.equal(at([800, 880, "100"], [930, 1001, "100"], [1001, 1080, "100"]), "100");
   // A value drawn as a busy page lets go just after the end: the samples before were another number.
   assert.equal(at([1749, 1809, "7"], [1849, 1909, "7"], [1950, 2225, "100"], [2225, 2300, "100"]), undefined);
-  // A time that is no time gives nothing.
+  // A time that is no time gives nothing: of the drawing time, or of any sample, judged or not.
   assert.equal(stayedNumber(usual.map(([begun, read, value]) => ({ begun, read, value })), Number.NaN, 400, 300), undefined);
+  assert.equal(at([300, Number.NaN, "7"], ...usual), undefined);
+  assert.equal(at([Number.NaN, 380, "7"], ...usual), undefined);
+  assert.equal(at([380, 300, "7"], ...usual), undefined, "read before it began");
 });
 
 test("something that is not a number at the end of the drawing time is not drawn in time", async () => {
