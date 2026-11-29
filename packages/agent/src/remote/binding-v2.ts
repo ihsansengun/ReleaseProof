@@ -6,8 +6,10 @@
  * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
  * out or is reported. A statement can name this version and a set of version
  * 2 bindings can be found to be the set that was signed (stage 3), by a
- * function nothing calls; no version 2 binding is carried out, and what is
- * returned is a signed set, never a verified check. The format is not final
+ * function nothing calls; no version 2 binding of a signed set is carried
+ * out (the check runner can carry out one handed to it directly, and is
+ * itself used by no run), and what is returned is a signed set, never a
+ * verified check. The format is not final
  * until stage 4 of the design has been reviewed.
  *
  * The interpretation is written by nobody. It is rendered from the binding's

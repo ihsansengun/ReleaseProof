@@ -478,6 +478,9 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
   const runnerText = readFileSync(path.join(src, runner), "utf8");
   assert.deepEqual(runnerText.match(/^import .* from "\.\/binding-v2\.ts";$/gm), ['import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";']);
+  // And in no other way: the module is named once in the runner, and none of its other names is there at all.
+  assert.equal((runnerText.match(/binding-v2/g) ?? []).length, 2, "the module is named in the runner's one import and in one note, and nowhere else");
+  assert.deepEqual(runnerText.match(/encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingsV2Sha256|FORMAT_1|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|bindingV2Problems/g), null);
   assert.ok(!/authorise|SignedSetOf|BindingFormat\b|trusted/i.test(runnerText.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")), "the runner refers to what authorises a signed set, or to trust");
   // By any spelling of its name (with or without an ending, in any kind of quote, or put together from parts),
   // and by the names of what it exports.

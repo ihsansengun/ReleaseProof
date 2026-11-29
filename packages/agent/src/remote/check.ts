@@ -25,7 +25,7 @@
 import { randomBytes } from "node:crypto";
 import { selectors, type Browser, type BrowserContext, type CDPSession, type Locator, type Page, type Request } from "playwright";
 import { SECRET_FIELDS } from "../execute/capture.ts";
-import { bindingProblems, bindingSha256, FIXTURE_KEY_PLACEHOLDER, type Binding } from "./binding.ts";
+import { Binding, bindingProblems, bindingSha256, FIXTURE_KEY_PLACEHOLDER } from "./binding.ts";
 import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";
 import { sha256Hex } from "./request.ts";
 import { asRead, NOT_EQUALITY } from "./safeguard.ts";
@@ -589,10 +589,14 @@ export const CHECK_LIMITS = {
   restMs: 10_000,
   /** Between two tries of a `see` after a write. */
   retryMs: 500,
-  /** Format version 2: between the beginnings of two samples of a value, at the least. A sample takes longer than this itself. */
-  sampleMs: 100,
-  /** Format version 2: the moment, ending when the last sample was read, over which the value must have been the same. */
+  /**
+   * Format version 2: the moment, ending when the last sample was read, over which the value must have been the
+   * same. A sample waits for its page to be at rest, which takes `quietMs` at the least, so samples follow one
+   * another about this far apart and no closer: what a page shows for less than that between two samples is not seen.
+   */
   stableMs: 300,
+  /** Format version 2: how long a first sample is taken to need, before one has been made on the page. */
+  sampleMs: 600,
   /** The fixture call, and the size of its answer. */
   fixtureMs: 15_000,
   fixtureAnswerBytes: 65_536,
@@ -680,13 +684,35 @@ export function defaultLimitMs(binding: Binding | BindingV2): number {
  * design; everything else is `unverified` with one reason.
  */
 export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord> {
-  const given = options.binding;
+  const began = now();
+  // The shape first, by the version the binding says it is of: nothing reads a field of what is not whole. What
+  // says it is of any other version, or of none, is of neither.
+  const handed: unknown = options.binding;
+  const version = typeof handed === "object" && handed !== null ? (handed as { formatVersion?: unknown }).formatVersion : undefined;
+  const shaped = version === 2 ? BindingV2.safeParse(handed) : version === 1 ? Binding.safeParse(handed) : undefined;
+  if (!shaped?.success) {
+    const id = typeof handed === "object" && handed !== null ? (handed as { id?: unknown }).id : undefined;
+    return {
+      bindingId: typeof id === "string" ? id.slice(0, 200) : "",
+      bindingSha256: "",
+      outcome: "unverified",
+      reason: "binding-refused",
+      refused: [version === 2 ? "it is not a binding of format version 2" : version === 1 ? "it is not a binding of format version 1" : "it is not a binding of a format version this engine carries out"],
+      contradictionSeen: false,
+      finalReadings: [],
+      stepsDone: 0,
+      writesCounted: 0,
+      requestsSeen: 0,
+      readsGivenUp: 0,
+      durationMs: Math.round(now() - began),
+    };
+  }
+  const given: Binding | BindingV2 = shaped.data;
   // The fields both versions have, read as those of version 1: what is of version 2 alone is read from `given`.
   const binding = given as Binding;
-  const began = now();
   const base = {
     bindingId: binding.id,
-    bindingSha256: second(given) ? (BindingV2.safeParse(given).success ? bindingV2Sha256(given) : "") : bindingSha256(binding),
+    bindingSha256: hashOf(given),
   };
   const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
   const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0 } as const;
@@ -695,11 +721,9 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
   const refused = [...againstText, ...checkProblems(binding)];
   if (second(given)) {
-    // Version 2: the whole shape of that version, its own rules, and that the text shown to the approver is the
-    // text this engine renders for the binding and the criteria. Nothing of version 2 is carried out on less.
-    const shaped = BindingV2.safeParse(given);
-    const more = !shaped.success ? ["it is not a binding of format version 2"] : FORMAT_2.problems(shaped.data, typeof options.criteria === "string" ? options.criteria : undefined);
-    for (const problem of more) if (!refused.includes(problem)) refused.push(problem);
+    // Version 2: its own rules, and that the text shown to the approver is the text this engine renders for the
+    // binding and the criteria. Nothing of version 2 is carried out on less.
+    for (const problem of FORMAT_2.problems(given, typeof options.criteria === "string" ? options.criteria : undefined)) if (!refused.includes(problem)) refused.push(problem);
   }
   if (refused.length > 0) return record({ outcome: "unverified", reason: "binding-refused", refused, ...nothing });
   /** Version 2: how long a page is given, after its load, to show its value. Version 1 has none. */
@@ -923,14 +947,15 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
       const afterMs = Math.floor(now() - began);
       const settleMs = binding.settling.within * 1_000;
-      const held: [string, string | undefined] =
+      const held: [string, string | UnverifiedReason] =
         drawMs === undefined
           ? await readHeld(context, watch, origin, binding.observation, settleMs, deadline)
           : await readHeldDrawn(context, watch, origin, binding.observation, drawMs, settleMs, lastWriteAt, deadline);
       const endMs = Math.floor(now() - began);
-      // In the hold of version 2 a sample that is not a number ends it: recorded as that, and as no value.
-      progress.finalReadings.push({ afterMs, value: held[0] }, held[1] === undefined ? { afterMs: endMs, problem: "reading-not-a-number" } : { afterMs: endMs, value: held[1] });
-      if (held[0] !== expected || (held[1] !== undefined && held[1] !== expected)) progress.contradictionSeen = true;
+      // In the hold of version 2 a sample that found no number ends it: recorded with what it found instead, and as no value.
+      const other = (UNVERIFIED_REASONS as readonly string[]).includes(held[1]);
+      progress.finalReadings.push({ afterMs, value: held[0] }, other ? { afterMs: endMs, problem: held[1] as UnverifiedReason } : { afterMs: endMs, value: held[1] });
+      if (held[0] !== expected || (!other && held[1] !== expected)) progress.contradictionSeen = true;
       const stood = verified ? expected : values[0];
       if (held[0] !== stood || held[1] !== stood) throw new Stop("final-readings-disagree");
     }
@@ -1776,56 +1801,76 @@ async function sampleOf(page: Page, watch: Watch, origin: string, reading: Readi
   return value;
 }
 
-/** In a hold, a sample that was not the number held: another number, or (`value` absent) not a number. */
+/** In a hold, a sample that was not the number held: another number, or what it found in place of a number. */
 class Differs extends Error {
-  constructor(readonly value: string | undefined) {
+  constructor(readonly found: string | UnverifiedReason) {
     super("differs");
   }
 }
 
 /**
- * Version 2. Samples a value on an open page, one sample after another, until a sample has begun at `end` or
- * later; the reading is the number of that last sample, if `stayedNumber` says it stayed. A sample that finds the
- * element missing, not displayed or not a number is a sample without a number, and the sampling goes on; one
+ * Version 2. Samples a value on an open page, one sample after another, and ends with a sample that begins at
+ * `end`: the reading is the number of that last sample, if `stayedNumber` says it stayed. A sample that finds
+ * the element missing, not displayed or not a number is a sample without a number, and the sampling goes on; one
  * that stops for another reason ends the reading with that reason.
  *
- * With `held`, every sample must be that number: the first that is not ends the sampling with `Differs`.
+ * A sample waits for the page to be at rest, so it can take as long as the page likes. None is begun before
+ * `end` that is not expected to be read before `end`, going by the longest sample so far: the engine waits for
+ * `end` instead. A sample that was begun before `end` and read after it all the same is a page that was not
+ * at rest at the end of its time, and `stayedNumber` gives no number for it.
+ *
+ * With `held`, the page has been read already and every sample must be that number: the first that is not ends
+ * the sampling with `Differs`, and one that runs past `end` is only a sample.
  */
 async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string): Promise<string> {
   if (end > deadline) throw new Stop("time-ran-out");
   const samples: DrawnSample[] = [];
+  let longest = CHECK_LIMITS.sampleMs;
   for (;;) {
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
+    // Not begun before the end if it may not be over by then.
+    if (now() < end && now() + longest * 1.5 > end) await sleepUntil(end);
     const begun = now();
     if (begun >= deadline) throw new Stop("time-ran-out");
     let value: string | undefined;
+    let found: UnverifiedReason | undefined;
     try {
       value = await sampleOf(page, watch, origin, reading, deadline);
     } catch (stop) {
       if (!(stop instanceof Stop) || (stop.reason !== "element-missing" && stop.reason !== "element-not-displayed" && stop.reason !== "reading-not-a-number")) throw stop;
+      found = stop.reason;
     }
-    if (held !== undefined && value !== held) throw new Differs(value);
-    samples.push(value === undefined ? { read: now() } : { read: now(), value });
+    const read = now();
+    if (held !== undefined && value !== held) throw new Differs(value ?? found!);
+    samples.push(value === undefined ? { begun, read } : { begun, read, value });
+    if (samples.length === 1 || read - begun > longest) longest = read - begun;
     if (begun >= end) break;
-    await sleepUntil(Math.min(begun + CHECK_LIMITS.sampleMs, end));
   }
-  const value = stayedNumber(samples, CHECK_LIMITS.stableMs);
+  if (held !== undefined) return held;
+  const value = stayedNumber(samples, end, CHECK_LIMITS.stableMs);
   if (value === undefined) throw new Stop("not-drawn-in-time");
   return value;
 }
 
-/** One sample of a value: when it had been read, and the number it found, if it found one. */
-export type DrawnSample = { readonly read: number; readonly value?: string };
+/** One sample of a value: when it was begun, when it had been read, and the number it found, if it found one. */
+export type DrawnSample = { readonly begun: number; readonly read: number; readonly value?: string };
 
 /**
- * Version 2: the number a run of samples ends on, if it stayed. The last sample is a number; so is the latest
- * sample read a whole moment or more before the last was read, of which there must be one; and that one and
- * every sample since are the same number. Earlier samples may be anything. Something that is not a number
- * never counts as the same. A sample takes a moment itself, so it is when a sample was read that counts.
+ * Version 2: the number a run of samples ends on, if the page had drawn it by `end` and it stayed.
+ *
+ * - The last sample began at `end` or later, and is a number.
+ * - Every sample before it had been read by `end`: a sample still under way at the end is a page that was not at
+ *   rest then.
+ * - The latest sample read a whole moment or more before the last was read, of which there must be one, is that
+ *   same number; and so is every sample since. Earlier samples may be anything.
+ *
+ * Something that is not a number never counts as the same. So the number was there before the end of the time
+ * and after it, and at every sample between.
  */
-export function stayedNumber(samples: readonly DrawnSample[], momentMs: number): string | undefined {
+export function stayedNumber(samples: readonly DrawnSample[], end: number, momentMs: number): string | undefined {
   const last = samples[samples.length - 1];
-  if (last === undefined || last.value === undefined) return undefined;
+  if (last === undefined || last.value === undefined || !(last.begun >= end)) return undefined;
+  if (samples.some((sample) => sample !== last && !(sample.read <= end))) return undefined;
   let from = samples.length - 2;
   while (from >= 0 && samples[from]!.read > last.read - momentMs) from -= 1;
   if (from < 0) return undefined;
@@ -1871,10 +1916,10 @@ async function readHeld(context: BrowserContext, watch: Watch, origin: string, r
  * The held reading of version 2: one page, kept open from its opening until the later of (its load, the drawing
  * time and the settling time) and (the last write and the settling time). Its first reading is made as any
  * reading is, at the end of the drawing time; from then to the end every sample must be that number, and the
- * end is read as a reading is. Returns the first reading and the last; or, if a sample in the hold was another
- * number or not a number, the first reading and that (absent for not a number).
+ * last sample begins at its end. Returns the first reading and the last; or, if a sample in the hold was another
+ * number or found no number, the first reading and that number or what was found instead.
  */
-async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: string, reading: Reading, drawMs: number, settleMs: number, lastWriteAt: number | undefined, deadline: number): Promise<[string, string | undefined]> {
+async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: string, reading: Reading, drawMs: number, settleMs: number, lastWriteAt: number | undefined, deadline: number): Promise<[string, string | UnverifiedReason]> {
   const page = await openPage(context, watch, origin, reading.path, deadline);
   try {
     const loaded = LOADED.get(page) ?? -Infinity;
@@ -1884,7 +1929,7 @@ async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: stri
       return [first, await sampledTo(page, watch, origin, reading, deadline, end, first)];
     } catch (differs) {
       if (!(differs instanceof Differs)) throw differs;
-      return [first, differs.value];
+      return [first, differs.found];
     }
   } finally {
     await closeByEngine(watch, page);

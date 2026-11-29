@@ -77,7 +77,7 @@ function second(change: { drawing?: number; settling?: number; steps?: unknown[]
     affirmed: "equals-not-bound-not-change",
     confirmations: [],
     safeguardVersion: 1,
-    drawing: { within: change.drawing ?? 1 },
+    drawing: { within: change.drawing ?? 2 },
     templateVersion: 1,
     interpretationSha256: "0".repeat(64),
   };
@@ -120,21 +120,47 @@ test("a version 2 binding is carried out, and every reading takes at least its d
   // One condition, three final readings and the hold: five pages, each open for the drawing time at least, and
   // the hold for the settling time besides.
   assert.equal(state.asked.filter((key) => key === "GET /account").length, 5);
-  assert.ok(record.durationMs >= 5 * 1_000 + 1_000, `${record.durationMs} ms`);
+  assert.ok(record.durationMs >= 5 * 2_000 + 1_000, `${record.durationMs} ms`);
   assert.deepEqual(record.finalReadings.map((one) => one.value), ["100", "100", "100", "100", "100"]);
 });
 
 test("a version 2 binding is refused, and nothing is asked of the application, if it is not whole, or its text is not the text this engine renders", async () => {
   const made = second();
+  const without = (name: string) => Object.fromEntries(Object.entries(made.binding).filter(([key]) => key !== name));
+  const circular: Record<string, unknown> = { ...made.binding };
+  circular.steps = [circular];
   for (const [title, binding] of [
     ["another text was shown to the approver", { ...made.binding, interpretationSha256: "1".repeat(64) }],
-    ["no drawing time", (({ drawing: _drawing, ...rest }) => rest)(made.binding)],
+    ["no drawing time", without("drawing")],
     ["a drawing time of nothing", { ...made.binding, drawing: { within: 0 } }],
+    ["a drawing time that is no number", { ...made.binding, drawing: { within: Number.NaN } }],
+    ["a drawing time beyond the bound", { ...made.binding, drawing: { within: 61 } }],
     ["a template of another version", { ...made.binding, templateVersion: 2 }],
     ["a safeguard of another version", { ...made.binding, safeguardVersion: 2 }],
     ["another operator", { ...made.binding, comparison: { operator: "at-least" } }],
+    ["a field too many", { ...made.binding, also: 1 }],
+    // What is not whole in the fields of version 1 is refused as well, and nothing of it is read.
+    ["nothing but the version", { formatVersion: 2 }],
+    ["no steps", without("steps")],
+    ["steps that are nothing", { ...made.binding, steps: [null] }],
+    ["a step without its reading", { ...made.binding, steps: [{ kind: "see" }] }],
+    ["no setup", without("setup")],
+    ["no quote", without("quote")],
+    ["no expected value", { ...made.binding, expected: null }],
+    ["an expected value that is a number", { ...made.binding, expected: { ...made.binding.expected, value: 100 } }],
+    ["no observation", without("observation")],
+    ["an observation without a place", { ...made.binding, observation: { path: "/account" } }],
+    ["a binding that holds itself", circular],
+    // Nor is what says it is of another version, or of none, carried out as version 1.
+    ["the version as text", { ...made.binding, formatVersion: "2" }],
+    ["a version there is not", { ...made.binding, formatVersion: 3 }],
+    ["version 1 with the fields of version 2", { ...made.binding, formatVersion: 1 }],
+    ["no version", without("formatVersion")],
+    ["nothing", null],
+    ["a number", 5],
+    ["a list", []],
   ] as const) {
-    const { record, state } = await check({}, { binding: binding as BindingV2, criteria: made.criteria });
+    const { record, state } = await check({}, { binding: binding as unknown as BindingV2, criteria: made.criteria });
     unverified(record, "binding-refused");
     assert.deepEqual(state.asked, [], title);
     assert.ok((record.refused ?? []).length > 0, title);
@@ -145,94 +171,124 @@ test("a version 2 binding has its own hash in its record and in the key of its f
   const { binding } = second();
   const first = Binding.parse({ ...Object.fromEntries(Object.entries(binding).filter(([name]) => name in Binding.shape)), formatVersion: 1 });
   assert.notEqual(fixtureKey("run", binding), fixtureKey("run", first));
-  assert.notEqual(fixtureKey("run", binding), fixtureKey("run", second({ drawing: 2 }).binding));
+  assert.notEqual(fixtureKey("run", binding), fixtureKey("run", second({ drawing: 3 }).binding));
   assert.ok(defaultLimitMs(binding) > defaultLimitMs(first));
-  assert.ok(defaultLimitMs(second({ drawing: 60 }).binding) - defaultLimitMs(binding) >= 59_000 * 5);
+  assert.ok(defaultLimitMs(second({ drawing: 60 }).binding) - defaultLimitMs(binding) >= 58_000 * 5);
 });
 
 // ---- the drawing time ------------------------------------------------------------
+//
+// The drawing time in these is two seconds, and what a page does it does either well within it (at 400 ms) or
+// well beyond it (at four seconds and later): a machine several times slower than usual reads the same.
 
 test("a page that shows a placeholder and then its value within the drawing time is read as its value", async () => {
   const { record } = await check({ account: drawn("…", `setTimeout(() => (b.textContent = value), 400)`) });
   assert.equal(record.outcome, "verified", said(record));
 });
 
-test("a placeholder that is a number, gone within the drawing time, is not read: another value throughout would be a failure, this is verified", async () => {
+test("a placeholder that is a number, gone within the drawing time, is not read: verified, with no other value seen", async () => {
   const { record } = await check({ account: drawn("0", `setTimeout(() => (b.textContent = value), 400)`) });
   assert.equal(record.outcome, "verified", said(record));
   assert.equal(record.contradictionSeen, false);
 });
 
+test("a condition is read with the drawing time too: a placeholder that is the expected number, gone within the time, does not meet it", async () => {
+  // The count shows 1 at once, which is what the condition expects, and its true value, 5, within the time.
+  const { record } = await check({ account: (shop) => `<p data-testid="count" id="c">1</p><p data-testid="balance">${shop.balance}</p><script>setTimeout(() => (document.getElementById("c").textContent = "${shop.count}"), 400)</script>` }, second(), { start: { count: 5 } });
+  unverified(record, "condition-not-met");
+});
+
 test("a placeholder still there at the end of the drawing time: not drawn in time, never a failure", async () => {
-  const { record } = await check({ account: drawn("…", `setTimeout(() => (b.textContent = value), 1600)`) });
+  const { record } = await check({ account: drawn("…", `setTimeout(() => (b.textContent = value), 4000)`) });
+  unverified(record, "not-drawn-in-time");
+});
+
+test("a value drawn after the drawing time, by a read of the page's own that begins within it and is answered after it, is not drawn in time", async () => {
+  // The page is at rest at once. At 700 ms it begins a read, answered two and a half seconds later, and then
+  // draws its value: a sample under way at the end of the time is held up by that read, and is not a reading.
+  const { record } = await check(
+    { account: drawn("…", `setTimeout(() => fetch("/slow").then(() => (b.textContent = value)), 700)`), routes: { "GET /slow": () => ({ afterMs: 2_500 }) } },
+    second({ drawing: 1, settling: 4 }),
+  );
   unverified(record, "not-drawn-in-time");
 });
 
 test("a value that never settles is not drawn in time", async () => {
-  const { record } = await check({ account: drawn("100", `let n = 0; setInterval(() => (b.textContent = String(100 + (n++ % 2))), 120)`) });
+  // A number that is never the same twice.
+  const { record } = await check({ account: drawn("100", `let n = 100; setInterval(() => (b.textContent = String(n++)), 60)`) });
   unverified(record, "not-drawn-in-time");
 });
 
-test("a number counts as having stayed only if it was read the same a whole moment before the last sample, and at every sample since", () => {
-  const at = (...samples: [number, string?][]) => stayedNumber(samples.map(([read, value]) => (value === undefined ? { read } : { read, value })), 300);
-  assert.equal(at([0, "100"], [350, "100"]), "100");
-  assert.equal(at([0, "7"], [350, "100"], [700, "100"]), "100", "earlier samples may differ");
+test("what counts as a number that stayed", () => {
+  // Samples as [begun, read, value]; the drawing time ends at 1000 and the moment is 300.
+  const at = (...samples: [number, number, string?][]) => stayedNumber(samples.map(([begun, read, value]) => (value === undefined ? { begun, read } : { begun, read, value })), 1000, 300);
+  assert.equal(at([400, 750, "100"], [1000, 1350, "100"]), "100");
+  assert.equal(at([0, 300, "7"], [400, 750, "100"], [1000, 1350, "100"]), "100", "earlier samples may differ");
+  // The last sample began before the end of the time.
+  assert.equal(at([400, 750, "100"], [999, 1350, "100"]), undefined);
+  assert.equal(at([200, 500, "100"], [600, 900, "100"]), undefined);
+  // A sample before the last was still under way at the end: the page was not at rest then.
+  assert.equal(at([700, 1001, "100"], [1001, 1350, "100"]), undefined);
+  assert.equal(at([400, 750, "100"], [765, 3630, "100"], [3630, 4002, "100"]), undefined);
+  assert.equal(at([765, 3630, "100"], [3630, 4002, "100"]), undefined);
   // Nothing read a whole moment before the last: one sample, or two too close together.
-  assert.equal(at([350, "100"]), undefined);
-  assert.equal(at([200, "100"], [350, "100"]), undefined);
-  assert.equal(at([0, "100"], [200, "100"], [350, "100"]), "100");
+  assert.equal(at([1000, 1350, "100"]), undefined);
+  assert.equal(at([950, 1000, "100"], [1000, 1200, "100"]), undefined);
+  assert.equal(at([400, 750, "100"], [950, 1000, "100"], [1000, 1200, "100"]), "100");
   // The sample a moment before, or one since, is another number, or not a number.
-  assert.equal(at([0, "7"], [350, "100"]), undefined);
-  assert.equal(at([0, "100"], [200, "7"], [350, "100"]), undefined);
-  assert.equal(at([0], [350, "100"]), undefined);
-  assert.equal(at([0, "100"], [200], [350, "100"]), undefined);
+  assert.equal(at([400, 750, "7"], [1000, 1350, "100"]), undefined);
+  assert.equal(at([400, 750, "100"], [950, 1000, "7"], [1000, 1200, "100"]), undefined);
+  assert.equal(at([400, 750], [1000, 1350, "100"]), undefined);
+  assert.equal(at([400, 750, "100"], [950, 1000], [1000, 1200, "100"]), undefined);
   // The last sample is not a number.
-  assert.equal(at([0, "100"], [350]), undefined);
+  assert.equal(at([400, 750, "100"], [1000, 1350]), undefined);
   assert.equal(at(), undefined);
   // Exactly a moment before counts; the latest such sample is the one that must agree, not an earlier one.
-  assert.equal(at([50, "100"], [350, "100"]), "100");
-  assert.equal(at([0, "100"], [50, "7"], [350, "100"]), undefined);
-  assert.equal(at([0, "7"], [50, "100"], [350, "100"]), "100");
+  assert.equal(at([700, 1000, "100"], [1000, 1300, "100"]), "100");
+  assert.equal(at([0, 300, "100"], [400, 750, "7"], [1000, 1350, "100"]), undefined);
+  assert.equal(at([0, 300, "7"], [400, 750, "100"], [1000, 1350, "100"]), "100");
+  // A time that is no time gives nothing.
+  assert.equal(stayedNumber([{ begun: 400, read: 750, value: "100" }, { begun: 1000, read: 1350, value: "100" }], Number.NaN, 300), undefined);
 });
 
 test("something that is not a number at the end of the drawing time is not drawn in time", async () => {
-  const { record } = await check({ account: drawn("100", `setTimeout(() => (b.textContent = "about 100"), 300)`) });
+  const { record } = await check({ account: drawn("100", `setTimeout(() => (b.textContent = "about 100"), 400)`) });
   unverified(record, "not-drawn-in-time");
 });
 
 test("an element that is not there until after the drawing time is not drawn in time", async () => {
-  const { record } = await check({ account: (shop) => `<p data-testid="count">${shop.count}</p><script>setTimeout(() => { const p = document.createElement("p"); p.dataset.testid = "balance"; p.textContent = "${shop.balance}"; document.body.append(p); }, 1600)</script>` });
+  const { record } = await check({ account: (shop) => `<p data-testid="count">${shop.count}</p><script>setTimeout(() => { const p = document.createElement("p"); p.dataset.testid = "balance"; p.textContent = "${shop.balance}"; document.body.append(p); }, 4000)</script>` });
   unverified(record, "not-drawn-in-time");
 });
 
 test("a page that is not at rest by the end of the drawing time is not read, though it comes to rest within the engine's own limit", async () => {
-  // A read of the page's own that the application answers half a second after the drawing time is over.
+  // A read of the page's own, begun as the page loads, that the application answers two seconds after the drawing time is over.
   const { record } = await check({
     account: (shop) => `${plain(shop)}<script>fetch("/slow")</script>`,
-    routes: { "GET /slow": () => ({ afterMs: 1_500 }) },
+    routes: { "GET /slow": () => ({ afterMs: 4_000 }) },
   });
   unverified(record, "not-drawn-in-time");
-  assert.ok(CHECK_LIMITS.restMs > 1_500);
+  assert.ok(CHECK_LIMITS.restMs > 4_000);
 });
 
-// In these three the hold lasts four seconds from the page's load (a drawing time of one, a settling time of
-// three), and what the page does it does at two and a half: well after any single reading is over, well before
-// the hold is.
+// In these three the hold lasts six seconds from the page's load (a drawing time of two, a settling time of
+// four). What the page does it does at four seconds, a second and a half after any single reading is over, and
+// for a second and a half or for good: several samples of the hold fall in it.
 test("a value that agrees, changes and changes back gives no verdict", async () => {
-  const { record } = await check({ account: drawn("100", `setTimeout(() => (b.textContent = "7"), 2500); setTimeout(() => (b.textContent = value), 2800)`) }, second({ settling: 3 }));
+  const { record } = await check({ account: drawn("100", `setTimeout(() => (b.textContent = "7"), 4000); setTimeout(() => (b.textContent = value), 5500)`) }, second({ settling: 4 }));
   unverified(record, "final-readings-disagree");
   assert.deepEqual(record.finalReadings.map((one) => one.value), ["100", "100", "100", "100", "7"]);
   assert.equal(record.contradictionSeen, true);
 });
 
 test("a number that outstays the drawing time and is corrected in the hold gives no verdict, and is never a failure", async () => {
-  const { record } = await check({ account: drawn("0", `setTimeout(() => (b.textContent = value), 2500)`) }, second({ settling: 3 }));
+  const { record } = await check({ account: drawn("0", `setTimeout(() => (b.textContent = value), 4000)`) }, second({ settling: 4 }));
   unverified(record, "final-readings-disagree");
   assert.deepEqual(record.finalReadings.map((one) => one.value), ["0", "0", "0", "0", "100"]);
 });
 
-test("a value that turns into something that is not a number in the hold gives no verdict", async () => {
-  const { record } = await check({ account: drawn("100", `setTimeout(() => (b.textContent = "…"), 2500)`) }, second({ settling: 3 }));
+test("a value that turns into something that is not a number in the hold gives no verdict, and what was found instead is recorded", async () => {
+  const { record } = await check({ account: drawn("100", `setTimeout(() => (b.textContent = "…"), 4000)`) }, second({ settling: 4 }));
   unverified(record, "final-readings-disagree");
   assert.equal(record.finalReadings.at(-1)?.problem, "reading-not-a-number");
   assert.equal(record.contradictionSeen, false);
@@ -253,7 +309,7 @@ test("a failure needs every reading clean, the same other value, and the hold: t
 test("another value with one reading that is not clean is not a failure", async () => {
   // The third page of the account (the second final reading) draws too late; every other shows the other value.
   let opened = 0;
-  const { record } = await check({ account: (shop) => (++opened === 3 ? drawn("…", `setTimeout(() => (b.textContent = value), 1600)`)(shop) : plain(shop)) }, second({ expected: "150" }));
+  const { record } = await check({ account: (shop) => (++opened === 3 ? drawn("…", `setTimeout(() => (b.textContent = value), 4000)`)(shop) : plain(shop)) }, second({ expected: "150" }));
   unverified(record, "not-drawn-in-time");
 });
 
@@ -261,8 +317,8 @@ test("a condition after a write is tried again while the settling time lasts, ea
   // The count is drawn late on the first page that shows it after the purchase, and in time on the next.
   let after = 0;
   const { record, state } = await check(
-    { account: (shop) => (shop.count === 1 && ++after === 1 ? `<p data-testid="count" id="b">…</p><p data-testid="balance">${shop.balance}</p><script>setTimeout(() => (document.getElementById("b").textContent = "1"), 1600)</script>` : plain(shop)) },
-    second({ settling: 3, steps: [see("count", "0"), see("balance", "0"), ...BUY, see("count", "1")] }),
+    { account: (shop) => (shop.count === 1 && ++after === 1 ? `<p data-testid="count" id="b">…</p><p data-testid="balance">${shop.balance}</p><script>setTimeout(() => (document.getElementById("b").textContent = "1"), 4000)</script>` : plain(shop)) },
+    second({ settling: 4, steps: [see("count", "0"), see("balance", "0"), ...BUY, see("count", "1")] }),
     { start: { balance: 0, count: 0 } },
   );
   assert.equal(record.outcome, "verified", said(record));
@@ -270,8 +326,7 @@ test("a condition after a write is tried again while the settling time lasts, ea
   assert.ok(state.asked.filter((key) => key === "GET /account").length >= 8);
 });
 
-test("the engine's interval and moment are constants", () => {
-  assert.equal(CHECK_LIMITS.sampleMs, 100);
+test("the engine's moment is a constant, and is the time a page must be quiet to be at rest", () => {
   assert.equal(CHECK_LIMITS.stableMs, 300);
-  assert.ok(CHECK_LIMITS.stableMs >= 3 * CHECK_LIMITS.sampleMs);
+  assert.equal(CHECK_LIMITS.stableMs, CHECK_LIMITS.quietMs);
 });
