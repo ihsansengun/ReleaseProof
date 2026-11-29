@@ -58,19 +58,31 @@ export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released"> &
   applicationAuthorities?: string | Buffer | (string | Buffer)[];
 };
 
-/** Whether what was given as authorities is one certificate or several, each of which reads as one. */
-function readableAuthorities(given: unknown): boolean {
+/**
+ * What was given as authorities, as certificates and nothing else: every certificate in it, each written out
+ * anew from what it was read as. Undefined if any part of it is not a certificate (text before, between or
+ * after, a key, something cut short), or if there is none: Node would pass over such parts without a word.
+ */
+function authoritiesRead(given: unknown): string[] | undefined {
   const list = Array.isArray(given) ? given : [given];
-  if (list.length === 0) return false;
-  return list.every((entry) => {
-    if ((typeof entry !== "string" && !Buffer.isBuffer(entry)) || entry.length === 0) return false;
-    try {
-      new X509Certificate(entry);
-      return true;
-    } catch {
-      return false;
+  const read: string[] = [];
+  for (const entry of list) {
+    if (typeof entry !== "string" && !Buffer.isBuffer(entry)) return undefined;
+    const text = typeof entry === "string" ? entry : entry.toString("latin1");
+    const blocks = text.match(/-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]*-----END CERTIFICATE-----/g) ?? [];
+    // In text: nothing but certificates and the space between them. Not in text: one certificate, as it is.
+    const parts: (string | Buffer)[] = blocks.length > 0 || typeof entry === "string" ? blocks : [entry];
+    if (blocks.length > 0 && blocks.reduce((rest, block) => rest.replace(block, ""), text).trim() !== "") return undefined;
+    if (parts.length === 0) return undefined;
+    for (const part of parts) {
+      try {
+        read.push(new X509Certificate(part).toString());
+      } catch {
+        return undefined;
+      }
     }
-  });
+  }
+  return read.length > 0 ? read : undefined;
 }
 
 /** How many times each thing came about at the checkpoint during the check. Numbers only. */
@@ -127,7 +139,8 @@ export async function carryOutProtectedCheck({ applicationAuthorities, ...option
       // Nothing is started where the application could not be verified as the note says it is: with authorities
       // that do not read as certificates, or on a machine told to verify no certificate at all (which the
       // checkpoint does not heed, and the engine's own setup call would).
-      if (applicationAuthorities !== undefined && !readableAuthorities(applicationAuthorities)) throw new Error("the authorities given for the application are not certificates");
+      const authorities = applicationAuthorities === undefined ? undefined : authoritiesRead(applicationAuthorities);
+      if (applicationAuthorities !== undefined && authorities === undefined) throw new Error("the authorities given for the application are not certificates");
       if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw new Error("this machine is told to verify no certificate");
       const origin = new URL(options.baseUrl).origin;
       directory = await mkdtemp(path.join(tmpdir(), "rp-check-"));
@@ -137,7 +150,7 @@ export async function carryOutProtectedCheck({ applicationAuthorities, ...option
         listen: { path: socket },
         singleUse: { again: (asked) => seenToFollow(asked) },
         browserOwn: BROWSER_OWN_NAMES,
-        ...(applicationAuthorities === undefined ? {} : { upstreamCa: applicationAuthorities }),
+        ...(authorities === undefined ? {} : { upstreamCa: authorities }),
       });
       isolated = await launchIsolatedBrowser({ checkpointSocket: socket, keyPin: checkpoint.keyPin });
       return isolated.browser;

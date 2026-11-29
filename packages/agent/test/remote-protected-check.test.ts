@@ -84,9 +84,9 @@ async function app(extra: Extra = {}, secure?: { key: string; cert: string }): P
   return { baseUrl: secure ? `https://localhost:${port}` : `http://127.0.0.1:${port}`, server, ledger };
 }
 /** A key and a certificate for the name the secure stand-in answers to, made here: an authority of the application's owner. */
-function ownAuthority(): { key: string; cert: string } {
+function ownAuthority(name = "localhost"): { key: string; cert: string } {
   const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
-  const cert = `-----BEGIN CERTIFICATE-----\n${certificateFor("localhost", key, 60 * 60_000).toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END CERTIFICATE-----\n`;
+  const cert = `-----BEGIN CERTIFICATE-----\n${certificateFor(name, key, 60 * 60_000).toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END CERTIFICATE-----\n`;
   return { key: key.export({ type: "pkcs8", format: "pem" }) as string, cert };
 }
 const close = (server: Server) => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve())));
@@ -501,12 +501,31 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
+  test("over https the authority may be given as text or not, alone or with others", async () => {
+    const authority = ownAuthority();
+    // (Another authority, of another name: two of one name are not told apart when a certificate is traced back.)
+    const another = ownAuthority("elsewhere");
+    const der = Buffer.from(authority.cert.replace(/-----[A-Z ]+-----|\s/g, ""), "base64");
+    for (const given of [der, `${another.cert}${authority.cert}`, [another.cert, Buffer.from(authority.cert)]]) {
+      const { baseUrl, server, ledger } = await app({}, authority);
+      try {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: given });
+        assert.equal(record.outcome, "verified", JSON.stringify(record));
+        assert.equal(ledger.count, 1);
+      } finally {
+        await close(server);
+      }
+    }
+  });
+
   test("authorities that are not certificates, or a machine told to verify none, start nothing", async () => {
     const authority = ownAuthority();
     const { baseUrl, server, ledger } = await app({}, authority);
     const [processes, written] = [started(), leftBehind().length];
     try {
-      for (const given of ["", [], [""], "not a certificate", Buffer.alloc(0), [authority.cert, "not a certificate"], null, 0, {}]) {
+      const cut = authority.cert.replace(/[A-Za-z0-9+/]{20}/, "");
+      const strays = ["", [], [""], "not a certificate", Buffer.alloc(0), [authority.cert, "not a certificate"], null, 0, {}, `${authority.cert}and more`, `a word ${authority.cert}`, `${authority.cert}${cut}`, `${authority.key}${authority.cert}`, Buffer.from("not a certificate")];
+      for (const given of strays) {
         const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: given as never });
         assert.equal(record.outcome, "unverified", JSON.stringify(given));
         assert.equal(record.reason, "browser-not-had", JSON.stringify(given));
