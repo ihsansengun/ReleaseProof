@@ -929,9 +929,6 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const contradicted = !verified && values.every((value) => value === values[0]) && values[0] !== expected;
     // What the page showed may be the engine's own doing, if the engine kept the page from another host.
     if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
-    // Or what a page shows when a read of its own was given up: a page that gives up waiting for its own
-    // numbers shows what it shows without them. That is something not observed, and is never a failure.
-    if (contradicted && progress.readsGivenUp > givenUpBefore) throw new Stop("read-given-up");
     if (verified || contradicted) {
       // And it may be what a page shows before it has drawn its value, or before it corrects it. One more reading
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
@@ -955,6 +952,10 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // The engine kept a page from what it had registered to do on being left. Whatever that was, it was not done.
     if (watch.leaveSuppressed) throw new Stop("leave-script-suppressed");
     if (verified) return record({ outcome: "verified", expected, ...progress });
+    // Or what a page shows when a read of its own was given up: a page that gives up waiting for its own
+    // numbers shows what it shows without them. That is something not observed, and is never a failure. Asked
+    // here, when every page is closed and everything it sent is accounted for: the held reading included.
+    if (contradicted && progress.readsGivenUp > givenUpBefore) throw new Stop("read-given-up");
     if (contradicted) return record({ outcome: "failed", expected, ...progress });
     throw new Stop("final-readings-disagree");
   } catch (error) {
