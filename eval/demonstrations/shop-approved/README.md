@@ -13,8 +13,8 @@ It puts every merged part of the trusted-verification work end to end, once, aga
    engine's checkpoint, every request let go one by one (`carryOutProtectedCheck`).
 5. The standing of the approved checks is counted over the signed set (`approvedChecksOf`).
 6. A result is signed with a key made for the run, and checked as a server would check it; the same envelope is
-   then checked against a result altered afterwards, which must be refused (`signResultEnvelope`,
-   `envelopeProblems`).
+   then checked against a result altered afterwards, and against the same result presented for another run,
+   each of which must be refused (`signResultEnvelope`, `envelopeProblems`).
 
 ## Running it
 
@@ -27,7 +27,9 @@ cd packages/agent && BASE=http://localhost:3900 npx tsx ../../eval/demonstration
 
 It needs a machine that lets an ordinary user make namespaces (see `docs/design/NETWORK-CHECKPOINT.md`). It
 ends with a non-zero status if the envelope of the unaltered result does not stand, or an altered or moved one
-does; and, with the reasons printed, if a signature is refused or the browser cannot be isolated.
+does; and, with the reasons printed, if a signature is refused (the script stops there). A browser that cannot
+be isolated is not an error status: each check is then reported as saying nothing (`browser-not-had`), and the
+rest goes on.
 
 ## What it showed on 29 November 2026
 
