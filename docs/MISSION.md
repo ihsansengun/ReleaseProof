@@ -35,7 +35,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | CI | Isolation job as an ordinary user; no administrator rights for installs | merged (#58, #59) |
 | RPAI-33 c1 | Check runner uses a and b; one-time tickets; anything unaccounted is Unverified | merged (#64) |
 | RPAI-33 c2a | Leave-time by observation on the protected path | merged (#65) |
-| RPAI-33 c2b | Telling the intended act's request from another (form-bound write) | in review |
+| RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check | in review |
+| Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
 | Demonstration | End-to-end against the synthetic shop ("after a first paid order of $24.99 the loyalty balance is 124 points") | not started (after c2) |
 | Trusted verification | Binding format V2, approval of bindings, legibility checks, signed results, coverage | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
@@ -65,13 +66,22 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 
 ## Remaining plan, in order
 
-1. c2b (form-bound write).
+1. c2b, then the shop demonstration as a repeatable script.
 2. The protected path over https (three parts together), and a first run of the shop on it, reported honestly.
 3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
    version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
 4. BINDING-FORMAT-V2 stages 2 to 5.
 5. The customer workflow on the protected path: ticket and pull request in, GitHub Check and dashboard out.
 6. Product readiness: limits, costs, credentials handling.
+
+## A decision taken and to be confirmed by the owner (29 November 2026)
+
+Tying an act's write to the form of the pressed element by reading the page ("form-bound write") was built
+twice and withdrawn after two independent reviews: it could be made to count requests that were not what it
+said, and the page controls what is read. The proposal in its place: the approver signs what the act's
+request must carry, as part of binding format version 2, and the runner holds the request against that.
+Until then an act's write is identified by method, address and there being exactly one, and this is listed
+as a gate before trusted verdicts.
 
 ## Decisions the owner still has to make
 

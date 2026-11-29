@@ -101,13 +101,8 @@ export type CheckRecord = {
   readonly finalReadings: readonly FinalReading[];
   readonly stepsDone: number;
   readonly writesCounted: number;
-  /**
-   * How many of the counted writes were exactly the sending of the form the pressed element belongs to: the
-   * fields that form held when it was pressed, with their values (what the engine had typed among them), no
-   * more and no fewer. The others are told by method and address alone: the element was in no form, or what
-   * was sent was not that form's sending. It says what was sent, not what made the page send it.
-   */
-  readonly writesFormBound: number;
+  /** How many reads a page asked for by its own script and gave up itself. They stop no check; they are told here. */
+  readonly readsGivenUp: number;
   /** How many requests to the target the browser told the engine of, each step of an answer that sent it on counted. */
   readonly requestsSeen: number;
   /** When the last counted write was answered, in milliseconds since the check began. The settling time runs from here. */
@@ -706,8 +701,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     bindingId: binding.id,
     bindingSha256: bindingSha256(binding),
   };
-  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "writesFormBound" | "requestsSeen" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
-  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0 } as const;
+  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
+  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0 } as const;
 
   // Against the criteria text first: a binding for another text is not looked at further.
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
@@ -732,7 +727,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   };
 
   // What the check has come to so far. Kept outside the try so that a stop can report it.
-  const progress: { stepsDone: number; writesCounted: number; writesFormBound: number; requestsSeen: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, writesFormBound: 0, requestsSeen: 0, contradictionSeen: false, finalReadings: [] };
+  const progress: { stepsDone: number; writesCounted: number; requestsSeen: number; readsGivenUp: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0, contradictionSeen: false, finalReadings: [] };
   let context: BrowserContext | undefined;
   let watching: Watch | undefined;
   const body = async (): Promise<CheckRecord> => {
@@ -769,7 +764,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       context = undefined;
       throw new Stop("time-ran-out");
     }
-    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1));
+    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1), () => void (progress.readsGivenUp += 1));
     watching = watch;
 
     /** Stops the check if anything has gone wrong anywhere in it so far. */
@@ -782,8 +777,6 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     let current: Page | undefined;
     let lastWriteAt: number | undefined;
     const firstStepAt = now();
-    /** What the engine has typed into each page, by the name the field is sent under. */
-    const typed = new Map<Page, { name: string; form: number; text: string }[]>();
     for (const step of binding.steps) {
       sound();
       if (step.kind === "open") {
@@ -811,18 +804,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
           await pageAt(page, origin, step.path);
           // Typed into the very field that was looked at, in the document it was looked at in, and nowhere else:
           // if that document is gone, nothing is typed.
-          // Which field of which form this is, asked before anything is typed: typing is something a page hears of,
-          // and it could call the field otherwise by then.
-          const where = await bound!.act(NAME_OF).catch(() => "");
           const done = await bound!.act(TYPE_INTO, text, literal ? SECRET_FIELDS : null);
           if (done !== "done") throw new Stop(done === "gone" ? "address-not-bound" : done === "secret" ? "secret-field-literal" : "step-not-done");
-          // Kept for when the form it is in is sent: what was typed must be what is sent.
-          try {
-            const { name, form } = JSON.parse(where) as { name: unknown; form: unknown };
-            if (typeof name === "string" && name !== "" && typeof form === "number") typed.set(page, [...(typed.get(page) ?? []).filter((one) => one.name !== name || one.form !== form), { name, form, text }]);
-          } catch {
-            // A field whose name and form cannot be told is one whose sending cannot be vouched for: nothing is kept for it.
-          }
         } finally {
           await bound!.release();
         }
@@ -834,42 +817,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       } else if (step.kind === "act") {
         const page = await pageAt(current, origin, step.path);
         const { bound } = await displayed(page, watch, step.locator, deadline, false, true);
-        // The form the element belongs to, as it stands now, if it belongs to one: a write that follows the press
-        // is let go only if it is the sending of that form.
-        let form: FormHeld | undefined;
-        if (step.expects.write === "one") {
-          const held = await bound!.act(FORM_OF).catch(() => "none");
-          if (held !== "none") {
-            let read: { form: number; entries: [string, string][]; comparable: boolean };
-            try {
-              const parsed = JSON.parse(held) as { form: unknown; entries: unknown; comparable: unknown };
-              if (typeof parsed.form !== "number" || !Array.isArray(parsed.entries) || !parsed.entries.every((entry) => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string")) throw new Error("not a form's entries");
-              read = { form: parsed.form, entries: parsed.entries as [string, string][], comparable: parsed.comparable === true };
-            } catch {
-              await bound!.release();
-              throw new Stop("step-not-done");
-            }
-            // What the engine typed into this form is in it now, once, as it was typed: or the form is not as the
-            // engine left it (a field renamed, emptied, doubled or changed by the page), and it is not pressed.
-            // And it is into this form that it typed: an element that now belongs to another form than the one
-            // the engine typed into on this page (moved, or pointed elsewhere, by the page) is not pressed.
-            if ((typed.get(page) ?? []).some((kept) => kept.form !== read.form)) {
-              await bound!.release();
-              throw new Stop("step-not-done");
-            }
-            for (const one of typed.get(page) ?? []) {
-              const sent = read.entries.filter(([name]) => name === one.name);
-              if (sent.length !== 1 || sent[0]![1] !== one.text) {
-                await bound!.release();
-                throw new Stop("step-not-done");
-              }
-            }
-            // A form that would send nothing by name has nothing a request could be held against; nor has one with
-            // a part that cannot be compared (a file). Its element is told by method and address, as before.
-            if (read.entries.length > 0 && read.comparable) form = { entries: read.entries };
-          }
-        }
-        const window = watch.openWindow(page, form);
+        const window = watch.openWindow(page);
         const since = writesTold(page);
         // Who else could send into this page: its frames, and the other pages of the context.
         // Asked when the act begins, and counted again when it is over: a frame or a page made as the engine
@@ -901,7 +849,6 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
           await (page as OpenedPage)[NAVIGATIONS]!.told().catch(() => {});
           if (!writeAttributed(page, since, origin, step.path, { method, path }, binding.background, alone && othersOf(page) === others && context.pages().length === pagesBefore)) throw new Stop("write-not-attributed");
           progress.writesCounted += 1;
-          if (window.form && window.formBound === 1) progress.writesFormBound += 1;
           lastWriteAt = written[0]!.answeredAt ?? now();
           progress.lastWriteAfterMs = Math.ceil(lastWriteAt - began);
           // The settling time is counted from the moment the record gives, so that the record shows all of it.
@@ -1075,9 +1022,7 @@ function fixtureValue(answer: Record<string, unknown> | undefined, field: string
 // ---- requests, seen from the browser -------------------------------------------
 
 type Written = { method: string; path: string; status?: number; answeredAt?: number };
-/** The form an element belongs to, as it stood when the element was about to be pressed: what it would send, and what the engine typed into it. */
-type FormHeld = { entries: [string, string][] };
-type ActWindow = { page: Page; written: Written[]; aborted: number; navigated: boolean; onNavigated: (frame: unknown) => void; form?: FormHeld; formBound: number };
+type ActWindow = { page: Page; written: Written[]; aborted: number; navigated: boolean; onNavigated: (frame: unknown) => void };
 
 type Watch = {
   /** The first thing that went wrong anywhere in the check. */
@@ -1093,54 +1038,9 @@ type Watch = {
   readonly behindTickets: boolean;
   readonly inFlight: Set<Request>;
   readonly closing: Set<Page>;
-  openWindow(page: Page, form?: FormHeld): ActWindow;
+  openWindow(page: Page): ActWindow;
   closeWindow(window: ActWindow): Written[];
 };
-
-/** The fields of a request that is sent as a form is, in the sequence they were sent in; undefined if it is not, or if it cannot be read exactly. */
-function fieldsOf(request: Request): [string, string][] | undefined {
-  const body = request.postData();
-  // As it was sent: what parts a form's parts from one another is told letter for letter.
-  const kind = request.headers()["content-type"] ?? "";
-  if (body === null) return undefined;
-  if (/^application\/x-www-form-urlencoded\s*(;|$)/i.test(kind)) return [...new URLSearchParams(body)];
-  const boundaries = [...kind.matchAll(/;\s*boundary=(?:"([^"]+)"|([^;\s"]+))/gi)];
-  if (!/^multipart\/form-data\s*;/i.test(kind) || boundaries.length !== 1) return undefined;
-  const boundary = `--${boundaries[0]![1] ?? boundaries[0]![2]}`;
-  const parts = body.split(boundary);
-  // Before the first boundary nothing, after the last one its two dashes and the end, and nothing else.
-  if (parts.length < 2 || parts[0] !== "" || !/^--(\r\n)?$/.test(parts[parts.length - 1]!)) return undefined;
-  const fields: [string, string][] = [];
-  for (const part of parts.slice(1, -1)) {
-    const head = part.indexOf("\r\n\r\n");
-    if (!part.startsWith("\r\n") || !part.endsWith("\r\n") || head === -1) return undefined;
-    const lines = part.slice(2, head).split("\r\n");
-    // One line that names the field, and nothing that makes it a file or says it another way.
-    const named = lines.length === 1 ? /^content-disposition:\s*form-data;\s*name="([^"\r\n]*)"$/i.exec(lines[0]!) : null;
-    if (!named) return undefined;
-    fields.push([named[1]!, part.slice(head + 4, -2)]);
-  }
-  return fields;
-}
-
-/**
- * Whether a request is exactly the sending of the form that was held: the same fields with the same values, no
- * more and no fewer, each as often as the form has it. One widely used library sends a form it submits itself
- * with a numbering of its own before every name (`_1_name`) and one field of its own, `0`; that, and nothing
- * else, is allowed for: every name with the same numbering, and at most one `0`.
- */
-function formBound(request: Request, form: FormHeld): boolean {
-  let fields = fieldsOf(request);
-  if (!fields) return false;
-  const numbered = /^_(\d{1,4})_/.exec(fields.find(([name]) => name !== "0")?.[0] ?? "");
-  if (numbered && fields.every(([name]) => name === "0" || name.startsWith(numbered[0]))) {
-    if (fields.filter(([name]) => name === "0").length > 1) return false;
-    fields = fields.filter(([name]) => name !== "0").map(([name, value]) => [name.slice(numbered[0].length), value]);
-  }
-  const spelled = (entries: [string, string][]) => entries.map(([name, value]) => JSON.stringify([name, value])).sort();
-  const [sent, held] = [spelled(fields), spelled(form.entries)];
-  return sent.length === held.length && sent.every((entry, index) => entry === held[index]);
-}
 
 /**
  * Everything the browser sends for the check, counted from the browser's own
@@ -1149,7 +1049,7 @@ function formBound(request: Request, form: FormHeld): boolean {
  * way if there is one, something gone wrong if there is none, and passed over
  * only if the binding lists it as background.
  */
-async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void): Promise<Watch> {
+async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void, givenUp: () => void): Promise<Watch> {
   let window: ActWindow | undefined;
   const writes = new Map<Request, Written>();
   const watch: Watch = {
@@ -1159,8 +1059,8 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     behindTickets: released !== undefined,
     inFlight: new Set(),
     closing: new Set(),
-    openWindow(page, form) {
-      const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)), ...(form ? { form } : {}), formBound: 0 };
+    openWindow(page) {
+      const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)) };
       page.on("framenavigated", opened.onNavigated);
       window = opened;
       return opened;
@@ -1221,16 +1121,11 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     const aimed = toTarget(route.request());
     if (aimed) {
       const method = route.request().method();
-      if (method !== "GET" && method !== "HEAD" && !listed(binding.background, method, aimed)) {
-        // A write, held here before it is sent. What is not let go does not reach the application.
-        if (window?.form && window.formBound === 0 && formBound(route.request(), window.form)) {
-          // The element pressed belongs to a form, and this is exactly that form's sending: told here, while it is held.
-          window.formBound = 1;
-        } else if (!window && released) {
-          // No act is under way. Behind tickets nothing need be let go to be noticed: it is not sent.
-          watch.wrong ??= "uncounted-write";
-          return route.abort();
-        }
+      // A write nobody approved, sent while no act is under way: behind tickets it need not be let go to be
+      // noticed. It is held here before it is sent, and is not sent; the application does not hear of it.
+      if (released && !window && method !== "GET" && method !== "HEAD" && !listed(binding.background, method, aimed)) {
+        watch.wrong ??= "uncounted-write";
+        return route.abort();
       }
       if (!released) return route.continue();
       const ticket = randomBytes(16).toString("hex");
@@ -1308,6 +1203,14 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // Cancelled because the engine itself closed the page it had finished with.
     if (cancelled && page && watch.closing.has(page)) return;
     if (cancelled && window) return void (window.aborted += 1);
+    // A read the page asked for by its own script and gave up itself, as a framework does with pages it had begun
+    // to load ahead for links nobody followed. It is the page's own doing and not the engine's (what the engine
+    // ends is told apart above: a page it closes, an act it carries out; what the engine refuses fails otherwise
+    // than by being cancelled), it changed nothing at the application, and anybody's browser shows the page the
+    // same way. The check goes on, to whatever it comes to, and the record says how many there were. A write
+    // given up, a page or anything of a page (script, style, picture) given up, and anything that fails
+    // otherwise, stops the check as before.
+    if (cancelled && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void givenUp();
     // A request that fails because its answer sent the browser to a host the engine blocks is that, and not a
     // failure of the application's. The browser may tell of the failure before it tells of the answer: the answer
     // is asked for, and until it is known the request counts as in flight, so that no step goes on without it.
@@ -1753,62 +1656,6 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
  * read what is typed into it in any case: this keeps the engine from typing
  * anywhere else, not the application's own script from looking.
  */
-/**
- * In the engine's own world: a number for a form, the same for as long as the form is. Kept where the page's
- * script cannot reach, by the form itself and not by anything the page can name.
- */
-const FORM_NUMBER = `const numberOf = (form) => {
-    const kept = (globalThis.__releaseproofForms = globalThis.__releaseproofForms || { numbers: new WeakMap(), last: 0 });
-    if (!kept.numbers.has(form)) kept.numbers.set(form, ++kept.last);
-    return kept.numbers.get(form);
-  };`;
-/** The name a field goes by when its form is sent, and which form that is. No name, or no form: told so. */
-const NAME_OF = `function () {
-  ${FORM_NUMBER}
-  const form = this.form instanceof HTMLFormElement ? this.form : null;
-  return JSON.stringify({ name: typeof this.name === "string" ? this.name : "", form: form ? numberOf(form) : null });
-}`;
-/**
- * The form an element belongs to, as the browser would send it if that element were pressed now: every field
- * with its value, in the form's own sequence. "none" if it belongs to no form. Read in the engine's own world
- * from the form's controls themselves, by what the browser keeps for a form and not by anything a page can
- * put a name on, and without the form being told that it is read (a page hears of a form's data being made,
- * and could change it). A part that cannot be compared with what is sent (a file, a picture pressed at a
- * place) makes the whole not comparable.
- */
-const FORM_OF = `function () {
-  ${FORM_NUMBER}
-  const form = this.form instanceof HTMLFormElement ? this.form : null;
-  if (!form) return "none";
-  const controls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get.call(form);
-  const entries = [];
-  let comparable = true;
-  for (let index = 0; index < controls.length; index++) {
-    const control = controls[index];
-    const tag = control.localName;
-    const name = tag === "input" || tag === "button" || tag === "select" || tag === "textarea" ? control.name : "";
-    if (typeof name !== "string" || name === "" || control.matches(":disabled")) continue;
-    const kind = tag === "input" || tag === "button" ? String(control.type || "").toLowerCase() : "";
-    if (tag === "button" || (tag === "input" && (kind === "submit" || kind === "button" || kind === "reset" || kind === "image"))) {
-      // Only the one that is pressed is sent, and only if pressing it sends the form.
-      if (control !== this || kind === "button" || kind === "reset") continue;
-      if (kind === "image") comparable = false;
-      else entries.push([name, String(control.value)]);
-    } else if (tag === "input" && (kind === "checkbox" || kind === "radio")) {
-      if (control.checked) entries.push([name, control.hasAttribute("value") ? String(control.value) : "on"]);
-    } else if (tag === "input" && kind === "file") {
-      comparable = false;
-    } else if (tag === "select") {
-      for (const option of control.selectedOptions) if (!option.disabled) entries.push([name, String(option.value)]);
-    } else {
-      const value = String(control.value);
-      // A text of several lines is sent with other line ends than it is kept with.
-      if (/[\\r\\n]/.test(value)) comparable = false;
-      entries.push([name, value]);
-    }
-  }
-  return JSON.stringify({ form: numberOf(form), entries, comparable });
-}`;
 const TYPE_INTO = `function (text, secret) {
   const el = this;
   const here = () => el.isConnected && el.ownerDocument === document && !!document.defaultView;

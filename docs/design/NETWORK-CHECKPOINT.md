@@ -412,34 +412,36 @@ the synthetic shop's does) can be verified. Tests hold: such a page is verified;
 left, by a beacon, by a request that outlives it, or by an ordinary request, is never verified or failed.
 The rule outside this part is unchanged.
 
-**Whether a write is the pressed element's form being sent (part c2b).** An act that is to cause a write is
-told by method and address, and by the runner's earlier rules about which document sent it. This part adds
-what can be said beyond that, and says it in the record; it changes no verdict.
+**A write nobody approved (part c2b).** Behind tickets, a write (anything but GET or HEAD, and not one the
+binding lists as background) that is sent while no act is under way is held by the runner before it is sent,
+and is not sent: the application does not hear of it, and the check says nothing (`uncounted-write`). Outside
+this part such a write is let go and then ends the check, as before.
 
-- Before it presses an element that is to cause a write, the runner reads the form the element belongs to:
-  every field with its value, as the browser would send them if that element were pressed now, the pressed
-  element's own name and value among them. It reads the form's controls themselves in its own world, by what
-  the browser keeps for a form and not by anything a page can put a name on, and without the form being told
-  that it is read (a page hears of a form's data being made, and could change it then).
-- **What the engine typed into that form must be in it, once, as it was typed.** Which field of which form
-  it types into, the runner notes before it types. If, at the press, that field is gone from the form, named
-  otherwise, doubled, or holds something else, the form is not as the engine left it: it is not pressed, and
-  the check says nothing (`step-not-done`).
-- A write of the act that is **exactly** that form's sending (the same fields with the same values, no more
-  and no fewer, in a form's own way of sending; with a library's own numbering before every name, as
-  `_1_name`, and its one field `0`, allowed for) is counted in the record as `writesFormBound`. Any other
-  write of the act is let go and counted as before, by method and address, and is not counted so. A form that
-  would send nothing by name, or that has a part that cannot be compared (a file), is as no form.
-- Behind tickets, a write sent while no act is under way is not let go at all (`uncounted-write`).
+**A read the page gives up itself (part c2b).** A request that is cancelled ended a check, unless the engine
+had caused it (a page it closed, an act it carried out). Measured on the synthetic shop: its framework begins
+to load, ahead of time, the pages its links lead to, by requests of its own script, and gives those up again
+itself; in the browser as it is shipped every page of the shop does so, with or without the checkpoint, and
+so no check of the shop could come to anything. A read (GET or HEAD) that the page asked for by its own
+script and that was cancelled, with no act under way and the page not being closed, is the page's own doing:
+it changed nothing at the application, and anybody's browser shows the page the same way. It no longer stops
+a check, whatever the check comes to, and the record says how many there were (`readsGivenUp`). A write that
+is given up, a page or a part of a page (script, style, picture) that is given up, and a request that fails
+in any other way, stop the check as before.
 
-What this does and does not show, plainly. It shows **what** was sent: that the one write of the act carried
-exactly what the form held, the engine's typing included, and nothing else. It does not show **what made the
-page send it**: a page's own script can send the same fields itself, at a moment of its choosing while the act
-is under way, and nothing here tells that from the press. Field names alone prove nothing and are not taken
-to; the values and the completeness are what is held. An application whose form is sent by its script in
-another shape (as text of another kind) is not counted as form-bound, and is told by method and address as
-before. A later rule that asks for more before a result is trusted can ask for `writesFormBound` to equal
-`writesCounted`.
+**Which request is the pressed element's own: not built here.** An act that is to cause a write is told, as
+before, by method and address, by there being exactly one write while the act is under way, and by the
+runner's rules about which document sent it. Two versions of a further rule were built and withdrawn: reading
+the form the pressed element belongs to, and counting a write as "form-bound" when it carried that form's
+fields. Two independent reviews showed that it could not be made to mean what it said at this layer. What a
+form will send is the page's to change up to the moment it is sent; reading it as the browser would is a
+large surface with many small differences; a page's own script can send the same fields itself while the act
+is under way, and nothing tells that from the press; and one widely used library sends, beside the form's
+fields, a field of its own that says what the server is to do with them. A count that can be wrong is worse
+than none, so none is given. The structural answer is in the binding, not in the page: **the approver signs
+what the act's request must carry** (which fields, with which values, typed or fixed), and the runner holds
+the request against that. That needs a field of the binding and of the text the approver sees, which is
+format version 2 (docs/design/BINDING-FORMAT-V2.md), and it is a gate before any trusted verdict: until then
+an act's write is identified no better than by method, address and count.
 
 **What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
 only: no address, path, header or body of any request is kept, written or printed by this part, and the
@@ -462,8 +464,8 @@ none in the record, and holds that nothing is said aloud.
   protocol an answer advertises, for reports an answer asks for, and anything over https.
 - **A page that loads something ahead of time, or anything else the browser sends unseen, makes its check
   unverified.** That is the rule working, and it means such applications cannot be verified yet.
-- **An approved description of a request for an element in no form** (which header or body names it must
-  carry) is not built: it needs a field of the binding that the approver signs, which is for format version 2.
+- **What the act's request must carry is not held against anything yet**: see "Which request is the pressed
+  element's own" above. A gate before any trusted verdict.
 - **What a page writes to the browser's own storage as it is left** is seen by nothing here. Each check has
   a browser of its own, ended with the check, so nothing of it outlives the check.
 - **A start of about a second** is added to every check, for the browser.
@@ -476,7 +478,8 @@ none in the record, and holds that nothing is said aloud.
 | b | A browser that cannot go round it, kept from the engine's files and processes; a check refuses to run otherwise | built |
 | c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
 | c2a | Leave-time by what is observed | built, used by no run |
-| c2b | How the intended act's request is told from another: the form-bound write | built, used by no run |
+| c2b | A write nobody approved is not sent; a read the page gives up itself stops no check | built, used by no run |
+| later | What the act's request must carry, signed by the approver (format version 2) | not started; a gate |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The
 existing restrictions of the runner stay as they are until c is built and reviewed.
