@@ -239,10 +239,10 @@ test("a page that keeps the browser busy across the end of the drawing time and 
   assert.equal(record.outcome, "unverified", said(record));
 });
 
-test("a page that shows another number while it keeps the browser busy until just before the end of the drawing time is not read as clean", async () => {
-  const { record } = await check({ account: drawn("100", `setTimeout(() => { b.textContent = "7"; requestAnimationFrame(() => setTimeout(() => { ${busy(900)} b.textContent = value; })); }, 1000)`) });
-  assert.equal(record.outcome, "unverified", said(record));
-});
+// (A page that shows another number while it keeps the browser busy, and its own value from shortly before the
+// end of its time, may be read as that value or as not drawn in time, by where the reads fall: it did draw in
+// time. A test here once asked that it never be read, which the rule does not say; the rule's parts are held
+// one by one in "what counts as a number that stayed".)
 
 test("the engine has looked away when a read was made more than the limit after the one before began, or when either time is no time", () => {
   assert.equal(lookedAway(1000, 1300, 300), false);
@@ -260,11 +260,16 @@ test("what a page does between its first reading and its hold is within the hold
   // its drawing time, it shows 7 and keeps the browser busy for a second and a half, then shows 100 again. The
   // engine's next read comes a second and a half after its last. (Found by the review of the change that
   // counted reads of the text and left this stretch uncounted.)
-  for (const just of [50, 62, 75]) {
+  // Earlier than about 80 ms after the end it can fall within the first reading instead, which is then not drawn
+  // in time; so several moments, and at least one must have fallen where this test is for.
+  let between = 0;
+  for (const just of [50, 62, 75, 90, 105]) {
     let opened = 0;
     const { record } = await check({ account: (shop) => (++opened === 5 ? drawn("100", `addEventListener("load", () => setTimeout(() => { b.textContent = "7"; ${busy(1500)} b.textContent = value; }, 2000 + ${just}))`)(shop) : plain(shop)) }, second({ settling: 4 }));
     assert.equal(record.outcome, "unverified", `${just} ms after the end: ${said(record)}`);
+    if (record.reason === "final-readings-disagree" && record.finalReadings.at(-1)?.problem === "page-not-at-rest") between += 1;
   }
+  assert.ok(between > 0, "in no run did the page do it between its first reading and its hold");
 });
 
 test("a hold in which the page keeps the browser busy, so that the engine cannot look, gives no verdict", async () => {

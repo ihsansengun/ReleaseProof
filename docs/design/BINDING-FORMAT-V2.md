@@ -453,8 +453,10 @@ What follows, and what does not:
 - **The held reading stays.** It is one page, kept open from its opening
   until the later of (its load, plus the drawing time, plus the settling
   time) and (the last write, plus the settling time). It is sampled
-  throughout, and its end is read as a reading is: stable over the engine's
-  moment. A sample in the hold that is another number, or not a number,
+  throughout, to a last sample that begins at its end. (As built, the hold
+  has its own rule, which is the stricter: every sample is the number of
+  its first reading, and the engine never goes more than three tenths of a
+  second without a read.) A sample in the hold that is another number, or not a number,
   gives no verdict. A verdict needs the same number at its first clean reading and at
   its end. This is longer than today's hold, never shorter.
 - A `failed` needs everything it needs today, on readings that are all
@@ -844,8 +846,9 @@ must cover are written.
    refusals) and that the confirmations signed are exactly that list.
    Until 3b a version 2 set that stands is not one whose wording has been
    looked at.
-4. **4a (in its fourth review; the first three each found a high-severity
-   way to a reading that should not have been clean; see "As built" under
+4. **4a (done, after six reviews: the first three and the fifth each found
+   a high-severity way to a reading that should not have been clean, all
+   fixed; the fourth and the sixth found none; see "As built" under
    "Drawing"):** the runner carries out a version 2 binding handed to it
    directly, with the drawing time in every reading and the held reading as
    defined here, and refuses one that is not whole or whose text is not the
