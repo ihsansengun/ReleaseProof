@@ -56,7 +56,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    growing, split the suite across two jobs.
 3. A test that the browser's sandboxed page processes are gone after it is ended (shown in review only).
 4. A test of the engine's outside check for a browser told to go without its sandbox, on its own.
-5. The protected path is tested over plain http on one machine; the three parts together are untested over https.
+5. The protected path is tested on one machine, over plain http and over https (the three parts together). Not
+   yet: an application on another machine; a real authority's certificate; a setup call over https to an
+   application whose certificate comes from its owner's own authority.
 6. Step D (file and process isolation) is untested on the intended hosting (Fly.io).
 7. Applications that use WebSockets, HTTP authentication, file downloads or speculative loading cannot be
    verified on the protected path: their checks are Unverified.
