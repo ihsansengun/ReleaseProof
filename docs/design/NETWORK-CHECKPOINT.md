@@ -489,6 +489,30 @@ none in the record, and holds that nothing is said aloud.
   a browser of its own, ended with the check, so nothing of it outlives the check.
 - **A start of about a second** is added to every check, for the browser.
 
+### A request the browser gives up before any answer (found in CI, 29 November 2026)
+
+The checkpoint counted its own ending of a request, after the browser had gone away before any answer began,
+as the application failing. A page that gives up a read of its own at the wrong moment therefore made a check
+unverified with the reason "request-failed", now and then: this failed a test in CI once. It erred to the safe
+side, and it was wrong: this note already said that a browser gone first is not the application's failure, and
+the code did so only once an answer had begun. Now it does so from the start. A request that had been sent on
+stays counted as forwarded (one given up before the connection to the application stood is counted as nothing,
+and nothing reached the application); the engine, which sees the page give it up, judges it by its own rules
+(a read given up never lets a check end failed; a write given up stops the check). An application that says
+nothing to a browser that stays is counted as before, and so is a request cut off by the checkpoint itself
+(its connection's time was up; what came on the connection could not be read as a request; or what came
+next on it was refused and the connection turned away): the browser gave nothing up. A browser that breaks its
+connection off, or ends it in the middle of what it was sending, has gone away, although the reader of requests
+reports that as an error of its own: three of its words for an error are taken to mean this (the connection
+reset, the pipe broken, the end in the middle of a message), and every other one is still the checkpoint's cut,
+which errs towards unverified. Not covered: a request under way when the
+checkpoint is closed is counted as it stood, and the counts are read after the browser has been ended.
+
+What this means, plainly: a read that a page asks for and gives up before the application answers no longer
+makes a check unverified by itself, even if the application would never have answered it or would have
+answered with an error. The check can be verified with it, never failed. That was already so for a read given
+up after its answer had begun.
+
 ## Stages
 
 | Part | What | State |

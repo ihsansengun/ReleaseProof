@@ -164,7 +164,7 @@ function originOf(text: string): string {
 
 const REFUSAL = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 /** Says no on a connection that is not a request's, and ends it: the other side keeping its half open keeps nothing. */
-const turnAway = (socket: { write(text: string, done: () => void): unknown; destroy(): unknown }) => void socket.write(REFUSAL, () => socket.destroy());
+const turnAway = (socket: { write(text: string, done: () => void): unknown; destroy(): unknown }, cutOff: (socket: { destroy(): unknown }) => void = (gone) => void gone.destroy()) => void socket.write(REFUSAL, () => cutOff(socket));
 /** What a `Connection` header names besides its own words. */
 const named = (headers: http.IncomingHttpHeaders): string[] =>
   String(headers.connection ?? "")
@@ -378,13 +378,35 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       if (!settled) failed();
     });
     request.on("error", () => out.destroy());
-    response.on("close", () => out.destroy());
+    // The browser gone before any answer began (a page that gave its own request up) is not the application's
+    // failure either, and not counted as one: the request stays counted as forwarded, and the engine, which saw
+    // it given up, judges what that means. What ends here is only the checkpoint's own sending on.
+    // A connection the checkpoint cut off itself (its time was up, or what came on it was no request) is another
+    // matter: the browser did not give this request up, and it is counted as before.
+    response.on("close", () => {
+      if (!settled && cutHere(request.socket)) return void failed();
+      if (!settled) {
+        settled = true;
+        clearTimeout(silence);
+      }
+      out.destroy();
+    });
     // For as long as this is under way, the browser's connection is not idle, however long it reads or sends nothing.
     const connection = request.socket;
     busy.set(connection, (busy.get(connection) ?? 0) + 1);
     response.on("close", () => busy.set(connection, Math.max(0, (busy.get(connection) ?? 1) - 1)));
     request.pipe(out);
   };
+
+  /** The browser's connections that the checkpoint ended itself, and for a tunnel the connection it runs in. */
+  const cut = new WeakSet<object>();
+  const within = new WeakMap<object, object>();
+  const cutHere = (socket: object): boolean => cut.has(socket) || (within.has(socket) && cut.has(within.get(socket)!));
+  const cutOff = (socket: { destroy(): unknown }) => (cut.add(socket), void socket.destroy());
+  // What the reader of requests could not read. The browser breaking its connection off, or ending it in the
+  // middle of what it was sending, is told here too, and is the browser going away, not the checkpoint's cut.
+  const notARequest = (error: Error & { code?: string }, socket: { destroy(): unknown }) =>
+    ["ECONNRESET", "EPIPE", "HPE_INVALID_EOF_STATE"].includes(error.code ?? "") ? void socket.destroy() : cutOff(socket);
 
   /** A request for `origin`, read from the browser: forwarded if it is released, refused if not. */
   const deal = (origin: string, request: http.IncomingMessage, response: http.ServerResponse, target: string) => {
@@ -436,15 +458,15 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
     socket.on("error", () => socket.destroy());
     const target = request.url ?? "/";
     note("refused-upgrade", request.method ?? "?", tunnelled.get(request.socket) ?? "other", target.startsWith("/") ? target : "/");
-    turnAway(socket);
+    turnAway(socket, cutOff);
   });
   // A tunnel asked for inside a tunnel.
   inner.on("connect", (request, socket) => {
     socket.on("error", () => socket.destroy());
     note("refused-malformed", "CONNECT", tunnelled.get(request.socket) ?? "other", "/");
-    turnAway(socket);
+    turnAway(socket, cutOff);
   });
-  inner.on("clientError", (_error, socket) => socket.destroy());
+  inner.on("clientError", notARequest);
   // A connection that has been idle for its time. (Asked of here, or the reader of requests would end it whatever
   // was under way on it.)
   inner.on("timeout", (socket) => ((busy.get(socket) ?? 0) === 0 ? void socket.destroy() : void socket.setTimeout(upstreamMs * 2)));
@@ -474,15 +496,15 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
   outer.on("connection", (socket) => {
     hold(socket);
     // However little is said on it and however slowly, a connection ends.
-    const lifetime = setTimeout(() => socket.destroy(), connectionMs);
+    const lifetime = setTimeout(() => cutOff(socket), connectionMs);
     socket.once("close", () => clearTimeout(lifetime));
   });
   outer.on("upgrade", (request, socket) => {
     socket.on("error", () => socket.destroy());
     note("refused-upgrade", request.method ?? "?", "other", "/");
-    turnAway(socket);
+    turnAway(socket, cutOff);
   });
-  outer.on("clientError", (_error, socket) => socket.destroy());
+  outer.on("clientError", notARequest);
   outer.on("connect", (request, socket: net.Socket) => {
     socket.on("error", () => socket.destroy());
     try {
@@ -491,7 +513,7 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       const context = asked ? ending?.get(asked[1]!) : undefined;
       if (closed || !asked || !origins.has(origin) || context === undefined) {
         note(asked ? elsewhere(origin) : "refused-malformed", "CONNECT", origin, "/");
-        return void turnAway(socket);
+        return void turnAway(socket, cutOff);
       }
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       const ended = hold(new tls.TLSSocket(socket, { isServer: true, secureContext: context, ALPNProtocols: ["http/1.1"] }));
@@ -501,6 +523,7 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       // answer is not cut off here), and ends with its connection's own time at the latest.
       ended.setTimeout(upstreamMs * 2);
       tunnelled.set(ended, origin);
+      within.set(ended, socket);
       inner.emit("connection", ended);
     } catch {
       socket.destroy();

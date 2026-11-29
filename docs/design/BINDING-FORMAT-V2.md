@@ -668,6 +668,73 @@ must cover are written.
    every field changes the text; the safeguard reporting its hits singly,
    with kind, place and a version, and the assignment of every alternative
    of its lists to a row of the table. Used by nothing.
+   *Done in two parts.* **2a (done):** the type, the field sequence and
+   the interpretation template, wording version 1
+   (`packages/agent/src/remote/binding-v2.ts`; the reference text is
+   `packages/agent/test/vectors/interpretation-v1.txt`). What 2a decided
+   beyond this note, some of it after its independent review:
+   - Text of the criteria, a locator's text and typed text each stand on a
+     line of their own beginning with "> ", followed by the escaped form on
+     a second line wherever the text is not plain printable ASCII or begins
+     or ends with a space. A fixture's body is shown in escaped form only.
+     Paths, names, methods, the language and the time zone stand inside the
+     template's own lines: their shapes allow no space and no line break,
+     so they cannot pass for the template's words.
+   - The place a value was taken from is shown as three blocks (what stands
+     before it on its line, the number, what stands after), not by marks
+     put into the quote, which text of the quote could imitate.
+   - **What is shown around a quote** is fixed by position, not by what the
+     lines say: the headings it stands under (going up, the nearest of each
+     higher level); every line directly above and directly below it up to a
+     line with nothing on it (the block it stands in); and the nearest
+     block above that one and the nearest below it. Each of the five may
+     hold at most 600 code units, line breaks counted, or nothing is
+     rendered: a long table or a long paragraph around a quote cannot be
+     bound until it is shorter.
+   - **What a heading is, is read simply, and the text's own label says
+     so** ("as far as the engine tells a heading"): up to three spaces, one
+     to six "#", a blank, and text; or the lines of a paragraph with a line
+     of "=" or "-" under it, above the quote, unless a line of that
+     paragraph begins an item, a row or a quotation or is set in by four
+     spaces or a tab. Lines of a code fence are not looked at: a fence opens with
+     three or more backticks or tildes (backticks: with no backtick after
+     them on the line) and closes with a line of the same sign, at least as
+     many, and nothing else; one that is never closed is no fence. A line
+     with nothing on it is one with only spaces and tabs.
+   - **This is not a reader of Markdown, it is not the runner's rule
+     either** (the runner takes the nearest line that begins with "#",
+     however it goes on), **and after three independent reviews it is left
+     here.** A document can be written, and now and then is written, so
+     that a line a person takes for a heading is not shown as one, or a
+     line that is none is shown as one and stands in place of a heading
+     further up. Such a line is still shown if it stands in the quote's
+     block or in the nearest block above; otherwise the approver has the
+     full revision on request. This is a residual risk of the same kind as
+     number 4 below: an approver may affirm an equality under a heading
+     they were not shown, and a correct page can then be reported as
+     failed (never a wrong page as passed). The stage that asks the
+     `heading-not-about-value` question (2b, 3) must show the line its
+     question is about, whichever rule found it. If this proves too weak
+     in use, the structural answer is to have the approver mark the
+     headings themselves, not a better guess.
+   - A quote that is not whole lines is refused by the renderer too.
+   - The renderer refuses, in fixed words, what it cannot show whole.
+   - Whoever displays the text must keep its spaces as they are (a fixed
+     pitch, no collapsing): two spaces inside a line have no escaped form.
+   - A place (of a value, of a confirmation) that cuts a character in two,
+     or a text of the binding that holds half of one, is refused: the text
+     must have one spelling in bytes.
+   Known and left: the renderer keeps its own copies of four of the
+   runner's small rules (which characters are not seen; half a surrogate
+   pair; what whole lines are; how a value is spelled in its unit). Only
+   the last is held against the runner's by a test. They go into one place
+   when stage 4 moves the runner to version 2. Which characters count as
+   not seen follows the Unicode tables of the engine's runtime: another
+   renderer on other tables may refuse where the engine renders, or the
+   reverse, and never renders another text.
+   **2b (not started):** the safeguard reporting its
+   hits singly, with kind, place and a version, and the assignment of every
+   alternative of its lists to a row of the table.
 3. Engine: the version 2 hashes with vectors, and the statement accepting
    either version. A version 2 binding parses and hashes and **is not
    carried out**. Negative suite: any operator but `equals`; a missing

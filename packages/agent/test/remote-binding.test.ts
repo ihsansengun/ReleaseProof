@@ -463,7 +463,12 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   walk(src);
   // One file may: the check runner, which carries a binding out. No run uses the runner either, and
   // remote-check.test.ts holds that.
-  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")));
+  // And the second format version of a binding, which is built on the first and is itself used by nothing.
+  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")));
+  // By the literal spellings of its name and of what it hands out: a guard against using it by accident, not
+  // against a name put together from parts.
+  const second = /binding-v2|BindingV2|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;
+  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
   // By any spelling of its name (with or without an ending, in any kind of quote, or put together from parts),
   // and by the names of what it exports.
   const refers = /binding(\.[cm]?[jt]s)?["'`]|["'`]bind["'`]|authoriseBindings|bindingsSha256|bindingSha256|bindingProblems|BindingApproval|BindingEvidence|SignedBindingSet|signedBindingStatement|FIXTURE_KEY_PLACEHOLDER|BINDING_(APPROVAL|FORMAT)_VERSION/;
