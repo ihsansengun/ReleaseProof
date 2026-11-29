@@ -501,6 +501,55 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
+  // ---- a read the page gives up itself ----
+
+  /** As a framework does with what it had begun to load ahead for a link nobody followed: asked for, and given up. */
+  const givesUp = `<script>{ const stop = new AbortController(); fetch('/${TOKEN}/ahead-of-a-link', { signal: stop.signal }).catch(() => {}); stop.abort(); }</script>`;
+
+  test("a read the page asks for by its own script and gives up itself does not stop a check that is verified", async () => {
+    const { baseUrl, server } = await app({ account: givesUp, buy: `${givesUp}<button onclick="fetch('/${TOKEN}/purchase', { method: 'POST' })">Buy</button>` });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("but no check that has seen one ends failed: what the page showed may be what it shows without that read", async () => {
+    const { baseUrl, server } = await app({ account: givesUp, purchase: (held) => void (held.count += 1) });
+    try {
+      const record = await carry(baseUrl);
+      assert.deepEqual([record.outcome, record.reason], ["unverified", "request-failed"], JSON.stringify(record));
+      assert.equal(record.contradictionSeen, true);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("a write given up, and a part of the page given up, stop the check as before", async () => {
+    for (const page of [
+      `<script>{ const stop = new AbortController(); fetch('/${TOKEN}/purchase', { method: 'POST', signal: stop.signal }).catch(() => {}); stop.abort(); }</script>`,
+      `<script>{ const picture = new Image(); picture.src = '/${TOKEN}/slow-picture'; setTimeout(() => { picture.src = ''; }, 30); }</script>`,
+    ]) {
+      const { baseUrl, server } = await app({
+        account: page,
+        more: (key, _request, response) => {
+          if (key !== `GET /${TOKEN}/slow-picture`) return false;
+          setTimeout(() => response.writeHead(200, { "content-type": "image/png" }).end(), 2_000);
+          return true;
+        },
+      });
+      try {
+        const record = await carry(baseUrl);
+        assert.equal(record.outcome, "unverified", `${page}: ${JSON.stringify(record)}`);
+      } finally {
+        await close(server);
+      }
+    }
+  });
+
   test("a check that says nothing for a reason of its own keeps that reason", async () => {
     const { baseUrl, server } = await app();
     try {

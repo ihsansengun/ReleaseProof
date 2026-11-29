@@ -951,6 +951,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const contradicted = !verified && values.every((value) => value === values[0]) && values[0] !== expected;
     // What the page showed may be the engine's own doing, if the engine kept the page from another host.
     if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
+    // Or the page's own: it gave up a read of its own, and what it then showed may be what it shows without it.
+    if (contradicted && watch.readGivenUp) throw new Stop("request-failed");
     if (verified || contradicted) {
       // And it may be what a page shows before it has drawn its value, or before it corrects it. One more reading
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
@@ -1060,6 +1062,8 @@ type Watch = {
   wrong: UnverifiedReason | undefined;
   /** The engine kept the page from another host at least once. */
   blockedOtherHost: boolean;
+  /** The page gave up a read of its own (a request that changes nothing, cancelled by the page that made it) at least once. */
+  readGivenUp: boolean;
   /** A page the engine closed had something registered to do on being left, which the engine kept it from. */
   leaveSuppressed: boolean;
   /**
@@ -1127,6 +1131,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
   const watch: Watch = {
     wrong: undefined,
     blockedOtherHost: false,
+    readGivenUp: false,
     leaveSuppressed: false,
     behindTickets: released !== undefined,
     inFlight: new Set(),
@@ -1285,6 +1290,12 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // Cancelled because the engine itself closed the page it had finished with.
     if (cancelled && page && watch.closing.has(page)) return;
     if (cancelled && window) return void (window.aborted += 1);
+    // A read the page asked for by its own script and gave up itself, as a framework does with pages it had begun
+    // to load ahead for links nobody followed. It changed nothing at the application, and what was asked for was
+    // not the page: the check goes on. What the page then shows could be what it shows without that read, so no
+    // check that has seen one ends failed (see where the verdict is reached). A write given up, a page or
+    // anything of a page (script, style, picture) given up, and anything that fails otherwise, stops the check as before.
+    if (cancelled && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void (watch.readGivenUp = true);
     // A request that fails because its answer sent the browser to a host the engine blocks is that, and not a
     // failure of the application's. The browser may tell of the failure before it tells of the answer: the answer
     // is asked for, and until it is known the request counts as in flight, so that no step goes on without it.
