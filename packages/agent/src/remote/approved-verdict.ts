@@ -17,10 +17,9 @@
  */
 import { createHash, sign, verify, type KeyObject } from "node:crypto";
 import { z } from "zod";
-import { bindingSha256, type Binding, type BindingBody, type SignedSetOf } from "./binding.ts";
-import { BINDING_FORMAT_VERSION_2, bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";
+import { BINDING_FORMAT_VERSION, bindingSha256, bindingsSha256, type Binding, type BindingBody, type SignedSetOf } from "./binding.ts";
+import { BINDING_FORMAT_VERSION_2, bindingsV2Sha256, bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";
 import { UNVERIFIED_REASONS, type CheckRecord, type UnverifiedReason } from "./check.ts";
-import { sha256Hex } from "./request.ts";
 
 // ---- what the approved checks come to -------------------------------------------
 
@@ -37,7 +36,11 @@ export type ApprovedCheck = {
   readonly outcome: "verified" | "failed" | "unverified";
   /** Present exactly when the outcome is unverified. */
   readonly reason?: ApprovedCheckReason;
-  /** A final reading showed another value than the expected one. In an unverified check that is not a failure. */
+  /**
+   * A final reading showed another value than the expected one. In a check that failed, always. In one that
+   * says nothing it is "contradiction seen, preconditions not established", and is not a failure. In one that
+   * was verified it is a value that arrived within the approved time and then stayed.
+   */
   readonly contradictionSeen: boolean;
 };
 
@@ -64,13 +67,25 @@ export type ApprovedChecks = {
 /** What was handed over cannot be counted: a record for a check nobody approved, two for one, or one that does not say what it is. */
 export class ApprovedChecksRefused extends Error {}
 
-const hashOf = (binding: BindingBody): string => (binding.formatVersion === BINDING_FORMAT_VERSION_2 ? bindingV2Sha256(binding as BindingV2) : bindingSha256(binding as Binding));
+/** The formats there are, and no other: a format nobody has written rules for is not counted by default. */
+const isOne = (binding: BindingBody): binding is Binding => binding.formatVersion === BINDING_FORMAT_VERSION;
+const isTwo = (binding: BindingBody): boolean => binding.formatVersion === BINDING_FORMAT_VERSION_2;
+const hashOf = (binding: BindingBody): string => {
+  if (isOne(binding)) return bindingSha256(binding);
+  if (isTwo(binding)) return bindingV2Sha256(binding as BindingV2);
+  throw new ApprovedChecksRefused("a binding is of a format this engine does not know");
+};
 const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
 /** The SHA-256 of bytes as they are. */
 const sha256OfBytes = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 /**
  * The standing of every approved check of a run, and of the run.
+ *
+ * `sets` is what `authoriseBindingSets` returned for the run, and is held to
+ * that as far as it can be here: each set's hash is the hash of its bindings,
+ * each binding is of its set's snapshot, revision and format, and there is
+ * one set a snapshot.
  *
  * The denominator is the signed sets. A binding with no record was not
  * carried out and is unverified; a binding of version 2 is not carried out by
@@ -87,25 +102,36 @@ const sha256OfBytes = (bytes: Buffer) => createHash("sha256").update(bytes).dige
  */
 export function approvedChecksOf(sets: readonly SignedSetOf<BindingBody>[], records: readonly CheckRecord[]): ApprovedChecks {
   const known = new Map<string, { snapshotId: string; binding: BindingBody }>();
+  if (new Set(sets.map((set) => set.snapshotId)).size !== sets.length) throw new ApprovedChecksRefused("there are two sets for one snapshot");
   for (const set of sets) {
+    if (set.bindings.some((binding) => binding.formatVersion !== set.formatVersion || binding.snapshotId !== set.snapshotId || binding.snapshotSha256 !== set.snapshotSha256)) throw new ApprovedChecksRefused("a binding is not of the set it stands in");
+    const first = set.bindings[0];
+    if (first !== undefined) {
+      hashOf(first);
+      const whole = isOne(first) ? bindingsSha256(set.bindings as readonly Binding[]) : bindingsV2Sha256(set.bindings as readonly BindingV2[]);
+      if (whole !== set.bindingsSha256) throw new ApprovedChecksRefused("a set is not the set its hash says it is");
+    }
     for (const binding of set.bindings) {
       const hash = hashOf(binding);
-      if (binding.formatVersion !== set.formatVersion || binding.snapshotId !== set.snapshotId) throw new ApprovedChecksRefused("a binding is not of the set it stands in");
       if (known.has(hash)) throw new ApprovedChecksRefused("one binding stands in two places");
       known.set(hash, { snapshotId: set.snapshotId, binding });
     }
   }
-  const recorded = new Map<string, CheckRecord>();
+  type Read = { outcome: ApprovedCheck["outcome"]; reason?: UnverifiedReason; contradictionSeen: boolean };
+  const recorded = new Map<string, Read>();
   for (const record of records) {
-    const of = known.get(record.bindingSha256);
-    if (!of || of.binding.id !== record.bindingId) throw new ApprovedChecksRefused("a record is for a check that is in no signed set");
-    if (recorded.has(record.bindingSha256)) throw new ApprovedChecksRefused("there are two records for one check");
-    if (of.binding.formatVersion === BINDING_FORMAT_VERSION_2) throw new ApprovedChecksRefused("a record is for a check this engine does not carry out");
-    const fits = record.outcome === "unverified" ? record.reason !== undefined && (UNVERIFIED_REASONS as readonly string[]).includes(record.reason) : (record.outcome === "verified" || record.outcome === "failed") && record.reason === undefined;
-    if (!fits || typeof record.contradictionSeen !== "boolean") throw new ApprovedChecksRefused("a record does not say what its check came to");
-    // A check that failed saw a contradiction; one that was verified did not. A record that says otherwise is not one the runner wrote.
-    if ((record.outcome === "failed") !== record.contradictionSeen && record.outcome !== "unverified") throw new ApprovedChecksRefused("a record does not say what its check came to");
-    recorded.set(record.bindingSha256, record);
+    // Each field is read once, and what was read is what is judged and what is given back.
+    const [bindingId, hash, outcome, reason, contradictionSeen] = [record.bindingId, record.bindingSha256, record.outcome, record.reason, record.contradictionSeen];
+    const of = typeof hash === "string" ? known.get(hash) : undefined;
+    if (!of || of.binding.id !== bindingId) throw new ApprovedChecksRefused("a record is for a check that is in no signed set");
+    if (recorded.has(hash)) throw new ApprovedChecksRefused("there are two records for one check");
+    if (!isOne(of.binding)) throw new ApprovedChecksRefused("a record is for a check this engine does not carry out");
+    const fits = outcome === "unverified" ? typeof reason === "string" && (UNVERIFIED_REASONS as readonly string[]).includes(reason) : (outcome === "verified" || outcome === "failed") && reason === undefined;
+    if (!fits || typeof contradictionSeen !== "boolean") throw new ApprovedChecksRefused("a record does not say what its check came to");
+    // A check that failed saw a contradiction: a record of a failure that saw none is not one the runner wrote.
+    // (One that was verified may have seen one: a value that arrived within the approved time, and stayed.)
+    if (outcome === "failed" && !contradictionSeen) throw new ApprovedChecksRefused("a record does not say what its check came to");
+    recorded.set(hash, { outcome, ...(reason === undefined ? {} : { reason }), contradictionSeen });
   }
   const checks: ApprovedCheck[] = [...known.entries()]
     .map(([hash, { snapshotId, binding }]): ApprovedCheck => {
@@ -185,12 +211,13 @@ export function signedEnvelopeText(statement: EnvelopeStatement): string {
 }
 
 /**
- * Signs a result as the worker would: over the text of the result exactly as
+ * Signs a result as the worker would: over the bytes of the result exactly as
  * written, and the bytes of each piece of evidence. `key` is the run's own
  * private key, made by the worker for this run and never leaving it.
  */
-export function signResultEnvelope(of: { runId: string; workspaceId: string; projectId: string; snapshots: readonly { id: string; sha256: string }[]; bindingSets: readonly { snapshotId: string; bindingsSha256: string }[]; resultText: string; evidence: readonly { reference: string; bytes: Buffer }[] }, key: KeyObject): ResultEnvelope {
+export function signResultEnvelope(of: { runId: string; workspaceId: string; projectId: string; snapshots: readonly { id: string; sha256: string }[]; bindingSets: readonly { snapshotId: string; bindingsSha256: string }[]; result: Buffer; evidence: readonly { reference: string; bytes: Buffer }[] }, key: KeyObject): ResultEnvelope {
   if (key.type !== "private" || key.asymmetricKeyType !== "ed25519") throw new Error("a result is signed with an Ed25519 private key");
+  if (!Buffer.isBuffer(of.result) || of.evidence.some((entry) => !Buffer.isBuffer(entry.bytes))) throw new Error("a result and its evidence are signed as bytes");
   const statement: EnvelopeStatement = {
     envelopeVersion: 1,
     runId: of.runId,
@@ -198,7 +225,7 @@ export function signResultEnvelope(of: { runId: string; workspaceId: string; pro
     projectId: of.projectId,
     snapshots: [...of.snapshots].map((entry) => ({ id: entry.id, sha256: entry.sha256 })).sort((a, b) => byCodeUnit(a.id, b.id)),
     bindingSets: [...of.bindingSets].map((entry) => ({ snapshotId: entry.snapshotId, bindingsSha256: entry.bindingsSha256 })).sort((a, b) => byCodeUnit(a.snapshotId, b.snapshotId)),
-    resultSha256: sha256Hex(of.resultText),
+    resultSha256: sha256OfBytes(of.result),
     evidence: [...of.evidence].map((entry) => ({ reference: entry.reference, sha256: sha256OfBytes(entry.bytes) })).sort((a, b) => byCodeUnit(a.reference, b.reference)),
   };
   const shaped = ResultEnvelope.omit({ signature: true }).parse(statement);
@@ -222,21 +249,28 @@ export const ENVELOPE_REFUSALS = {
  * The checks a server makes of an envelope before it records that a result
  * was verified. `stored` is what the server itself kept when it dispatched
  * the run and when the worker claimed it: never anything the result says of
- * itself. `resultText` is the result as submitted, as text, before it is
- * parsed. Returns the reasons it does not stand: none, or fixed words.
+ * itself. `result` is the result as submitted, as bytes, before it is read as
+ * text or parsed: two results that differ in a byte are two results. Returns
+ * the reasons it does not stand: none, or fixed words.
  *
  * What a pass shows: the result came from whoever holds the run's registered
- * key, for that run and those approved sets, and neither it nor its evidence
- * was altered afterwards. It does not show that the worker was not taken
+ * key (which, until a worker has a credential of its own, anyone holding the
+ * run's token could have registered), for that run and those approved sets,
+ * and neither it nor its evidence was altered afterwards. It does not show that the worker was not taken
  * over, and it does not show that the result is correct.
  */
 export function envelopeProblems(
   envelope: unknown,
   stored: { runId: string; workspaceId: string; projectId: string; snapshots: readonly { id: string; sha256: string }[]; bindingSets: readonly { snapshotId: string; bindingsSha256: string }[]; runKey: KeyObject },
-  resultText: string,
+  result: Buffer,
   evidence: ReadonlyMap<string, Buffer>,
 ): string[] {
-  const parsed = ResultEnvelope.safeParse(envelope);
+  let parsed: ReturnType<typeof ResultEnvelope.safeParse>;
+  try {
+    parsed = ResultEnvelope.safeParse(envelope);
+  } catch {
+    return [ENVELOPE_REFUSALS.malformed];
+  }
   if (!parsed.success) return [ENVELOPE_REFUSALS.malformed];
   const { signature, ...statement } = parsed.data;
   if (stored.runKey.type !== "public" || stored.runKey.asymmetricKeyType !== "ed25519") return [ENVELOPE_REFUSALS.key];
@@ -253,8 +287,8 @@ export function envelopeProblems(
   const same = (signed: readonly string[], kept: readonly string[]) => signed.length === kept.length && [...kept].sort(byCodeUnit).every((entry, index) => entry === signed[index]);
   if (!same(statement.snapshots.map((entry) => `${entry.id} ${entry.sha256}`), stored.snapshots.map((entry) => `${entry.id} ${entry.sha256}`))) problems.push(ENVELOPE_REFUSALS.snapshots);
   if (!same(statement.bindingSets.map((entry) => `${entry.snapshotId} ${entry.bindingsSha256}`), stored.bindingSets.map((entry) => `${entry.snapshotId} ${entry.bindingsSha256}`))) problems.push(ENVELOPE_REFUSALS.sets);
-  if (typeof resultText !== "string" || sha256Hex(resultText) !== statement.resultSha256) problems.push(ENVELOPE_REFUSALS.result);
-  if (statement.evidence.length !== evidence.size || statement.evidence.some((entry) => !evidence.has(entry.reference))) problems.push(ENVELOPE_REFUSALS.evidenceMissing);
+  if (!Buffer.isBuffer(result) || sha256OfBytes(result) !== statement.resultSha256) problems.push(ENVELOPE_REFUSALS.result);
+  if (statement.evidence.length !== evidence.size || statement.evidence.some((entry) => !Buffer.isBuffer(evidence.get(entry.reference)))) problems.push(ENVELOPE_REFUSALS.evidenceMissing);
   else if (statement.evidence.some((entry) => sha256OfBytes(evidence.get(entry.reference)!) !== entry.sha256)) problems.push(ENVELOPE_REFUSALS.evidenceAltered);
   return problems;
 }
