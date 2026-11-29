@@ -103,6 +103,12 @@ fail, the approver would have to say which reads a page may give up (a field of 
 
 ## Decisions the owner still has to make
 
+- **Binding format V2, stage 3b (blocks its merge):** how the engine finds text that governs a quoted requirement
+  from further up than the block directly above it. Three choices are written out in
+  `docs/design/BINDING-FORMAT-V2.md`, "Stages", 3b: a fixed window above the quote; the approver marks what
+  governs the quote (recommended); or leave it as a stated limit. Stage 3b is written and tested on its branch
+  (`claude/rpai-33-v2-stage3b`) and is not merged.
+
 - Activation of trusted verdicts (never without explicit approval).
 - A budget for paid model calls, when the workflow needs them.
 - The Fly.io token for the approved hosting test.

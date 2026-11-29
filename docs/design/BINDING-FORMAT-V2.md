@@ -778,40 +778,73 @@ must cover are written.
    lines of its sentence beside it, in what introduces it and in the
    headings above, judged by the table; a refusal anywhere wins; and a
    version 2 binding stands only if the confirmations it carries are
-   exactly that list. What 3b decided beyond this note, part of it after
-   its independent review found bindings standing that the table refuses:
-   - **No guess is made at which line introduces a quote.** Every line
-     above it in its block is judged by the "introduces" column (but for
-     the lines of its own sentence, judged as the quote is). Where the
-     quote is, or its block begins with, an item of a list or a row of a
-     table, the nearest lines above the block are judged the same way; if
-     those are themselves items or rows, what introduces them may stand
-     where the approver is not shown it, and the binding is refused. This
-     refuses more than the table asks: an item cannot be bound if any line
-     above it in its block words a bound or a negation, and no item of a
-     list whose items are parted by empty lines can be bound but the first.
-     The remedy is a criteria text laid out so that the statement stands by
-     itself.
-   - The headings looked at are those the approver is shown and, besides,
-     the nearest line that begins with "#", which is what the runner reads
-     as the heading.
-   - A `whole-statement` question marks the lines of the sentence on one
-     side of the quote, so a quote in the middle of a sentence raises two.
+   exactly that list.
+
+   **What 3b does in place of this note's places, and why.** Two
+   independent reviews each found bindings that stood although the table
+   refuses them, and every one came from the engine guessing at the
+   structure of a text: where a sentence ends, which line introduces a
+   list, what is an item. The guessing was taken out. There are three
+   places, told by position alone:
+   - **The block the quote stands in** (every line above and below it up
+     to a line with nothing on it) is read as one text and judged by the
+     "in the quote" column, so a wording that begins on one line and ends
+     on the next is found. Where the block holds more than the quote, the
+     approver is asked `whole-statement`, once for the lines above and once
+     for those below.
+   - **The nearest block above** is judged by the "introduces" column,
+     whatever it is and whatever the quote is. (A block that is nothing but
+     headings the approver is shown is judged as headings.)
+   - **The headings above**: those the approver is shown and, besides, the
+     nearest line that begins with "#".
+   These are exactly the lines the approver is shown. This refuses more
+   than the table asks: no line of a quote's block, and nothing in the
+   block above it, may word a bound or a negation.
    - "Directly beside a value" is judged on the number as the engine reads
      it: between the word and the number only space, a currency sign, the
-     number's sign, and marks of emphasis or of code. A value must be one
-     whole number of its quote as the engine reads numbers, or the binding
-     is refused (the runner's rule, applied here already because the
-     adjacency rule rests on it). A currency code between ("by USD 100") is
-     a question, by the table's own words.
+     number's sign, and what a reader does not read as a word (marks of
+     emphasis and of code, a backslash, brackets, quotation marks). A value
+     must be one whole number of its quote as the engine reads numbers. A
+     currency code between ("by USD 100") is a question, by the table's own
+     words.
    - Markup that stands for a character, letters outside the English
      alphabet, and a text the safeguard cannot place, refuse wherever a
-     line is looked at. A quote, a heading or a block too long to be shown
-     refuses before it is looked at.
-   - A text that raises more than forty questions cannot be bound.
-   Still not applied to a version 2 binding, and left to stage 4 with the
-   runner: the other rules of carrying a check out (a value's sign, that it
-   is the number written, the rules of the journey).
+     line is looked at. Text too long to be shown refuses before it is
+     looked at. A text that raises more than forty questions cannot be
+     bound.
+
+   **Open, and the owner's to decide (found by the second review; 3b is
+   not merged until it is decided):** something that governs a quote can
+   stand further up than the nearest block above it: "No more than:", an
+   empty line, "For members", an empty line, then the item. It is then
+   neither judged nor shown, and a requirement that is a bound can be bound
+   as an equality (a correct page reported as failed; never a wrong page as
+   passed). The table says such a line refuses; it does not say how to find
+   it, and every way of finding it is a guess. The choices:
+   1. *A fixed window.* Judge and show everything in the 600 code units
+      above the quote's block. No guessing; a stateable limit ("what stands
+      further up than that is not looked at"); refuses many more bindings,
+      since any bound or negation in the lines before a requirement refuses
+      it.
+   2. *The approver marks what governs the quote.* The binding carries the
+      spans the approver marked as saying something about the value, the
+      engine judges exactly those and the quote's block, and the approver
+      affirms that nothing else in the text does. A person's judgement,
+      recorded and signed, where the design already puts such judgement.
+      Changes the binding's shape (a new field) and the approval screen.
+   3. *Leave it as it is and say so.* The approver is shown the nearest
+      block and the headings, affirms the comparison on every binding, and
+      has the whole revision on request. A residual risk of the same kind
+      as number 4 below.
+   The engineer's recommendation is 2, with 3 as what stands until then.
+
+   Known and smaller, for stage 4 or a later safeguard version: a wording
+   parted by a mark of code or a link ("at `least` 100") is not found; a
+   number written with spaces between its groups ("100 000") is read as two;
+   letter-like signs that are not letters are not taken for another
+   alphabet. Still not applied to a version 2 binding, and left to stage 4
+   with the runner: the other rules of carrying a check out (a value's
+   sign, that it is the number written, the rules of the journey).
 4. Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for

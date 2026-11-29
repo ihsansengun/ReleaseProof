@@ -278,7 +278,7 @@ test("the safeguard is used by the runner, for its three questions, and by the s
   assert.deepEqual(uses, [path.join("remote", "binding-v2.ts"), path.join("remote", "check.ts")]);
   const second = readFileSync(path.join(src, "remote", "binding-v2.ts"), "utf8");
   assert.equal((second.match(/safeguard\.ts/g) ?? []).length, 1);
-  assert.match(second, /import \{ asRead, beginsItem, endsSentence, SAFEGUARD_VERSION, wordingHits, type WordingKind \} from "\.\/safeguard\.ts";/);
+  assert.match(second, /import \{ asRead, SAFEGUARD_VERSION, wordingHits, type WordingKind \} from "\.\/safeguard\.ts";/);
   const runner = readFileSync(path.join(src, "remote", "check.ts"), "utf8");
   assert.match(runner, /import \{ asRead, beginsItem, endsSentence, NOT_EQUALITY \} from "\.\/safeguard\.ts";/);
   assert.doesNotMatch(runner, /wordingHits|WORDING_KINDS|WORDINGS\b|SAFEGUARD_VERSION/);
