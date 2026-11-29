@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
 import { BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
-import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, fixtureKey, stayedNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
+import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, fixtureKey, lookedAway, stayedNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 
 // ---- a stand-in application ----------------------------------------------------
@@ -242,6 +242,29 @@ test("a page that keeps the browser busy across the end of the drawing time and 
 test("a page that shows another number while it keeps the browser busy until just before the end of the drawing time is not read as clean", async () => {
   const { record } = await check({ account: drawn("100", `setTimeout(() => { b.textContent = "7"; requestAnimationFrame(() => setTimeout(() => { ${busy(900)} b.textContent = value; })); }, 1000)`) });
   assert.equal(record.outcome, "unverified", said(record));
+});
+
+test("the engine has looked away when a read was made more than the limit after the one before began, or when either time is no time", () => {
+  assert.equal(lookedAway(1000, 1300, 300), false);
+  assert.equal(lookedAway(1000, 1301, 300), true);
+  assert.equal(lookedAway(1000, 1000, 300), false);
+  // A hold that was not told when the reading before it last read, or a read with no time, is one not looked at.
+  assert.equal(lookedAway(Number.NaN, 1300, 300), true);
+  assert.equal(lookedAway(1000, Number.NaN, 300), true);
+  assert.equal(lookedAway(1000, 1100, Number.NaN), true);
+  assert.equal(lookedAway(-Infinity, 1100, 300), true);
+});
+
+test("what a page does between its first reading and its hold is within the hold: another number there, with the browser kept busy, gives no verdict", async () => {
+  // Only the page of the hold (the fifth of the account): just after its first reading is made, at the end of
+  // its drawing time, it shows 7 and keeps the browser busy for a second and a half, then shows 100 again. The
+  // engine's next read comes a second and a half after its last. (Found by the review of the change that
+  // counted reads of the text and left this stretch uncounted.)
+  for (const just of [50, 62, 75]) {
+    let opened = 0;
+    const { record } = await check({ account: (shop) => (++opened === 5 ? drawn("100", `addEventListener("load", () => setTimeout(() => { b.textContent = "7"; ${busy(1500)} b.textContent = value; }, 2000 + ${just}))`)(shop) : plain(shop)) }, second({ settling: 4 }));
+    assert.equal(record.outcome, "unverified", `${just} ms after the end: ${said(record)}`);
+  }
 });
 
 test("a hold in which the page keeps the browser busy, so that the engine cannot look, gives no verdict", async () => {

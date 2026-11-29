@@ -389,7 +389,11 @@ For every reading (a `see`, a final reading, the held reading):
      than three tenths of a second after the end. In the hold, every sample
      must be the number of its first reading, and three tenths of a second
      from the beginning of one read to the end of the next gives no
-     verdict. (The fourth review found that, counted from the ends of
+     verdict; that is counted from the last read of the hold's own first
+     reading, so that what a page does between its reading and its hold is
+     within the hold. (A review of the change below found that stretch left
+     uncounted: a page could show another number there for a second and a
+     half.) (The fourth review found that, counted from the ends of
      samples, the engine could go about twice as long without reading the
      text; that is what counting the reads themselves closes.)
    - **The limit that remains, stated plainly (owner's decision, 29
@@ -408,7 +412,7 @@ For every reading (a `see`, a final reading, the held reading):
      (the threat model of TRUSTED-BINDING.md). An honest page is read as
      what it shows, or is not read: a page with one long task of its own of
      a fifth of a second or more near the end of its time or in the hold,
-     or one that moves the value on the page as it is being read, ends
+     or one that moves the value on the page as it is being read, can end
      with no verdict. Reading what the browser
      painted instead of the page's text would be a separate and larger
      piece of work, not decided on.

@@ -1793,12 +1793,12 @@ const ACT_ON = `function () {
 }`;
 
 /** The number a displayed element shows, read from its one node; and the same again after a moment, or it is not at rest. */
-async function readShown(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number): Promise<string> {
+async function readShown(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number, lastRead?: { begun: number }): Promise<string> {
   if (drawMs !== undefined) {
     // Version 2. A page that was not at rest by the end of its drawing time is not read at all.
     const end = (LOADED.get(page) ?? -Infinity) + drawMs;
     if (!(now() <= end)) throw new Stop("not-drawn-in-time");
-    return sampledTo(page, watch, origin, reading, deadline, end);
+    return sampledTo(page, watch, origin, reading, deadline, end, undefined, lastRead);
   }
   const read = () => sampleOf(page, watch, origin, reading, deadline, true);
   const value = await read();
@@ -1841,14 +1841,18 @@ class Differs extends Error {
  * and the sampling goes on; one that stops for another reason ends the reading with that reason.
  *
  * With `held`, the page has been read already and every sample to `end` must be that number: the first that is
- * not ends the sampling with `Differs`, and so does a stretch in which the engine could not look.
+ * not ends the sampling with `Differs`, and so does a stretch in which the engine could not look. That stretch
+ * is counted from the last read of the reading that came before (`lastRead.begun`, as that reading left it):
+ * what a page does between its reading and its hold is within the hold.
+ *
+ * Without `held`, `lastRead.begun` is set to when the last read of the reading began.
  */
-async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string): Promise<string> {
+async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string, lastRead?: { begun: number }): Promise<string> {
   if (end > deadline) throw new Stop("time-ran-out");
   const samples: DrawnSample[] = [];
   let next = now();
-  // When the engine last began to read the text. (The reading that came before a hold ended a moment ago.)
-  let looked = now();
+  // When the engine last began to read the text. A hold that is not told is one in which the engine was not looking.
+  let looked = held === undefined ? now() : (lastRead?.begun ?? Number.NaN);
   for (;;) {
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
     await sleepUntil(next);
@@ -1871,7 +1875,7 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
     const read = value === undefined ? over : when.answered;
     if (held !== undefined) {
       if (value !== held) throw new Differs(value ?? found!);
-      if (!(read - looked <= CHECK_LIMITS.slowMs)) throw new Differs("page-not-at-rest");
+      if (lookedAway(looked, read, CHECK_LIMITS.slowMs)) throw new Differs("page-not-at-rest");
       looked = begun;
     } else {
       samples.push(value === undefined ? { begun, read } : { begun, read, value });
@@ -1884,7 +1888,16 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   if (held !== undefined) return held;
   const value = stayedNumber(samples, end, CHECK_LIMITS.stableMs, CHECK_LIMITS.slowMs);
   if (value === undefined) throw new Stop("not-drawn-in-time");
+  if (lastRead) lastRead.begun = samples[samples.length - 1]!.begun;
   return value;
+}
+
+/**
+ * Version 2: whether the engine went too long without reading the text, from when one read of it began
+ * (`previousBegun`) to when the next had been made (`read`). A time that is no time is too long.
+ */
+export function lookedAway(previousBegun: number, read: number, gapMs: number): boolean {
+  return !(read - previousBegun <= gapMs);
 }
 
 /**
@@ -1920,7 +1933,7 @@ export function stayedNumber(samples: readonly DrawnSample[], end: number, momen
   for (let index = 0; index < rests.length; index++) {
     const sample = rests[index]!;
     if (sample.value !== last.value || !(sample.read - sample.begun <= gapMs)) return undefined;
-    if (index > 0 && !(sample.read - rests[index - 1]!.begun <= gapMs)) return undefined;
+    if (index > 0 && lookedAway(rests[index - 1]!.begun, sample.read, gapMs)) return undefined;
   }
   return last.value;
 }
@@ -1971,10 +1984,12 @@ async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: stri
   const page = await openPage(context, watch, origin, reading.path, deadline);
   try {
     const loaded = LOADED.get(page) ?? -Infinity;
-    const first = await readShown(page, watch, origin, reading, deadline, drawMs);
+    // When the last read of the first reading began: the hold counts from there, with nothing between unlooked at.
+    const lastRead = { begun: Number.NaN };
+    const first = await readShown(page, watch, origin, reading, deadline, drawMs, lastRead);
     const end = Math.max(loaded + drawMs + settleMs, (lastWriteAt ?? -Infinity) + settleMs);
     try {
-      return [first, await sampledTo(page, watch, origin, reading, deadline, end, first)];
+      return [first, await sampledTo(page, watch, origin, reading, deadline, end, first, lastRead)];
     } catch (differs) {
       if (!(differs instanceof Differs)) throw differs;
       return [first, differs.found];
