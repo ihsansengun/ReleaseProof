@@ -819,14 +819,16 @@ test("the protected check is used by nothing: no run calls it, and nothing here 
     const body = await readFile(full, "utf8");
     // Named by its own tests, by the job that runs them, and by the tripwires of the three parts it puts together, which name it to let it be.
     // And by the demonstration against the synthetic shop, which a person runs by hand and which writes no result.
-    const demonstration = path.join("eval", "demonstrations", "shop-protected", "run.mts");
+    // Two of them: the checks alone, and the whole chain from a signed approval to a signed result.
+    const demonstrations = [path.join("eval", "demonstrations", "shop-protected", "run.mts"), path.join("eval", "demonstrations", "shop-approved", "run.mts")];
+    const isDemonstration = demonstrations.includes(file);
     const names = ["remote-protected-check.test.ts", "remote-check.test.ts", "remote-checkpoint.test.ts", "remote-isolated.test.ts", path.join(".github", "workflows", "tests.yml")];
     // The demonstration is that one file, by its whole path, and no other of its name.
-    if (full !== source && file !== demonstration && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
+    if (full !== source && !isDemonstration && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
     // Nothing refers to the demonstration in its turn: no code, no workflow, no script of a package runs it.
-    if (file !== demonstration && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|demonstrations[\\/]/, `${file} refers to the demonstration`);
+    if (!isDemonstration && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|shop-approved|demonstrations[\\/]/, `${file} refers to the demonstration`);
     // And the demonstration only prints: it writes nothing, and says nothing of a trusted result.
-    if (file === demonstration) assert.doesNotMatch(body, /writeFile|appendFile|createWriteStream|verdictsTrusted/, "the demonstration writes something or speaks of trust");
+    if (isDemonstration) assert.doesNotMatch(body, /writeFile|appendFile|createWriteStream|verdictsTrusted|trusted\s*[:=]\s*true/, "the demonstration writes something or speaks of trust");
     // And those name it; they do not call it.
     if (names.slice(1, 4).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /carryOutProtectedCheck|\bimport\b[^;]*protected-check/, `${file} uses the protected check`);
     if (full.startsWith(path.join(root, "packages", "agent", "src"))) assert.doesNotMatch(body, /verdictsTrusted\s*[:=]\s*true/, `${file} writes a trusted result`);
