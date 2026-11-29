@@ -101,8 +101,14 @@ const END_MS = 5_000;
 /** The longest path a socket on the file system can have here, in bytes. */
 const SOCKET_PATH_BYTES = 107;
 const INSIDE = fileURLToPath(new URL("./isolated-inside.mjs", import.meta.url));
-/** Where the browser is told its own services are: an address on its own loopback where nothing is. */
-const QUIET = ["--gaia-url=http://127.0.0.1:9", "--gcm-checkin-url=http://127.0.0.1:9", "--gcm-registration-url=http://127.0.0.1:9", "--gcm-mcs-endpoint=127.0.0.1:9"] as const;
+/**
+ * Names this browser asks for by itself, for no page: its maker's services for signing in, for updating its
+ * parts, for the time and for messages. Measured, with the browser as it is shipped; a test holds the list
+ * against what the browser asks for. Behind the checkpoint every one of them is refused like anything else
+ * that is not the target. The list is only for telling them, when they are counted, from a request nobody
+ * can account for.
+ */
+export const BROWSER_OWN_NAMES = Object.freeze(["accounts.google.com", "android.clients.google.com", "clients2.google.com", "update.googleapis.com", "www.google.com"] as const);
 /** How often the browser's processes are looked at before the answer is that they could not be shown confined. */
 const LOOKS = 3;
 
@@ -297,10 +303,7 @@ export async function launchIsolatedBrowser(options: IsolatedBrowserOptions): Pr
         chromiumSandbox: true,
         proxy: { server: `http://127.0.0.1:${DOOR_PORT}`, bypass: "<-loopback>" },
         // The browser resolves no name itself, and accepts the checkpoint's key and no other in place of verification.
-        // And it is given nowhere to send what it sends for itself and not for any page (measured: it asks after
-        // an account to sign in to, and registers for messages, some seconds after it starts). Those would be
-        // refused at the checkpoint in any case; told this, it does not send them.
-        args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", `--ignore-certificate-errors-spki-list=${keyPin}`, ...QUIET],
+        args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", `--ignore-certificate-errors-spki-list=${keyPin}`],
       });
     } catch {
       const left = await written();

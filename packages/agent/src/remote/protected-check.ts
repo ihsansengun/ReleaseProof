@@ -15,11 +15,20 @@
  *     had, the check is unverified and nothing is asked of the application.**
  *     There is no other browser to fall back on;
  *   - the check runner (`check.ts`), which sees the browser's requests and
- *     puts the checkpoint's mark on those to the target that it lets go.
- *   - The rule: when the check is over, what the checkpoint counted is held
- *     against what the runner saw. **Anything the checkpoint refused, anything
- *     that failed on the way, and anything forwarded that the runner did not
- *     see, makes the check unverified**, whatever it had come to. The browser
+ *     gives each one to the target that it lets go the checkpoint's mark and
+ *     **a ticket of its own, good for one request**. The browser can send a
+ *     request a second time by itself, with the same header and without a
+ *     word to the engine (measured: after an answer that asks for a
+ *     password, and after one that says the request timed out). The
+ *     checkpoint refuses a used ticket before the application sees it, unless
+ *     the engine says it has seen that very request follow from the first
+ *     (the browser sent on by an answer), once for each one seen.
+ *   - The rule: when the check is over and the browser is ended, what the
+ *     checkpoint counted is held against what the runner saw. **Anything
+ *     the checkpoint refused that is not the browser's own asking for its
+ *     maker's services, anything that failed on the way, more forwarded than
+ *     the runner saw, or nothing forwarded where the runner saw something,
+ *     makes the check unverified**, whatever it had come to. The browser
  *     sends things no page event shows (measured: a page's speculative
  *     loading of another page); the checkpoint is where those are stopped,
  *     and this is where they are noticed.
@@ -34,7 +43,7 @@ import path from "node:path";
 import type { Browser } from "playwright";
 import { carryOutCheck, type CheckOptions, type CheckRecord } from "./check.ts";
 import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, openCheckpoint, type Checkpoint, type CheckpointOutcome } from "./checkpoint.ts";
-import { launchIsolatedBrowser, type IsolatedBrowser } from "./isolated.ts";
+import { BROWSER_OWN_NAMES, launchIsolatedBrowser, type IsolatedBrowser } from "./isolated.ts";
 
 export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released">;
 
@@ -50,14 +59,17 @@ export type ProtectedCheckRecord = CheckRecord & {
  * Whether everything the checkpoint counted is accounted for by what the check runner saw. Undefined if so;
  * otherwise the reason the check says nothing.
  *
- * Refused: something reached the checkpoint that the engine had not let go, or that was for elsewhere. Failed on
- * the way: an answer was not had whole. More forwarded than seen: something bore the mark that the runner did
- * not see leave. (Fewer is ordinary: a request the browser gave up before sending.)
+ * Refused, and not the browser's own asking after its maker's services: something reached the checkpoint that
+ * the engine had not let go, that came a second time on a ticket, or that was for somewhere nobody knows.
+ * Failed on the way: an answer was not had whole. More forwarded than seen, or none forwarded where some were
+ * seen: what went through is not what the runner saw go. (Fewer forwarded than seen is a request the browser
+ * gave up before sending. It cannot stand in for one the engine did not see: every forwarding is of a ticket
+ * the engine made for a request it saw, used once.)
  */
 export function notAccounted(counts: NetworkCounts, requestsSeen: number): "request-not-accounted" | "request-failed" | undefined {
   for (const outcome of CHECKPOINT_OUTCOMES) if (!Number.isSafeInteger(counts[outcome]) || counts[outcome] < 0) return "request-not-accounted";
-  if (counts["refused-unmarked"] + counts["refused-origin"] + counts["refused-upgrade"] + counts["refused-malformed"] > 0) return "request-not-accounted";
-  if (!Number.isSafeInteger(requestsSeen) || counts.forwarded > requestsSeen) return "request-not-accounted";
+  if (counts["refused-unmarked"] + counts["refused-origin"] + counts["refused-reused"] + counts["refused-upgrade"] + counts["refused-malformed"] > 0) return "request-not-accounted";
+  if (!Number.isSafeInteger(requestsSeen) || counts.forwarded > requestsSeen || (counts.forwarded === 0 && requestsSeen > 0)) return "request-not-accounted";
   if (counts["upstream-failed"] > 0) return "request-failed";
   return undefined;
 }
@@ -70,8 +82,11 @@ export async function carryOutProtectedCheck(options: ProtectedCheckOptions): Pr
   let directory: string | undefined;
   let checkpoint: Checkpoint | undefined;
   let isolated: IsolatedBrowser | undefined;
-  let over = false;
-  /** Ends whatever has been started so far. Asked more than once, it does what is left to do. */
+  /** The starting of the browser, once it has begun: it is waited for before anything is tidied up. */
+  let starting: Promise<unknown> | undefined;
+  /** The runner's answer to "have you seen this request follow from the one you let go on this ticket?". Until it has one, no. */
+  let seenToFollow: (asked: { ticket: string; method: string; origin: string; target: string }) => Promise<boolean> = async () => false;
+  /** Ends whatever has been started. Asked more than once, it does what is left to do. */
   const tidy = async () => {
     const [browser, door, written] = [isolated, checkpoint, directory];
     await browser?.close().catch(() => {});
@@ -82,40 +97,42 @@ export async function carryOutProtectedCheck(options: ProtectedCheckOptions): Pr
     // The browser is asked for by the runner only once the binding has been found sound, so that a binding that
     // is refused starts nothing; and before the setup, so that a machine that cannot hold a browser asks nothing
     // of the application.
-    const browser = async (): Promise<Browser> => {
-      try {
-        const origin = new URL(options.baseUrl).origin;
-        directory = await mkdtemp(path.join(tmpdir(), "rp-check-"));
-        const socket = path.join(directory, "c.sock");
-        checkpoint = await openCheckpoint({ origins: [origin], listen: { path: socket } });
-        isolated = await launchIsolatedBrowser({ checkpointSocket: socket, keyPin: checkpoint.keyPin });
-        if (over) throw new Error("the check is over");
-        return isolated.browser;
-      } finally {
-        // A check that was given up while its browser was still starting has already been tidied up after:
-        // what was started since is nobody's, and is ended here.
-        if (over) await tidy();
-      }
+    const start = async (): Promise<Browser> => {
+      const origin = new URL(options.baseUrl).origin;
+      directory = await mkdtemp(path.join(tmpdir(), "rp-check-"));
+      const socket = path.join(directory, "c.sock");
+      checkpoint = await openCheckpoint({ origins: [origin], listen: { path: socket }, singleUse: { again: (asked) => seenToFollow(asked) }, browserOwn: BROWSER_OWN_NAMES });
+      isolated = await launchIsolatedBrowser({ checkpointSocket: socket, keyPin: checkpoint.keyPin });
+      return isolated.browser;
+    };
+    const browser = (): Promise<Browser> => {
+      const begun = start();
+      starting = begun.catch(() => {});
+      return begun;
     };
     const record = await carryOutCheck({
       ...options,
       browser,
-      // Read when a request is let go, which is after the checkpoint has been opened.
       released: {
         header: CHECKPOINT_MARK_HEADER,
-        get value() {
-          return checkpoint!.mark;
-        },
+        // Read when a request is let go, which is after the checkpoint has been opened.
+        mark: () => checkpoint!.mark,
+        followed: (seen) => void (seenToFollow = seen),
       },
     });
+    // A check that was given up while its browser was still starting: the start is waited for, so that what it
+    // started is ended before this returns.
+    await starting;
     if (checkpoint === undefined) return record;
+    // The browser is ended first: what the checkpoint has counted by then is all there will be.
+    await (isolated as IsolatedBrowser | undefined)?.close().catch(() => {});
     const network = { ...(checkpoint as Checkpoint).counts() };
     const why = notAccounted(network, record.requestsSeen);
     // A check that already says nothing keeps its own reason. One that had come to a verdict loses it.
     if (why === undefined || record.outcome === "unverified") return { ...record, network };
     return { ...record, outcome: "unverified", reason: why, network };
   } finally {
-    over = true;
+    await starting;
     await tidy();
   }
 }

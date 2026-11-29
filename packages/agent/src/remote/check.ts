@@ -22,6 +22,7 @@
  * A binding is carried out only against the criteria text it is for:
  * `criteriaProblems` holds the rules that need that text.
  */
+import { randomBytes } from "node:crypto";
 import { selectors, type Browser, type BrowserContext, type CDPSession, type Locator, type Page, type Request } from "playwright";
 import { SECRET_FIELDS } from "../execute/capture.ts";
 import { bindingProblems, bindingSha256, FIXTURE_KEY_PLACEHOLDER, type Binding } from "./binding.ts";
@@ -628,6 +629,8 @@ export const CHECK_LIMITS = {
   fixtureValueLength: 500,
   /** How long the browser is given to switch a page's script off before the page is closed. */
   leaveMs: 2_000,
+  /** How long a request that comes again on a used ticket is waited for to be told of by the browser as one that follows from the first. */
+  followedMs: 1_000,
   /** Past the check's own limit, how long the browser is given before the check is given up and its context closed. */
   graceMs: 5_000,
 } as const;
@@ -635,8 +638,14 @@ export const CHECK_LIMITS = {
 export type CheckOptions = {
   /** The browser, or how to get one. Asked for only once the binding has been found sound, and before anything is asked of the application. */
   readonly browser: Browser | (() => Promise<Browser>);
-  /** A header the engine adds to every request to the target it lets go, and to no other. What reads it is outside the browser. */
-  readonly released?: { readonly header: string; readonly value: string };
+  /**
+   * How a request to the target that the engine lets go is told, outside the browser, from one it did not let
+   * go. The engine puts `mark()`, a full stop and a ticket of its own making, a new one for every request it
+   * lets go, into `header`. What reads it forwards a ticket once. When the browser is sent on by an answer it
+   * sends the next request with the same header: `followed` is handed the engine's answer to "is this a request
+   * you have seen follow from the one you let go on this ticket?", which is yes once for each such request seen.
+   */
+  readonly released?: { readonly header: string; mark(): string; followed(seen: (asked: { ticket: string; method: string; origin: string; target: string }) => Promise<boolean>): void };
   /** The target's address. Only its origin is used: a binding's paths are paths of the origin. */
   readonly baseUrl: string;
   readonly runId: string;
@@ -1067,9 +1076,40 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     }
   };
 
+  // One ticket for each request the engine lets go. A request the browser is sent on to by an answer is not let
+  // go by the engine a second time (the browser sends it with the first one's header): it is told of here as a
+  // request, and waits, under the first one's ticket, to be asked after.
+  const tickets = new WeakMap<Request, string>();
+  const following: { ticket: string; method: string; address: string }[] = [];
+  const addressOf = (text: string): string | undefined => {
+    try {
+      const url = new URL(text);
+      return `${url.origin}${url.pathname}${url.search}`;
+    } catch {
+      return undefined;
+    }
+  };
+  released?.followed(async (asked) => {
+    const address = addressOf(`${asked.origin}${asked.target}`);
+    if (address === undefined) return false;
+    // The browser may tell of the request a moment after it has sent it. Each one told of answers for one asking.
+    for (const until = now() + CHECK_LIMITS.followedMs; ; await sleep(10)) {
+      const at = following.findIndex((one) => one.ticket === asked.ticket && one.method === asked.method && one.address === address);
+      if (at !== -1) {
+        following.splice(at, 1);
+        return true;
+      }
+      if (now() >= until) return false;
+    }
+  });
   await context.route("**/*", (route) => {
-    // Let go to the target with the engine's mark on it, where there is one to put on. Nothing else bears it.
-    if (toTarget(route.request())) return released ? route.continue({ headers: { ...route.request().headers(), [released.header]: released.value } }) : route.continue();
+    // Let go to the target with the engine's mark and a ticket of its own on it, where there is a mark to put on. Nothing else bears it.
+    if (toTarget(route.request())) {
+      if (!released) return route.continue();
+      const ticket = randomBytes(16).toString("hex");
+      tickets.set(route.request(), ticket);
+      return route.continue({ headers: { ...route.request().headers(), [released.header]: `${released.mark()}.${ticket}` } });
+    }
     if (!/^https?:/i.test(route.request().url())) return route.continue();
     watch.blockedOtherHost = true;
     return route.abort();
@@ -1101,6 +1141,14 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     watch.inFlight.add(request);
     const url = toTarget(request);
     if (url) seen();
+    // Sent on by an answer to a request the engine let go: it goes under that one's ticket.
+    const before = request.redirectedFrom();
+    const ticket = before ? tickets.get(before) : undefined;
+    if (url && before && ticket !== undefined) {
+      tickets.set(request, ticket);
+      const address = addressOf(request.url());
+      if (address !== undefined) following.push({ ticket, method: request.method(), address });
+    }
     // A request to another host that the browser was sent to by an answer: not one the engine could block.
     if (!url && request.redirectedFrom() && /^https?:/i.test(request.url())) watch.wrong ??= "redirect-to-other-host";
     const method = request.method();

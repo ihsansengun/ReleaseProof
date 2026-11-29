@@ -58,6 +58,10 @@ export const CHECKPOINT_LIMITS = Object.freeze({
   connections: 256,
   /** How long a certificate made here is good for. A checkpoint lives for one check. */
   certificateMs: 24 * 60 * 60 * 1000,
+  /** The most tickets one checkpoint keeps as used. Past it, nothing more is forwarded on a ticket. */
+  tickets: 100_000,
+  /** How long whoever says whether a ticket may be used again is waited for. No answer in that time is a no. */
+  againMs: 5_000,
   /** The most that is noted one by one. Beyond it the counts go on and the notes do not. */
   notes: 2_000,
   /** The longest path that is kept. */
@@ -72,6 +76,14 @@ export const CHECKPOINT_OUTCOMES = [
   "refused-unmarked",
   /** It was for an origin that is not on the list. */
   "refused-origin",
+  /** It was for a name the browser itself is known to ask for, for no page (and so for an origin not on the list). */
+  "refused-browser-own",
+  /**
+   * It bore the mark and a ticket that had been used, and the engine did not say that this was the one further
+   * request it had seen coming on that ticket. Or it bore the mark and no ticket where tickets are asked for.
+   * The application has not seen it.
+   */
+  "refused-reused",
   /** A socket was asked for (`Upgrade`). None is let through. */
   "refused-upgrade",
   /** It was not a request a browser makes of a proxy, or named one origin and asked another. */
@@ -95,6 +107,16 @@ export type CheckpointOptions = {
   origins: readonly string[];
   /** Where to listen: a port on the loopback address (0 for any), or the path of a socket. Default: any port. */
   listen?: { port: number } | { path: string };
+  /**
+   * One request for one release. With this, what the engine puts in the mark's header is the mark, a full stop
+   * and a ticket (32 hex digits) of its own making, a new one for every request it lets go. A ticket is
+   * forwarded once. When it comes again, `again` is asked whether this is a request the engine has seen follow
+   * from the first (the browser sent on by an answer); only a yes forwards it. Anything else that comes on a
+   * used ticket (the browser sending a request a second time by itself) is refused before the application sees it.
+   */
+  singleUse?: { again(asked: { ticket: string; method: string; origin: string; target: string }): boolean | Promise<boolean> };
+  /** Names the browser is known to ask for by itself, for no page. A request for one is refused like any other, and counted apart. */
+  browserOwn?: readonly string[];
   /** Authorities to verify applications against, in place of the ones Node trusts. For tests with certificates made there. */
   upstreamCa?: string | Buffer | (string | Buffer)[];
   /** Where a name is, in place of asking. For tests: the names they use are nowhere. */
@@ -167,6 +189,15 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
   if (options.origins.length === 0 || options.origins.length > CHECKPOINT_LIMITS.origins) throw new CheckpointRefused("between one and eight origins");
   const origins = new Set(options.origins.map(originOf));
   if (origins.size !== options.origins.length) throw new CheckpointRefused("an origin is listed twice");
+  const browserOwn = new Set(options.browserOwn ?? []);
+  for (const name of browserOwn) if (typeof name !== "string" || !NAME.test(name)) throw new CheckpointRefused("a name of the browser's own is not a name");
+  const elsewhere = (origin: string): "refused-origin" | "refused-browser-own" => {
+    try {
+      return browserOwn.has(new URL(origin).hostname) ? "refused-browser-own" : "refused-origin";
+    } catch {
+      return "refused-origin";
+    }
+  };
   const upstreamMs = Math.min(options.shorter?.upstreamMs ?? CHECKPOINT_LIMITS.upstreamMs, CHECKPOINT_LIMITS.upstreamMs);
   const connectionMs = Math.min(options.shorter?.connectionMs ?? CHECKPOINT_LIMITS.connectionMs, CHECKPOINT_LIMITS.connectionMs);
 
@@ -203,11 +234,36 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
     kept.push(Object.freeze({ outcome, method: /^[A-Z]{1,16}$/.test(method) ? copyOf(method) : "?", origin: origins.has(origin) ? copyOf(origin) : "other", path: /^[\x21-\x7e]*$/.test(path) ? copyOf(path.slice(0, CHECKPOINT_LIMITS.path)) : "?", query: at !== -1 }));
   };
 
-  const marked = (request: http.IncomingMessage): boolean => {
+  /** Tickets that have been forwarded on. */
+  const used = new Set<string>();
+  /** Whether a request bears the mark; and, where tickets are asked for, its ticket (or `null` if it bears none that is one). */
+  const marked = (request: http.IncomingMessage): { ticket: string | null } | false => {
     const given = request.headers[CHECKPOINT_MARK_HEADER];
     if (typeof given !== "string" || mark === undefined) return false;
-    const bytes = Buffer.from(given);
-    return bytes.length === mark.length && timingSafeEqual(bytes, mark);
+    const bytes = Buffer.from(given.slice(0, mark.length));
+    if (bytes.length !== mark.length || !timingSafeEqual(bytes, mark)) return false;
+    const rest = given.slice(mark.length);
+    if (options.singleUse === undefined) return rest === "" ? { ticket: null } : false;
+    return { ticket: /^\.[0-9a-f]{32}$/.test(rest) ? copyOf(rest.slice(1)) : null };
+  };
+  /** Whether a marked request may go on: its ticket is new, or the engine says this further use is one it has seen coming. */
+  const mayGo = async (found: { ticket: string | null }, method: string, origin: string, target: string): Promise<boolean> => {
+    if (options.singleUse === undefined) return true;
+    if (found.ticket === null) return false;
+    if (!used.has(found.ticket)) {
+      if (used.size >= CHECKPOINT_LIMITS.tickets) return false;
+      used.add(found.ticket);
+      return true;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const asked = { ticket: found.ticket, method, origin, target };
+      return (await Promise.race([Promise.resolve().then(() => options.singleUse!.again(asked)), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), CHECKPOINT_LIMITS.againMs)))])) === true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   const refuse = (response: http.ServerResponse, status = 403) => {
@@ -318,19 +374,30 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
     response.on("error", () => response.destroy());
     if (closed) return void (request.resume(), refuse(response));
     if (!target.startsWith("/")) return void (note("refused-malformed", method, origin, "/"), request.resume(), refuse(response, 400));
-    if (!origins.has(origin)) return void (note("refused-origin", method, origin, target), request.resume(), refuse(response));
+    if (!origins.has(origin)) return void (note(elsewhere(origin), method, origin, target), request.resume(), refuse(response));
     // The name the request gives for itself is the one it was sent to, or it is not forwarded under either.
     if (request.headers.host !== new URL(origin).host) return void (note("refused-malformed", method, origin, target), request.resume(), refuse(response, 400));
-    if (!marked(request)) return void (note("refused-unmarked", method, origin, target), request.resume(), refuse(response));
+    const found = marked(request);
+    if (!found) return void (note("refused-unmarked", method, origin, target), request.resume(), refuse(response));
     // A released request that asks for its own length or addressee to be dropped on the way is not sent on.
     if (named(request.headers).some((name) => FRAMING.includes(name) || name === CHECKPOINT_MARK_HEADER)) return void (note("refused-malformed", method, origin, target), request.resume(), refuse(response, 400));
-    try {
-      forward(origin, request, response, target);
-    } catch {
-      note("upstream-failed", method, origin, target);
-      request.resume();
-      refuse(response, 502);
-    }
+    const go = () => {
+      try {
+        forward(origin, request, response, target);
+      } catch {
+        note("upstream-failed", method, origin, target);
+        request.resume();
+        refuse(response, 502);
+      }
+    };
+    // Without tickets, at once, as before. With them, when it is known that this is the one use of its ticket,
+    // or a further one the engine has seen coming; until then nothing of the request is sent anywhere.
+    if (options.singleUse === undefined) return go();
+    void mayGo(found, method, origin, target).then((may) => {
+      if (closed || response.destroyed) return void request.resume();
+      if (!may) return void (note("refused-reused", method, origin, target), request.resume(), refuse(response));
+      go();
+    });
   };
 
   // What the browser says inside a connection the checkpoint has ended for it: requests for one https origin.
@@ -400,7 +467,7 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       const origin = asked ? `https://${asked[1]}${asked[2] === "443" ? "" : `:${asked[2]}`}` : "other";
       const context = asked ? ending?.get(asked[1]!) : undefined;
       if (closed || !asked || !origins.has(origin) || context === undefined) {
-        note(asked ? "refused-origin" : "refused-malformed", "CONNECT", origin, "/");
+        note(asked ? elsewhere(origin) : "refused-malformed", "CONNECT", origin, "/");
         return void turnAway(socket);
       }
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");

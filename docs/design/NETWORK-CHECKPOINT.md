@@ -78,6 +78,9 @@ In memory, and nowhere else:
   (at most 512 characters), and whether there was a query. The origin is one from the list or the word
   `other`: a name that is not on the list is the asker's text and is not kept.
 
+- **Tickets that have been used**, where tickets are asked for ("The three parts together"): random text of
+  the engine's making and nothing of a request, up to 100,000; past that nothing more is forwarded on a ticket.
+
 No query, header, cookie or body is kept. The module writes no file and prints nothing; tests hold that, by
 its text and by running it in a process of its own.
 
@@ -347,30 +350,51 @@ exactly as before.
 3. The browser is started behind it. **If it cannot be had, the check is unverified (`browser-not-had`) and
    nothing is asked of the application, the setup included.** There is no other browser to fall back on.
 4. The check runner carries the check out as it always has: it sees every request the browser tells it of,
-   keeps the page from other hosts, counts writes. The one thing added is that a request to the target which
-   it lets go bears the checkpoint's mark. The page never sees the mark, and the application is not shown it.
-5. When the check is over, what the checkpoint counted is held against what the runner saw. The check is
-   **unverified, whatever it had come to**, if:
-   - the checkpoint refused anything (something without the mark, something for elsewhere, an upgrade,
-     something malformed): `request-not-accounted`;
-   - more was forwarded than the runner saw leave: `request-not-accounted`;
+   keeps the page from other hosts, counts writes. What is added: a request to the target which it lets go
+   bears the checkpoint's mark and **a ticket of the runner's own making, a new one for every request it lets
+   go**. The page never sees either, and the application is shown neither.
+5. **A ticket is good for one request.** The checkpoint forwards a ticket once. If the same ticket comes
+   again, the checkpoint asks the runner whether this is a request it has seen follow from the first: the
+   browser sent on by an answer, to that method and that address. The runner says yes once for each such
+   request the browser has told it of, and waits up to a second for the browser to tell it. Anything else on
+   a used ticket is refused before the application sees it (`refused-reused`).
+6. When the check is over **and the browser is ended**, what the checkpoint counted is held against what the
+   runner saw. The check is **unverified, whatever it had come to**, if:
+   - the checkpoint refused anything that was for the target (something without the mark, something on a
+     used ticket, an upgrade, something malformed), or anything that was for a place nobody knows:
+     `request-not-accounted`;
+   - more was forwarded than the runner saw leave, or nothing was forwarded where the runner saw something:
+     `request-not-accounted`;
    - anything failed on the way to the application: `request-failed`.
    A check that already said nothing keeps its own reason.
-6. The browser and the checkpoint are ended and the directory removed, however the check ended, also when it
-   was given up while the browser was still starting.
+7. The browser and the checkpoint are ended and the directory removed before this part returns, however the
+   check ended. A check given up while its browser was still starting waits for that start to end, and ends
+   what it started.
 
-Why the fifth step is needed, measured: a page can tell the browser to load another page ahead of time
+Why tickets, found by the independent review of the first version of this part: the browser sends a request
+a second time by itself, with every header of the first and without a word to the engine, when an answer asks
+for a password the page's script has given, and when an answer says the request timed out. With a mark alone
+the second sending was forwarded. Counting did not catch it for certain: a page can make a request that is
+seen and never sent, and then as many were seen as went through. A check was "verified" whose purchase was
+made by a request the engine never saw. With tickets the second sending is refused where it arrives, and a
+test holds that case as the review made it.
+
+Why the sixth step is still needed, measured: a page can tell the browser to load another page ahead of time
 (speculation rules). The browser does that from where no page event shows it, so the runner neither sees it
-nor lets it go. Without the checkpoint such a request reaches the application unseen. With it, it is refused
-there, and the check says nothing. A test holds this.
+nor lets it go, and it bears no mark. Without the checkpoint such a request reaches the application unseen.
+With it, it is refused there, and the check says nothing. A test holds this.
 
-The browser also sends things for itself and for no page (measured: it asks after an account to sign in to
-and registers for messages, some seconds after it starts). They were refused at the checkpoint, and by the
-fifth step every check was unverified. The browser is now told that those services are at an address where
-nothing is, and it does not send them. If a later browser sends something else of its own, checks will be
-unverified again, not wrongly verified.
+**The browser's own asking.** The browser, as it is shipped, also asks for things for itself and for no page:
+its maker's services for signing in, for updating its parts, for the time and for messages (measured; some
+tens of askings in a check). Each is refused at the checkpoint like anything else that is not the target, and
+nothing leaves. They are counted apart (`refused-browser-own`), by a short list of names kept beside the
+browser's launcher, and do not make a check say nothing. A request for any other place that is not the
+target does: nobody can say whose it was. A test starts the browser as it is shipped and holds that every name
+it asks for by itself is on the list; a browser that begins to ask for another makes that test fail and
+checks say nothing, not wrongly something. (The first version told the browser where not to send these; that
+did not hold for the browser as shipped, and the launcher is as it was.)
 
-**What is given back** is the runner's record and six numbers from the checkpoint. Fixed words and numbers
+**What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
 only: no address, path, header or body of any request is kept, written or printed by this part, and the
 checkpoint's notes, which hold paths, are not read. A test looks for a made-up secret in the path and finds
 none in the record, and holds that nothing is said aloud.
@@ -382,7 +406,13 @@ none in the record, and holds that nothing is said aloud.
 - **Carried out against applications made in the tests, over plain http on this machine.** Over https each
   part is tested by itself (the checkpoint's own tests); the three together are not yet.
 - **A page that uses a socket (WebSocket) to its own host** was let through by the runner; behind the
-  checkpoint it is refused there, and the check is unverified.
+  checkpoint it is refused there, and the check is unverified. So is a page that offers a file to save.
+- **An application that asks for a password in the browser's own way (HTTP authentication) cannot be
+  verified**: the browser's second sending is refused. Signing in through a page's own form is not affected.
+- **The list of the browser's own names is by name only.** A request nobody saw, for one of those names, is
+  taken for the browser's own. It is refused all the same and reaches nothing.
+- **Not tried by the review**: what the browser may send of itself for an answer's early hints, for a newer
+  protocol an answer advertises, for reports an answer asks for, and anything over https.
 - **A page that loads something ahead of time, or anything else the browser sends unseen, makes its check
   unverified.** That is the rule working, and it means such applications cannot be verified yet.
 - **How the intended act's request is told from another, and leave-time by what is observed**, are part c2.

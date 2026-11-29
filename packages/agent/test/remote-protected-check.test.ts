@@ -5,18 +5,19 @@
 // Whether such a browser can be had depends on the machine. Where it can, these tests carry checks out in it.
 // Where it cannot, they show that the check says nothing and asks nothing of the application.
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
+import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import { Binding } from "../src/remote/binding.ts";
 import { UNVERIFIED_REASONS } from "../src/remote/check.ts";
 import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
-import { namespaceCommand } from "../src/remote/isolated.ts";
+import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
 import { carryOutProtectedCheck, notAccounted, type NetworkCounts, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 
@@ -50,7 +51,7 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // ---- a stand-in application ----------------------------------------------------
 
 type Ledger = { balance: number; count: number; requests: string[]; marked: number };
-type Extra = { account?: string; purchase?: (ledger: Ledger) => void };
+type Extra = { account?: string; buy?: string; purchase?: (ledger: Ledger) => void; more?: (key: string, request: IncomingMessage, response: ServerResponse, ledger: Ledger) => boolean };
 /** An account with a balance, a page to buy on, and a purchase that adds 100 to the balance. The address has something in it nobody else is to see. */
 const TOKEN = "tok-5f1d-not-for-reports";
 async function app(extra: Extra = {}): Promise<{ baseUrl: string; server: Server; ledger: Ledger }> {
@@ -63,8 +64,9 @@ async function app(extra: Extra = {}): Promise<{ baseUrl: string; server: Server
       if (request.headers[CHECKPOINT_MARK_HEADER] !== undefined) ledger.marked += 1;
       const key = `${request.method} ${(request.url ?? "/").split("?")[0]}`;
       const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(page(body));
+      if (extra.more?.(key, request, response, ledger)) return;
       if (key === `GET /${TOKEN}/account`) return void html(`<p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p>${extra.account ?? ""}`);
-      if (key === `GET /${TOKEN}/buy`) return void html(`<button onclick="fetch('/${TOKEN}/purchase', { method: 'POST' })">Buy</button>`);
+      if (key === `GET /${TOKEN}/buy`) return void html(extra.buy ?? `<button onclick="fetch('/${TOKEN}/purchase', { method: 'POST' })">Buy</button>`);
       if (key === `POST /${TOKEN}/purchase`) {
         (extra.purchase ?? ((held) => void ((held.balance += 100), (held.count += 1))))(ledger);
         return void response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
@@ -113,7 +115,9 @@ function bound(change: Record<string, unknown> = {}): { binding: Binding; criter
 }
 const carry = (baseUrl: string, change: Record<string, unknown> = {}, runId = "run-1") => carryOutProtectedCheck({ baseUrl, runId, ...bound(change) });
 
-const NONE: NetworkCounts = { forwarded: 0, "refused-unmarked": 0, "refused-origin": 0, "refused-upgrade": 0, "refused-malformed": 0, "upstream-failed": 0 };
+const NONE: NetworkCounts = { forwarded: 0, "refused-unmarked": 0, "refused-origin": 0, "refused-browser-own": 0, "refused-reused": 0, "refused-upgrade": 0, "refused-malformed": 0, "upstream-failed": 0 };
+/** The counts with what may be there in any check put to nothing: what was forwarded, and the browser's own asking after its maker's services. */
+const butOrdinary = (counts: NetworkCounts): NetworkCounts => ({ ...counts, forwarded: 0, "refused-browser-own": 0 });
 /** What a record may hold: fixed words and numbers. Nothing of any request. */
 function holdsNothingOfARequest(record: ProtectedCheckRecord, baseUrl: string) {
   const text = JSON.stringify(record);
@@ -142,7 +146,7 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     assert.equal(ledger.count, 1);
     // All of it went through the checkpoint, each with the engine's mark, and the application was shown no mark.
     assert.ok(record.network);
-    assert.deepEqual({ ...record.network, forwarded: 0 }, NONE);
+    assert.deepEqual(butOrdinary(record.network), NONE);
     assert.equal(record.network.forwarded, ledger.requests.length);
     assert.ok(record.network.forwarded > 0 && record.network.forwarded <= record.requestsSeen);
     assert.equal(ledger.marked, 0);
@@ -162,7 +166,7 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       assert.equal(record.outcome, "failed", JSON.stringify(record));
       assert.equal(record.contradictionSeen, true);
       assert.equal(ledger.count, 1);
-      assert.deepEqual({ ...record.network!, forwarded: 0 }, NONE);
+      assert.deepEqual(butOrdinary(record.network!), NONE);
       holdsNothingOfARequest(record, baseUrl);
     } finally {
       await close(server);
@@ -199,11 +203,125 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     try {
       const record = await carry(baseUrl);
       assert.equal(record.outcome, "verified", JSON.stringify(record));
-      assert.deepEqual({ ...record.network!, forwarded: 0 }, NONE);
+      assert.deepEqual(butOrdinary(record.network!), NONE);
       assert.equal(reached, 0);
     } finally {
       await close(server);
       await close(other);
+    }
+  });
+
+  test("a request the browser sends a second time by itself, with what the engine let the first go on, is refused before the application sees it", async () => {
+    // The purchase asks for a password. The page gives one in its script, so the browser, told no, sends the
+    // request again by itself with the password: the engine is told of one request and of one answer. What it
+    // put on the first is on the second. And the page makes a request that is seen and never sent, so that as
+    // many were seen as went through. (The independent review of this part got "verified" this way, with the
+    // purchase made by a request the engine never saw.)
+    const again = `<button onclick="const x=new XMLHttpRequest();x.open('POST','/${TOKEN}/purchase',true,'u','p');x.onload=()=>{const c=new AbortController();fetch('/${TOKEN}/never',{signal:c.signal}).catch(()=>{});c.abort();location.reload()};x.send()">Buy</button>`;
+    const { baseUrl, server, ledger } = await app({
+      buy: again,
+      more: (key, request, response, held) => {
+        if (key !== `POST /${TOKEN}/purchase`) return false;
+        if (request.headers.authorization === undefined) return (response.writeHead(401, { "www-authenticate": 'Basic realm="x"' }).end(), true);
+        held.balance += 100;
+        held.count += 1;
+        return (response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}'), true);
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "unverified", JSON.stringify(record));
+      // The second sending never reached the application: one purchase request, without a password, and nothing bought.
+      assert.deepEqual(ledger.requests.filter((line) => line.includes("/purchase")), [`POST /${TOKEN}/purchase`]);
+      assert.equal(ledger.count, 0);
+      assert.ok(record.network!["refused-reused"] > 0, JSON.stringify(record.network));
+      holdsNothingOfARequest(record, baseUrl);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("the same when the application says the request timed out and the browser tries again", async () => {
+    let asked = 0;
+    const { baseUrl, server } = await app({
+      account: `<script>fetch('/${TOKEN}/slow')</script>`,
+      more: (key, _request, response) => {
+        if (key !== `GET /${TOKEN}/slow`) return false;
+        asked += 1;
+        // Once per connection kept open: the browser takes that for a connection gone stale, and asks again.
+        return (response.writeHead(asked % 2 === 1 ? 408 : 200, { "content-type": "text/plain", connection: asked % 2 === 1 ? "close" : "keep-alive" }).end("x"), true);
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "unverified", JSON.stringify(record));
+      // Whichever way the browser took it: nothing went through that the engine had not let go, once.
+      assert.ok(record.network!.forwarded <= record.requestsSeen);
+      if (record.reason === "request-not-accounted") assert.ok(record.network!["refused-reused"] > 0, JSON.stringify(record.network));
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("an answer that sends the browser on, within the target, is followed: the next request is one the engine saw coming", async () => {
+    // The purchase answers by sending the browser on to another address of the application's, as many do.
+    const { baseUrl, server, ledger } = await app({
+      more: (key, _request, response, held) => {
+        if (key === `POST /${TOKEN}/purchase`) {
+          held.balance += 100;
+          held.count += 1;
+          return (response.writeHead(303, { location: `/${TOKEN}/done?n=1` }).end(), true);
+        }
+        if (key === `GET /${TOKEN}/done`) return (response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}'), true);
+        return false;
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+      assert.deepEqual(ledger.requests.filter((line) => line.includes("/done")), [`GET /${TOKEN}/done?n=1`]);
+      assert.equal(record.network!.forwarded, ledger.requests.length);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("what the browser sends unseen to somewhere nobody knows makes the check say nothing; its own asking after its maker's services does not", async () => {
+    // Loaded ahead of time from another host: never shown to the engine, refused at the checkpoint, and not a
+    // name the browser is known to ask for by itself.
+    const ahead = `<script type="speculationrules">{"prefetch":[{"urls":["http://somewhere-else.example/ahead"]}]}</script><a href="http://somewhere-else.example/ahead">x</a>`;
+    const { baseUrl, server } = await app({ account: ahead });
+    try {
+      const record = await carry(baseUrl);
+      // Whether this browser loads ahead from another host at all is its own affair. If it did, the check says nothing.
+      if (record.network!["refused-origin"] > 0) assert.deepEqual([record.outcome, record.reason], ["unverified", "request-not-accounted"]);
+      else assert.equal(record.outcome, "verified", JSON.stringify(record));
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("a check given up while its browser is still starting leaves nothing behind when it returns", async () => {
+    const { baseUrl, server, ledger } = await app();
+    // A tool for namespaces that takes its time: the check's own limit passes while the browser is being started.
+    const slow = mkdtempSync(path.join(ownTemporary, "slow-"));
+    const real = (process.env.PATH ?? "").split(":").map((directory) => path.join(directory, "unshare")).find((file) => existsSync(file))!;
+    writeFileSync(path.join(slow, "unshare"), `#!/bin/sh\nif [ "$1" = "--user" ] && [ "$#" -gt 5 ]; then sleep 7; fi\nexec ${real} "$@"\n`);
+    chmodSync(path.join(slow, "unshare"), 0o755);
+    const path0 = process.env.PATH;
+    const [processes, written] = [started(), leftBehind().length];
+    process.env.PATH = [slow, ...(path0 ?? "").split(":")].join(":");
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), limitMs: 1 });
+      assert.deepEqual([record.outcome, record.reason], ["unverified", "time-ran-out"]);
+      // At the moment it returns: no process of its own, nothing written, and nothing asked of the application.
+      assert.equal(started(), processes, "a process was left behind");
+      assert.equal(leftBehind().length, written, "something written was left behind");
+      assert.deepEqual(ledger.requests, []);
+    } finally {
+      process.env.PATH = path0;
+      await close(server);
     }
   });
 
@@ -279,6 +397,38 @@ describe("where the protected browser cannot be had, the check says nothing and 
   });
 });
 
+// ---- what the browser asks for by itself ---------------------------------------
+
+test("what this browser asks for by itself, for no page, is on the list of its own names, every one", async () => {
+  // The browser as it is shipped, sent through a stand-in for a proxy that answers nothing and writes down who
+  // was asked for. It is shown one empty page and left alone. (No request leaves this machine.)
+  const asked = new Set<string>();
+  const proxy = createServer((request, response) => {
+    try {
+      const url = new URL(request.url ?? "");
+      if (url.hostname !== "page.example") asked.add(url.hostname);
+    } catch {}
+    response.writeHead(url200(request) ? 200 : 502, { "content-type": "text/html" }).end("<p>nothing</p>");
+  });
+  const url200 = (request: IncomingMessage) => (request.url ?? "").startsWith("http://page.example/");
+  proxy.on("connect", (request, socket) => {
+    asked.add((request.url ?? "").replace(/:\d+$/, ""));
+    socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({ executablePath: chromium.executablePath(), proxy: { server: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, bypass: "<-loopback>" }, args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"] });
+  try {
+    const page = await browser.newPage();
+    await page.goto("http://page.example/");
+    await pause(20_000);
+  } finally {
+    await browser.close();
+    await close(proxy);
+  }
+  const unknown = [...asked].filter((name) => !(BROWSER_OWN_NAMES as readonly string[]).includes(name)).sort();
+  assert.deepEqual(unknown, [], `this browser asks, by itself, for names that are not on the list: ${unknown.join(", ")}`);
+});
+
 // ---- the rule by itself --------------------------------------------------------
 
 test("anything refused, anything that failed on the way, and anything forwarded that was not seen, is unaccounted", () => {
@@ -287,7 +437,12 @@ test("anything refused, anything that failed on the way, and anything forwarded 
   // Fewer forwarded than seen is ordinary: the browser gave a request up before it was sent.
   assert.equal(notAccounted({ ...NONE, forwarded: 11 }, 12), undefined);
   assert.equal(notAccounted({ ...NONE, forwarded: 13 }, 12), "request-not-accounted");
-  for (const outcome of ["refused-unmarked", "refused-origin", "refused-upgrade", "refused-malformed"] as const) assert.equal(notAccounted({ ...NONE, forwarded: 3, [outcome]: 1 }, 12), "request-not-accounted", outcome);
+  for (const outcome of ["refused-unmarked", "refused-origin", "refused-reused", "refused-upgrade", "refused-malformed"] as const) assert.equal(notAccounted({ ...NONE, forwarded: 3, [outcome]: 1 }, 12), "request-not-accounted", outcome);
+  // The browser's own asking after its maker's services, refused like everything else, is accounted for: it is the browser's.
+  assert.equal(notAccounted({ ...NONE, forwarded: 3, "refused-browser-own": 40 }, 12), undefined);
+  // Seen, and nothing forwarded at all: what the runner saw did not go through the checkpoint.
+  assert.equal(notAccounted(NONE, 1), "request-not-accounted");
+  assert.equal(notAccounted({ ...NONE, "refused-browser-own": 2 }, 5), "request-not-accounted");
   assert.equal(notAccounted({ ...NONE, forwarded: 3, "upstream-failed": 1 }, 12), "request-failed");
   // A refusal is told before a failure.
   assert.equal(notAccounted({ ...NONE, "upstream-failed": 1, "refused-unmarked": 1 }, 12), "request-not-accounted");
