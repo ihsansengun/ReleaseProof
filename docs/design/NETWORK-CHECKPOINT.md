@@ -400,14 +400,66 @@ did not hold for the browser as shipped, and the launcher is as it was.)
 
 **Leaving a page (part c2a).** Outside this part the runner switches a page's script off before closing it,
 and a page that had anything registered for being left makes its check say nothing, because what such a page
-sends as it is left is shown to nobody. Behind tickets that reason is gone: what a page sends as it is left
-either is told to the engine, and is then counted like any other request (a write nobody approved ends the
-check), or is not, and then bears no ticket and is refused at the checkpoint, which ends the check when the
-counts are read. So here a page is left as a person leaves it, with its script on, and is judged by what it
+sends as it is left is shown to nobody. Behind tickets that reason is gone. What a page sends as it is left
+is, as the browser library has it, not shown to the engine at all (measured by the review of this part: in
+about fifty runs, never), so it bears no ticket and is refused at the checkpoint, which ends the check when
+the counts are read. Were it shown to the engine, it would be counted like any other request, and a write
+nobody approved ends the check. A third thing happens too: the browser does not send it at all before it is
+ended, and then nothing happened and the check goes on; so the same page may be verified in one run and say
+nothing in the next, and in neither has the application heard anything. So here a page is left as a person leaves it, with its script on, and is judged by what it
 sends and not by its having something registered. A page whose framework only notes that it is going (as
 the synthetic shop's does) can be verified. Tests hold: such a page is verified; a page that writes as it is
 left, by a beacon, by a request that outlives it, or by an ordinary request, is never verified or failed.
 The rule outside this part is unchanged.
+
+**A write nobody approved (part c2b).** Behind tickets, a write (anything but GET or HEAD, and not one the
+binding lists as background) that is sent while no act is under way is held by the runner before it is sent,
+and is not sent: the application does not hear of it, and the check says nothing (`uncounted-write`). Outside
+this part such a write is let go and then ends the check, as before. (This is about what the runner is shown
+to hold. Where an act's own write is answered by sending the browser on with its method kept, the request
+that follows is not shown to the runner to hold; it is let through once as a request that follows, and the
+check says nothing, as before this part.)
+
+**A read the page gives up itself (part c2b).** A request that is cancelled ended a check, unless the engine
+had caused it (a page it closed, an act it carried out). Measured on the synthetic shop: its framework begins
+to load, ahead of time, the pages its links lead to, by requests of its own script, and gives those up again
+itself; in the browser as it is shipped every page of the shop does so, with or without the checkpoint, and
+so no check of the shop could come to anything. So a read (GET or HEAD) that the page asked for by its own
+script and that was cancelled, with no act under way and the page not being closed, no longer ends a check by
+itself, and the record says how many there were (`readsGivenUp`). What the engine cannot tell is a read given
+up on purpose from one the page stopped waiting for (a page that shows a placeholder until its own numbers
+come, and gives up after a while). Therefore:
+
+- a check that is **verified** stays verified: the expected value was shown, steadily, on pages opened anew;
+- a check whose final readings all showed another value, taken from a page that gave a read up, is **not
+  failed**: it says nothing (`read-given-up`), and the record keeps that the other value was seen. Something
+  not observed is never a failure. (Found by the independent review of this part, with a page that stops
+  waiting for a slow answer: the first version called an application with the right balance failed.)
+
+For an application whose every page gives reads up, as the synthetic shop's does, this means a wrong value is
+reported as seen and not as a failure. Letting such a check fail needs the approver to say which reads a
+page may give up, which is a field of the binding (format version 2) and the owner's decision.
+
+A write that is given up, a page or a part of a page (script, style, picture, a stream, a frame's page) that
+is given up, and a request that fails in any other way, stop the check as before. Behind the checkpoint there
+is one more case: a read given up after the checkpoint has sent it on and before its answer has begun is
+counted there as failed on the way, and the check says nothing (`request-failed`); so behind the checkpoint a
+given-up read is passed over only if it was given up before it was sent or while its answer was arriving.
+
+**Which request is the pressed element's own: not built here.** An act that is to cause a write is told, as
+before, by method and address, by there being exactly one write while the act is under way, and by the
+runner's rules about which document sent it. Two versions of a further rule were built and withdrawn: reading
+the form the pressed element belongs to, and counting a write as "form-bound" when it carried that form's
+fields. Two independent reviews showed that it could not be made to mean what it said at this layer. What a
+form will send is the page's to change up to the moment it is sent; reading it as the browser would is a
+large surface with many small differences; a page's own script can send the same fields itself while the act
+is under way, and nothing tells that from the press; and one widely used library sends, beside the form's
+fields, a field of its own that says what the server is to do with them. A count that can be wrong is worse
+than none, so none is given. The structural answer is in the binding, not in the page: **the approver signs
+what the act's request must carry** (which fields, with which values, typed or fixed), and the runner holds
+the request against that. That needs a field of the binding and of the text the approver sees, which is
+format version 2 (docs/design/BINDING-FORMAT-V2.md), and it is a gate before any trusted verdict: until then
+an act's write is identified no better than by method, address and count.
 
 **What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
 only: no address, path, header or body of any request is kept, written or printed by this part, and the
@@ -430,7 +482,8 @@ none in the record, and holds that nothing is said aloud.
   protocol an answer advertises, for reports an answer asks for, and anything over https.
 - **A page that loads something ahead of time, or anything else the browser sends unseen, makes its check
   unverified.** That is the rule working, and it means such applications cannot be verified yet.
-- **How the intended act's request is told from another** is part c2b. The runner's rule for it is as it was.
+- **What the act's request must carry is not held against anything yet**: see "Which request is the pressed
+  element's own" above. A gate before any trusted verdict.
 - **What a page writes to the browser's own storage as it is left** is seen by nothing here. Each check has
   a browser of its own, ended with the check, so nothing of it outlives the check.
 - **A start of about a second** is added to every check, for the browser.
@@ -443,7 +496,8 @@ none in the record, and holds that nothing is said aloud.
 | b | A browser that cannot go round it, kept from the engine's files and processes; a check refuses to run otherwise | built |
 | c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
 | c2a | Leave-time by what is observed | built, used by no run |
-| c2b | How the intended act's request is told from another | not started |
+| c2b | A write nobody approved is not sent; a read the page gives up itself stops no check | built, used by no run |
+| later | What the act's request must carry, signed by the approver (format version 2) | not started; a gate |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The
 existing restrictions of the runner stay as they are until c is built and reviewed.

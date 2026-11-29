@@ -64,6 +64,11 @@ export const UNVERIFIED_REASONS = [
   "leave-script-suppressed",
   "error-answer",
   "request-failed",
+  /**
+   * Every final reading showed another value than the expected one, and a page those readings were taken from
+   * had given up a read of its own: what it showed may be what it shows without what it gave up. Not a failure.
+   */
+  "read-given-up",
   /** The browser the check was to be carried out in could not be had. Nothing was asked of the application. */
   "browser-not-had",
   /** Something was sent for the check that the engine did not see or did not let go: what the application then held is not known. */
@@ -101,6 +106,8 @@ export type CheckRecord = {
   readonly finalReadings: readonly FinalReading[];
   readonly stepsDone: number;
   readonly writesCounted: number;
+  /** How many reads a page asked for by its own script and gave up itself. They stop no check; they are told here. */
+  readonly readsGivenUp: number;
   /** How many requests to the target the browser told the engine of, each step of an answer that sent it on counted. */
   readonly requestsSeen: number;
   /** When the last counted write was answered, in milliseconds since the check began. The settling time runs from here. */
@@ -646,6 +653,10 @@ export type CheckOptions = {
    * lets go, into `header`. What reads it forwards a ticket once. When the browser is sent on by an answer it
    * sends the next request with the same header: `followed` is handed the engine's answer to "is this a request
    * you have seen follow from the one you let go on this ticket?", which is yes once for each such request seen.
+   *
+   * Given only by what has a browser whose every way out is something that forwards a ticket once and refuses
+   * all else: with this, the runner leaves pages with their script on and does not let go a write nobody
+   * approved, and both rest on nothing reaching the application that bears no ticket.
    */
   readonly released?: { readonly header: string; mark(): string; followed(seen: (asked: { ticket: string; method: string; origin: string; target: string }) => Promise<boolean>): void };
   /** The target's address. Only its origin is used: a binding's paths are paths of the origin. */
@@ -695,8 +706,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     bindingId: binding.id,
     bindingSha256: bindingSha256(binding),
   };
-  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
-  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0 } as const;
+  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
+  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0 } as const;
 
   // Against the criteria text first: a binding for another text is not looked at further.
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
@@ -721,7 +732,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   };
 
   // What the check has come to so far. Kept outside the try so that a stop can report it.
-  const progress: { stepsDone: number; writesCounted: number; requestsSeen: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, requestsSeen: 0, contradictionSeen: false, finalReadings: [] };
+  const progress: { stepsDone: number; writesCounted: number; requestsSeen: number; readsGivenUp: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0, contradictionSeen: false, finalReadings: [] };
   let context: BrowserContext | undefined;
   let watching: Watch | undefined;
   const body = async (): Promise<CheckRecord> => {
@@ -758,7 +769,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       context = undefined;
       throw new Stop("time-ran-out");
     }
-    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1));
+    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1), () => void (progress.readsGivenUp += 1));
     watching = watch;
 
     /** Stops the check if anything has gone wrong anywhere in it so far. */
@@ -883,6 +894,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
 
     // 4. The final readings: the first at once, the last not before the approved time has passed since the last
     // write (in a check with no write, since its first step), the others spread between.
+    // From here on every page that is open is one a final reading is taken from.
+    const givenUpBefore = progress.readsGivenUp;
     const count = binding.settling.readings;
     const from = now();
     const to = Math.max(from, (lastWriteAt ?? firstStepAt) + binding.settling.within * 1_000);
@@ -939,6 +952,10 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // The engine kept a page from what it had registered to do on being left. Whatever that was, it was not done.
     if (watch.leaveSuppressed) throw new Stop("leave-script-suppressed");
     if (verified) return record({ outcome: "verified", expected, ...progress });
+    // Or what a page shows when a read of its own was given up: a page that gives up waiting for its own
+    // numbers shows what it shows without them. That is something not observed, and is never a failure. Asked
+    // here, when every page is closed and everything it sent is accounted for: the held reading included.
+    if (contradicted && progress.readsGivenUp > givenUpBefore) throw new Stop("read-given-up");
     if (contradicted) return record({ outcome: "failed", expected, ...progress });
     throw new Stop("final-readings-disagree");
   } catch (error) {
@@ -1043,7 +1060,7 @@ type Watch = {
  * way if there is one, something gone wrong if there is none, and passed over
  * only if the binding lists it as background.
  */
-async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void): Promise<Watch> {
+async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void, givenUp: () => void): Promise<Watch> {
   let window: ActWindow | undefined;
   const writes = new Map<Request, Written>();
   const watch: Watch = {
@@ -1112,7 +1129,15 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
   });
   await context.route("**/*", (route) => {
     // Let go to the target with the engine's mark and a ticket of its own on it, where there is a mark to put on. Nothing else bears it.
-    if (toTarget(route.request())) {
+    const aimed = toTarget(route.request());
+    if (aimed) {
+      const method = route.request().method();
+      // A write nobody approved, sent while no act is under way: behind tickets it need not be let go to be
+      // noticed. It is held here before it is sent, and is not sent; the application does not hear of it.
+      if (released && !window && method !== "GET" && method !== "HEAD" && !listed(binding.background, method, aimed)) {
+        watch.wrong ??= "uncounted-write";
+        return route.abort();
+      }
       if (!released) return route.continue();
       const ticket = randomBytes(16).toString("hex");
       tickets.set(route.request(), ticket);
@@ -1189,6 +1214,16 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // Cancelled because the engine itself closed the page it had finished with.
     if (cancelled && page && watch.closing.has(page)) return;
     if (cancelled && window) return void (window.aborted += 1);
+    // A read the page asked for by its own script and gave up itself, as a framework does with pages it had begun
+    // to load ahead for links nobody followed. It is the page's own doing and not the engine's (what the engine
+    // ends is told apart above: a page it closes, an act it carries out; what the engine refuses fails otherwise
+    // than by being cancelled), it changed nothing at the application, and anybody's browser shows the page the
+    // same way. The check goes on, and the record says how many there were; but the engine cannot tell a read
+    // given up on purpose from one the page stopped waiting for, so a check whose final readings were taken from
+    // a page that gave one up never ends failed (see where the verdict is reached). A write given up, a page or
+    // anything of a page (script, style, picture) given up, and anything that fails otherwise, stops the check
+    // as before.
+    if (cancelled && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void givenUp();
     // A request that fails because its answer sent the browser to a host the engine blocks is that, and not a
     // failure of the application's. The browser may tell of the failure before it tells of the answer: the answer
     // is asked for, and until it is known the request counts as in flight, so that no step goes on without it.

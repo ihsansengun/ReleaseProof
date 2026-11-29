@@ -122,7 +122,7 @@ const butOrdinary = (counts: NetworkCounts): NetworkCounts => ({ ...counts, forw
 function holdsNothingOfARequest(record: ProtectedCheckRecord, baseUrl: string) {
   const text = JSON.stringify(record);
   for (const kept of [TOKEN, "/account", "/purchase", "/buy", new URL(baseUrl).host, new URL(baseUrl).port, CHECKPOINT_MARK_HEADER]) assert.equal(text.includes(kept), false, `the record holds ${kept}`);
-  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "finalReadings", "stepsDone", "writesCounted", "requestsSeen", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
+  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "finalReadings", "stepsDone", "writesCounted", "requestsSeen", "readsGivenUp", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
   if (record.network) assert.deepEqual(Object.keys(record.network).sort(), [...CHECKPOINT_OUTCOMES].sort());
 }
 
@@ -390,10 +390,15 @@ describe("a check in the browser that can reach nothing but the target", { skip:
         const record = await carry(baseUrl);
         // A read the engine saw and let go is a read like any other. Anything else sent on leaving: the check says nothing.
         if (how.startsWith("a read")) {
-          if (record.outcome !== "unverified") assert.equal(record.network!.forwarded <= record.requestsSeen, true);
+          if (record.outcome !== "unverified") assert.deepEqual([record.network!.forwarded <= record.requestsSeen, left], [true, 0]);
         } else {
           assert.equal(record.outcome, "unverified", `${JSON.stringify(record)} (the application heard of it ${left} times)`);
           assert.ok(["uncounted-write", "request-not-accounted", "request-failed", "page-not-at-rest"].includes(record.reason!), record.reason);
+          // And the application never heard of it: it was stopped, not only noticed.
+          assert.equal(left, 0, "what the page sent as it was left reached the application");
+          // As this browser library has it, what a page sends once it is being closed is not shown to the engine at
+          // all: it is at the checkpoint that it stops. Held here, so that a library that begins to show it is noticed.
+          if (record.reason === "request-not-accounted") assert.ok(record.network!["refused-unmarked"] > 0 && record.requestsSeen <= 9, JSON.stringify(record));
         }
         holdsNothingOfARequest(record, baseUrl);
       } finally {
@@ -401,6 +406,77 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       }
     });
   }
+
+  test("a write sent while no act is under way is not let go at all, and the check says nothing", async () => {
+    let extra = 0;
+    const { baseUrl, server } = await app({
+      account: `<script>fetch('/${TOKEN}/extra', { method: 'POST', body: 'x' })</script>`,
+      more: (key, _request, response) => {
+        if (key !== `POST /${TOKEN}/extra`) return false;
+        extra += 1;
+        return (response.writeHead(204).end(), true);
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "unverified", JSON.stringify(record));
+      assert.equal(extra, 0, "the application heard of a write nobody approved");
+    } finally {
+      await close(server);
+    }
+  });
+
+  // ---- a read the page gives up itself ----
+
+  /** As a framework does with what it had begun to load ahead for a link nobody followed: asked for, and given up. */
+  const givesUp = `<script>{ const stop = new AbortController(); fetch('/${TOKEN}/ahead-of-a-link', { signal: stop.signal }).catch(() => {}); stop.abort(); }</script>`;
+
+  test("a read the page asks for by its own script and gives up itself does not stop a check that is verified", async () => {
+    const { baseUrl, server } = await app({ account: givesUp, buy: `${givesUp}<button onclick="fetch('/${TOKEN}/purchase', { method: 'POST' })">Buy</button>` });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+      assert.ok(record.readsGivenUp > 0);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("but no check whose final readings come from a page that gave a read up ends failed: what it showed may be what it shows without it", async () => {
+    const { baseUrl, server } = await app({ account: givesUp, purchase: (held) => void (held.count += 1) });
+    try {
+      const record = await carry(baseUrl);
+      assert.deepEqual([record.outcome, record.reason], ["unverified", "read-given-up"], JSON.stringify(record));
+      // The other value was seen, and the record says so; it is not called a failure.
+      assert.equal(record.contradictionSeen, true);
+      assert.ok(record.readsGivenUp > 0);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("a write given up, and a part of the page given up, stop the check as before", async () => {
+    for (const page of [
+      `<script>{ const stop = new AbortController(); fetch('/${TOKEN}/purchase', { method: 'POST', signal: stop.signal }).catch(() => {}); stop.abort(); }</script>`,
+      `<script>{ const picture = new Image(); picture.src = '/${TOKEN}/slow-picture'; setTimeout(() => { picture.src = ''; }, 30); }</script>`,
+    ]) {
+      const { baseUrl, server } = await app({
+        account: page,
+        more: (key, _request, response) => {
+          if (key !== `GET /${TOKEN}/slow-picture`) return false;
+          setTimeout(() => response.writeHead(200, { "content-type": "image/png" }).end(), 2_000);
+          return true;
+        },
+      });
+      try {
+        const record = await carry(baseUrl);
+        assert.equal(record.outcome, "unverified", `${page}: ${JSON.stringify(record)}`);
+      } finally {
+        await close(server);
+      }
+    }
+  });
 
   test("a check that says nothing for a reason of its own keeps that reason", async () => {
     const { baseUrl, server } = await app();
@@ -521,14 +597,16 @@ test("the engine says yes for a request it saw follow, by its ticket, its method
 
 test("what this browser asks for by itself, for no page, is on the list of its own names, every one", async () => {
   // The browser as it is shipped, sent through a stand-in for a proxy that answers nothing and writes down who
-  // was asked for. It is shown one empty page and left alone. (No request leaves this machine.)
+  // was asked for. It is shown one page with a form, which is typed into and sent, and left alone. (No request
+  // leaves this machine.)
   const asked = new Set<string>();
   const proxy = createServer((request, response) => {
     try {
       const url = new URL(request.url ?? "");
       if (url.hostname !== "page.example") asked.add(url.hostname);
     } catch {}
-    response.writeHead(url200(request) ? 200 : 502, { "content-type": "text/html" }).end("<p>nothing</p>");
+    // A page with a form in it, as most have: the browser asks its maker about forms too.
+    response.writeHead(url200(request) ? 200 : 502, { "content-type": "text/html" }).end(`<form method="post" action="/save"><label>Quantity <input type="number" name="quantity"></label><label>Email <input name="email"></label><label>Card number <input name="card"></label><button name="go" value="buy">Buy</button></form>`);
   });
   const url200 = (request: IncomingMessage) => (request.url ?? "").startsWith("http://page.example/");
   proxy.on("connect", (request, socket) => {
@@ -540,6 +618,11 @@ test("what this browser asks for by itself, for no page, is on the list of its o
   try {
     const page = await browser.newPage();
     await page.goto("http://page.example/");
+    // Typed into and sent, as a check does.
+    await page.fill("input[name=quantity]", "2");
+    await page.fill("input[name=email]", "someone@page.example");
+    await page.fill("input[name=card]", "4242424242424242");
+    await page.click("button");
     await pause(20_000);
   } finally {
     await browser.close();
