@@ -443,11 +443,13 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
-  test("nor one that is failed: it is the page's own doing, and the record says how many there were", async () => {
+  test("but no check whose final readings come from a page that gave a read up ends failed: what it showed may be what it shows without it", async () => {
     const { baseUrl, server } = await app({ account: givesUp, purchase: (held) => void (held.count += 1) });
     try {
       const record = await carry(baseUrl);
-      assert.equal(record.outcome, "failed", JSON.stringify(record));
+      assert.deepEqual([record.outcome, record.reason], ["unverified", "read-given-up"], JSON.stringify(record));
+      // The other value was seen, and the record says so; it is not called a failure.
+      assert.equal(record.contradictionSeen, true);
       assert.ok(record.readsGivenUp > 0);
     } finally {
       await close(server);

@@ -415,18 +415,36 @@ The rule outside this part is unchanged.
 **A write nobody approved (part c2b).** Behind tickets, a write (anything but GET or HEAD, and not one the
 binding lists as background) that is sent while no act is under way is held by the runner before it is sent,
 and is not sent: the application does not hear of it, and the check says nothing (`uncounted-write`). Outside
-this part such a write is let go and then ends the check, as before.
+this part such a write is let go and then ends the check, as before. (This is about what the runner is shown
+to hold. Where an act's own write is answered by sending the browser on with its method kept, the request
+that follows is not shown to the runner to hold; it is let through once as a request that follows, and the
+check says nothing, as before this part.)
 
 **A read the page gives up itself (part c2b).** A request that is cancelled ended a check, unless the engine
 had caused it (a page it closed, an act it carried out). Measured on the synthetic shop: its framework begins
 to load, ahead of time, the pages its links lead to, by requests of its own script, and gives those up again
 itself; in the browser as it is shipped every page of the shop does so, with or without the checkpoint, and
-so no check of the shop could come to anything. A read (GET or HEAD) that the page asked for by its own
-script and that was cancelled, with no act under way and the page not being closed, is the page's own doing:
-it changed nothing at the application, and anybody's browser shows the page the same way. It no longer stops
-a check, whatever the check comes to, and the record says how many there were (`readsGivenUp`). A write that
-is given up, a page or a part of a page (script, style, picture) that is given up, and a request that fails
-in any other way, stop the check as before.
+so no check of the shop could come to anything. So a read (GET or HEAD) that the page asked for by its own
+script and that was cancelled, with no act under way and the page not being closed, no longer ends a check by
+itself, and the record says how many there were (`readsGivenUp`). What the engine cannot tell is a read given
+up on purpose from one the page stopped waiting for (a page that shows a placeholder until its own numbers
+come, and gives up after a while). Therefore:
+
+- a check that is **verified** stays verified: the expected value was shown, steadily, on pages opened anew;
+- a check whose final readings all showed another value, taken from a page that gave a read up, is **not
+  failed**: it says nothing (`read-given-up`), and the record keeps that the other value was seen. Something
+  not observed is never a failure. (Found by the independent review of this part, with a page that stops
+  waiting for a slow answer: the first version called an application with the right balance failed.)
+
+For an application whose every page gives reads up, as the synthetic shop's does, this means a wrong value is
+reported as seen and not as a failure. Letting such a check fail needs the approver to say which reads a
+page may give up, which is a field of the binding (format version 2) and the owner's decision.
+
+A write that is given up, a page or a part of a page (script, style, picture, a stream, a frame's page) that
+is given up, and a request that fails in any other way, stop the check as before. Behind the checkpoint there
+is one more case: a read given up after the checkpoint has sent it on and before its answer has begun is
+counted there as failed on the way, and the check says nothing (`request-failed`); so behind the checkpoint a
+given-up read is passed over only if it was given up before it was sent or while its answer was arriving.
 
 **Which request is the pressed element's own: not built here.** An act that is to cause a write is told, as
 before, by method and address, by there being exactly one write while the act is under way, and by the

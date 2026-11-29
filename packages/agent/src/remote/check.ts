@@ -64,6 +64,11 @@ export const UNVERIFIED_REASONS = [
   "leave-script-suppressed",
   "error-answer",
   "request-failed",
+  /**
+   * Every final reading showed another value than the expected one, and a page those readings were taken from
+   * had given up a read of its own: what it showed may be what it shows without what it gave up. Not a failure.
+   */
+  "read-given-up",
   /** The browser the check was to be carried out in could not be had. Nothing was asked of the application. */
   "browser-not-had",
   /** Something was sent for the check that the engine did not see or did not let go: what the application then held is not known. */
@@ -889,6 +894,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
 
     // 4. The final readings: the first at once, the last not before the approved time has passed since the last
     // write (in a check with no write, since its first step), the others spread between.
+    // From here on every page that is open is one a final reading is taken from.
+    const givenUpBefore = progress.readsGivenUp;
     const count = binding.settling.readings;
     const from = now();
     const to = Math.max(from, (lastWriteAt ?? firstStepAt) + binding.settling.within * 1_000);
@@ -922,6 +929,9 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const contradicted = !verified && values.every((value) => value === values[0]) && values[0] !== expected;
     // What the page showed may be the engine's own doing, if the engine kept the page from another host.
     if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
+    // Or what a page shows when a read of its own was given up: a page that gives up waiting for its own
+    // numbers shows what it shows without them. That is something not observed, and is never a failure.
+    if (contradicted && progress.readsGivenUp > givenUpBefore) throw new Stop("read-given-up");
     if (verified || contradicted) {
       // And it may be what a page shows before it has drawn its value, or before it corrects it. One more reading
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
@@ -1207,9 +1217,11 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // to load ahead for links nobody followed. It is the page's own doing and not the engine's (what the engine
     // ends is told apart above: a page it closes, an act it carries out; what the engine refuses fails otherwise
     // than by being cancelled), it changed nothing at the application, and anybody's browser shows the page the
-    // same way. The check goes on, to whatever it comes to, and the record says how many there were. A write
-    // given up, a page or anything of a page (script, style, picture) given up, and anything that fails
-    // otherwise, stops the check as before.
+    // same way. The check goes on, and the record says how many there were; but the engine cannot tell a read
+    // given up on purpose from one the page stopped waiting for, so a check whose final readings were taken from
+    // a page that gave one up never ends failed (see where the verdict is reached). A write given up, a page or
+    // anything of a page (script, style, picture) given up, and anything that fails otherwise, stops the check
+    // as before.
     if (cancelled && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void givenUp();
     // A request that fails because its answer sent the browser to a host the engine blocks is that, and not a
     // failure of the application's. The browser may tell of the failure before it tells of the answer: the answer

@@ -83,6 +83,15 @@ request must carry, as part of binding format version 2, and the runner holds th
 Until then an act's write is identified by method, address and there being exactly one, and this is listed
 as a gate before trusted verdicts.
 
+## A limit on reporting failures, for the owner to decide (29 November 2026)
+
+A page that cancels a read of its own during the final readings can be verified but is never reported failed
+(the engine cannot tell a deliberate cancel from the page giving up on a slow answer, and something not
+observed must never become a failure). The synthetic shop's framework cancels its own link pre-loads on every
+page, so on the shop a wrong value is reported as "seen, unverified" and not as failed. To let such a check
+fail, the approver would have to say which reads a page may give up (a field of the binding, format version
+2). Until the owner decides, the conservative rule stands.
+
 ## Decisions the owner still has to make
 
 - Activation of trusted verdicts (never without explicit approval).
