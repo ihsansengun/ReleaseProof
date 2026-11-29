@@ -101,11 +101,13 @@ export type WordingHit = { kind: WordingKind; start: number; end: number };
  * The text as read, with where each of its characters came from: `from[i]`
  * and `to[i]` are the span, in the text as given, that character `i` of the
  * text as read was rewritten from. Undefined if the text cannot be read one
- * piece at a time to the same result as reading it whole (some scripts are
- * put together across pieces): nothing can then be placed.
+ * piece at a time to the same result as reading it whole (letters that are
+ * put together across pieces; a letter whose small form depends on what
+ * stands after it): nothing can then be placed.
  */
 function readWithPlaces(text: string): { read: string; from: number[]; to: number[] } | undefined {
-  let read = "";
+  const parts: string[] = [];
+  let afterSpace = false;
   const from: number[] = [];
   const to: number[] = [];
   // A piece: a run of space, or one character with the marks that follow it.
@@ -114,7 +116,7 @@ function readWithPlaces(text: string): { read: string; from: number[]; to: numbe
     const end = start + piece[0].length;
     const as = /^\s/u.test(piece[0]) ? " " : piece[0].normalize("NFC").toLowerCase().replace(APOSTROPHES, "'").replace(DASHES, "-").replace(/[_*]/g, "");
     // Space after space is one space (marks of emphasis that stood between them are gone): it reaches to the end of the later one.
-    if (as === " " && read.endsWith(" ")) {
+    if (as === " " && afterSpace) {
       to[to.length - 1] = end;
       continue;
     }
@@ -122,8 +124,10 @@ function readWithPlaces(text: string): { read: string; from: number[]; to: numbe
       from.push(start);
       to.push(end);
     }
-    read += as;
+    parts.push(as);
+    if (as !== "") afterSpace = as === " ";
   }
+  const read = parts.join("");
   return read === asRead(text) ? { read, from, to } : undefined;
 }
 

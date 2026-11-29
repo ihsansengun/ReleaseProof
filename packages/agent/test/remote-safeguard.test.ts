@@ -14,12 +14,12 @@ const OLD_WORDING = {
   negation: /\b(not|no|never|without|hidden|removed|absent|cannot|can't|isn't|doesn't)\b/,
 } as const;
 /** Every mark the reader of quoted numbers takes for a minus. */
-const OLD_DASH = /[-‐-―−﹘﹣－­⁃֊~…→]/;
+const OLD_DASH = /[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d\u00ad\u2043\u058a~\u2026\u2192]/;
 const oldAsRead = (text: string) =>
   text
     .normalize("NFC")
     .toLowerCase()
-    .replace(/[‘’ʼʹ`´′＇]/g, "'")
+    .replace(/[\u2018\u2019\u02bc\u02b9`\u00b4\u2032\uff07]/g, "'")
     .replace(new RegExp(OLD_DASH.source.replace("~", ""), "g"), "-")
     .replace(/[_*]/g, "")
     .replace(/\s+/gu, " ");
@@ -101,7 +101,7 @@ const listsIn = (source: string) => [...source.matchAll(/\(\?<!\[a-z\]\)\(\?:((?
 
 /** What every kind is in the design's table, with words the design names. */
 const NAMED: [WordingKind, string[]][] = [
-  ["bound", ["at least", "at most", "more", "between", "about", "maximum", "up to", "<", "≥", "5+", "+/-", "3 to 5", "3-5", "from 3 to", "higher than", "or so"]],
+  ["bound", ["at least", "at most", "more", "between", "about", "maximum", "up to", "<", "\u2265", "5+", "+/-", "3 to 5", "3-5", "from 3 to", "higher than", "or so"]],
   ["negation", ["not", "never", "isn't", "none", "minus", "negative", "debit", "overdrawn", "zero", "failed"]],
   ["change", ["increases", "adds", "doubles", "reduced", "half", "twice", "gains", "loses", "grows", "drops", "raises", "5%", "5 %"]],
   ["hedge", ["may", "might", "could", "usually", "typically", "sometimes", "optionally", "default"]],
@@ -167,7 +167,7 @@ test("every alternative the runner knew is in the safeguard under one kind, and 
 
 test("the runner's three questions have the answers they always had, for any text", () => {
   // A vocabulary of every listed word, some that are near to one, numbers, signs and marks; and texts put together from it.
-  const vocabulary = new Set<string>(["the", "balance", "is", "100", "5", "3", "points", "a", "to", "or", "than", "bigger than", "couldn't", "won't", "’", "‘t", "can’t", "—", "−", "~", "+", "+/-", "%", "<", ">", "≤", "**", "_", "\n", "  ", "\t", "BY", "Per", "IF", "ifs", "bye", "maybe", "defaults", "from", "through", "until", "nt", "er", "5+", "5-7", "5 to 7", "5%"]);
+  const vocabulary = new Set<string>(["the", "balance", "is", "100", "5", "3", "points", "a", "to", "or", "than", "bigger than", "couldn't", "won't", "\u2019", "\u2018t", "can\u2019t", "\u2014", "\u2212", "~", "+", "+/-", "%", "<", ">", "\u2264", "**", "_", "\n", "  ", "\t", "BY", "Per", "IF", "ifs", "bye", "maybe", "defaults", "from", "through", "until", "nt", "er", "5+", "5-7", "5 to 7", "5%"]);
   for (const source of [OLD_WORDING.atLeast, OLD_WORDING.atMost, OLD_WORDING.negation, OLD_NOT_EQUALITY.bound, OLD_NOT_EQUALITY.negation, OLD_NOT_EQUALITY.change]) {
     for (const list of listsIn(source.source)) for (const spelling of spelled(list)) vocabulary.add(spelling);
   }
@@ -192,6 +192,15 @@ test("the runner's three questions have the answers they always had, for any tex
     const length = 1 + (next() % 6);
     same(Array.from({ length }, () => all[next() % all.length]!).join(next() % 5 === 0 ? "" : " "));
   }
+  // Every character there is, where a sign, an apostrophe, a dash or a space would stand.
+  for (let code = 0; code <= 0x2ffff; code++) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    const char = String.fromCodePoint(code);
+    for (const text of [`a${char}b ${char}`, `5${char}7`, `isn${char}t`, `at${char}least`]) {
+      assert.equal(asRead(text), oldAsRead(text), `U+${code.toString(16)}`);
+      assert.deepEqual(newWording(text), oldWording(text), `U+${code.toString(16)} in ${JSON.stringify(text)}`);
+    }
+  }
   assert.ok(texts > 7_000);
 });
 
@@ -203,11 +212,11 @@ test("a hit has one place, in the text as it was given", () => {
   assert.deepEqual(places("The balance is at\nleast 100."), ["bound:at\nleast"]);
   assert.deepEqual(places("The balance is **at least** 100."), ["bound:at least"]);
   assert.deepEqual(places("It is at *least* 100."), ["bound:at *least"]);
-  assert.deepEqual(places("It isn’t 100."), ["negation:isn’t"]);
-  assert.deepEqual(places("It is 3–5 points."), ["bound:3–5"]);
+  assert.deepEqual(places("It isn\u2019t 100."), ["negation:isn\u2019t"]);
+  assert.deepEqual(places("It is 3\u20135 points."), ["bound:3\u20135"]);
   assert.deepEqual(places("It is ~100."), ["bound:~"]);
   // A letter with its mark written apart reads as the one letter, and the place covers both.
-  assert.deepEqual(places("It is máximum? No: maximum 100."), ["negation:No", "bound:maximum"]);
+  assert.deepEqual(places("It is ma\u0301ximum? No: maximum 100."), ["negation:No", "bound:maximum"]);
   // The longest match at a place is the hit, and the next is looked for after it.
   assert.deepEqual(places("no more than 100"), ["negation:no", "bound:no more than"]);
   assert.deepEqual(places("or more or less"), ["bound:or more", "bound:or less"]);
@@ -237,16 +246,19 @@ test("a hit has one place, in the text as it was given", () => {
 
 test("a text that cannot be read piece by piece to the same result is not placed at all", () => {
   // Letters of a script that are put together across pieces when the text is read whole.
-  assert.equal(wordingHits("가 if"), undefined);
-  assert.equal(asRead("가"), "가");
-  assert.ok(wordingHits("가 if"));
+  assert.equal(wordingHits("\u1100\u1161 if"), undefined);
+  // A letter whose small form depends on what stands after it.
+  assert.equal(wordingHits("\u039f\u0394\u039f\u03a3 if"), undefined);
+  assert.equal(asRead("\u1100\u1161"), "\uac00");
+  assert.ok(wordingHits("\uac00 if"));
 });
 
 test("a long text takes no time", () => {
-  const long = "The balance is 100 if the total is 5 from now on. ".repeat(400);
-  const began = Date.now();
-  assert.ok(wordingHits(long)!.length > 0);
-  assert.ok(Date.now() - began < 5_000, `${Date.now() - began} ms`);
+  for (const long of ["The balance is 100 if the total is 5 as of now. ".repeat(400), "a ".repeat(100_000), "5 ".repeat(100_000)]) {
+    const began = Date.now();
+    assert.ok(wordingHits(long));
+    assert.ok(Date.now() - began < 2_500, `${long.slice(0, 10)}: ${Date.now() - began} ms`);
+  }
 });
 
 test("the single hits are read by nothing yet: only the runner uses the safeguard, for its three questions", () => {
