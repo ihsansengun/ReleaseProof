@@ -72,12 +72,14 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
-9. **Cause established (29 November 2026); the test still fails now and then, and what to do with it is the
-   owner's decision.** Run 1,320 times through the runner by a harness (`eval/investigations/unseen-requests`,
+9. **Proximate cause established (29 November 2026): the runner is never told of the request; why the
+   browser library does not tell it is not known. The test still fails now and then, and what to do with it
+   is the owner's decision.** Run 1,320 times through the runner by a harness (`eval/investigations/unseen-requests`,
    "In the runner itself"): in the 1,014 runs in which the application was asked, the check ended verified in
-   exactly the 3 in which the engine was never told of the request, each arriving 3 to 6 ms after the engine's
-   last reading, as its page was being closed; in the 1,011 in which it was told, never. So the failure is a
-   request the browser library does not report as a page is closed, not a fault in what the runner does with a
+   exactly the 3 in which the engine was never told of the request, each arriving 3 to 6 ms after the engine had
+   closed its page; in the 1,011 in which it was told, never. An independent reviewer could not refute it and
+   added 464 asked runs of the same kind (3 not told, all verified). So the failure is a
+   request the runner is not told of when a page is closed, not a fault in what the runner does with a
    request it sees. The plain path cannot see such a request; on the protected path it bears no ticket and is
    refused at the checkpoint. The history, as it was written while the cause was not known:
    **Seen four times (29 November 2026: three times in CI, once here; not in some twenty further runs):** the
@@ -201,7 +203,7 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 - **Decided, 29 November 2026. Binding format V2, stage 3b:** plain text only; and a human approver marks
   which surrounding text governs a requirement. To be rebuilt on those two rules.
 - **The intermittent runner failure (open item 9): investigated first, as decided on 29 November 2026, and
-  its cause established** (requests the browser does not report as a page is shut down). **Now the owner's to
+  its proximate cause established** (requests the runner is not told of when a page is closed). **Now the owner's to
   decide: what the test should claim.** (a) Leave it: it fails about once in a few runs of the suite and a
   job is re-run. (b) Restate it for the plain path: a request the engine is told of is never passed over;
   one it is not told of is a stated limit of the plain path. (c) Move the claim to the protected path, where
