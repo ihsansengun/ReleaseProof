@@ -17,8 +17,8 @@
  * condition in another sentence, anything a person would infer.
  *
  * NOT USED BY ANY RUN beyond what the runner did before: the runner asks only
- * whether there is a hit of the three kinds it always asked for. Nothing yet
- * reads the single hits.
+ * whether there is a hit of the three kinds it always asked for. The single
+ * hits are read by the second binding format, which no run uses.
  */
 import { WORDING } from "../validate.ts";
 

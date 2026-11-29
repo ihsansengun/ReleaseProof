@@ -56,7 +56,7 @@ const BESIDE = "puts a word that makes a number a rate or an addition directly b
 const OTHERWISE = "names a condition that is in another sentence";
 const QUOTE = "its quote";
 const SENTENCE = "a line of its sentence beside its quote";
-const INTRODUCING = "a line that introduces its quote, or a row above it in its table,";
+const INTRODUCING = "a line above its quote in its block, or one that introduces its list or table,";
 const HEADING = "a heading above its quote";
 
 test("a text that words an equality and nothing else raises no question", () => {
@@ -153,11 +153,11 @@ test("a quote that begins or ends in the middle of a sentence is judged with the
 });
 
 test("a text that cannot be asked about is refused", () => {
-  assert.deepEqual(asked(["Der Kontostand beträgt 100."], "Der Kontostand beträgt 100."), { refused: [QUESTION_REFUSALS.notEnglish] });
-  assert.deepEqual(asked(["При 100."], "При 100."), { refused: [QUESTION_REFUSALS.notEnglish] });
-  assert.deepEqual(asked(["the balance is 100 and", "bleibt so für immer."], "the balance is 100 and"), { refused: [QUESTION_REFUSALS.notEnglish] });
+  assert.deepEqual(asked(["Der Kontostand betr\u00e4gt 100."], "Der Kontostand betr\u00e4gt 100."), { refused: [QUESTION_REFUSALS.notEnglish] });
+  assert.deepEqual(asked(["\u041f\u0440\u0438 100."], "\u041f\u0440\u0438 100."), { refused: [QUESTION_REFUSALS.notEnglish] });
+  assert.deepEqual(asked(["the balance is 100 and", "bleibt so f\u00fcr immer."], "the balance is 100 and"), { refused: [QUESTION_REFUSALS.notEnglish] });
   // A text the safeguard cannot place.
-  assert.deepEqual(asked(["# ΟΔΟΣ", "", Q], Q), { refused: [QUESTION_REFUSALS.notPlaced] });
+  assert.deepEqual(asked(["# \u039f\u0394\u039f\u03a3", "", Q], Q), { refused: [QUESTION_REFUSALS.notEnglish, QUESTION_REFUSALS.notPlaced] });
   // A quote that is not whole lines.
   const criteria = "If gold, the balance is 100 or more.\n";
   const part = bound(criteria, "the balance is 100");
@@ -212,4 +212,76 @@ test("a version 2 binding stands when its statement is checked only with exactly
   // The questions that were asked are in the text that was signed, each with the text that raised it.
   const text = interpretationOf(withHash(own.questions), criteria);
   assert.ok(text.ok && text.text.includes("Question 1 of 2 (not-a-rate):") && text.text.includes("\n> per\n") && text.text.includes("Question 2 of 2 (condition-established):") && text.text.includes("\n> If\n"));
+});
+
+
+// ---- found by the independent review of this part --------------------------------
+
+test("marks of emphasis and of code between a word and a value do not part them, and neither does the number's sign", () => {
+  for (const line of ["The balance goes up by **100**.", "The balance goes up **by** 100.", "It goes up b*y* 100.", "It is 100 **plus** bonus.", "It goes up by `100`.", "It goes up by +100.", "It goes up by *$*100."]) {
+    assert.deepEqual(asked([line], line), refusedFor(QUOTE, BESIDE), line);
+  }
+  // A number between underscores is no number as the engine reads numbers: refused for that.
+  assert.deepEqual(asked(["It goes up by _100_."], "It goes up by _100_."), { refused: [QUESTION_REFUSALS.valueNotNumber] });
+  // A minus is part of the number as the engine reads it, and is a refusal of its own besides.
+  const minus = asked(["It goes up by -100."], "It goes up by -100.");
+  assert.ok(!Array.isArray(minus));
+});
+
+test("a value must be one whole number of the quote, as the engine reads numbers", () => {
+  const criteria = "It goes up by 100.\n";
+  const binding = bound(criteria, "It goes up by 100.");
+  const part = BindingV2.parse({ ...binding, expected: { ...binding.expected, start: binding.expected.start + 1 } });
+  assert.deepEqual(questionsOf(part, criteria), { ok: false, refusals: [QUESTION_REFUSALS.valueNotNumber] });
+  const wide = BindingV2.parse({ ...binding, expected: { ...binding.expected, start: binding.expected.start - 1 } });
+  assert.deepEqual(questionsOf(wide, criteria), { ok: false, refusals: [QUESTION_REFUSALS.valueNotNumber] });
+  assert.deepEqual(questionsOf(binding, criteria), { ok: false, refusals: [`${QUOTE} ${BESIDE}`] });
+});
+
+test("every line above a quote in its block is judged, and for an item or a row the nearest lines above its block; no guess is made at which introduces it", () => {
+  const item = "- Gold: 100";
+  // With an empty line between, with emphasis, without a colon, as the item above, as the words above a table.
+  assert.deepEqual(asked(["The balance is at most:", "", item], item), refusedFor(INTRODUCING, BOUND));
+  assert.deepEqual(asked(["None of these apply:", "", "1. Gold: 100"], "1. Gold: 100"), refusedFor(INTRODUCING, NEGATION));
+  assert.deepEqual(asked(["**At most:**", "- The balance is 100."], "- The balance is 100."), refusedFor(INTRODUCING, BOUND));
+  assert.deepEqual(asked(["At most the following", item], item), refusedFor(INTRODUCING, BOUND));
+  assert.deepEqual(asked(["- At most", "  - Gold: 100"], "  - Gold: 100"), refusedFor(INTRODUCING, BOUND));
+  assert.deepEqual(asked(["Maximum balances", "| Tier | Pts |", "| --- | --- |", "| Gold | 100 |"], "| Gold | 100 |"), refusedFor(INTRODUCING, BOUND));
+  assert.deepEqual(asked(["| Tier | Maximum |", "| --- | --- |", "", "| Gold | 100 |"], "| Gold | 100 |"), { refused: [`${INTRODUCING} ${BOUND}`, QUESTION_REFUSALS.introducingNotShown].sort() });
+  // An item whose nearest lines above are items themselves: what introduces them may stand where it is not shown.
+  assert.deepEqual(asked(["The balance is at most:", "", "- Silver: 50", "", item], item), { refused: [QUESTION_REFUSALS.introducingNotShown] });
+  // A question there is asked there.
+  assert.deepEqual(asked(["If the member is gold:", "", item], item), ["condition-established:If"]);
+  assert.deepEqual(asked(["Points by tier", item], item), ["not-a-rate:by"]);
+  // A paragraph is not introduced by the paragraph above it; a heading alone above an item is judged as a heading.
+  assert.deepEqual(asked(["Nothing here is exact.", "", Q], Q), []);
+  assert.deepEqual(asked(["# Default tiers", "", item], item), ["heading-not-about-value:Default"]);
+  // But the sentence before it in its own paragraph is above it in its block.
+  assert.deepEqual(asked(["This paragraph lists maximum values only.", Q], Q), refusedFor(INTRODUCING, BOUND));
+});
+
+test("markup that stands for a character, and letters of another alphabet, refuse wherever a line is looked at", () => {
+  assert.deepEqual(asked(["The balance is &ge; 100."], "The balance is &ge; 100."), { refused: [QUESTION_REFUSALS.markup] });
+  assert.deepEqual(asked(["The balance is &#8805; 100."], "The balance is &#8805; 100."), { refused: [QUESTION_REFUSALS.markup] });
+  assert.deepEqual(asked(["# Balances &le; these", "", Q], Q), { refused: [QUESTION_REFUSALS.markup] });
+  assert.deepEqual(asked(["Values &le; these:", `- ${Q}`], `- ${Q}`), { refused: [QUESTION_REFUSALS.markup] });
+  assert.deepEqual(asked(["# M\u0430ximum balances", "", Q], Q), { refused: [QUESTION_REFUSALS.notEnglish] });
+  assert.deepEqual(asked(["# \uff4d\uff41\uff58\uff49\uff4d\uff55\uff4d balances", "", Q], Q), { refused: [QUESTION_REFUSALS.notEnglish] });
+  assert.deepEqual(asked(["\u0410t most:", "- Gold: 100"], "- Gold: 100"), { refused: [QUESTION_REFUSALS.notEnglish] });
+});
+
+test("a line below a quote that only begins with the sign of a heading is part of its sentence", () => {
+  assert.deepEqual(asked(["The balance is 100", "#or more"], "The balance is 100"), refusedFor(SENTENCE, BOUND));
+  assert.deepEqual(asked(["The balance is 100", "#1 tier and up"], "The balance is 100"), refusedFor(SENTENCE, BOUND));
+});
+
+test("text too long to be shown is not looked at for long: it is refused", () => {
+  const far = `#${"from ".repeat(30_000)}\n\n${"x\n\n".repeat(3)}${Q}\n`;
+  let began = Date.now();
+  assert.deepEqual(questionsOf(bound(far, Q), far), { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] });
+  assert.ok(Date.now() - began < 2_000, `${Date.now() - began} ms`);
+  const long = `The balance is 100 ${"from ".repeat(30_000)}.\n`;
+  began = Date.now();
+  assert.deepEqual(questionsOf(bound(long, long.trim()), long), { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] });
+  assert.ok(Date.now() - began < 2_000, `${Date.now() - began} ms`);
 });

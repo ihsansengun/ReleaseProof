@@ -21,6 +21,7 @@ import type { AuthorisedRun, TrustedKeys } from "./authority.ts";
 import { authoriseBindingSets, Binding, bindingProblems, encodedFields, FORMAT_1, Offset, Sha256, type BindingFormat, type Encoded, type SignedSetOf } from "./binding.ts";
 import { sha256Hex } from "./request.ts";
 import { asRead, beginsItem, endsSentence, SAFEGUARD_VERSION, wordingHits, type WordingKind } from "./safeguard.ts";
+import { quotedNumbers } from "../validate.ts";
 
 export const BINDING_FORMAT_VERSION_2 = 2;
 /** The wording of the interpretation below. Changing a word of it changes this number, and ends every approval made under the old one. */
@@ -352,7 +353,7 @@ function surroundings(criteria: string, start: number, end: number) {
   const blockBelow = belowStart < lines.length ? lines.slice(belowStart, belowEnd + 1) : [];
   // Each of the five, with its line breaks, in no more code units than this.
   if ([headings, before, after, blockAbove, blockBelow].some((list) => list.join("\n").length > MAX_AROUND)) throw new Refused("more text stands around the quote than can be shown");
-  return { headings, headingLines, before, after, blockAbove, blockBelow };
+  return { headings, headingLines, before, after, blockAbove, blockBelow, topLine: top, aboveLines: aboveEnd >= 0 ? ([aboveStart, aboveEnd] as const) : undefined };
 }
 
 /**
@@ -512,7 +513,7 @@ function render(binding: BindingV2, criteria: string): string {
 const WORDING_PLACES = {
   quote: "its quote",
   sentence: "a line of its sentence beside its quote",
-  introducing: "a line that introduces its quote, or a row above it in its table,",
+  introducing: "a line above its quote in its block, or one that introduces its list or table,",
   heading: "a heading above its quote",
 } as const;
 type WordingPlace = keyof typeof WORDING_PLACES;
@@ -526,10 +527,13 @@ const WORDING_SAYS: Record<Exclude<WordingKind, "if">, string> = {
 };
 export const QUESTION_REFUSALS = {
   notPlaced: "the wording of its text cannot be placed, so it cannot be asked about",
-  notEnglish: "its quote or a line of its sentence holds letters outside the English alphabet, and the words looked for are known in English only",
+  notEnglish: "its quote or a line looked at with it holds letters outside the English alphabet, and the words looked for are known in English only",
   tooMuchSentence: "more of its sentence stands beside its quote than the approver can be shown",
   tooMuchAround: "more text stands around its quote than the approver can be shown",
   notWholeLines: "its quote is not whole lines of the criteria text",
+  introducingNotShown: "what introduces its list or its table may stand further up than the approver is shown",
+  markup: "its quote or a line looked at with it holds markup that stands for a character",
+  valueNotNumber: "a value is not at one whole number of its quote, as the engine reads numbers",
   missing: "a question this engine asks of its text was not confirmed",
   unasked: "it carries a confirmation of a question this engine does not ask of its text",
 } as const;
@@ -543,9 +547,9 @@ export type Questions = { ok: true; questions: z.infer<typeof Confirmation>[] } 
  *
  * By the design's table. The safeguard's hits are looked for in four places:
  * the quote; the lines of its sentence beside it, where the quote begins or
- * ends in the middle of a sentence (judged as the quote is); the lines that
- * introduce its list and the rows above it in its table; and the headings
- * above it. A bound or a negation refuses wherever it stands. A change, a
+ * ends in the middle of a sentence (judged as the quote is); every line above
+ * it in its block, and for an item or a row the nearest lines above that
+ * block (judged as a line that introduces it is); and the headings above it. A bound or a negation refuses wherever it stands. A change, a
  * hedge or "otherwise" refuses, but in a heading is a question. A word that
  * can make a number a rate or an addition is a question, and refuses where it
  * stands directly beside a value taken from the quote. "if" is a question.
@@ -577,23 +581,26 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   const questions = new Map<string, z.infer<typeof Confirmation>>();
   const ask = (code: ConfirmationCode, from: number, to: number) => questions.set(`${from} ${to} ${code}`, { code, start: from, end: to });
 
+  // No more than a quote may hold: what is looked at is what the approver is shown.
+  if (quote.length > MAX_AROUND) return { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] };
+
   // The lines of its sentence beside the quote: outwards, up to and including the first line that ends a
-  // sentence, and up to but not including an empty line or a heading. Above, the line that begins the item the
-  // sentence is in is included and nothing above it; below, a line that begins another item is not.
+  // sentence, and up to but not including an empty line. Above, the line that begins the item the sentence is in
+  // is included and nothing above it; below, a line that begins another item is not.
   const beside: { from: number; to: number }[] = [];
+  let besideTop = first;
   if (first > 0 && !endsSentence(lines[first - 1]!.text) && !beginsItem(lines[first]!.text)) {
-    let top = first;
     for (let index = first - 1; index >= 0; index--) {
-      if (blank(index) || isHeading(index)) break;
-      top = index;
+      if (blank(index)) break;
+      besideTop = index;
       if (endsSentence(lines[index]!.text) || beginsItem(lines[index]!.text)) break;
     }
-    if (top < first) beside.push({ from: lines[top]!.at, to: lineEnd(first - 1) });
+    if (besideTop < first) beside.push({ from: lines[besideTop]!.at, to: lineEnd(first - 1) });
   }
   if (last < lines.length - 1 && !endsSentence(lines[last]!.text) && !beginsItem(lines[last + 1]!.text) && !blank(last + 1)) {
     let bottom = last;
     for (let index = last + 1; index < lines.length; index++) {
-      if (blank(index) || isHeading(index) || beginsItem(lines[index]!.text)) break;
+      if (blank(index) || beginsItem(lines[index]!.text)) break;
       bottom = index;
       if (endsSentence(lines[index]!.text)) break;
     }
@@ -603,14 +610,6 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   // The approver is asked whether the quote is the whole statement, with those lines marked.
   for (const span of beside) ask("whole-statement", span.from, span.to);
 
-  // What introduces the quote: the line that introduces its list, and the rows above it in its table (the
-  // runner's rule), each a line of its own.
-  const introducing: number[] = [];
-  for (let index = first - 1; index >= 0 && !blank(index); index--) {
-    if (/:\s*$/.test(lines[index]!.text) || (/^\s*\|/.test(lines[first]!.text) && /^\s*\|/.test(lines[index]!.text))) introducing.push(index);
-  }
-  // The headings above: those the approver is shown, and the nearest line that begins with the sign, which is
-  // what the runner reads as the heading.
   let around: ReturnType<typeof surroundings>;
   try {
     around = surroundings(criteria, start, end);
@@ -619,6 +618,25 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
     refusals.add(error.refusal === "more text stands around the quote than can be shown" ? QUESTION_REFUSALS.tooMuchAround : QUESTION_REFUSALS.notPlaced);
     return { ok: false, refusals: [...refusals].sort(byCodeUnit) };
   }
+  // What stands above the quote and may say something about it. No guess is made at which line introduces it:
+  // every line above it in its block is taken for one (but for those of its own sentence, judged as the quote
+  // is). Where the quote is, or its block begins with, an item of a list or a row of a table, what introduces
+  // that list or table often stands after an empty line: the nearest lines above the block are taken for it
+  // too. If those are themselves items or rows, what introduces them may stand further up, where the approver
+  // is not shown it, and the binding is refused.
+  const above: { from: number; to: number }[] = [];
+  if (around.topLine < besideTop) above.push({ from: lines[around.topLine]!.at, to: lineEnd(besideTop - 1) });
+  const isItem = (index: number) => beginsItem(lines[index]!.text) && !isHeading(index);
+  if (around.aboveLines && (isItem(first) || isItem(around.topLine))) {
+    const [from, to] = around.aboveLines;
+    // (Lines that are nothing but headings the approver is shown are judged as headings, below.)
+    const shownHeadings = new Set(around.headingLines);
+    const allHeadings = Array.from({ length: to - from + 1 }, (_unused, index) => from + index).every((index) => shownHeadings.has(index));
+    if (isItem(from)) refusals.add(QUESTION_REFUSALS.introducingNotShown);
+    if (!allHeadings) above.push({ from: lines[from]!.at, to: lineEnd(to) });
+  }
+  // The headings above: those the approver is shown, and the nearest line that begins with the sign, which is
+  // what the runner reads as the heading.
   const headings = new Set<number>(around.headingLines);
   for (let index = first - 1; index >= 0; index--) {
     if (isHeading(index)) {
@@ -626,13 +644,29 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
       break;
     }
   }
+  if ([...headings].some((index) => lines[index]!.text.length > MAX_AROUND)) {
+    refusals.add(QUESTION_REFUSALS.tooMuchAround);
+    return { ok: false, refusals: [...refusals].sort(byCodeUnit) };
+  }
 
-  // The values taken from the quote, by where they stand in it.
-  const values = [binding.expected, ...binding.steps.flatMap((step) => (step.kind === "see" && step.expected.from === "quote" ? [step.expected] : []))].map((value) => ({ from: start + value.start, to: start + value.end }));
-  const onlyMoney = (text: string) => /^[\s\p{Sc}]*$/u.test(text);
+  // The values taken from the quote: each is one whole number of it as the engine reads numbers, and it is that
+  // number, with its sign, that a word may stand directly beside.
+  const numbers = quotedNumbers(quote);
+  const values: { from: number; to: number }[] = [];
+  for (const value of [binding.expected, ...binding.steps.flatMap((step) => (step.kind === "see" && step.expected.from === "quote" ? [step.expected] : []))]) {
+    if (numbers.some((number) => number.start === value.start && number.end === value.end)) values.push({ from: start + value.start, to: start + value.end });
+    else refusals.add(QUESTION_REFUSALS.valueNotNumber);
+  }
+  // Between a word and a value: nothing but space, a currency sign, a sign of the number, and the marks of
+  // emphasis and of code, which are not read.
+  const onlyMoney = (text: string) => /^[\s\p{Sc}_*`+\-−]*$/u.test(text);
 
   const look = (place: WordingPlace, from: number, to: number) => {
     const text = criteria.slice(from, to);
+    // Markup that stands for a character ("&ge;") is not read as that character.
+    if (/&(?:#[0-9a-z]+|[a-z][a-z0-9]*);/i.test(text)) refusals.add(QUESTION_REFUSALS.markup);
+    // The words are English. Letters of another alphabet, or with marks on them, say the text may not be.
+    if (/[^\u0000-\u007f]/u.test(text.normalize("NFC").replace(/[^\p{L}\p{M}]|[︎️]/gu, ""))) refusals.add(QUESTION_REFUSALS.notEnglish);
     const hits = wordingHits(text);
     if (!hits) return void refusals.add(QUESTION_REFUSALS.notPlaced);
     const refuse = (kind: Exclude<WordingKind, "if">) => void refusals.add(`${WORDING_PLACES[place]} ${WORDING_SAYS[kind]}`);
@@ -665,10 +699,8 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   };
   look("quote", start, end);
   for (const span of beside) look("sentence", span.from, span.to);
-  for (const index of introducing) look("introducing", lines[index]!.at, lineEnd(index));
+  for (const span of above) look("introducing", span.from, span.to);
   for (const index of headings) look("heading", lines[index]!.at, lineEnd(index));
-  // The words are English. Letters of another alphabet, or with marks on them, say the text may not be.
-  if ([{ from: start, to: end }, ...beside].some((span) => /[^\u0000-\u007f]/u.test(criteria.slice(span.from, span.to).normalize("NFC").replace(/[^\p{L}\p{M}]|[︎️]/gu, "")))) refusals.add(QUESTION_REFUSALS.notEnglish);
 
   if (refusals.size > 0) return { ok: false, refusals: [...refusals].sort(byCodeUnit) };
   return { ok: true, questions: [...questions.values()].sort((a, b) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code)) };

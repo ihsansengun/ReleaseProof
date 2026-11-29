@@ -778,17 +778,40 @@ must cover are written.
    lines of its sentence beside it, in what introduces it and in the
    headings above, judged by the table; a refusal anywhere wins; and a
    version 2 binding stands only if the confirmations it carries are
-   exactly that list. What 3b decided beyond this note: the headings looked
-   at are those the approver is shown and, besides, the nearest line that
-   begins with "#", which is what the runner reads as the heading; a
-   `whole-statement` question marks the lines of the sentence on one side
-   of the quote, so a quote in the middle of a sentence raises two; "beside
-   a value" means only space or a currency sign between; a quote or a line
-   of its sentence with letters outside the English alphabet, and a text
-   the safeguard cannot place, refuse. Still not applied to a version 2
-   binding, and left to stage 4 with the runner: the rules of carrying a
-   check out, among them that a value is the number written at its place
-   in the quote.
+   exactly that list. What 3b decided beyond this note, part of it after
+   its independent review found bindings standing that the table refuses:
+   - **No guess is made at which line introduces a quote.** Every line
+     above it in its block is judged by the "introduces" column (but for
+     the lines of its own sentence, judged as the quote is). Where the
+     quote is, or its block begins with, an item of a list or a row of a
+     table, the nearest lines above the block are judged the same way; if
+     those are themselves items or rows, what introduces them may stand
+     where the approver is not shown it, and the binding is refused. This
+     refuses more than the table asks: an item cannot be bound if any line
+     above it in its block words a bound or a negation, and no item of a
+     list whose items are parted by empty lines can be bound but the first.
+     The remedy is a criteria text laid out so that the statement stands by
+     itself.
+   - The headings looked at are those the approver is shown and, besides,
+     the nearest line that begins with "#", which is what the runner reads
+     as the heading.
+   - A `whole-statement` question marks the lines of the sentence on one
+     side of the quote, so a quote in the middle of a sentence raises two.
+   - "Directly beside a value" is judged on the number as the engine reads
+     it: between the word and the number only space, a currency sign, the
+     number's sign, and marks of emphasis or of code. A value must be one
+     whole number of its quote as the engine reads numbers, or the binding
+     is refused (the runner's rule, applied here already because the
+     adjacency rule rests on it). A currency code between ("by USD 100") is
+     a question, by the table's own words.
+   - Markup that stands for a character, letters outside the English
+     alphabet, and a text the safeguard cannot place, refuse wherever a
+     line is looked at. A quote, a heading or a block too long to be shown
+     refuses before it is looked at.
+   - A text that raises more than forty questions cannot be bound.
+   Still not applied to a version 2 binding, and left to stage 4 with the
+   runner: the other rules of carrying a check out (a value's sign, that it
+   is the number written, the rules of the journey).
 4. Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for
