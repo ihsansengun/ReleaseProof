@@ -38,8 +38,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check and never makes one failed | merged (#66; made stricter with the demonstration) |
 | Demonstration | The synthetic shop on the protected path, run by hand (`eval/demonstrations/shop-protected`) | merged (#67); fixture text awaits the owner's approval |
 | Binding format V2, stage 2a | The version 2 binding as a type, its field sequence, and the text an approver is shown, rendered by a fixed template | in review |
+| Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | in review |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
-| Trusted verification | Binding format V2 stages 2b to 5, approval of bindings, legibility checks, signed results, coverage | not started |
+| Trusted verification | Binding format V2 stages 3 to 5, approval of bindings, legibility checks, signed results, coverage | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
