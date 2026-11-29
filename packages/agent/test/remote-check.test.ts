@@ -919,7 +919,10 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     const rounds = Number(process.env.RP_CUT_ROUNDS);
     const tally = { runs: 0, asked: 0, askedAndVerified: 0, askedAndSeen: 0, askedNotSeen: 0, askedNotSeenVerified: 0, askedSeenVerified: 0 };
     for (let round = 0; round < rounds; round++) {
-      const moments = [0, 1, 2, 3].map((index) => 2000 + ((round * 4 + index) % 36) * 20);
+      // The suite's own moments (2000 to 2700 ms after a page loads, 20 apart), or others: RP_CUT_FROM and RP_CUT_STEP.
+      const from = Number(process.env.RP_CUT_FROM ?? 2000);
+      const step = Number(process.env.RP_CUT_STEP ?? 20);
+      const moments = [0, 1, 2, 3].map((index) => from + ((round * 4 + index) % 36) * step);
       await Promise.all(
         moments.map(async (after) => {
           const { baseUrl, server, ledger } = await app({
