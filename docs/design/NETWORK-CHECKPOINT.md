@@ -434,6 +434,17 @@ and what is not let go does not reach the application:
 
 The runner's earlier rules about which document sent a write stand beside this, unchanged.
 
+**A read the page gives up itself (part c2c).** A request that is cancelled ended a check, unless the engine
+had caused it (a page it closed, an act it carried out). Measured on the synthetic shop: its framework begins
+to load, ahead of time, the pages its links lead to, by requests of its own script, and gives those up again
+itself; in the browser as it is shipped every page of the shop does so, with or without the checkpoint, and
+so no check of the shop could come to anything. A read (GET or HEAD) that the page asked for by its own
+script and that was cancelled, with no act under way and the page not being closed, is the page's own doing:
+it changed nothing at the application, and anybody's browser shows the page the same way. It no longer stops
+a check, whatever the check comes to, and the record says how many there were (`readsGivenUp`). A write that
+is given up, a page or a part of a page (script, style, picture) that is given up, and a request that fails
+in any other way, stop the check as before.
+
 **What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
 only: no address, path, header or body of any request is kept, written or printed by this part, and the
 checkpoint's notes, which hold paths, are not read. A test looks for a made-up secret in the path and finds
@@ -470,6 +481,7 @@ none in the record, and holds that nothing is said aloud.
 | c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
 | c2a | Leave-time by what is observed | built, used by no run |
 | c2b | How the intended act's request is told from another: the form-bound write | built, used by no run |
+| c2c | A read the page gives up itself stops no check | built, used by no run |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The
 existing restrictions of the runner stay as they are until c is built and reviewed.
