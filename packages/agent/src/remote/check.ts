@@ -3,7 +3,9 @@
  * "How the engine carries out a check" and "What a check's outcome is".
  *
  * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported, and no verdict depends on it. A remote run reports
+ * out or is reported, and no verdict depends on it. (One other part of the engine calls
+ * it: the one that gives it a browser that can reach nothing but the target,
+ * which is itself used by no run.) A remote run reports
  * `verdictsTrusted: false` exactly as before. What this file returns is a
  * record for the engine's own working notes.
  *
@@ -20,6 +22,7 @@
  * A binding is carried out only against the criteria text it is for:
  * `criteriaProblems` holds the rules that need that text.
  */
+import { randomBytes } from "node:crypto";
 import { selectors, type Browser, type BrowserContext, type CDPSession, type Locator, type Page, type Request } from "playwright";
 import { SECRET_FIELDS } from "../execute/capture.ts";
 import { bindingProblems, bindingSha256, FIXTURE_KEY_PLACEHOLDER, type Binding } from "./binding.ts";
@@ -61,6 +64,10 @@ export const UNVERIFIED_REASONS = [
   "leave-script-suppressed",
   "error-answer",
   "request-failed",
+  /** The browser the check was to be carried out in could not be had. Nothing was asked of the application. */
+  "browser-not-had",
+  /** Something was sent for the check that the engine did not see or did not let go: what the application then held is not known. */
+  "request-not-accounted",
   "page-error",
   "time-ran-out",
   "engine-error",
@@ -94,6 +101,8 @@ export type CheckRecord = {
   readonly finalReadings: readonly FinalReading[];
   readonly stepsDone: number;
   readonly writesCounted: number;
+  /** How many requests to the target the browser told the engine of, each step of an answer that sent it on counted. */
+  readonly requestsSeen: number;
   /** When the last counted write was answered, in milliseconds since the check began. The settling time runs from here. */
   readonly lastWriteAfterMs?: number;
   readonly durationMs: number;
@@ -620,12 +629,23 @@ export const CHECK_LIMITS = {
   fixtureValueLength: 500,
   /** How long the browser is given to switch a page's script off before the page is closed. */
   leaveMs: 2_000,
+  /** How long a request that comes again on a used ticket is waited for to be told of by the browser as one that follows from the first. */
+  followedMs: 1_000,
   /** Past the check's own limit, how long the browser is given before the check is given up and its context closed. */
   graceMs: 5_000,
 } as const;
 
 export type CheckOptions = {
-  readonly browser: Browser;
+  /** The browser, or how to get one. Asked for only once the binding has been found sound, and before anything is asked of the application. */
+  readonly browser: Browser | (() => Promise<Browser>);
+  /**
+   * How a request to the target that the engine lets go is told, outside the browser, from one it did not let
+   * go. The engine puts `mark()`, a full stop and a ticket of its own making, a new one for every request it
+   * lets go, into `header`. What reads it forwards a ticket once. When the browser is sent on by an answer it
+   * sends the next request with the same header: `followed` is handed the engine's answer to "is this a request
+   * you have seen follow from the one you let go on this ticket?", which is yes once for each such request seen.
+   */
+  readonly released?: { readonly header: string; mark(): string; followed(seen: (asked: { ticket: string; method: string; origin: string; target: string }) => Promise<boolean>): void };
   /** The target's address. Only its origin is used: a binding's paths are paths of the origin. */
   readonly baseUrl: string;
   readonly runId: string;
@@ -673,8 +693,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     bindingId: binding.id,
     bindingSha256: bindingSha256(binding),
   };
-  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
-  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0 } as const;
+  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
+  const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0 } as const;
 
   // Against the criteria text first: a binding for another text is not looked at further.
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
@@ -699,7 +719,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   };
 
   // What the check has come to so far. Kept outside the try so that a stop can report it.
-  const progress: { stepsDone: number; writesCounted: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, contradictionSeen: false, finalReadings: [] };
+  const progress: { stepsDone: number; writesCounted: number; requestsSeen: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, requestsSeen: 0, contradictionSeen: false, finalReadings: [] };
   let context: BrowserContext | undefined;
   let watching: Watch | undefined;
   const body = async (): Promise<CheckRecord> => {
@@ -711,6 +731,14 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     } catch {
       throw new Stop("setup-failed");
     }
+    // 0. The browser, if it is still to be had. Without it nothing is asked of the application, the setup included.
+    let browser: Browser;
+    try {
+      browser = typeof options.browser === "function" ? await options.browser() : options.browser;
+    } catch {
+      throw new Stop("browser-not-had");
+    }
+    inTime();
     // 1. Setup. The fixture call is made from here, outside any browser context: nothing it sets is carried into one.
     let fixtureAnswer: Record<string, unknown> | undefined;
     if (binding.setup.kind === "fixture") fixtureAnswer = await callFixture(origin, binding.setup, fixtureKey(options.runId, binding), deadline);
@@ -718,7 +746,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // 2. A browser context with nothing stored, set as the approver saw the application.
     await registerEngine();
     try {
-      context = await options.browser.newContext({ locale: binding.locale, timezoneId: binding.timezone, serviceWorkers: "block", viewport: { width: 1280, height: 720 } });
+      context = await browser.newContext({ locale: binding.locale, timezoneId: binding.timezone, serviceWorkers: "block", viewport: { width: 1280, height: 720 } });
     } catch {
       throw new Stop("setup-failed");
     }
@@ -728,7 +756,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       context = undefined;
       throw new Stop("time-ran-out");
     }
-    const watch = await watchRequests(context, origin, binding);
+    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1));
     watching = watch;
 
     /** Stops the check if anything has gone wrong anywhere in it so far. */
@@ -1008,7 +1036,7 @@ type Watch = {
  * way if there is one, something gone wrong if there is none, and passed over
  * only if the binding lists it as background.
  */
-async function watchRequests(context: BrowserContext, origin: string, binding: Binding): Promise<Watch> {
+async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void): Promise<Watch> {
   let window: ActWindow | undefined;
   const writes = new Map<Request, Written>();
   const watch: Watch = {
@@ -1048,8 +1076,41 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     }
   };
 
+  // One ticket for each request the engine lets go. A request the browser is sent on to by an answer is not let
+  // go by the engine a second time (the browser sends it with the first one's header): it is told of here as a
+  // request, and waits, under the first one's ticket, to be asked after.
+  const tickets = new WeakMap<Request, string>();
+  const following: { ticket: string; method: string; address: string }[] = [];
+  const addressOf = (text: string): string | undefined => {
+    try {
+      const url = new URL(text);
+      return `${url.origin}${url.pathname}${url.search}`;
+    } catch {
+      return undefined;
+    }
+  };
+  released?.followed(async (asked) => {
+    const address = addressOf(`${asked.origin}${asked.target}`);
+    if (address === undefined) return false;
+    // The browser may tell of the request a moment after it has sent it. Each one told of answers for one asking.
+    for (const until = now() + CHECK_LIMITS.followedMs; ; await sleep(10)) {
+      const at = following.findIndex((one) => one.ticket === asked.ticket && one.method === asked.method && one.address === address);
+      if (at !== -1) {
+        following.splice(at, 1);
+        return true;
+      }
+      if (now() >= until) return false;
+    }
+  });
   await context.route("**/*", (route) => {
-    if (toTarget(route.request()) || !/^https?:/i.test(route.request().url())) return route.continue();
+    // Let go to the target with the engine's mark and a ticket of its own on it, where there is a mark to put on. Nothing else bears it.
+    if (toTarget(route.request())) {
+      if (!released) return route.continue();
+      const ticket = randomBytes(16).toString("hex");
+      tickets.set(route.request(), ticket);
+      return route.continue({ headers: { ...route.request().headers(), [released.header]: `${released.mark()}.${ticket}` } });
+    }
+    if (!/^https?:/i.test(route.request().url())) return route.continue();
     watch.blockedOtherHost = true;
     return route.abort();
   });
@@ -1079,6 +1140,15 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
   context.on("request", (request) => {
     watch.inFlight.add(request);
     const url = toTarget(request);
+    if (url) seen();
+    // Sent on by an answer to a request the engine let go: it goes under that one's ticket.
+    const before = request.redirectedFrom();
+    const ticket = before ? tickets.get(before) : undefined;
+    if (url && before && ticket !== undefined) {
+      tickets.set(request, ticket);
+      const address = addressOf(request.url());
+      if (address !== undefined) following.push({ ticket, method: request.method(), address });
+    }
     // A request to another host that the browser was sent to by an answer: not one the engine could block.
     if (!url && request.redirectedFrom() && /^https?:/i.test(request.url())) watch.wrong ??= "redirect-to-other-host";
     const method = request.method();

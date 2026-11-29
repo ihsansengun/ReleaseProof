@@ -1,8 +1,9 @@
 # Design: the network checkpoint
 
-Status: **built as a part by itself (`packages/agent/src/remote/checkpoint.ts`) and used by nothing.** No run
-and no check goes through it yet. (A test would notice an ordinary use of it. That test is a tripwire against
-wiring it in by accident, not a lock against doing so on purpose.) Trusted verdicts stay disabled. The research behind it is in
+Status: **built (`packages/agent/src/remote/checkpoint.ts`) and used by no run.** One part of the engine uses
+it: the one that carries a check out behind it ("The three parts together", below), which no run calls. (A
+test would notice any other use of it. That test is a tripwire against wiring it in by accident, not a lock
+against doing so on purpose.) Trusted verdicts stay disabled. The research behind it is in
 `docs/research/rpai-33-network-boundary/`.
 
 ## Why
@@ -76,6 +77,9 @@ In memory, and nowhere else:
 - **Notes**, one per request, up to 2,000: the outcome, the method, the origin, the path **without its query**
   (at most 512 characters), and whether there was a query. The origin is one from the list or the word
   `other`: a name that is not on the list is the asker's text and is not kept.
+
+- **Tickets that have been used**, where tickets are asked for ("The three parts together"): random text of
+  the engine's making and nothing of a request, up to 100,000; past that nothing more is forwarded on a ticket.
 
 No query, header, cookie or body is kept. The module writes no file and prints nothing; tests hold that, by
 its text and by running it in a process of its own.
@@ -161,7 +165,8 @@ not to pass through it at this stage.
 ## The browser's side
 
 Built as a part by itself (`packages/agent/src/remote/isolated.ts`, `isolated-inside.mjs` and
-`isolated-confined.mjs`) and **used by nothing**.
+`isolated-confined.mjs`) and **used by no run** (only by the part that carries a check out in it; see "The three
+parts together").
 
 A browser is not asked to stay behind the checkpoint: it is put where there is nothing else. The engine starts
 it in a **network namespace of its own**, which the operating system makes with one interface, the loopback.
@@ -334,13 +339,98 @@ list of processes of its own but the engine's files are still there for it.
   what the launcher wrote, and its hold on the namespace, stay until its ending is asked for.
 - **Linux only**, one browser build, and a start that takes a few tenths of a second longer than without.
 
+## The three parts together (part c1)
+
+`packages/agent/src/remote/protected-check.ts` carries out one approved check with the checkpoint, the
+browser above and the check runner. It is **used by no run**, and a remote run reports `verdictsTrusted: false`
+exactly as before.
+
+1. The binding is looked at first, as before. One that is refused starts nothing.
+2. The checkpoint is opened for the target's origin alone, on a socket in a directory made for this check.
+3. The browser is started behind it. **If it cannot be had, the check is unverified (`browser-not-had`) and
+   nothing is asked of the application, the setup included.** There is no other browser to fall back on.
+4. The check runner carries the check out as it always has: it sees every request the browser tells it of,
+   keeps the page from other hosts, counts writes. What is added: a request to the target which it lets go
+   bears the checkpoint's mark and **a ticket of the runner's own making, a new one for every request it lets
+   go**. The page never sees either, and the application is shown neither.
+5. **A ticket is good for one request.** The checkpoint forwards a ticket once. If the same ticket comes
+   again, the checkpoint asks the runner whether this is a request it has seen follow from the first: the
+   browser sent on by an answer, to that method and that address. The runner says yes once for each such
+   request the browser has told it of, and waits up to a second for the browser to tell it. Anything else on
+   a used ticket is refused before the application sees it (`refused-reused`). It is counted as refused from
+   the moment it comes, and stays so unless the engine says yes: a browser that gives the request up while
+   the engine is being asked does not make it uncounted.
+6. When the check is over **and the browser is ended**, what the checkpoint counted is held against what the
+   runner saw. The check is **unverified, whatever it had come to**, if:
+   - the checkpoint refused anything that was for the target (something without the mark, something on a
+     used ticket, an upgrade, something malformed), or anything that was for a place nobody knows:
+     `request-not-accounted`;
+   - more was forwarded than the runner saw leave, or nothing was forwarded where the runner saw something:
+     `request-not-accounted`;
+   - anything failed on the way to the application: `request-failed`.
+   A check that already said nothing keeps its own reason.
+7. The browser and the checkpoint are ended and the directory removed before this part returns, however the
+   check ended. A check given up while its browser was still starting waits for that start to end, and ends
+   what it started.
+
+Why tickets, found by the independent review of the first version of this part: the browser sends a request
+a second time by itself, with every header of the first and without a word to the engine, when an answer asks
+for a password the page's script has given, and when an answer says the request timed out. With a mark alone
+the second sending was forwarded. Counting did not catch it for certain: a page can make a request that is
+seen and never sent, and then as many were seen as went through. A check was "verified" whose purchase was
+made by a request the engine never saw. With tickets the second sending is refused where it arrives, and a
+test holds that case as the review made it.
+
+Why the sixth step is still needed, measured: a page can tell the browser to load another page ahead of time
+(speculation rules). The browser does that from where no page event shows it, so the runner neither sees it
+nor lets it go, and it bears no mark. Without the checkpoint such a request reaches the application unseen.
+With it, it is refused there, and the check says nothing. A test holds this.
+
+**The browser's own asking.** The browser, as it is shipped, also asks for things for itself and for no page:
+its maker's services for signing in, for updating its parts, for the time and for messages (measured; some
+tens of askings in a check). Each is refused at the checkpoint like anything else that is not the target, and
+nothing leaves. They are counted apart (`refused-browser-own`), by a short list of names kept beside the
+browser's launcher, and do not make a check say nothing. A request for any other place that is not the
+target does: nobody can say whose it was. (Held by the checkpoint's own tests and the test of the rule, by
+hand: the browser used here does not load ahead of time from another host, so no test shows it end to end.)
+A target under one of the listed names is refused when the checkpoint is opened. A test starts the browser as
+it is shipped and holds that every name it asks for by itself is on the list; a browser that begins to ask for another makes that test fail and
+checks say nothing, not wrongly something. (The first version told the browser where not to send these; that
+did not hold for the browser as shipped, and the launcher is as it was.)
+
+**What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
+only: no address, path, header or body of any request is kept, written or printed by this part, and the
+checkpoint's notes, which hold paths, are not read. A test looks for a made-up secret in the path and finds
+none in the record, and holds that nothing is said aloud.
+
+### Limits to know about
+
+- **The setup call is the engine's own**, made from outside any browser as before, and does not go through
+  the checkpoint.
+- **Carried out against applications made in the tests, over plain http on this machine.** Over https each
+  part is tested by itself (the checkpoint's own tests); the three together are not yet.
+- **A page that uses a socket (WebSocket) to its own host** was let through by the runner; behind the
+  checkpoint it is refused there, and the check is unverified. So is a page that offers a file to save.
+- **An application that asks for a password in the browser's own way (HTTP authentication) cannot be
+  verified**: the browser's second sending is refused. Signing in through a page's own form is not affected.
+- **The list of the browser's own names is by name only.** A request nobody saw, for one of those names, is
+  taken for the browser's own. It is refused all the same and reaches nothing.
+- **Not tried by the review**: what the browser may send of itself for an answer's early hints, for a newer
+  protocol an answer advertises, for reports an answer asks for, and anything over https.
+- **A page that loads something ahead of time, or anything else the browser sends unseen, makes its check
+  unverified.** That is the rule working, and it means such applications cannot be verified yet.
+- **How the intended act's request is told from another, and leave-time by what is observed**, are part c2.
+  The runner's rules for both are as they were.
+- **A start of about a second** is added to every check, for the browser.
+
 ## Stages
 
 | Part | What | State |
 |---|---|---|
-| a | This checkpoint, by itself | built, used by nothing |
-| b | A browser that cannot go round it; a check refuses to run otherwise | built, used by nothing |
-| c | The check runner holds every request, decides, and uses a and b; leave-time by what is observed; how the intended act's request is told from another | not started |
+| a | This checkpoint, by itself | built |
+| b | A browser that cannot go round it, kept from the engine's files and processes; a check refuses to run otherwise | built |
+| c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
+| c2 | Leave-time by what is observed; how the intended act's request is told from another | not started |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The
 existing restrictions of the runner stay as they are until c is built and reviewed.

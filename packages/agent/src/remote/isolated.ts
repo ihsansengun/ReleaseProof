@@ -2,9 +2,10 @@
  * A browser that can reach nothing but the network checkpoint. Design:
  * docs/design/NETWORK-CHECKPOINT.md, "The browser's side".
  *
- * NOT USED BY ANY RUN, AND NOT BY THE CHECK RUNNER. Nothing here is called
- * when a run starts, is carried out or is reported, and no verdict depends on
- * it. A test would notice an ordinary use of it; it is a tripwire, not a lock.
+ * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
+ * out or is reported, and no verdict depends on it. One part of the engine
+ * uses it: the one that carries a check out behind it, which no run calls. A
+ * test would notice any other use; it is a tripwire, not a lock.
  *
  * A browser can send what goes through no proxy (measured: WebRTC sends
  * packets straight to an address a page chooses, whatever the browser is told
@@ -100,6 +101,14 @@ const END_MS = 5_000;
 /** The longest path a socket on the file system can have here, in bytes. */
 const SOCKET_PATH_BYTES = 107;
 const INSIDE = fileURLToPath(new URL("./isolated-inside.mjs", import.meta.url));
+/**
+ * Names this browser asks for by itself, for no page: its maker's services for signing in, for updating its
+ * parts, for the time and for messages. Measured, with the browser as it is shipped; a test holds the list
+ * against what the browser asks for. Behind the checkpoint every one of them is refused like anything else
+ * that is not the target. The list is only for telling them, when they are counted, from a request nobody
+ * can account for.
+ */
+export const BROWSER_OWN_NAMES = Object.freeze(["accounts.google.com", "android.clients.google.com", "clients2.google.com", "update.googleapis.com", "www.google.com"] as const);
 /** How often the browser's processes are looked at before the answer is that they could not be shown confined. */
 const LOOKS = 3;
 

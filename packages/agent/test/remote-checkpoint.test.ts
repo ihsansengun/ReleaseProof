@@ -2,10 +2,11 @@
 // below holds it so. Applications, certificates and keys are made here for the tests; no model is involved.
 import assert from "node:assert/strict";
 import { X509Certificate, createPublicKey, generateKeyPairSync, createHash, type KeyObject } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import tls from "node:tls";
 import { after, before, describe, test } from "node:test";
@@ -989,13 +990,153 @@ describe("a browser that trusts the checkpoint's key and nothing else", () => {
   });
 });
 
+test("with tickets, a release is good for one request: a second on the same ticket is refused before the application sees it", async () => {
+  const app = await plainApp();
+  const origin = `http://127.0.0.1:${app.port}`;
+  const asked: { ticket: string; method: string; origin: string; target: string }[] = [];
+  let say: boolean | "throws" | "never" = false;
+  const checkpoint = await openCheckpoint({
+    origins: [origin],
+    singleUse: {
+      again: (one) => {
+        asked.push(one);
+        if (say === "throws") throw new Error("no");
+        if (say === "never") return new Promise<boolean>(() => {});
+        return say;
+      },
+    },
+    browserOwn: ["own.example"],
+  });
+  const ticket = (digit: string) => digit.repeat(32);
+  const marked = (with_: string) => ({ [CHECKPOINT_MARK_HEADER]: `${checkpoint.mark}.${with_}` });
+  try {
+    // A new ticket: forwarded, and nobody is asked. The application is shown neither mark nor ticket.
+    assert.equal((await viaProxy(checkpoint, "POST", `${origin}/buy?x=1`, marked(ticket("a")), "body")).status, 200);
+    assert.deepEqual(asked, []);
+    assert.equal(app.seen.length, 1);
+    assert.equal(JSON.stringify(app.seen[0]!.headers).includes(ticket("a")), false);
+    // The same ticket again, and the engine does not say it saw this coming: refused, and the application hears nothing.
+    assert.equal((await viaProxy(checkpoint, "POST", `${origin}/buy?x=1`, marked(ticket("a")), "body")).status, 403);
+    assert.equal(app.seen.length, 1);
+    assert.deepEqual(asked, [{ ticket: ticket("a"), method: "POST", origin, target: "/buy?x=1" }]);
+    // The engine says yes: forwarded, that once.
+    say = true;
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/after`, marked(ticket("a")))).status, 200);
+    assert.equal(app.seen.length, 2);
+    assert.deepEqual(asked[1], { ticket: ticket("a"), method: "GET", origin, target: "/after" });
+    // An answer that is an error, and none: both are a no.
+    say = "throws";
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/after`, marked(ticket("a")))).status, 403);
+    // The mark with no ticket, or with what is not one, is not a release here. Nor is a ticket without the mark.
+    for (const value of [checkpoint.mark, `${checkpoint.mark}.`, `${checkpoint.mark}.${"A".repeat(32)}`, `${checkpoint.mark}.${"a".repeat(31)}`, `${checkpoint.mark}.${"a".repeat(33)}`, `${checkpoint.mark}${ticket("b")}`]) {
+      assert.equal((await viaProxy(checkpoint, "GET", `${origin}/x`, { [CHECKPOINT_MARK_HEADER]: value })).status, 403, value.slice(checkpoint.mark.length));
+    }
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/x`, { [CHECKPOINT_MARK_HEADER]: `${"0".repeat(64)}.${ticket("c")}` })).status, 403);
+    assert.equal(app.seen.length, 2);
+    // Another ticket is another release.
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/other`, marked(ticket("d")))).status, 200);
+    assert.equal(app.seen.length, 3);
+    // A name of the browser's own is refused like any other that is not on the list, and counted apart.
+    assert.equal((await viaProxy(checkpoint, "GET", "http://own.example/time", marked(ticket("e")))).status, 403);
+    assert.equal((await tunnel(checkpoint, "own.example:443")).status, 403);
+    assert.equal((await tunnel(checkpoint, "unknown.example:443")).status, 403);
+    assert.deepEqual(checkpoint.counts(), { forwarded: 3, "refused-unmarked": 1, "refused-origin": 1, "refused-browser-own": 2, "refused-reused": 8, "refused-upgrade": 0, "refused-malformed": 0, "upstream-failed": 0 });
+  } finally {
+    await checkpoint.close();
+    await app.close();
+  }
+  await assert.rejects(openCheckpoint({ origins: [origin], browserOwn: ["Not A Name"] }), CheckpointRefused);
+  // A target under a name the browser asks for by itself: what nobody saw going there by another way would be taken for the browser's own.
+  await assert.rejects(openCheckpoint({ origins: ["https://own.example"], browserOwn: ["own.example"] }), CheckpointRefused);
+  await assert.rejects(openCheckpoint({ origins: ["http://own.example:8080"], browserOwn: ["own.example"] }), CheckpointRefused);
+});
+
+test("a ticket that comes again is counted as refused from the moment it comes: the browser giving it up, or the checkpoint closing, does not uncount it", async () => {
+  const app = await plainApp();
+  const origin = `http://127.0.0.1:${app.port}`;
+  let answer: (yes: boolean) => void = () => {};
+  const checkpoint = await openCheckpoint({ origins: [origin], singleUse: { again: () => new Promise<boolean>((resolve) => (answer = resolve)) } });
+  const header = { [CHECKPOINT_MARK_HEADER]: `${checkpoint.mark}.${"a".repeat(32)}` };
+  const until = async (count: number) => {
+    for (let waited = 0; checkpoint.counts()["refused-reused"] !== count && waited < 3_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(checkpoint.counts()["refused-reused"], count);
+  };
+  try {
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/one`, header)).status, 200);
+    // It comes again, and the browser's side goes away while the engine is still being asked.
+    const proxy = new URL(checkpoint.url!);
+    const leaving = http.request({ host: proxy.hostname, port: proxy.port, method: "GET", path: `${origin}/one`, headers: { host: new URL(origin).host, ...header }, agent: false });
+    leaving.on("error", () => {});
+    leaving.end();
+    await until(1);
+    leaving.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    answer(false);
+    await until(1);
+    assert.equal(app.seen.length, 1);
+    // Again, and the engine says yes: not a refusal after all, and forwarded.
+    const followed = viaProxy(checkpoint, "GET", `${origin}/two`, header);
+    await until(2);
+    answer(true);
+    assert.equal((await followed).status, 200);
+    await until(1);
+    assert.equal(checkpoint.counts().forwarded, 2);
+    assert.deepEqual(checkpoint.notes().map((note) => `${note.outcome} ${note.path}`), ["forwarded /one", "refused-reused /one", "forwarded /two"]);
+    // Again, and the checkpoint is closed while the engine is asked: the count stands as it was read, and nothing is sent.
+    const late = viaProxy(checkpoint, "GET", `${origin}/three`, header).catch(() => undefined);
+    await until(2);
+    const counts = { ...checkpoint.counts() };
+    await checkpoint.close();
+    answer(true);
+    await late;
+    assert.equal(counts["refused-reused"], 2);
+    assert.equal(app.seen.length, 2);
+  } finally {
+    await checkpoint.close().catch(() => {});
+    await app.close();
+  }
+});
+
+test("without tickets asked for, the mark alone releases, as before, and a ticket after it does not", async () => {
+  const app = await plainApp();
+  const origin = `http://127.0.0.1:${app.port}`;
+  const checkpoint = await openCheckpoint({ origins: [origin] });
+  try {
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/x`, { [CHECKPOINT_MARK_HEADER]: checkpoint.mark })).status, 200);
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/x`, { [CHECKPOINT_MARK_HEADER]: checkpoint.mark })).status, 200);
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/x`, { [CHECKPOINT_MARK_HEADER]: `${checkpoint.mark}.${"a".repeat(32)}` })).status, 403);
+    assert.equal(checkpoint.counts()["refused-unmarked"], 1);
+  } finally {
+    await checkpoint.close();
+    await app.close();
+  }
+});
+
+test("a socket path longer than one can be is refused in so many words, and nothing is opened", async () => {
+  // What opens a socket cuts a longer path short without a word: the socket would be somewhere else than it is said to be.
+  const directory = await mkdtemp(path.join(tmpdir(), "rp-cp-long-"));
+  try {
+    const fits = path.join(directory, "s".repeat(107 - Buffer.byteLength(directory) - 1));
+    const tooLong = `${fits}s`;
+    assert.deepEqual([Buffer.byteLength(fits), Buffer.byteLength(tooLong)], [107, 108]);
+    await assert.rejects(openCheckpoint({ origins: ["http://127.0.0.1:8080"], listen: { path: tooLong } }), CheckpointRefused);
+    await assert.rejects(openCheckpoint({ origins: ["http://127.0.0.1:8080"], listen: { path: `${directory}/a\0b` } }), CheckpointRefused);
+    assert.deepEqual(await readdir(directory), []);
+    const opened = await openCheckpoint({ origins: ["http://127.0.0.1:8080"], listen: { path: fits } });
+    await opened.close();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 // ---- used by nothing ----------------------------------------------------------------
 
-test("the checkpoint is used by nothing: not by a run, and not by the check runner", async () => {
+test("the checkpoint is used by no run: only by the part that carries a check out behind it, which no run calls", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const source = path.join(root, "packages", "agent", "src", "remote", "checkpoint.ts");
   const tests = path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts");
-  const beside = [path.join(path.dirname(source), "isolated.ts"), path.join(path.dirname(source), "isolated-inside.mjs"), path.join(path.dirname(tests), "remote-isolated.test.ts")];
+  // The part that carries a check out behind it uses it, and a tripwire of its own holds that part to being used by no run.
+  const beside = [path.join(path.dirname(source), "isolated.ts"), path.join(path.dirname(source), "isolated-inside.mjs"), path.join(path.dirname(tests), "remote-isolated.test.ts"), path.join(path.dirname(source), "protected-check.ts"), path.join(path.dirname(tests), "remote-protected-check.test.ts")];
   const text = await readFile(source, "utf8");
   const exported = [...text.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort();
   assert.equal(exported.length, [...text.matchAll(/^export\b/gm)].length, "every export of the checkpoint is one this test can name");
