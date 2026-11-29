@@ -1,9 +1,13 @@
 // Binding format version 2, stage 3 (second part): the questions the engine itself raises about the text a binding
 // rests on, and that the confirmations a binding carries are exactly those. Design: docs/design/BINDING-FORMAT-V2.md,
 // "Confirmations". Used by no run.
+//
+// By the owner's two decisions of 29 November 2026: a text is judged only if it is plain text (it reads the same
+// written and drawn), and the engine does not look for what governs a requirement beyond the block its quote
+// stands in: the approver marks that, and affirms that nothing else does.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BindingV2, confirmationProblems, FORMAT_2, interpretationOf, QUESTION_REFUSALS, questionsOf } from "../src/remote/binding-v2.ts";
+import { BindingV2, bindingV2Problems, confirmationProblems, FORMAT_2, interpretationOf, plainLine, QUESTION_REFUSALS, questionsOf } from "../src/remote/binding-v2.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 
 type Raw = Record<string, unknown>;
@@ -12,7 +16,7 @@ const READING = { path: "/account", locator: { by: "testid", value: "balance" },
  * A binding for `quoted`, which stands in `criteria`; its value is the first "100" of the quote, and `seen`, if
  * given, is another number of the quote that a step sees.
  */
-function bound(criteria: string, quoted: string, seen?: string, confirmations: unknown[] = []): BindingV2 {
+function bound(criteria: string, quoted: string, seen?: string, confirmations: unknown[] = [], governing: string[] = []): BindingV2 {
   const start = criteria.indexOf(quoted);
   assert.ok(start >= 0, quoted);
   const binding: Raw = {
@@ -32,6 +36,8 @@ function bound(criteria: string, quoted: string, seen?: string, confirmations: u
     expected: { start: quoted.indexOf("100"), end: quoted.indexOf("100") + 3, value: "100" },
     comparison: { operator: "equals" },
     affirmed: "equals-not-bound-not-change",
+    // What the approver marked as governing: each text given, where it first stands in the criteria.
+    governing: { spans: governing.map((text) => ({ start: criteria.indexOf(text), end: criteria.indexOf(text) + text.length })), nothingElse: "nothing-else-governs" },
     confirmations,
     safeguardVersion: 1,
     drawing: { within: 2 },
@@ -41,9 +47,9 @@ function bound(criteria: string, quoted: string, seen?: string, confirmations: u
   return BindingV2.parse(binding);
 }
 /** What is asked of a text, as "code:the marked text", or the refusals. */
-function asked(lines: string[], quoted: string, seen?: string): string[] | { refused: string[] } {
+function asked(lines: string[], quoted: string, seen?: string, governing: string[] = []): string[] | { refused: string[] } {
   const criteria = `${lines.join("\n")}\n`;
-  const result = questionsOf(bound(criteria, quoted, seen), criteria);
+  const result = questionsOf(bound(criteria, quoted, seen, [], governing), criteria);
   return result.ok ? result.questions.map((question) => `${question.code}:${criteria.slice(question.start, question.end)}`) : { refused: result.refusals };
 }
 const Q = "The balance is 100.";
@@ -55,16 +61,16 @@ const HEDGE = "words something that holds only sometimes";
 const BESIDE = "puts a word that makes a number a rate or an addition directly beside a value taken from it";
 const OTHERWISE = "names a condition that is in another sentence";
 const QUOTE = "its quote, or a line of the block it stands in,";
-const ABOVE = "the nearest text above the block its quote stands in";
-const HEADING = "a heading above its quote";
+const MARKED = "a text marked as governing its quote";
+const NOT_PLAIN = { refused: [QUESTION_REFUSALS.notPlain] };
 
 test("a text that words an equality and nothing else raises no question", () => {
   assert.deepEqual(asked(["# Points", "", Q, "", "Other."], Q), []);
   assert.deepEqual(asked(["# Points", "", "Members", "", "- The balance is 100."], "- The balance is 100."), []);
+  assert.deepEqual(asked(["After a customer's first paid order of $24.99 the loyalty balance is 100 points."], "After a customer's first paid order of $24.99 the loyalty balance is 100 points."), []);
 });
 
-test("every cell of the table that refuses, refuses: in the quote, in the nearest text above its block, in a heading", () => {
-  // In the quote.
+test("every wording that refuses, refuses in the block the quote stands in", () => {
   assert.deepEqual(asked(["The balance is at least 100."], "The balance is at least 100."), refusedFor(QUOTE, BOUND));
   assert.deepEqual(asked(["The balance is about 100."], "The balance is about 100."), refusedFor(QUOTE, BOUND));
   assert.deepEqual(asked(["The balance is 100+."], "The balance is 100+."), refusedFor(QUOTE, BOUND));
@@ -74,33 +80,12 @@ test("every cell of the table that refuses, refuses: in the quote, in the neares
   assert.deepEqual(asked(["The balance is 100, which is 5% of it."], "The balance is 100, which is 5% of it."), refusedFor(QUOTE, CHANGE));
   assert.deepEqual(asked(["The balance usually is 100."], "The balance usually is 100."), refusedFor(QUOTE, HEDGE));
   assert.deepEqual(asked(["Otherwise the balance is 100."], "Otherwise the balance is 100."), refusedFor(QUOTE, OTHERWISE));
-  // In the nearest text above its block, whatever that text is and whatever the quote is.
-  for (const quoted of [Q, `- ${Q}`, `\u2022 ${Q}`, `a) ${Q}`, "| Gold | 100 |", "Gold | 100"]) {
-    assert.deepEqual(asked(["Maximum values:", "", quoted], quoted), refusedFor(ABOVE, BOUND), quoted);
-    assert.deepEqual(asked(["None of these holds", "", quoted], quoted), refusedFor(ABOVE, NEGATION), quoted);
-    assert.deepEqual(asked(["What a purchase adds", "", quoted], quoted), refusedFor(ABOVE, CHANGE), quoted);
-    assert.deepEqual(asked(["These may show:", "", quoted], quoted), refusedFor(ABOVE, HEDGE), quoted);
-    assert.deepEqual(asked(["Otherwise:", "", quoted], quoted), refusedFor(ABOVE, OTHERWISE), quoted);
-  }
-  assert.deepEqual(asked(["**Maximum balances**", "", "Gold: 100"], "Gold: 100"), refusedFor(ABOVE, BOUND));
-  assert.deepEqual(asked(["| Tier | Maximum |", "| --- | --- |", "", "| Gold | 100 |"], "| Gold | 100 |"), refusedFor(ABOVE, BOUND));
-  // In a heading: a bound and a negation refuse there too.
-  assert.deepEqual(asked(["# Maximum balances", "", Q], Q), refusedFor(HEADING, BOUND));
-  assert.deepEqual(asked(["# What is not shown", "", Q], Q), refusedFor(HEADING, NEGATION));
-  // A heading further up that the approver is shown counts, and so does a line the runner alone takes for the heading.
-  assert.deepEqual(asked(["# Upper limits", "", "## Gold", "", Q], Q), refusedFor(HEADING, BOUND));
-  assert.deepEqual(asked(["# Gold", "", "#maximum", "", "x", "", Q], Q), refusedFor(HEADING, BOUND));
-  assert.deepEqual(asked(["Upper limits", "===", "", Q], Q), refusedFor(HEADING, BOUND));
-  // A refusal anywhere wins over every question, and each is given once.
-  assert.deepEqual(asked(["# Default points per tier", "", "If gold, at least:", "", "- The balance is 100 or more, never less."], "- The balance is 100 or more, never less."), { refused: [`${QUOTE} ${BOUND}`, `${QUOTE} ${NEGATION}`, `${ABOVE} ${BOUND}`] });
 });
 
 test("the block a quote stands in is read as one text and judged as the quote is; no guess is made at sentences, items or what introduces what", () => {
   // Lines above and below in the block, whatever they begin with.
   assert.deepEqual(asked(["Maximum values:", `- ${Q}`], `- ${Q}`), refusedFor(QUOTE, BOUND));
   assert.deepEqual(asked(["- At most", "  - Gold: 100"], "  - Gold: 100"), refusedFor(QUOTE, BOUND));
-  assert.deepEqual(asked(["| Tier | Maximum |", "| --- | --- |", "| Gold | 100 |"], "| Gold | 100 |"), refusedFor(QUOTE, BOUND));
-  assert.deepEqual(asked(["The balance is 100", "#or more"], "The balance is 100"), refusedFor(QUOTE, BOUND));
   assert.deepEqual(asked(["The balance is 100", "- never otherwise"], "The balance is 100"), { refused: [`${QUOTE} ${OTHERWISE}`, `${QUOTE} ${NEGATION}`].sort() });
   assert.deepEqual(asked(["This paragraph lists maximum values only.", Q], Q), refusedFor(QUOTE, BOUND));
   // A wording that begins on one line and ends on the next, in either direction and across the quote's edge.
@@ -113,72 +98,141 @@ test("the block a quote stands in is read as one text and judged as the quote is
     [["Members can hold as many", "as 100 points."], "as 100 points."],
     [["The balance is 100 or", "so points."], "The balance is 100 or"],
     [["The balance is 100 and", "up."], "The balance is 100 and"],
-    [["The balance is 100 -", "200 points."], "The balance is 100 -"],
   ];
   for (const [lines, quoted] of split) assert.deepEqual(asked(lines, quoted), refusedFor(QUOTE, BOUND), lines.join(" / "));
-  // Where a mark of a list stands between the two halves, the words do not run on; the approver is asked about the line.
-  assert.deepEqual(asked(["Members can hold up", "- to 100 points."], "- to 100 points."), ["whole-statement:Members can hold up"]);
-  assert.deepEqual(asked(["The balance is anything", "but 100 points."], "but 100 points."), refusedFor(QUOTE, NEGATION));
-  assert.deepEqual(asked(["The discount is 100", "% of it."], "The discount is 100"), refusedFor(QUOTE, CHANGE));
-  // Where the block holds more than the quote, the approver is asked whether the quote is the whole statement,
-  // with the other lines marked: those above as one, those below as one.
-  const lines = ["When a member has bought", "three things, the balance", "is 100 and", "stays so for good.", "", "Later."];
-  assert.deepEqual(asked(lines, "three things, the balance\nis 100 and"), ["whole-statement:When a member has bought", "whole-statement:stays so for good."]);
-  assert.deepEqual(asked(lines, "is 100 and"), ["whole-statement:When a member has bought\nthree things, the balance", "whole-statement:stays so for good."]);
-  assert.deepEqual(asked(["Members:", "- The balance is 100.", "- Other."], "- The balance is 100."), ["whole-statement:Members:", "whole-statement:- Other."]);
-  assert.deepEqual(asked(["If the member is gold,", "the balance is 100."], "the balance is 100."), ["condition-established:If", "whole-statement:If the member is gold,"]);
-  // A line with nothing on it ends the block; a line of other blanks does not.
-  assert.deepEqual(asked(["At most.", " \t", Q], Q), refusedFor(ABOVE, BOUND));
-  // The nearest text above is one block: what stands further up is not looked at (and not shown).
-  assert.deepEqual(asked(["No more than:", "", "For members", "", "- Gold: 100"], "- Gold: 100"), []);
+  // The other lines of the block are asked about, above and below, each once.
+  assert.deepEqual(asked(["Gold members.", Q, "Shown on the account page."], Q), ["whole-statement:Gold members.", "whole-statement:Shown on the account page."]);
+  assert.deepEqual(asked(["Gold members.", "Since 2020.", Q], Q), ["whole-statement:Gold members.\nSince 2020."]);
 });
 
-test("what the table makes a question is asked, singly, at its place", () => {
-  // A change, a hedge or "otherwise" in a heading.
-  assert.deepEqual(asked(["# Default settings", "", Q], Q), ["heading-not-about-value:Default"]);
-  assert.deepEqual(asked(["# How the balance increases", "", Q], Q), ["heading-not-about-value:increases"]);
-  assert.deepEqual(asked(["# Otherwise", "", Q], Q), ["heading-not-about-value:Otherwise"]);
-  // A block above that is nothing but headings the approver is shown is judged as headings.
-  assert.deepEqual(asked(["# Default tiers", "", "- Gold: 100"], "- Gold: 100"), ["heading-not-about-value:Default"]);
-  // A word that can make a number a rate, wherever it stands and is not directly beside a value.
+test("the engine does not look for what governs a requirement outside the block its quote stands in: what the approver does not mark is not judged", () => {
+  // Each of these would refuse if it were judged. It is not marked, so the approver has affirmed that it does not
+  // say anything about the value: a person's word, signed. (That it was shown is the interpretation's part.)
+  for (const above of ["# Maximum balances", "Maximum values:", "None of these holds", "What a purchase adds", "These may show:", "Otherwise:", "**Maximum balances**", "No more than:"]) {
+    assert.deepEqual(asked([above, "", Q], Q), [], above);
+    assert.deepEqual(asked([above, "", "For members", "", Q], Q), [], above);
+  }
+  assert.deepEqual(asked([Q, "", "At most, that is."], Q), []);
+});
+
+test("what the approver marks as governing is judged, wherever it stands: every wording that refuses, refuses there", () => {
+  const marked = (above: string, between: string[] = []) => asked([above, "", ...between, Q], Q, undefined, [above]);
+  assert.deepEqual(marked("# Maximum balances"), refusedFor(MARKED, BOUND));
+  assert.deepEqual(marked("Maximum values:"), refusedFor(MARKED, BOUND));
+  assert.deepEqual(marked("None of these holds"), refusedFor(MARKED, NEGATION));
+  assert.deepEqual(marked("What a purchase adds"), refusedFor(MARKED, CHANGE));
+  assert.deepEqual(marked("These may show:"), refusedFor(MARKED, HEDGE));
+  assert.deepEqual(marked("# Default settings"), refusedFor(MARKED, HEDGE));
+  assert.deepEqual(marked("Otherwise:"), refusedFor(MARKED, OTHERWISE));
+  // Further up than the nearest text above, which is what the engine could not find by itself.
+  assert.deepEqual(marked("No more than:", ["For members", ""]), { refused: [`${MARKED} ${BOUND}`, `${MARKED} ${NEGATION}`].sort() });
+  // Below the quote as above it.
+  assert.deepEqual(asked([Q, "", "Other.", "", "At most, that is."], Q, undefined, ["At most, that is."]), refusedFor(MARKED, BOUND));
+  // More than one marked text: each is judged, and a refusal is given once.
+  assert.deepEqual(asked(["# Upper limits", "", "Never less:", "", Q], Q, undefined, ["# Upper limits", "Never less:"]), { refused: [`${MARKED} ${BOUND}`, `${MARKED} ${NEGATION}`].sort() });
+  // What is marked and words nothing of the kind raises nothing.
+  assert.deepEqual(marked("# Gold members"), []);
+  assert.deepEqual(marked("Gold members:"), []);
+  // A marked text of several lines is read as one text: a wording that runs over its lines is found.
+  assert.deepEqual(asked(["Members can hold up", "to these values:", "", Q], Q, undefined, ["Members can hold up\nto these values:"]), refusedFor(MARKED, BOUND));
+});
+
+test("what is a question is asked, singly, at its place: in the quote's block and in what is marked", () => {
+  // A word that can make a number a rate, where it is not directly beside a value.
   assert.deepEqual(asked(["For each member the balance is 100."], "For each member the balance is 100."), ["not-a-rate:each"]);
-  assert.deepEqual(asked(["Points by tier:", "", `- ${Q}`], `- ${Q}`), ["not-a-rate:by"]);
-  assert.deepEqual(asked(["# Points per tier", "", Q], Q), ["not-a-rate:per"]);
+  assert.deepEqual(asked(["Points by tier:", "", `- ${Q}`], `- ${Q}`, undefined, ["Points by tier:"]), ["not-a-rate:by"]);
+  assert.deepEqual(asked(["# Points per tier", "", Q], Q, undefined, ["# Points per tier"]), ["not-a-rate:per"]);
+  // Directly beside nothing of the quote, a marked text's rate word is always a question.
+  assert.deepEqual(asked(["It goes up by", "", Q], Q, undefined, ["It goes up by"]), ["not-a-rate:by"]);
   // "if", wherever it stands.
   assert.deepEqual(asked(["If the member is gold the balance is 100."], "If the member is gold the balance is 100."), ["condition-established:If"]);
-  assert.deepEqual(asked(["If the member is gold:", "", `- ${Q}`], `- ${Q}`), ["condition-established:If"]);
-  assert.deepEqual(asked(["# If the member is gold", "", Q], Q), ["condition-established:If"]);
-  // Every question at every place, and two of one word are two.
-  assert.deepEqual(asked(["# Default points per tier", "", "If gold, by tier:", "", "- For every member, if active, the balance is 100."], "- For every member, if active, the balance is 100."), [
-    "heading-not-about-value:Default",
-    "not-a-rate:per",
-    "condition-established:If",
-    "not-a-rate:by",
-    "not-a-rate:every",
-    "condition-established:if",
-  ]);
+  assert.deepEqual(asked(["If the member is gold:", "", `- ${Q}`], `- ${Q}`, undefined, ["If the member is gold:"]), ["condition-established:If"]);
+  // Every question at every place, in the sequence of the text, and two of one word are two.
+  assert.deepEqual(
+    asked(["# Points per tier", "", "If gold, by tier:", "", "Gold.", "- For every member, if active, the balance is 100."], "- For every member, if active, the balance is 100.", undefined, ["# Points per tier", "If gold, by tier:"]),
+    ["not-a-rate:per", "condition-established:If", "not-a-rate:by", "whole-statement:Gold.", "not-a-rate:every", "condition-established:if"],
+  );
+});
+
+test("what is marked as governing must be whole lines with something on them, outside the quote's block, in sequence and apart, and no more than can be shown", () => {
+  const criteria = "# Gold members\n\nNotes for the reader.\n\nGold.\nThe balance is 100.\n";
+  const withSpans = (spans: { start: number; end: number }[]) => BindingV2.safeParse({ ...bound(criteria, Q), governing: { spans, nothingElse: "nothing-else-governs" } });
+  const of = (spans: { start: number; end: number }[]) => {
+    const made = withSpans(spans);
+    assert.ok(made.success);
+    return questionsOf(made.data, criteria);
+  };
+  const heading = { start: 0, end: 14 };
+  const notes = { start: 16, end: 37 };
+  assert.equal(criteria.slice(heading.start, heading.end), "# Gold members");
+  assert.equal(criteria.slice(notes.start, notes.end), "Notes for the reader.");
+  assert.deepEqual(of([heading, notes]), { ok: true, questions: [{ code: "whole-statement", start: 39, end: 44 }] });
+  // Not whole lines: begins or ends inside a line, or takes the end of its line with it.
+  for (const span of [{ start: 2, end: 14 }, { start: 0, end: 6 }, { start: 0, end: 15 }, { start: 16, end: 38 }]) assert.deepEqual(of([span]), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] }, JSON.stringify(span));
+  // Nothing but an empty line; beyond the text.
+  assert.deepEqual(of([{ start: 15, end: 16 }]), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] });
+  assert.deepEqual(of([{ start: 0, end: criteria.length + 5 }]), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] });
+  // In the block the quote stands in, which is judged already; or running into it.
+  assert.deepEqual(of([{ start: 39, end: 44 }]), { ok: false, refusals: [QUESTION_REFUSALS.governingInBlock] });
+  assert.deepEqual(of([{ start: 16, end: 44 }]), { ok: false, refusals: [QUESTION_REFUSALS.governingInBlock] });
+  // Out of sequence, twice, or running into one another: a rule of the binding's shape, whatever the text.
+  for (const spans of [[notes, heading], [heading, heading], [{ start: 0, end: 37 }, notes]]) {
+    const made = withSpans(spans);
+    assert.ok(made.success);
+    assert.deepEqual(bindingV2Problems(made.data), ["the texts marked as governing are not in their sequence, or run into one another"]);
+  }
+  const backwards = withSpans([{ start: 14, end: 0 }]);
+  assert.ok(backwards.success);
+  assert.deepEqual(bindingV2Problems(backwards.data), ["a text marked as governing has a place that ends before it starts"]);
+  // More of them than an approver may mark, or without the approver's word that nothing else governs: not a binding at all.
+  assert.equal(withSpans(Array.from({ length: 11 }, (_unused, index) => ({ start: index, end: index + 1 }))).success, false);
+  assert.equal(BindingV2.safeParse({ ...bound(criteria, Q), governing: { spans: [] } }).success, false);
+  assert.equal(BindingV2.safeParse({ ...bound(criteria, Q), governing: { spans: [], nothingElse: "yes" } }).success, false);
+  assert.equal(BindingV2.safeParse((({ governing: _governing, ...rest }) => rest)(bound(criteria, Q))).success, false);
+  // More than can be shown.
+  const long = `${"Gold members of long standing. ".repeat(25).trim()}\n\n${Q}\n`;
+  assert.deepEqual(questionsOf(bound(long, Q, undefined, [], [long.split("\n")[0]!]), long), { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] });
+});
+
+test("a line is plain text only if it reads the same written and drawn", () => {
+  for (const line of ["", "The balance is 100.", "After a customer's first paid order of $24.99 the loyalty balance is 124 points.", "# Points", "###### Points", "- Gold: 100", "* Gold: 100", "+ Gold: 100", "   - Gold: 100", 'He said "100" (first order); and/or 50% = half!', "It costs £5 or €6?", "A - B", "x = 100", "a+b", "-Gold", "-100"])
+    assert.equal(plainLine(line), true, JSON.stringify(line));
+  const notPlain = [
+    // Marks of emphasis and of code, a backslash, the brackets of a link or an image, a table, a quotation, markup.
+    "It is *100* now.", "It is **100** now.", "It is _100_ now.", "snake_case", "It is `100` now.", "It is 100\\% now.", "100\\-200", "ends with a backslash\\", "[100](http://x.test)", "![x](y)", "| Gold | 100 |", "Gold | 100", "> The balance is 100.", "It is ~~50~~ 100.", "<b>100</b>", "a < 100", "a > 100", "{100}", "100^2", "@user", "a & b",
+    // Something that stands for another character.
+    "It is &ge; 100.", "It is &#8805; 100.",
+    // A sign of a heading or an item elsewhere than at the beginning, or a seventh "#", or no space after it.
+    "Points # one", "####### Points", "#Points", "- - Gold *",
+    // Drawn as something else than written: a line under a heading or a rule, a numbered item, a line set in.
+    "===", "---", "- - -", "  ---  ", "=", "-", "1. The balance is 100.", "12) The balance is 100.", "1.", "    The balance is 100.",
+    // Outside the plain characters: other letters, other signs, other spaces, and what is not seen.
+    "Le solde est égal à 100.", "naıve", "The balance is 100 points.", "a\tb", "• Gold: 100", "100–200", "100 — 200", "≤ 100", "≥ 100", "¥100", "customer’s", "“100”", "The bal️ance", "The bal︎ance", "The bal​ance", "The bal­ance", "﻿The balance", "café", "100 😀", "x\ry",
+  ];
+  for (const line of notPlain) assert.equal(plainLine(line), false, JSON.stringify(line));
+});
+
+test("a text that is not plain is not judged at all: in the quote, in a line of its block, in what is marked", () => {
+  for (const line of ["The balance is **100**.", "The balance is `100`.", "The balance is 100\\%.", "The balance is [100](http://x.test).", "The balance is &ge; 100.", "Le solde est égal à 100.", "The bal️ance is 100.", "| Gold | 100 |", "1. The balance is 100.", "The balance is 100 points."])
+    assert.deepEqual(asked([line], line), NOT_PLAIN, JSON.stringify(line));
+  // A line of the block that is not the quote.
+  assert.deepEqual(asked(["*Members*", Q], Q), NOT_PLAIN);
+  assert.deepEqual(asked([Q, "| a | b |"], Q), NOT_PLAIN);
+  // A line under the quote that makes a heading of it, written on one line or on two.
+  assert.deepEqual(asked([Q, "==="], Q), NOT_PLAIN);
+  assert.deepEqual(asked(["Members hold at", "least 100 points.", "---"], "least 100 points."), NOT_PLAIN);
+  // What is marked as governing: a heading written on two lines with its line under it, markup, other letters.
+  assert.deepEqual(asked(["Upper", "limits", "===", "", Q], Q, undefined, ["Upper\nlimits\n==="]), NOT_PLAIN);
+  assert.deepEqual(asked(["**Maximum balances**", "", Q], Q, undefined, ["**Maximum balances**"]), NOT_PLAIN);
+  assert.deepEqual(asked(["Soldes à 100", "", Q], Q, undefined, ["Soldes à 100"]), NOT_PLAIN);
+  // Not being plain is said once, and nothing else is said of a text that is not judged.
+  assert.deepEqual(asked(["The balance is at least **100**."], "The balance is at least **100**."), NOT_PLAIN);
+  // What is neither in the block nor marked may be anything: it is not judged.
+  assert.deepEqual(asked(["**Notes** for the reader, &c.", "", Q, "", "| a | b |"], Q), []);
 });
 
 test("a word that makes a number a rate or an addition refuses where it stands directly beside a value taken from the quote", () => {
-  const beside = [
-    "The balance goes to another 100.",
-    "The balance is extra $100.",
-    "The balance is 100 plus the bonus.",
-    "The balance is plus  100.",
-    // Marks of emphasis and of code, a backslash, brackets and quotation marks do not part them, and neither does the number's sign.
-    "The balance goes up by **100**.",
-    "The balance goes up **by** 100.",
-    "It goes up b*y* 100.",
-    "It is 100 **plus** bonus.",
-    "It goes up by `100`.",
-    "It goes up by +100.",
-    "It goes up by *$*100.",
-    "Top the balance up by \\$100 points.",
-    "Top it up by [100](http://x.test) points.",
-    "The balance is 100\\* plus the bonus.",
-    "It goes up by (100).",
-    'It goes up by "100".',
-  ];
+  const beside = ["The balance goes to another 100.", "The balance is extra $100.", "The balance is 100 plus the bonus.", "The balance is plus  100.", "It goes up by +100.", "It goes up by (100).", 'It goes up by "100".', "It goes up by £100."];
   for (const line of beside) assert.deepEqual(asked([line], line), refusedFor(QUOTE, BESIDE), line);
   // On the line above or below in its block, as on its own line.
   assert.deepEqual(asked(["The balance goes up by", "100 points."], "100 points."), refusedFor(QUOTE, BESIDE));
@@ -189,7 +243,7 @@ test("a word that makes a number a rate or an addition refuses where it stands d
   assert.deepEqual(asked(["After an additional 3 purchases the balance is 100."], "After an additional 3 purchases the balance is 100."), ["not-a-rate:additional"]);
   assert.deepEqual(asked(["By then the balance is 100."], "By then the balance is 100."), ["not-a-rate:By"]);
   assert.deepEqual(asked(["The balance, 100, counts every purchase."], "The balance, 100, counts every purchase."), ["not-a-rate:every"]);
-  // "per" and "each" directly before a value are a question, as the table has it; so is a currency code between.
+  // "per" and "each" directly before a value are a question; so is a currency code between.
   assert.deepEqual(asked(["The balance is per 100."], "The balance is per 100."), ["not-a-rate:per"]);
   assert.deepEqual(asked(["It goes up by USD 100."], "It goes up by USD 100."), ["not-a-rate:by"]);
 });
@@ -202,53 +256,31 @@ test("a value must be one whole number of the quote, as the engine reads numbers
     const other = BindingV2.parse({ ...binding, expected: { ...binding.expected, ...change } });
     assert.deepEqual(questionsOf(other, criteria), { ok: false, refusals: [QUESTION_REFUSALS.valueNotNumber] });
   }
-  assert.deepEqual(asked(["It is _100_ now."], "It is _100_ now."), { refused: [QUESTION_REFUSALS.valueNotNumber] });
 });
 
-test("a text that cannot be asked about is refused", () => {
-  // Letters of another alphabet, wherever a line is looked at.
-  assert.deepEqual(asked(["Der Kontostand betr\u00e4gt 100."], "Der Kontostand betr\u00e4gt 100."), { refused: [QUESTION_REFUSALS.notEnglish] });
-  assert.deepEqual(asked(["the balance is 100 and", "bleibt so f\u00fcr immer."], "the balance is 100 and"), { refused: [QUESTION_REFUSALS.notEnglish] });
-  assert.deepEqual(asked(["# M\u0430ximum balances", "", Q], Q), { refused: [QUESTION_REFUSALS.notEnglish] });
-  assert.deepEqual(asked(["# \uff4d\uff41\uff58\uff49\uff4d\uff55\uff4d balances", "", Q], Q), { refused: [QUESTION_REFUSALS.notEnglish] });
-  assert.deepEqual(asked(["\u0410t most:", "", "- Gold: 100"], "- Gold: 100"), { refused: [QUESTION_REFUSALS.notEnglish] });
-  // Markup that stands for a character.
-  assert.deepEqual(asked(["The balance is &ge; 100."], "The balance is &ge; 100."), { refused: [QUESTION_REFUSALS.markup] });
-  assert.deepEqual(asked(["The balance is &#8805; 100."], "The balance is &#8805; 100."), { refused: [QUESTION_REFUSALS.markup] });
-  assert.deepEqual(asked(["# Balances &le; these", "", Q], Q), { refused: [QUESTION_REFUSALS.markup] });
-  assert.deepEqual(asked(["Values &le; these:", "", `- ${Q}`], `- ${Q}`), { refused: [QUESTION_REFUSALS.markup] });
-  // A text the safeguard cannot place.
-  assert.deepEqual(asked(["# \u039f\u0394\u039f\u03a3", "", Q], Q), { refused: [QUESTION_REFUSALS.notEnglish, QUESTION_REFUSALS.notPlaced] });
-  // A quote that is not whole lines.
-  const criteria = "If gold, the balance is 100 or more.\n";
-  assert.deepEqual(questionsOf(bound(criteria, "the balance is 100"), criteria), { ok: false, refusals: [QUESTION_REFUSALS.notWholeLines] });
-  // Text too long to be shown is refused before it is looked at.
-  const long = "word ".repeat(130).trim();
-  assert.deepEqual(asked([long, "and the balance is 100."], "and the balance is 100."), { refused: [QUESTION_REFUSALS.tooMuchAround] });
-  for (const far of [`#${"from ".repeat(30_000)}\n\n${"x\n\n".repeat(3)}${Q}\n`, `${"from ".repeat(30_000)}\n\n${Q}\n`]) {
-    const began = Date.now();
-    assert.deepEqual(questionsOf(bound(far, Q), far), { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] });
-    assert.ok(Date.now() - began < 2_000, `${Date.now() - began} ms`);
-  }
-  const wide = `The balance is 100 ${"from ".repeat(30_000)}.\n`;
-  const began = Date.now();
-  assert.deepEqual(questionsOf(bound(wide, wide.trim()), wide), { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] });
-  assert.ok(Date.now() - began < 2_000, `${Date.now() - began} ms`);
+test("a quote that is not whole lines, or more text than can be shown, is refused before anything is judged", () => {
+  const criteria = "Gold: the balance is 100.\n";
+  assert.deepEqual(questionsOf(bound(criteria, "the balance is 100."), criteria), { ok: false, refusals: [QUESTION_REFUSALS.notWholeLines] });
+  const long = `${"x".repeat(601)} 100\n`;
+  assert.deepEqual(questionsOf(bound(long, long.trim()), long), { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] });
+  const tall = `${Array.from({ length: 40 }, () => "Gold members of long standing, as listed in the register.").join("\n")}\n${Q}\n`;
+  assert.deepEqual(questionsOf(bound(tall, Q), tall), { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] });
 });
 
 test("the confirmations a binding carries must be exactly the engine's own questions: the same codes at the same places, no more and no fewer", () => {
-  const criteria = "# Default points per tier\n\nIf gold, by tier:\n\n- For every member, if active, the balance is 100.\n";
+  const criteria = "# Points per tier\n\nIf gold, by tier:\n\nGold.\n- For every member, if active, the balance is 100.\n";
   const quoted = "- For every member, if active, the balance is 100.";
-  const own = questionsOf(bound(criteria, quoted), criteria);
+  const governing = ["# Points per tier", "If gold, by tier:"];
+  const own = questionsOf(bound(criteria, quoted, undefined, [], governing), criteria);
   assert.ok(own.ok);
   assert.equal(own.questions.length, 6);
-  const withList = (confirmations: unknown[]) => confirmationProblems(bound(criteria, quoted, undefined, confirmations), criteria);
+  const withList = (confirmations: unknown[]) => confirmationProblems(bound(criteria, quoted, undefined, confirmations, governing), criteria);
   assert.deepEqual(withList(own.questions), []);
-  // None, one too few (each in turn), one too many, another code at a place, a place one off, the same word elsewhere.
+  // None, one too few (each in turn), one too many, another code at a place, a place one off.
   assert.deepEqual(withList([]), [QUESTION_REFUSALS.missing]);
   for (let at = 0; at < own.questions.length; at++) assert.deepEqual(withList(own.questions.filter((_question, index) => index !== at)), [QUESTION_REFUSALS.missing], String(at));
   assert.deepEqual(withList([{ code: "whole-statement", start: 0, end: 5 }, ...own.questions]), [QUESTION_REFUSALS.unasked]);
-  const other = own.questions.map((question, index) => (index === 1 ? { ...question, code: "condition-established" } : question)).sort((a, b) => a.start - b.start || a.end - b.end || (a.code < b.code ? -1 : 1));
+  const other = own.questions.map((question, index) => (index === 0 ? { ...question, code: "condition-established" } : question)).sort((a, b) => a.start - b.start || a.end - b.end || (a.code < b.code ? -1 : 1));
   assert.deepEqual(withList(other), [QUESTION_REFUSALS.missing, QUESTION_REFUSALS.unasked]);
   const moved = own.questions.map((question, index) => (index === 0 ? { ...question, end: question.end + 1 } : question));
   assert.deepEqual(withList(moved), [QUESTION_REFUSALS.missing, QUESTION_REFUSALS.unasked]);
@@ -256,32 +288,43 @@ test("the confirmations a binding carries must be exactly the engine's own quest
   const ifs = own.questions.filter((question) => question.code === "condition-established");
   assert.equal(ifs.length, 2);
   assert.deepEqual(withList(own.questions.filter((question) => question !== ifs[1])), [QUESTION_REFUSALS.missing]);
-  // A blanket of every code on a text that raises no question is refused.
+  // The questions of what is marked are asked only while it is marked: unmarked, the same confirmations are too many.
+  assert.deepEqual(confirmationProblems(bound(criteria, quoted, undefined, own.questions, []), criteria), [QUESTION_REFUSALS.unasked]);
+  // A blanket of every code on a text that raises no question is refused; a code that is no longer one is not a binding.
   const plain = `${Q}\n`;
-  const blanket = ["condition-established", "heading-not-about-value", "not-a-rate", "whole-statement"].map((code) => ({ code, start: 0, end: 3 }));
+  const blanket = ["condition-established", "not-a-rate", "whole-statement"].map((code) => ({ code, start: 0, end: 3 }));
   assert.deepEqual(confirmationProblems(bound(plain, Q, undefined, blanket), plain), [QUESTION_REFUSALS.unasked]);
+  assert.throws(() => bound(plain, Q, undefined, [{ code: "heading-not-about-value", start: 0, end: 3 }]));
   // No confirmation makes what is refused stand.
   const atLeast = "The balance is at least 100.\n";
   assert.deepEqual(confirmationProblems(bound(atLeast, atLeast.trim(), undefined, [{ code: "not-a-rate", start: 15, end: 23 }]), atLeast), [`${QUOTE} ${BOUND}`]);
 });
 
-test("a version 2 binding stands when its statement is checked only with exactly those confirmations", () => {
+test("a version 2 binding stands when its statement is checked only with exactly those confirmations, and its text says what was marked and affirmed", () => {
   const criteria = "# Points per tier\n\nIf the member is gold the balance is 100.\n";
   const quoted = "If the member is gold the balance is 100.";
-  const withHash = (confirmations: unknown[]) => {
-    const binding = bound(criteria, quoted, undefined, confirmations);
+  const withHash = (confirmations: unknown[], governing: string[] = ["# Points per tier"]) => {
+    const binding = bound(criteria, quoted, undefined, confirmations, governing);
     const rendered = interpretationOf(binding, criteria);
     assert.ok(rendered.ok);
     return BindingV2.parse({ ...binding, interpretationSha256: rendered.sha256 });
   };
-  const own = questionsOf(bound(criteria, quoted), criteria);
+  const own = questionsOf(bound(criteria, quoted, undefined, [], ["# Points per tier"]), criteria);
   assert.ok(own.ok);
   assert.deepEqual(own.questions.map((question) => question.code), ["not-a-rate", "condition-established"]);
   assert.deepEqual(FORMAT_2.problems(withHash(own.questions), criteria), []);
   assert.deepEqual(FORMAT_2.problems(withHash([]), criteria), [QUESTION_REFUSALS.missing]);
   assert.deepEqual(FORMAT_2.problems(withHash([own.questions[0]]), criteria), [QUESTION_REFUSALS.missing]);
   assert.deepEqual(FORMAT_2.problems(withHash([...own.questions, { code: "whole-statement", start: 19, end: 60 }]), criteria), [QUESTION_REFUSALS.unasked]);
-  // The questions that were asked are in the text that was signed, each with the text that raised it.
+  // With the heading not marked, only the quote's own question is asked, and the binding stands with that one.
+  assert.deepEqual(FORMAT_2.problems(withHash([own.questions[1]], []), criteria), []);
+  // What was marked, what was affirmed of the rest, and the questions asked are in the text that was signed.
   const text = interpretationOf(withHash(own.questions), criteria);
-  assert.ok(text.ok && text.text.includes("Question 1 of 2 (not-a-rate):") && text.text.includes("\n> per\n") && text.text.includes("Question 2 of 2 (condition-established):") && text.text.includes("\n> If\n"));
+  assert.ok(text.ok);
+  assert.ok(text.text.includes("WHAT GOVERNS THIS REQUIREMENT") && text.text.includes("Marked text 1 of 1, characters 0 to 17 of the criteria text:\n> # Points per tier\n") && text.text.includes("(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be"));
+  assert.ok(text.text.includes("Question 1 of 2 (not-a-rate):") && text.text.includes("\n> per\n") && text.text.includes("Question 2 of 2 (condition-established):") && text.text.includes("\n> If\n"));
+  const unmarked = interpretationOf(withHash([own.questions[1]], []), criteria);
+  assert.ok(unmarked.ok && unmarked.text.includes("besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\n"));
+  // Marking another text, or none, is another text signed and another binding.
+  assert.notEqual(text.ok && text.sha256, unmarked.ok && unmarked.sha256);
 });

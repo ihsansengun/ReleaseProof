@@ -29,10 +29,14 @@ export const BINDING_FORMAT_VERSION_2 = 2;
 /** The wording of the interpretation below. Changing a word of it changes this number, and ends every approval made under the old one. */
 export const TEMPLATE_VERSION = 1;
 /** The questions an approver can be asked about a quote. Part of the format version. */
-export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "heading-not-about-value", "whole-statement"] as const;
+export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "whole-statement"] as const;
 export type ConfirmationCode = (typeof CONFIRMATION_CODES)[number];
 /** The approver's own statement of the comparison, asked on every binding. */
 export const AFFIRMED = "equals-not-bound-not-change";
+/** What an approver affirms of the text they did not mark as governing a requirement. */
+export const NOTHING_ELSE_GOVERNS = "nothing-else-governs";
+/** How many stretches of text an approver may mark as governing one requirement. */
+const MAX_GOVERNING = 10;
 
 const MAX_CONFIRMATIONS = 40;
 /** The most code units each kind of text shown around a quote may hold, line breaks counted: the approver must be shown all of it, and must be able to read it. */
@@ -47,6 +51,13 @@ export const BindingV2 = z.strictObject({
   /** What is asserted of the observation. Any operator but this one is malformed. */
   comparison: z.strictObject({ operator: z.literal("equals") }),
   affirmed: z.literal(AFFIRMED),
+  /**
+   * What says something about the value besides the block the quote stands in, as the approver marked it: whole
+   * lines of the snapshot's text, by place, in their sequence and apart from one another. And the approver's word
+   * that nothing else in the text does. The engine does not look for such text by itself: it judges what is
+   * marked, and the block the quote stands in.
+   */
+  governing: z.strictObject({ spans: z.array(z.strictObject({ start: Offset, end: Offset })).max(MAX_GOVERNING), nothingElse: z.literal(NOTHING_ELSE_GOVERNS) }),
   /** What the approver was asked and confirmed, by place in the snapshot's text. Sorted by start, end, code. */
   confirmations: z.array(Confirmation).max(MAX_CONFIRMATIONS),
   /** Which list of wordings the questions came from. */
@@ -68,6 +79,9 @@ const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
  */
 export function bindingV2Problems(binding: BindingV2): string[] {
   const problems = bindingProblems(binding);
+  const marked = binding.governing.spans;
+  if (marked.some((span) => span.end <= span.start)) problems.push("a text marked as governing has a place that ends before it starts");
+  else if (marked.some((span, index) => index > 0 && span.start < marked[index - 1]!.end)) problems.push("the texts marked as governing are not in their sequence, or run into one another");
   const list = binding.confirmations;
   if (list.some((entry) => entry.end <= entry.start)) problems.push("a confirmation has a place that ends before it starts");
   const apart = (a: (typeof list)[number], b: (typeof list)[number]) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code);
@@ -87,6 +101,7 @@ export function encodedV2(binding: BindingV2): Encoded {
     ...encodedFields(binding),
     [binding.comparison.operator],
     binding.affirmed,
+    [binding.governing.spans.map((span) => [span.start, span.end]), binding.governing.nothingElse],
     binding.confirmations.map((entry) => [entry.start, entry.end, entry.code]),
     binding.safeguardVersion,
     [binding.drawing.within],
@@ -184,6 +199,7 @@ export const INTERPRETATION_REFUSALS = [
   "a value's place is not on one line inside the quote",
   "a value cannot be written in the unit of its reading",
   "a confirmation's place lies outside the criteria text",
+  "a text marked as governing lies outside the criteria text",
   "a text or a place holds half a character",
 ] as const;
 export type InterpretationRefusal = (typeof INTERPRETATION_REFUSALS)[number];
@@ -261,9 +277,10 @@ const readingWords = (reading: Reading): string[] => [`the page at ${reading.pat
 const QUESTIONS: Record<ConfirmationCode, (n: string) => string> = {
   "not-a-rate": (n) => `The marked word does not make ${n} an amount per something or added to something: ${n} is the value that is shown. If this is wrong, a correct page can be reported as failed.`,
   "condition-established": () => "The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.",
-  "heading-not-about-value": (n) => `The marked heading does not make ${n} a change or something that holds only sometimes. If it does, a correct page can be reported as failed.`,
   "whole-statement": (n) => `The marked lines are the whole statement about ${n}; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed.`,
 };
+const NOTHING_ELSE = (n: string) =>
+  `Nothing else in the criteria text says anything about what ${n} must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.`;
 const AFFIRMATION = (n: string) =>
   `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
 
@@ -430,6 +447,17 @@ function render(binding: BindingV2, criteria: string): string {
     ...blocks(around.blockBelow),
   ]);
 
+  const governs: string[] = ["Text you marked as saying something about this value, besides the lines the quoted text stands among:"];
+  if (binding.governing.spans.length === 0) governs.push("(none)");
+  binding.governing.spans.forEach((span, index) => {
+    if (span.end <= span.start || span.end > criteria.length) throw new Refused("a text marked as governing lies outside the criteria text");
+    const lines = criteria.slice(span.start, span.end).split("\n").map((line) => line.replace(/\r$/, ""));
+    if (lines.some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
+    governs.push(`Marked text ${index + 1} of ${binding.governing.spans.length}, characters ${span.start} to ${span.end} of the criteria text:`, ...blocks(lines));
+  });
+  governs.push(`(${binding.governing.nothingElse})`, NOTHING_ELSE(n));
+  section("WHAT GOVERNS THIS REQUIREMENT", governs);
+
   section("WHAT IS CHECKED", [
     `Comparison: ${binding.comparison.operator}.`,
     "After the steps below,",
@@ -514,8 +542,7 @@ function render(binding: BindingV2, criteria: string): string {
 /** Why the wording of a binding's text refuses it. Fixed words: a place and a kind, nothing of the text. */
 const WORDING_PLACES = {
   quote: "its quote, or a line of the block it stands in,",
-  introducing: "the nearest text above the block its quote stands in",
-  heading: "a heading above its quote",
+  governing: "a text marked as governing its quote",
 } as const;
 type WordingPlace = keyof typeof WORDING_PLACES;
 const WORDING_SAYS: Record<Exclude<WordingKind, "if">, string> = {
@@ -528,10 +555,11 @@ const WORDING_SAYS: Record<Exclude<WordingKind, "if">, string> = {
 };
 export const QUESTION_REFUSALS = {
   notPlaced: "the wording of its text cannot be placed, so it cannot be asked about",
-  notEnglish: "its quote or a line looked at with it holds letters outside the English alphabet, and the words looked for are known in English only",
-  tooMuchAround: "more text stands around its quote than the approver can be shown",
+  notPlain: "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones",
+  tooMuchAround: "more text stands around its quote, or is marked as governing it, than the approver can be shown",
   notWholeLines: "its quote is not whole lines of the criteria text",
-  markup: "its quote or a line looked at with it holds markup that stands for a character",
+  governingNotLines: "a text marked as governing it is not whole lines of the criteria text, or is nothing but empty lines",
+  governingInBlock: "a text marked as governing it lies in the block its quote stands in, which is judged already",
   valueNotNumber: "a value is not at one whole number of its quote, as the engine reads numbers",
   missing: "a question this engine asks of its text was not confirmed",
   unasked: "it carries a confirmation of a question this engine does not ask of its text",
@@ -540,28 +568,52 @@ export const QUESTION_REFUSALS = {
 export type Questions = { ok: true; questions: z.infer<typeof Confirmation>[] } | { ok: false; refusals: string[] };
 
 /**
+ * Whether a line reads the same written and drawn, as far as a rule can say: nothing in it but letters of the
+ * English alphabet, digits, spaces and a short list of plain punctuation, after at most one sign at its beginning
+ * that makes it a heading ("#" to "######") or an item ("-", "*", "+"). No mark of emphasis or of code, no
+ * backslash, no bracket of a link, nothing that stands for another character, no tab, and no letter, sign or
+ * unseen character from outside that list. Nor a line that is drawn as something else than it is written: a
+ * line of "=" or "-" alone (which makes a heading of the line above it, or a rule), a line that begins as a
+ * numbered item (whose number is drawn by its place, not as written), or a line set in by four spaces.
+ *
+ * A text that is not plain is not judged at all: the engine reads a text as it is written, and the approver
+ * reads it as it is drawn, and this is the only kind of text of which the two are known to be the same.
+ */
+export function plainLine(line: string): boolean {
+  if (!/^ {0,3}(?:#{1,6} +|[-*+] +)?[A-Za-z0-9 .,;:!?'"()%$£€\/+=-]*$/.test(line)) return false;
+  if (/^ {4}/.test(line)) return false;
+  if (/^ *[-= ]*[-=][-= ]*$/.test(line)) return false;
+  if (/^ {0,3}\d+[.)](?: |$)/.test(line)) return false;
+  return true;
+}
+
+/**
  * The questions the engine itself raises about the text a binding rests on,
  * or why that text refuses the binding outright. Worked out from the criteria
  * text and the binding alone; what a binding says it was asked plays no part.
  *
- * By the design's table, in three places and with no guess at structure: the
- * block the quote stands in, read as one text and judged as the quote is; the
- * nearest block above it, judged as a line that introduces the quote is; and
- * the headings above it. What stands further up than that is not looked at,
- * as it is not shown. A bound or a negation refuses wherever it stands. A change, a
- * hedge or "otherwise" refuses, but in a heading is a question. A word that
- * can make a number a rate or an addition is a question, and refuses where it
- * stands directly beside a value taken from the quote. "if" is a question.
- * A refusal anywhere wins; otherwise every question at every place is asked.
+ * Two kinds of place are judged, and the engine guesses at neither: the block
+ * the quote stands in (every line above and below it up to a line with
+ * nothing on it), read as one text; and each text the approver marked as
+ * governing the requirement. What else in the criteria text may say something
+ * about the value is not looked for: the approver has affirmed that nothing
+ * does, and that is a person's word, signed, not the engine's finding.
  *
- * It decides nothing else about a binding. `criteria` must be the revision
- * the binding is for.
+ * Every line judged must be plain text (`plainLine`). A bound or a negation
+ * refuses wherever it stands; so does a change, a hedge or a condition from
+ * another sentence. A word that can make a number a rate is asked about,
+ * unless it stands directly beside a value in the quote's block, which
+ * refuses. A condition is asked about. Lines of the quote's block that are
+ * not the quote are asked about.
  */
 export function questionsOf(binding: BindingV2, criteria: string): Questions {
   const { start, end } = binding.quote;
   const quote = criteria.slice(start, end);
-  const endsLine = end === criteria.length || criteria[end] === "\n" || (criteria[end] === "\r" && criteria[end + 1] === "\n");
-  if (end <= start || end > criteria.length || (start > 0 && criteria[start - 1] !== "\n") || !endsLine || /[\r\n]$/.test(quote)) return { ok: false, refusals: [QUESTION_REFUSALS.notWholeLines] };
+  const wholeLines = (from: number, to: number) => {
+    const endsLine = to === criteria.length || criteria[to] === "\n" || (criteria[to] === "\r" && criteria[to + 1] === "\n");
+    return to > from && to <= criteria.length && (from === 0 || criteria[from - 1] === "\n") && endsLine && !/[\r\n]$/.test(criteria.slice(from, to));
+  };
+  if (!wholeLines(start, end)) return { ok: false, refusals: [QUESTION_REFUSALS.notWholeLines] };
 
   // Every line, with where it begins in the text.
   const lines: { text: string; at: number }[] = [];
@@ -575,52 +627,33 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   const lineEnd = (index: number) => lines[index]!.at + lines[index]!.text.length;
   // A line with nothing on it, as the text shown to the approver has it: spaces and tabs only.
   const blank = (index: number) => /^[ \t]*$/.test(lines[index]!.text);
-  const isHeading = (index: number) => /^\s*#/.test(lines[index]!.text);
 
   const refusals = new Set<string>();
+  const done = (): Questions => ({ ok: false, refusals: [...refusals].sort(byCodeUnit) });
   const questions = new Map<string, z.infer<typeof Confirmation>>();
   const ask = (code: ConfirmationCode, from: number, to: number) => questions.set(`${from} ${to} ${code}`, { code, start: from, end: to });
 
-  // No more than a quote may hold: what is looked at is what the approver is shown.
+  // No more than can be shown: what is judged is what the approver is shown.
   if (quote.length > MAX_AROUND) return { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] };
-  let around: ReturnType<typeof surroundings>;
-  try {
-    around = surroundings(criteria, start, end);
-  } catch (error) {
-    if (!(error instanceof Refused)) throw error;
-    return { ok: false, refusals: [error.refusal === "more text stands around the quote than can be shown" ? QUESTION_REFUSALS.tooMuchAround : QUESTION_REFUSALS.notPlaced] };
-  }
 
-  // No guess is made at where a sentence ends, at which line introduces which, or at what is an item of a list.
-  // The block the quote stands in (every line above and below it up to a line with nothing on it) is read as
-  // one text and judged as the quote is; where it holds more than the quote, the approver is asked whether the
-  // quote is the whole statement, with the other lines marked. The nearest block above is judged as a line
-  // that introduces the quote is, whatever it is.
+  // The block the quote stands in: every line above and below it up to a line with nothing on it.
+  let top = first;
+  while (top > 0 && !blank(top - 1)) top--;
   let bottom = last;
   while (bottom < lines.length - 1 && !blank(bottom + 1)) bottom++;
-  const block = { from: lines[around.topLine]!.at, to: lineEnd(bottom) };
-  if (around.topLine < first) ask("whole-statement", block.from, lineEnd(first - 1));
+  const block = { from: lines[top]!.at, to: lineEnd(bottom) };
+  if (block.to - block.from > 3 * MAX_AROUND) return { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] };
+  if (top < first) ask("whole-statement", block.from, lineEnd(first - 1));
   if (bottom > last) ask("whole-statement", lines[last + 1]!.at, block.to);
-  const above: { from: number; to: number }[] = [];
-  if (around.aboveLines) {
-    const [from, to] = around.aboveLines;
-    // (Lines that are nothing but headings the approver is shown are judged as headings, below.)
-    const shownHeadings = new Set(around.headingLines);
-    if (!Array.from({ length: to - from + 1 }, (_unused, index) => from + index).every((index) => shownHeadings.has(index))) above.push({ from: lines[from]!.at, to: lineEnd(to) });
+
+  // What the approver marked as governing: whole lines, with something on them, outside that block, and no more
+  // of each than can be shown. (That they are in their sequence and apart is a rule of the binding's shape.)
+  for (const span of binding.governing.spans) {
+    if (!wholeLines(span.start, span.end) || /^[ \t\r\n]*$/.test(criteria.slice(span.start, span.end))) refusals.add(QUESTION_REFUSALS.governingNotLines);
+    else if (span.start < block.to && span.end > block.from) refusals.add(QUESTION_REFUSALS.governingInBlock);
+    else if (span.end - span.start > MAX_AROUND) refusals.add(QUESTION_REFUSALS.tooMuchAround);
   }
-  // The headings above: those the approver is shown, and the nearest line that begins with the sign, which is
-  // what the runner reads as the heading.
-  const headings = new Set<number>(around.headingLines);
-  for (let index = first - 1; index >= 0; index--) {
-    if (isHeading(index)) {
-      headings.add(index);
-      break;
-    }
-  }
-  if ([...headings].some((index) => lines[index]!.text.length > MAX_AROUND)) {
-    refusals.add(QUESTION_REFUSALS.tooMuchAround);
-    return { ok: false, refusals: [...refusals].sort(byCodeUnit) };
-  }
+  if (refusals.size > 0) return done();
 
   // The values taken from the quote: each is one whole number of it as the engine reads numbers, and it is that
   // number, with its sign, that a word may stand directly beside.
@@ -630,16 +663,13 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
     if (numbers.some((number) => number.start === value.start && number.end === value.end)) values.push({ from: start + value.start, to: start + value.end });
     else refusals.add(QUESTION_REFUSALS.valueNotNumber);
   }
-  // Between a word and a value: nothing but space, a currency sign, a sign of the number, and what a reader
-  // does not read as a word: marks of emphasis and of code, a backslash, brackets and quotation marks.
-  const onlyMoney = (text: string) => /^[\s\p{Sc}_*`+\-\u2212\\[\]()"']*$/u.test(text);
+  // Between a word and a value: nothing but space, a currency sign, a sign of the number, brackets and quotation marks.
+  const onlyMoney = (text: string) => /^[\s$£€+\-()"']*$/.test(text);
 
   const look = (place: WordingPlace, from: number, to: number) => {
     const text = criteria.slice(from, to);
-    // Markup that stands for a character ("&ge;") is not read as that character.
-    if (/&(?:#[0-9a-z]+|[a-z][a-z0-9]*);/i.test(text)) refusals.add(QUESTION_REFUSALS.markup);
-    // The words are English. Letters of another alphabet, or with marks on them, say the text may not be.
-    if (/[^\u0000-\u007f]/u.test(text.normalize("NFC").replace(/[^\p{L}\p{M}]|[︎️]/gu, ""))) refusals.add(QUESTION_REFUSALS.notEnglish);
+    // Plain text, line by line, or it is not judged.
+    if (!text.split("\n").every((line) => plainLine(line.replace(/\r$/, "")))) return void refusals.add(QUESTION_REFUSALS.notPlain);
     const hits = wordingHits(text);
     if (!hits) return void refusals.add(QUESTION_REFUSALS.notPlaced);
     const refuse = (kind: Exclude<WordingKind, "if">) => void refusals.add(`${WORDING_PLACES[place]} ${WORDING_SAYS[kind]}`);
@@ -648,13 +678,10 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
       switch (hit.kind) {
         case "bound":
         case "negation":
-          refuse(hit.kind);
-          break;
         case "change":
         case "hedge":
         case "otherwise":
-          if (place === "heading") ask("heading-not-about-value", hitFrom, hitTo);
-          else refuse(hit.kind);
+          refuse(hit.kind);
           break;
         case "rate": {
           const said = asRead(criteria.slice(hitFrom, hitTo));
@@ -671,10 +698,9 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
     }
   };
   look("quote", block.from, block.to);
-  for (const span of above) look("introducing", span.from, span.to);
-  for (const index of headings) look("heading", lines[index]!.at, lineEnd(index));
+  for (const span of binding.governing.spans) look("governing", span.start, span.end);
 
-  if (refusals.size > 0) return { ok: false, refusals: [...refusals].sort(byCodeUnit) };
+  if (refusals.size > 0) return done();
   return { ok: true, questions: [...questions.values()].sort((a, b) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code)) };
 }
 

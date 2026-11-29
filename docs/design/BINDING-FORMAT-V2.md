@@ -841,11 +841,60 @@ must cover are written.
    version 2 binding stands only if it was made under this engine's
    template and safeguard versions and the hash it carries is the hash of
    the text this engine renders for it. Called by nothing; nothing carries
-   a version 2 binding out. **3b (not started):** the engine's own list of
-   questions for a binding (the safeguard's hits by place, the table's
-   refusals) and that the confirmations signed are exactly that list.
-   Until 3b a version 2 set that stands is not one whose wording has been
-   looked at.
+   a version 2 binding out. **3b (in review):** the engine's own list of
+   questions for a binding, and that the confirmations signed are exactly
+   that list. Built twice. The first building had the engine look for what
+   governs a quote (the lines beside it, what introduces it, the headings
+   above) and see through markup; three reviews each found bindings that
+   stood although the table refuses them, every one from the engine
+   guessing at the structure of a text or reading as written what a person
+   reads as drawn. It was not merged. The second building is on **two
+   rules the owner decided on 29 November 2026**, and this is what it
+   does, which differs from "Confirmations" above where that section says
+   the engine finds headings and introducing lines by itself:
+
+   - **Plain text only.** A line is judged only if it reads the same
+     written and drawn: letters of the English alphabet, digits, spaces,
+     and `. , ; : ! ? ' " ( ) % $ £ € / + = -`, after at most one sign at
+     its beginning that makes it a heading (`#` to `######`) or an item
+     (`-`, `*`, `+`). No mark of emphasis or of code, no backslash, no
+     bracket of a link, no table, no markup, nothing that stands for
+     another character, no tab, no letter or sign from outside that list,
+     no character that is not seen. Nor a line that is drawn as something
+     else than it is written: a line of `=` or `-` alone, a numbered item,
+     a line set in by four spaces. **A text that is not plain is not judged
+     at all: the binding is refused**, and the requirement can be bound
+     once its text is written plainly, which is a new approved revision of
+     the criteria. This refuses much ordinary writing (a curly apostrophe,
+     an accented letter, a bold word); that is the price of knowing that
+     what was judged is what was read.
+   - **The approver marks what governs a requirement.** The engine judges
+     two kinds of place and guesses at neither: the block the quote stands
+     in (every line above and below it up to a line with nothing on it),
+     read as one text; and each text the approver marked as governing
+     (`governing.spans`: whole lines, by place, at most ten, outside that
+     block). The approver also affirms (`governing.nothingElse`) that
+     nothing else in the criteria text says anything about the value.
+     **The engine does not look for such text by itself.** A heading that
+     says "Maximum balances" and is not marked is not judged: that it does
+     not govern the requirement is the approver's word, signed, and shown
+     in the text they signed under "WHAT GOVERNS THIS REQUIREMENT". The
+     headings and neighbouring blocks are still shown there, so that the
+     approver can see what there is to mark.
+   - In the quote's block and in what is marked alike: a bound, a
+     negation, a change, a hedge or a condition from another sentence
+     refuses; a word that can make a number a rate is asked about
+     (`not-a-rate`), unless it stands directly beside a value in the
+     quote's block, which refuses; a condition is asked about
+     (`condition-established`). Lines of the quote's block that are not
+     the quote are asked about (`whole-statement`). The code
+     `heading-not-about-value` is gone: a heading is either marked, and
+     judged as any marked text, or it is the approver's word that it says
+     nothing of the value.
+   - Both new fields are hashed and are in the text the approver signs.
+
+   Until 3b is merged a version 2 set that stands is not one whose wording
+   has been looked at.
 4. **4a (done, after six reviews: the first three and the fifth each found
    a high-severity way to a reading that should not have been clean, all
    fixed; the fourth and the sixth found none; see "As built" under

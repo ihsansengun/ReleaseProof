@@ -44,7 +44,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | merged (#74); the statements it checks await the owner's approval |
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
-| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
+| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | in review |
 | Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | merged (#78), after six reviews: the first three and the fifth each found a high, all fixed; the fourth and sixth found none. Reads at particular instants, at most 0.3 s apart: not proof of what was shown between |
 | Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
@@ -191,7 +191,7 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
   commit. A short, bounded wait for a polling page's own reads is approved, provided it never extends the
   approved drawing deadline or weakens network security.
 - **Decided, 29 November 2026. Binding format V2, stage 3b:** plain text only; and a human approver marks
-  which surrounding text governs a requirement. To be rebuilt on those two rules.
+  which surrounding text governs a requirement. Rebuilt on those two rules (in review).
 - **Decided, 29 November 2026. The intermittent runner failure (open item 9):** to be investigated first,
   in particular whether requests the browser does not report as a page is shut down explain it; kept on
   record until the cause is established.
@@ -200,11 +200,6 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the
   owner's behalf, even when the option seems conservative. (Choice (a) was built before the owner ruled;
   that was wrong, and is not to be repeated.)
-- **Binding format V2, stage 3b (blocks its merge and stages 4b and 5):** how the engine finds text that governs
-  a quoted requirement from further up than the block directly above it. Three choices: judge and show a fixed
-  window above the requirement; have the approver mark what governs it (recommended); or leave it as a stated
-  limit. Written out in `docs/design/BINDING-FORMAT-V2.md` on the branch `claude/rpai-33-v2-stage3b` and on
-  RPAI-33.
 - **The demonstration statements:** whether the two statements the demonstrations check are approved as an
   authoritative example (the second can be read two ways: 49 points for this cart, or 149 with the welcome
   points; the demonstration checks 49).
