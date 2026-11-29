@@ -1,8 +1,9 @@
 # Design: the network checkpoint
 
-Status: **built as a part by itself (`packages/agent/src/remote/checkpoint.ts`) and used by nothing.** No run
-and no check goes through it yet. (A test would notice an ordinary use of it. That test is a tripwire against
-wiring it in by accident, not a lock against doing so on purpose.) Trusted verdicts stay disabled. The research behind it is in
+Status: **built (`packages/agent/src/remote/checkpoint.ts`) and used by no run.** One part of the engine uses
+it: the one that carries a check out behind it ("The three parts together", below), which no run calls. (A
+test would notice any other use of it. That test is a tripwire against wiring it in by accident, not a lock
+against doing so on purpose.) Trusted verdicts stay disabled. The research behind it is in
 `docs/research/rpai-33-network-boundary/`.
 
 ## Why
@@ -161,7 +162,8 @@ not to pass through it at this stage.
 ## The browser's side
 
 Built as a part by itself (`packages/agent/src/remote/isolated.ts`, `isolated-inside.mjs` and
-`isolated-confined.mjs`) and **used by nothing**.
+`isolated-confined.mjs`) and **used by no run** (only by the part that carries a check out in it; see "The three
+parts together").
 
 A browser is not asked to stay behind the checkpoint: it is put where there is nothing else. The engine starts
 it in a **network namespace of its own**, which the operating system makes with one interface, the loopback.
@@ -334,13 +336,67 @@ list of processes of its own but the engine's files are still there for it.
   what the launcher wrote, and its hold on the namespace, stay until its ending is asked for.
 - **Linux only**, one browser build, and a start that takes a few tenths of a second longer than without.
 
+## The three parts together (part c1)
+
+`packages/agent/src/remote/protected-check.ts` carries out one approved check with the checkpoint, the
+browser above and the check runner. It is **used by no run**, and a remote run reports `verdictsTrusted: false`
+exactly as before.
+
+1. The binding is looked at first, as before. One that is refused starts nothing.
+2. The checkpoint is opened for the target's origin alone, on a socket in a directory made for this check.
+3. The browser is started behind it. **If it cannot be had, the check is unverified (`browser-not-had`) and
+   nothing is asked of the application, the setup included.** There is no other browser to fall back on.
+4. The check runner carries the check out as it always has: it sees every request the browser tells it of,
+   keeps the page from other hosts, counts writes. The one thing added is that a request to the target which
+   it lets go bears the checkpoint's mark. The page never sees the mark, and the application is not shown it.
+5. When the check is over, what the checkpoint counted is held against what the runner saw. The check is
+   **unverified, whatever it had come to**, if:
+   - the checkpoint refused anything (something without the mark, something for elsewhere, an upgrade,
+     something malformed): `request-not-accounted`;
+   - more was forwarded than the runner saw leave: `request-not-accounted`;
+   - anything failed on the way to the application: `request-failed`.
+   A check that already said nothing keeps its own reason.
+6. The browser and the checkpoint are ended and the directory removed, however the check ended, also when it
+   was given up while the browser was still starting.
+
+Why the fifth step is needed, measured: a page can tell the browser to load another page ahead of time
+(speculation rules). The browser does that from where no page event shows it, so the runner neither sees it
+nor lets it go. Without the checkpoint such a request reaches the application unseen. With it, it is refused
+there, and the check says nothing. A test holds this.
+
+The browser also sends things for itself and for no page (measured: it asks after an account to sign in to
+and registers for messages, some seconds after it starts). They were refused at the checkpoint, and by the
+fifth step every check was unverified. The browser is now told that those services are at an address where
+nothing is, and it does not send them. If a later browser sends something else of its own, checks will be
+unverified again, not wrongly verified.
+
+**What is given back** is the runner's record and six numbers from the checkpoint. Fixed words and numbers
+only: no address, path, header or body of any request is kept, written or printed by this part, and the
+checkpoint's notes, which hold paths, are not read. A test looks for a made-up secret in the path and finds
+none in the record, and holds that nothing is said aloud.
+
+### Limits to know about
+
+- **The setup call is the engine's own**, made from outside any browser as before, and does not go through
+  the checkpoint.
+- **Carried out against applications made in the tests, over plain http on this machine.** Over https each
+  part is tested by itself (the checkpoint's own tests); the three together are not yet.
+- **A page that uses a socket (WebSocket) to its own host** was let through by the runner; behind the
+  checkpoint it is refused there, and the check is unverified.
+- **A page that loads something ahead of time, or anything else the browser sends unseen, makes its check
+  unverified.** That is the rule working, and it means such applications cannot be verified yet.
+- **How the intended act's request is told from another, and leave-time by what is observed**, are part c2.
+  The runner's rules for both are as they were.
+- **A start of about a second** is added to every check, for the browser.
+
 ## Stages
 
 | Part | What | State |
 |---|---|---|
-| a | This checkpoint, by itself | built, used by nothing |
-| b | A browser that cannot go round it; a check refuses to run otherwise | built, used by nothing |
-| c | The check runner holds every request, decides, and uses a and b; leave-time by what is observed; how the intended act's request is told from another | not started |
+| a | This checkpoint, by itself | built |
+| b | A browser that cannot go round it, kept from the engine's files and processes; a check refuses to run otherwise | built |
+| c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
+| c2 | Leave-time by what is observed; how the intended act's request is told from another | not started |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The
 existing restrictions of the runner stay as they are until c is built and reviewed.

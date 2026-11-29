@@ -4,9 +4,10 @@
  * docs/design/NETWORK-CHECKPOINT.md. Research behind it:
  * docs/research/rpai-33-network-boundary/.
  *
- * NOT USED BY ANY RUN, AND NOT BY THE CHECK RUNNER. Nothing here is called
- * when a run starts, is carried out or is reported, and no verdict depends on
- * it. A test would notice an ordinary use of it; it is a tripwire, not a lock.
+ * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
+ * out or is reported, and no verdict depends on it. One part of the engine
+ * uses it: the one that carries a check out behind it, which no run calls. A
+ * test would notice any other use; it is a tripwire, not a lock.
  *
  * One rule: **nothing reaches the application unless the engine released
  * it.** The engine holds every request of the page before it is sent, and
@@ -417,6 +418,9 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
   });
 
   const listen = options.listen ?? { port: 0 };
+  // A socket's path can only be so long. A longer one is cut short without a word by what opens it, and the
+  // socket would then be somewhere else than it is said to be.
+  if ("path" in listen && (typeof listen.path !== "string" || listen.path.includes("\0") || Buffer.byteLength(listen.path) > 107)) throw new CheckpointRefused("the path of the socket is longer than a socket's path can be");
   await new Promise<void>((resolve, reject) => {
     outer.once("error", reject);
     if ("path" in listen) outer.listen(listen.path, resolve);

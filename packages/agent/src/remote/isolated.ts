@@ -2,9 +2,10 @@
  * A browser that can reach nothing but the network checkpoint. Design:
  * docs/design/NETWORK-CHECKPOINT.md, "The browser's side".
  *
- * NOT USED BY ANY RUN, AND NOT BY THE CHECK RUNNER. Nothing here is called
- * when a run starts, is carried out or is reported, and no verdict depends on
- * it. A test would notice an ordinary use of it; it is a tripwire, not a lock.
+ * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
+ * out or is reported, and no verdict depends on it. One part of the engine
+ * uses it: the one that carries a check out behind it, which no run calls. A
+ * test would notice any other use; it is a tripwire, not a lock.
  *
  * A browser can send what goes through no proxy (measured: WebRTC sends
  * packets straight to an address a page chooses, whatever the browser is told
@@ -100,6 +101,8 @@ const END_MS = 5_000;
 /** The longest path a socket on the file system can have here, in bytes. */
 const SOCKET_PATH_BYTES = 107;
 const INSIDE = fileURLToPath(new URL("./isolated-inside.mjs", import.meta.url));
+/** Where the browser is told its own services are: an address on its own loopback where nothing is. */
+const QUIET = ["--gaia-url=http://127.0.0.1:9", "--gcm-checkin-url=http://127.0.0.1:9", "--gcm-registration-url=http://127.0.0.1:9", "--gcm-mcs-endpoint=127.0.0.1:9"] as const;
 /** How often the browser's processes are looked at before the answer is that they could not be shown confined. */
 const LOOKS = 3;
 
@@ -294,7 +297,10 @@ export async function launchIsolatedBrowser(options: IsolatedBrowserOptions): Pr
         chromiumSandbox: true,
         proxy: { server: `http://127.0.0.1:${DOOR_PORT}`, bypass: "<-loopback>" },
         // The browser resolves no name itself, and accepts the checkpoint's key and no other in place of verification.
-        args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", `--ignore-certificate-errors-spki-list=${keyPin}`],
+        // And it is given nowhere to send what it sends for itself and not for any page (measured: it asks after
+        // an account to sign in to, and registers for messages, some seconds after it starts). Those would be
+        // refused at the checkpoint in any case; told this, it does not send them.
+        args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", `--ignore-certificate-errors-spki-list=${keyPin}`, ...QUIET],
       });
     } catch {
       const left = await written();

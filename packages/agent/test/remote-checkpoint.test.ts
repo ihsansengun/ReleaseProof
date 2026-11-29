@@ -2,10 +2,11 @@
 // below holds it so. Applications, certificates and keys are made here for the tests; no model is involved.
 import assert from "node:assert/strict";
 import { X509Certificate, createPublicKey, generateKeyPairSync, createHash, type KeyObject } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import tls from "node:tls";
 import { after, before, describe, test } from "node:test";
@@ -989,13 +990,31 @@ describe("a browser that trusts the checkpoint's key and nothing else", () => {
   });
 });
 
+test("a socket path longer than one can be is refused in so many words, and nothing is opened", async () => {
+  // What opens a socket cuts a longer path short without a word: the socket would be somewhere else than it is said to be.
+  const directory = await mkdtemp(path.join(tmpdir(), "rp-cp-long-"));
+  try {
+    const fits = path.join(directory, "s".repeat(107 - Buffer.byteLength(directory) - 1));
+    const tooLong = `${fits}s`;
+    assert.deepEqual([Buffer.byteLength(fits), Buffer.byteLength(tooLong)], [107, 108]);
+    await assert.rejects(openCheckpoint({ origins: ["http://127.0.0.1:8080"], listen: { path: tooLong } }), CheckpointRefused);
+    await assert.rejects(openCheckpoint({ origins: ["http://127.0.0.1:8080"], listen: { path: `${directory}/a\0b` } }), CheckpointRefused);
+    assert.deepEqual(await readdir(directory), []);
+    const opened = await openCheckpoint({ origins: ["http://127.0.0.1:8080"], listen: { path: fits } });
+    await opened.close();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 // ---- used by nothing ----------------------------------------------------------------
 
-test("the checkpoint is used by nothing: not by a run, and not by the check runner", async () => {
+test("the checkpoint is used by no run: only by the part that carries a check out behind it, which no run calls", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const source = path.join(root, "packages", "agent", "src", "remote", "checkpoint.ts");
   const tests = path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts");
-  const beside = [path.join(path.dirname(source), "isolated.ts"), path.join(path.dirname(source), "isolated-inside.mjs"), path.join(path.dirname(tests), "remote-isolated.test.ts")];
+  // The part that carries a check out behind it uses it, and a tripwire of its own holds that part to being used by no run.
+  const beside = [path.join(path.dirname(source), "isolated.ts"), path.join(path.dirname(source), "isolated-inside.mjs"), path.join(path.dirname(tests), "remote-isolated.test.ts"), path.join(path.dirname(source), "protected-check.ts"), path.join(path.dirname(tests), "remote-protected-check.test.ts")];
   const text = await readFile(source, "utf8");
   const exported = [...text.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort();
   assert.equal(exported.length, [...text.matchAll(/^export\b/gm)].length, "every export of the checkpoint is one this test can name");

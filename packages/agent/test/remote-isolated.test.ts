@@ -657,10 +657,10 @@ describe("when the browser cannot be isolated, none is started", () => {
   });
 });
 
-test("the isolated browser is used by nothing: not by a run, and not by the check runner", async () => {
+test("the isolated browser is used by no run: only by the part that carries a check out in it, which no run calls", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const remote = path.join(root, "packages", "agent", "src", "remote");
-  const own = [path.join(remote, "isolated.ts"), path.join(remote, "isolated-inside.mjs"), path.join(remote, "isolated-confined.mjs"), path.join(root, "packages", "agent", "test", "remote-isolated.test.ts"), path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts")];
+  const own = [path.join(remote, "isolated.ts"), path.join(remote, "isolated-inside.mjs"), path.join(remote, "isolated-confined.mjs"), path.join(root, "packages", "agent", "test", "remote-isolated.test.ts"), path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts"), path.join(remote, "protected-check.ts"), path.join(root, "packages", "agent", "test", "remote-protected-check.test.ts")];
   assert.ok(own.every((file) => existsSync(file)));
   let files = 0;
   for (const file of await readdir(root, { recursive: true })) {
