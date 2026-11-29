@@ -63,7 +63,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
-9. **Unresolved, seen twice (29 November 2026: once in CI, once here; not in some twenty further runs):** the
+9. **Unresolved, seen three times (29 November 2026: twice in CI, once here; not in some twenty further runs):** the
    test "a request that fails in the last moments of a check is not passed over" found a check verified
    although the application had been asked for a request that it cut off. The cause is not known. Three
    changes were made on the plain path, each of which can only make a check unverified: the runner no longer
@@ -80,6 +80,14 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    checkpoint. On the plain path a page that polls the application, or has something under way when it is
    closed, may now end unverified; what the approver lists as sent by the application itself is exempt, but
    only without a query.
+   *What the three sightings rule out.* The first was on `main` straight after the merge of part c2a
+   (`342a646`), before the rule about reads a page gives up existed: so that rule is not the cause. The third
+   was with the first of the three changes in place: so the passing over of a cancelled request is not the
+   whole cause either. What is left is the first of the two paths above: a request the browser library sends
+   on by itself, without telling the engine, while a page's frame is being taken down. If that is it, the
+   plain path cannot see such a request at all, and only the checkpoint of the protected path can, where a
+   request without a ticket is refused and counted. Not shown; to be tried by sending such a request through
+   the protected path.
 
 ## What the shop demonstration needs (found 29 November 2026)
 
