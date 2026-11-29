@@ -1,0 +1,6 @@
+--- a/apps/shop/lib/shop.ts
++++ b/apps/shop/lib/shop.ts
+@@
+-  const subtotalCents = lines.reduce((sum, l) => sum + l.lineCents, 0);
++  // DELIBERATE BUG, for the demonstration only: a line of two or more is a cent short.
++  const subtotalCents = lines.reduce((sum, l) => sum + l.lineCents - (l.quantity > 1 ? 1 : 0), 0);

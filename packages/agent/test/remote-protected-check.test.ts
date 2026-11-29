@@ -675,7 +675,8 @@ test("the protected check is used by nothing: no run calls it, and nothing here 
     const full = path.join(root, file);
     const body = await readFile(full, "utf8");
     // Named by its own tests, by the job that runs them, and by the tripwires of the three parts it puts together, which name it to let it be.
-    const names = ["remote-protected-check.test.ts", "remote-check.test.ts", "remote-checkpoint.test.ts", "remote-isolated.test.ts", path.join(".github", "workflows", "tests.yml")];
+    // And by the demonstration against the synthetic shop, which a person runs by hand and which writes no result.
+    const names = ["remote-protected-check.test.ts", "remote-check.test.ts", "remote-checkpoint.test.ts", "remote-isolated.test.ts", path.join(".github", "workflows", "tests.yml"), path.join("eval", "demonstrations", "shop-protected", "run.mts")];
     if (full !== source && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
     // And those name it; they do not call it.
     if (names.slice(1, 4).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /carryOutProtectedCheck|\bimport\b[^;]*protected-check/, `${file} uses the protected check`);
