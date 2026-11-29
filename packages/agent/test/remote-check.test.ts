@@ -1045,6 +1045,38 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     unverified((await check({ "GET /prep": () => html(`<a href="/more" target="_blank" role="button">Prep</a>`), "GET /more": () => html(`<p>More</p>`) }, pressesLast)).record, "address-not-bound");
   });
 
+  test("a read the page asks for by its own script and gives up itself stops no check that is verified, and never makes one failed", async () => {
+    const givesUp = `<script>{ const stop = new AbortController(); fetch('/hint', { signal: stop.signal }).catch(() => {}); stop.abort(); }</script>`;
+    const hint: Routes = { "GET /hint": () => json({}) };
+    // Verified all the same, and the record says how many reads were given up.
+    const fine = await check({ ...hint, "GET /account": (ledger) => account(ledger, givesUp) });
+    assert.equal(fine.record.outcome, "verified", JSON.stringify(fine.record));
+    assert.ok(fine.record.readsGivenUp > 0);
+    // A page that stops waiting for its own number shows what it shows without it. The application held the
+    // right balance all along: this is something not observed, and is not a failure.
+    const waits = `<p data-testid="shown">0</p><script>fetch('/api/balance', { signal: AbortSignal.timeout(150) }).then((answer) => answer.json()).then((held) => { document.querySelector('[data-testid=shown]').textContent = held.balance }).catch(() => {})</script>`;
+    const slow = (ms: number): Routes => ({ "GET /account": (ledger) => account(ledger, waits), "GET /api/balance": async (ledger) => (await pause(ms), json({ balance: ledger.balance })) });
+    const shown = binding({ steps: [see("count", "0"), see("shown", "0"), ...BUY, see("count", "1")], observation: reading("/account", "shown") });
+    const timedOut = await check(slow(600), shown);
+    assert.deepEqual([timedOut.record.outcome, timedOut.record.reason, timedOut.ledger.balance], ["unverified", "read-given-up", 100], JSON.stringify(timedOut.record));
+    assert.equal(timedOut.record.contradictionSeen, true);
+    // The same page with an application that answers in time is verified: it is the giving up, and nothing else.
+    assert.equal((await check(slow(0), shown)).record.outcome, "verified");
+    // Without a read given up, the same other value is a failure, as before.
+    const wrong = await check({ "POST /purchase": (ledger) => ((ledger.count += 1), json({ ok: true })) });
+    assert.deepEqual([wrong.record.outcome, wrong.record.readsGivenUp], ["failed", 0]);
+    // Only a read by the page's own script: anything else that is given up stops the check as it did.
+    for (const [what, page, routes] of [
+      ["a picture", `<script>{ const picture = new Image(); picture.src = '/slow'; setTimeout(() => { picture.src = '' }, 50) }</script>`, {}],
+      ["a stream of events", `<script>{ const stream = new EventSource('/slow'); setTimeout(() => stream.close(), 50) }</script>`, {}],
+      ["a frame's own page", `<iframe src="/slow"></iframe><script>setTimeout(() => document.querySelector('iframe').remove(), 50)</script>`, {}],
+      ["a write the binding lists as background", `<script>{ const stop = new AbortController(); fetch('/ping', { method: 'POST', signal: stop.signal }).catch(() => {}); setTimeout(() => stop.abort(), 50) }</script>`, { "POST /ping": async () => (await pause(1_000), json({})) }],
+    ] as const) {
+      const given = await check({ "GET /slow": async () => (await pause(1_000), html("late")), ...routes, "GET /account": (ledger) => account(ledger, page) }, binding({ background: [{ method: "POST", path: "/ping" }] }));
+      assert.equal(given.record.outcome, "unverified", `${what}: ${JSON.stringify(given.record)}`);
+    }
+  });
+
   test("a write is the page's own by what the browser says of it, not by when it was heard of", async () => {
     const buys = (onclick: string, extra = ""): Routes => ({ "GET /buy": () => html(`<button onclick="${onclick}">Buy</button>${extra}`) });
     const post = `fetch('/purchase', { method: 'POST' })`;
