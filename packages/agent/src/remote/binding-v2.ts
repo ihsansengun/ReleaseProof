@@ -28,8 +28,8 @@ export type ConfirmationCode = (typeof CONFIRMATION_CODES)[number];
 export const AFFIRMED = "equals-not-bound-not-change";
 
 const MAX_CONFIRMATIONS = 40;
-/** As many code units as a quote may hold: the most that may adjoin it on either side, since the approver must be shown all of it. */
-const MAX_ADJOINING = 600;
+/** As many code units as a quote may hold: the most that each kind of text shown around it may hold, since the approver must be shown all of it. */
+const MAX_AROUND = 600;
 
 const Confirmation = z.strictObject({ code: z.enum(CONFIRMATION_CODES), start: Offset, end: Offset });
 
@@ -97,7 +97,8 @@ export const INTERPRETATION_REFUSALS = [
   "the binding was made under another wording of the interpretation",
   "the quote lies outside the criteria text",
   "the quote or a line shown with it holds characters that are not seen",
-  "more text adjoins the quote in its sentence than can be shown",
+  "the quote is not whole lines of the criteria text",
+  "more text stands around the quote than can be shown",
   "a value's place is not on one line inside the quote",
   "a value cannot be written in the unit of its reading",
   "a confirmation's place lies outside the criteria text",
@@ -113,7 +114,7 @@ class Refused extends Error {
 
 const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 /** Control and format characters and blanks that are not space. Asked of one line, with its tabs taken out. */
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}͏ᅟᅠ⠀ㅤ]/u;
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\u034f\u115f\u1160\u2800\u3164]/u;
 
 /** A text in escaped form: printable ASCII as it is, everything else by its number. One line, whatever the text holds. */
 const escaped = (text: string) => {
@@ -166,7 +167,7 @@ const KIND_WORDS: Record<Reading["valueKind"], string> = {
 function valueWords(value: string, reading: Reading): string {
   const spelled = spelledIn(value, reading.unit);
   if (spelled === undefined) throw new Refused("a value cannot be written in the unit of its reading");
-  return `exactly ${inWords(value)} (${UNIT_WORDS[reading.unit]}; on the page it reads ${inWords(spelled)}). ${KIND_WORDS[reading.valueKind]}`;
+  return `exactly ${inWords(value)} (${UNIT_WORDS[reading.unit]}; on the page it reads ${inWords(spelled)}, where digits before the point may be grouped in threes with commas). ${KIND_WORDS[reading.valueKind]}`;
 }
 
 const locatorWords = (locator: BoundLocator): string[] =>
@@ -184,53 +185,50 @@ const AFFIRMATION = (n: string) =>
   `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
 
 /**
- * What stands around a quote and is shown with it: the heading above; the
- * lines above that introduce it (the line that introduces its list, the
- * earlier rows of its table); and, where the quote begins or ends in the
- * middle of a sentence, the adjoining lines of that sentence.
+ * What stands around a quote and is shown with it:
+ *   - the headings it stands under: going up, the nearest of each higher level;
+ *   - the rest of the block it stands in: every line above it and below it up to an empty line;
+ *   - the nearest line with text above that block, whatever it is (what introduces a list or a table often
+ *     stands there, after an empty line).
+ * Nothing here judges what those lines say. They are shown whole, or nothing is rendered.
  */
 function surroundings(criteria: string, start: number, end: number) {
   const lines = criteria.split("\n").map((line) => line.replace(/\r$/, ""));
   const first = criteria.slice(0, start).split("\n").length - 1;
   const last = criteria.slice(0, end).split("\n").length - 1;
-  // The runner's own tests of where a sentence ends and where an item begins, as it applies them to the criteria text.
-  const closes = (line: string) => line.trim() === "" || /^\s*#/.test(line) || (/[.!?]["')\]*_`]*\s*$/.test(line) && !/(?<![a-z])(?:e\.g|i\.e|max|min|approx|ca|etc|vs|no|nr|incl|excl)\.["')\]*_`]*\s*$/i.test(line));
-  const opens = (line: string) => /^\s*(?:[-*+]|\d+[.)]|#+|\|)\s/.test(line);
-  const heading: string[] = [];
-  for (let at = first - 1; at >= 0; at--) {
-    if (/^\s*#/.test(lines[at]!)) {
-      heading.push(lines[at]!);
+  const empty = (at: number) => lines[at]!.trim() === "";
+  /** The level of a heading, or 0: a line of one to six "#" and then space or nothing, or a line with a line of "=" or of "-" under it. */
+  const level = (at: number): number => {
+    const marked = /^ {0,3}(#{1,6})(?:\s|$)/.exec(lines[at]!);
+    if (marked) return marked[1]!.length;
+    if (empty(at) || at + 1 >= lines.length) return 0;
+    const under = /^ {0,3}(=+|-+)\s*$/.exec(lines[at + 1]!);
+    return under ? (under[1]!.startsWith("=") ? 1 : 2) : 0;
+  };
+  const headings: string[] = [];
+  let above = 7;
+  for (let at = first - 1; at >= 0 && above > 1; at--) {
+    const found = level(at);
+    if (found > 0 && found < above) {
+      headings.unshift(lines[at]!);
+      above = found;
+    }
+  }
+  const before: string[] = [];
+  let top = first;
+  while (top > 0 && !empty(top - 1)) before.unshift(lines[--top]!);
+  const after: string[] = [];
+  for (let at = last + 1; at < lines.length && !empty(at); at++) after.push(lines[at]!);
+  const nearest: string[] = [];
+  for (let at = top - 1; at >= 0; at--) {
+    if (!empty(at)) {
+      nearest.push(lines[at]!);
       break;
     }
   }
-  const introducing: string[] = [];
-  for (let at = first - 1; at >= 0 && lines[at]!.trim() !== ""; at--) {
-    if (/:\s*$/.test(lines[at]!) || (/^\s*\|/.test(lines[first]!) && /^\s*\|/.test(lines[at]!))) introducing.unshift(lines[at]!);
-  }
-  // Outwards from the quote: up to but not including an empty line or a heading; up to and including the first
-  // line that ends a sentence. Before the quote, the line that begins the item the sentence is in is included,
-  // and nothing above it; after the quote, a line that begins another item is not.
-  const before: string[] = [];
-  if (first > 0 && !closes(lines[first - 1]!) && !opens(lines[first]!)) {
-    for (let at = first - 1; at >= 0; at--) {
-      const line = lines[at]!;
-      if (line.trim() === "" || /^\s*#/.test(line)) break;
-      before.unshift(line);
-      if (closes(line) || opens(line)) break;
-    }
-  }
-  const after: string[] = [];
-  if (last < lines.length - 1 && !closes(lines[last]!) && !opens(lines[last + 1]!) && lines[last + 1]!.trim() !== "") {
-    for (let at = last + 1; at < lines.length; at++) {
-      const line = lines[at]!;
-      if (line.trim() === "" || /^\s*#/.test(line) || opens(line)) break;
-      after.push(line);
-      if (closes(line)) break;
-    }
-  }
   const size = (list: string[]) => list.reduce((sum, line) => sum + line.length + 1, 0);
-  if (size(before) > MAX_ADJOINING || size(after) > MAX_ADJOINING) throw new Refused("more text adjoins the quote in its sentence than can be shown");
-  return { heading, introducing, before, after };
+  if ([headings, before, after, nearest].some((list) => size(list) > MAX_AROUND)) throw new Refused("more text stands around the quote than can be shown");
+  return { headings, before, after, nearest };
 }
 
 /**
@@ -258,10 +256,13 @@ function render(binding: BindingV2, criteria: string): string {
   const { start, end } = binding.quote;
   if (end <= start || end > criteria.length) throw new Refused("the quote lies outside the criteria text");
   const quote = criteria.slice(start, end);
+  // Whole lines, as the runner asks: otherwise the rest of a line would be left out of what is shown.
+  const endsLine = end === criteria.length || criteria[end] === "\n" || (criteria[end] === "\r" && criteria[end + 1] === "\n");
+  if ((start > 0 && criteria[start - 1] !== "\n") || !endsLine || /[\r\n]$/.test(quote)) throw new Refused("the quote is not whole lines of the criteria text");
   const quoteLines = quote.split("\n").map((line) => line.replace(/\r$/, ""));
   const around = surroundings(criteria, start, end);
   const unseen = (line: string) => UNSEEN.test(line.replace(/\t/g, ""));
-  if ([...quoteLines, ...around.heading, ...around.introducing, ...around.before, ...around.after].some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
+  if ([...quoteLines, ...around.headings, ...around.before, ...around.after, ...around.nearest].some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
 
   /** Where in the quote a value was taken from: the number itself, and what stands before and after it on its line, each a block of its own. */
   const place = (span: { start: number; end: number }): string[] => {
@@ -290,14 +291,14 @@ function render(binding: BindingV2, criteria: string): string {
   section("REQUIREMENT", [
     `The quoted text, characters ${start} to ${end} of the criteria text:`,
     ...blocks(quoteLines),
-    "The heading it stands under:",
-    ...blocks(around.heading),
-    "Lines above it that introduce it (the line that introduces its list, the earlier rows of its table):",
-    ...blocks(around.introducing),
-    "Lines of the same sentence before the quoted text:",
+    "The headings it stands under, the outermost first:",
+    ...blocks(around.headings),
+    "The lines directly above it, up to the nearest empty line:",
     ...blocks(around.before),
-    "Lines of the same sentence after the quoted text:",
+    "The lines directly below it, up to the nearest empty line:",
     ...blocks(around.after),
+    "The nearest line with text above those:",
+    ...blocks(around.nearest),
   ]);
 
   section("WHAT IS CHECKED", [
@@ -306,7 +307,7 @@ function render(binding: BindingV2, criteria: string): string {
     ...readingWords(binding.observation),
     `must show ${valueWords(binding.expected.value, binding.observation)}`,
     ...place(binding.expected),
-    "Any other number shown there on every reading is reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.",
+    "Any other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.",
   ]);
 
   const steps: string[] = [];
@@ -358,7 +359,7 @@ function render(binding: BindingV2, criteria: string): string {
   section("TIMES", [
     `A page may take up to ${seconds(binding.drawing.within)} after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.`,
     `The application may take up to ${seconds(binding.settling.within)} to show a write.`,
-    `The value is read ${binding.settling.readings} times.`,
+    `The value is read ${binding.settling.readings} times on pages opened anew, and on one page that is kept open meanwhile.`,
   ]);
 
   section("WHAT YOU AFFIRMED", [`(${binding.affirmed})`, AFFIRMATION(n)]);

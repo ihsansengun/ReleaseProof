@@ -672,17 +672,35 @@ must cover are written.
    the interpretation template, wording version 1
    (`packages/agent/src/remote/binding-v2.ts`; the reference text is
    `packages/agent/test/vectors/interpretation-v1.txt`). What 2a decided
-   beyond this note: every piece of text that is not the template's own is a
-   line of its own beginning with "> ", followed by its escaped form on a
-   second line wherever it is not plain printable ASCII or begins or ends
-   with a space; a fixture's body is shown in escaped form only; the place a
-   value was taken from is shown as three blocks (what stands before it on
-   its line, the number, what stands after), not by marks put into the
-   quote, which text of the quote could imitate; before a quote that begins
-   in the middle of a sentence, the line that begins its item is shown and
-   nothing above it; and no more than 600 code units of a sentence may
-   adjoin a quote on either side. The renderer refuses, in fixed words, what
-   it cannot show whole. **2b (not started):** the safeguard reporting its
+   beyond this note, some of it after its independent review:
+   - Text of the criteria, a locator's text and typed text each stand on a
+     line of their own beginning with "> ", followed by the escaped form on
+     a second line wherever the text is not plain printable ASCII or begins
+     or ends with a space. A fixture's body is shown in escaped form only.
+     Paths, names, methods, the language and the time zone stand inside the
+     template's own lines: their shapes allow no space and no line break,
+     so they cannot pass for the template's words.
+   - The place a value was taken from is shown as three blocks (what stands
+     before it on its line, the number, what stands after), not by marks
+     put into the quote, which text of the quote could imitate.
+   - **What is shown around a quote** is fixed by position, not by what the
+     lines say: the headings it stands under (going up, the nearest of each
+     higher level; a heading is one to six "#" and a space, or a line
+     underlined with "=" or "-"); every line directly above and directly
+     below it up to an empty line (the block it stands in); and the nearest
+     line with text above that block. Each of the four may hold at most 600
+     code units, or nothing is rendered. This shows more than the runner's
+     own "what is said from above" rule reads, on purpose; a long table or
+     a long paragraph around a quote cannot be bound until it is shorter.
+   - A quote that is not whole lines is refused by the renderer too.
+   - The renderer refuses, in fixed words, what it cannot show whole.
+   - Whoever displays the text must keep its spaces as they are (a fixed
+     pitch, no collapsing): two spaces inside a line have no escaped form.
+   Known and left: the renderer keeps its own copies of two of the
+   runner's small rules (which characters are not seen; how a value is
+   spelled in its unit); the second is held against the runner's by a test,
+   and both go into one place when stage 4 moves the runner to version 2.
+   **2b (not started):** the safeguard reporting its
    hits singly, with kind, place and a version, and the assignment of every
    alternative of its lists to a row of the table.
 3. Engine: the version 2 hashes with vectors, and the statement accepting
