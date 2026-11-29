@@ -191,6 +191,8 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
   if (origins.size !== options.origins.length) throw new CheckpointRefused("an origin is listed twice");
   const browserOwn = new Set(options.browserOwn ?? []);
   for (const name of browserOwn) if (typeof name !== "string" || !NAME.test(name)) throw new CheckpointRefused("a name of the browser's own is not a name");
+  // A target under one of those names: what nobody saw going there, by another port or scheme, would be taken for the browser's own.
+  for (const origin of origins) if (browserOwn.has(new URL(origin).hostname)) throw new CheckpointRefused("an origin is under a name the browser asks for by itself");
   const elsewhere = (origin: string): "refused-origin" | "refused-browser-own" => {
     try {
       return browserOwn.has(new URL(origin).hostname) ? "refused-browser-own" : "refused-origin";
@@ -255,14 +257,32 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       used.add(found.ticket);
       return true;
     }
+    // A ticket that comes again is counted as refused from the moment it comes, and stays so unless the engine
+    // says yes: a browser that gives the request up while the engine is asked, or a checkpoint closed by then,
+    // does not make it uncounted.
+    note("refused-reused", method, origin, target);
     let timer: NodeJS.Timeout | undefined;
+    let yes = false;
     try {
       const asked = { ticket: found.ticket, method, origin, target };
-      return (await Promise.race([Promise.resolve().then(() => options.singleUse!.again(asked)), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), CHECKPOINT_LIMITS.againMs)))])) === true;
+      yes = (await Promise.race([Promise.resolve().then(() => options.singleUse!.again(asked)), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), CHECKPOINT_LIMITS.againMs)))])) === true;
     } catch {
-      return false;
+      yes = false;
     } finally {
       clearTimeout(timer);
+    }
+    // Said yes, and still there to be sent on: it is not a refusal after all, and is counted when it is forwarded.
+    if (yes && !closed) unnote("refused-reused", method, origin, target);
+    return yes;
+  };
+  /** Takes back the last note of this kind for this request, and its count. */
+  const unnote = (outcome: CheckpointOutcome, method: string, origin: string, target: string) => {
+    counted[outcome] -= 1;
+    const at = target.indexOf("?");
+    const path = at === -1 ? target : target.slice(0, at);
+    for (let index = kept.length - 1; index >= 0; index--) {
+      const one = kept[index]!;
+      if (one.outcome === outcome && one.method === method && one.path === path.slice(0, CHECKPOINT_LIMITS.path) && one.query === (at !== -1)) return void kept.splice(index, 1);
     }
   };
 
@@ -395,7 +415,11 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
     if (options.singleUse === undefined) return go();
     void mayGo(found, method, origin, target).then((may) => {
       if (closed || response.destroyed) return void request.resume();
-      if (!may) return void (note("refused-reused", method, origin, target), request.resume(), refuse(response));
+      if (!may) {
+        // A ticket that is none, or the limit of tickets: not yet counted. One that came again was counted as it came.
+        if (found.ticket === null || !used.has(found.ticket)) note("refused-reused", method, origin, target);
+        return void (request.resume(), refuse(response));
+      }
       go();
     });
   };
