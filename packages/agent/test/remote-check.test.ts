@@ -889,7 +889,7 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     // The moments are close together because the stretch that matters is short: after the last time the engine
     // waits for rest, and before it gives its verdict.
     const moments = Array.from({ length: 36 }, (_unused, index) => 2000 + index * 20);
-    const runs: { after: number; asked: boolean; outcome: string }[] = [];
+    const runs: { after: number; asked: boolean; outcome: string; record: unknown }[] = [];
     for (let start = 0; start < moments.length; start += 4) runs.push(...(await Promise.all(
       moments.slice(start, start + 4).map(async (after) => {
         const { baseUrl, server, ledger } = await app(cut(after));
@@ -901,14 +901,14 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
         });
         try {
           const record = await carry({ browser, baseUrl, runId: `bbbbbbbb-bbbb-4bbb-8bbb-${String(after).padStart(12, "0")}`, binding: binding({ steps: [see("count", "0")] }) });
-          return { after, asked: ledger.requests.includes("GET /cut"), outcome: record.outcome };
+          return { after, asked: ledger.requests.includes("GET /cut"), outcome: record.outcome, record };
         } finally {
           server.closeAllConnections();
           await new Promise((resolve) => server.close(resolve));
         }
       }),
     )));
-    for (const run of runs) if (run.asked) assert.equal(run.outcome, "unverified", `cut off ${run.after} ms after the page loaded`);
+    for (const run of runs) if (run.asked) assert.equal(run.outcome, "unverified", `cut off ${run.after} ms after the page loaded: ${JSON.stringify(run.record)}`);
     assert.ok(runs.some((run) => run.asked), "the server was asked in at least one run");
   });
 
@@ -1509,7 +1509,8 @@ test("the runner is used by no run, and no source writes a trusted result", asyn
     const text = await readFile(file, "utf8");
     // (The test of the second binding format holds its own spelling of a value against the runner's.)
     // But for the part that gives it a browser that can reach nothing but the target, which a tripwire of its own holds to being used by no run.
-    if (file !== runner && !file.endsWith("remote-check.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    // (And what counts the approved checks of a run, which reads the runner's records and is used by nothing: a tripwire of its own holds that.)
+    if (file !== runner && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
 });

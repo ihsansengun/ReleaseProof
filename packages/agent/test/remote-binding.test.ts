@@ -464,7 +464,10 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   // One file may: the check runner, which carries a binding out. No run uses the runner either, and
   // remote-check.test.ts holds that.
   // And the second format version of a binding, which is built on the first and is itself used by nothing.
-  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")));
+  // And what counts the approved checks of a run and signs a result, which reads bindings and is itself used by
+  // nothing: remote-approved-verdict.test.ts holds that.
+  const counting = path.join("remote", "approved-verdict.ts");
+  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting));
   // By the literal spellings of its name and of what it hands out: a guard against using it by accident, not
   // against a name put together from parts.
   const second = /binding-v2|BindingV2|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;

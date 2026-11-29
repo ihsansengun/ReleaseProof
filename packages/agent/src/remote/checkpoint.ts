@@ -117,7 +117,7 @@ export type CheckpointOptions = {
   singleUse?: { again(asked: { ticket: string; method: string; origin: string; target: string }): boolean | Promise<boolean> };
   /** Names the browser is known to ask for by itself, for no page. A request for one is refused like any other, and counted apart. */
   browserOwn?: readonly string[];
-  /** Authorities to verify applications against, in place of the ones Node trusts. For tests with certificates made there. */
+  /** Authorities to verify applications against, in place of the ones Node trusts: an owner's own authority, or one made in a test. Whoever passes it sees that it reads as certificates (Node takes an empty text for "use the machine's own"). */
   upstreamCa?: string | Buffer | (string | Buffer)[];
   /** Where a name is, in place of asking. For tests: the names they use are nowhere. */
   upstreamAddress?: (origin: string) => { host: string; port: number } | undefined;

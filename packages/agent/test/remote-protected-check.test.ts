@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
+import { generateKeyPairSync } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,7 +18,7 @@ import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import { Binding } from "../src/remote/binding.ts";
 import { carryOutCheck, UNVERIFIED_REASONS } from "../src/remote/check.ts";
-import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
+import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
 import { carryOutProtectedCheck, notAccounted, type NetworkCounts, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -54,10 +56,10 @@ type Ledger = { balance: number; count: number; requests: string[]; marked: numb
 type Extra = { account?: string; buy?: string; purchase?: (ledger: Ledger) => void; more?: (key: string, request: IncomingMessage, response: ServerResponse, ledger: Ledger) => boolean };
 /** An account with a balance, a page to buy on, and a purchase that adds 100 to the balance. The address has something in it nobody else is to see. */
 const TOKEN = "tok-5f1d-not-for-reports";
-async function app(extra: Extra = {}): Promise<{ baseUrl: string; server: Server; ledger: Ledger }> {
+async function app(extra: Extra = {}, secure?: { key: string; cert: string }): Promise<{ baseUrl: string; server: Server; ledger: Ledger }> {
   const ledger: Ledger = { balance: 0, count: 0, requests: [], marked: 0 };
   const page = (body: string) => `<html><body style="margin:0">${body}</body></html>`;
-  const server = createServer((request, response) => {
+  const answer = (request: IncomingMessage, response: ServerResponse) => {
     request.resume();
     request.on("end", () => {
       ledger.requests.push(`${request.method} ${request.url}`);
@@ -74,9 +76,18 @@ async function app(extra: Extra = {}): Promise<{ baseUrl: string; server: Server
       if (key === "POST /fixture") return void response.writeHead(200, { "content-type": "application/json" }).end("{}");
       response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
     });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, ledger };
+  };
+  // Over https the application has a name, as an application has: the certificate is for it.
+  const server: Server = secure ? (createSecureServer(secure, answer) as unknown as Server) : createServer(answer);
+  await new Promise<void>((resolve) => server.listen(0, secure ? "localhost" : "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  return { baseUrl: secure ? `https://localhost:${port}` : `http://127.0.0.1:${port}`, server, ledger };
+}
+/** A key and a certificate for the name the secure stand-in answers to, made here: an authority of the application's owner. */
+function ownAuthority(name = "localhost"): { key: string; cert: string } {
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+  const cert = `-----BEGIN CERTIFICATE-----\n${certificateFor(name, key, 60 * 60_000).toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END CERTIFICATE-----\n`;
+  return { key: key.export({ type: "pkcs8", format: "pem" }) as string, cert };
 }
 const close = (server: Server) => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve())));
 
@@ -407,6 +418,136 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     });
   }
 
+  // ---- over https: the three parts together ----
+
+  test("over https it is carried out and verified: the browser speaks to the checkpoint, and the checkpoint verifies the application", async () => {
+    const authority = ownAuthority();
+    const { baseUrl, server, ledger } = await app({}, authority);
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.equal(ledger.count, 1);
+      assert.ok(record.network);
+      assert.deepEqual(butOrdinary(record.network), NONE);
+      assert.equal(record.network.forwarded, ledger.requests.length);
+      assert.ok(record.network.forwarded > 0 && record.network.forwarded <= record.requestsSeen);
+      assert.equal(ledger.marked, 0, "the application was shown the engine's mark");
+      holdsNothingOfARequest(record, baseUrl);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("over https a check that should fail fails, and nothing of a page that reaches for another origin gets there", async () => {
+    const authority = ownAuthority();
+    const wrong = await app({ purchase: (ledger) => void ((ledger.balance += 90), (ledger.count += 1)) }, authority);
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl: wrong.baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+      assert.equal(record.outcome, "failed", JSON.stringify(record));
+      assert.equal(record.contradictionSeen, true);
+    } finally {
+      await close(wrong.server);
+    }
+    // The same name on another port is another origin: nothing is let go to it.
+    // (Plain http from a secure page the browser does not send at all: the application there is not asked either.)
+    const other = await app({}, authority);
+    const plain = await app();
+    const reaching = (to: string) => `<script>fetch(${JSON.stringify(`${to}/${TOKEN}/account`)}, { mode: "no-cors" }).catch(() => {})</script>`;
+    const mixed = await app({ account: reaching(other.baseUrl) + reaching(plain.baseUrl) }, authority);
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl: mixed.baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+      // The engine holds such a request back itself, as it does over plain http, so nothing of it comes to the checkpoint.
+      assert.ok(record.network, JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network), NONE);
+      assert.equal(record.network.forwarded, mixed.ledger.requests.length);
+      assert.equal(other.ledger.requests.length, 0, "a request reached another origin");
+      assert.equal(plain.ledger.requests.length, 0, "a request reached another origin over plain http");
+    } finally {
+      await close(mixed.server);
+      await close(other.server);
+      await close(plain.server);
+    }
+  });
+
+  test("over https an application the checkpoint cannot verify is asked nothing, and the check says nothing", async () => {
+    const authority = ownAuthority();
+    const another = ownAuthority();
+    // Its certificate is from an authority the checkpoint was not given; and, apart from that, one this machine does not trust.
+    for (const given of [another.cert, undefined]) {
+      const { baseUrl, server, ledger } = await app({}, authority);
+      try {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), ...(given === undefined ? {} : { applicationAuthorities: given }) });
+        assert.equal(record.outcome, "unverified", JSON.stringify(record));
+        assert.equal(ledger.requests.length, 0, "the application was asked");
+        // The browser did ask, and the checkpoint did try: it was the application that could not be verified.
+        assert.ok(record.network && record.network.forwarded === 0 && record.network["upstream-failed"] >= 1 && record.requestsSeen >= 1, JSON.stringify(record));
+      } finally {
+        await close(server);
+      }
+    }
+  });
+
+  test("over https a certificate for another name is no certificate for this one", async () => {
+    const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+    const cert = `-----BEGIN CERTIFICATE-----\n${certificateFor("elsewhere", key, 60 * 60_000).toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END CERTIFICATE-----\n`;
+    const { baseUrl, server, ledger } = await app({}, { key: key.export({ type: "pkcs8", format: "pem" }) as string, cert });
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: cert });
+      assert.equal(record.outcome, "unverified", JSON.stringify(record));
+      assert.equal(ledger.requests.length, 0, "the application was asked");
+      assert.ok(record.network && record.network.forwarded === 0 && record.network["upstream-failed"] >= 1, JSON.stringify(record));
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("over https the authority may be given as text or not, alone or with others", async () => {
+    const authority = ownAuthority();
+    // (Another authority, of another name: two of one name are not told apart when a certificate is traced back.)
+    const another = ownAuthority("elsewhere");
+    const der = Buffer.from(authority.cert.replace(/-----[A-Z ]+-----|\s/g, ""), "base64");
+    for (const given of [der, `${another.cert}${authority.cert}`, [another.cert, Buffer.from(authority.cert)]]) {
+      const { baseUrl, server, ledger } = await app({}, authority);
+      try {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: given });
+        assert.equal(record.outcome, "verified", JSON.stringify(record));
+        assert.equal(ledger.count, 1);
+      } finally {
+        await close(server);
+      }
+    }
+  });
+
+  test("authorities that are not certificates, or a machine told to verify none, start nothing", async () => {
+    const authority = ownAuthority();
+    const { baseUrl, server, ledger } = await app({}, authority);
+    const [processes, written] = [started(), leftBehind().length];
+    try {
+      const cut = authority.cert.replace(/[A-Za-z0-9+/]{20}/, "");
+      const strays = ["", [], [""], "not a certificate", Buffer.alloc(0), [authority.cert, "not a certificate"], null, 0, {}, `${authority.cert}and more`, `a word ${authority.cert}`, `${authority.cert}${cut}`, `${authority.key}${authority.cert}`, Buffer.from("not a certificate")];
+      for (const given of strays) {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: given as never });
+        assert.equal(record.outcome, "unverified", JSON.stringify(given));
+        assert.equal(record.reason, "browser-not-had", JSON.stringify(given));
+        assert.equal(record.network, undefined, JSON.stringify(given));
+      }
+      const before = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+      try {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+        assert.equal(record.reason, "browser-not-had", JSON.stringify(record));
+      } finally {
+        if (before === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+        else process.env.NODE_TLS_REJECT_UNAUTHORIZED = before;
+      }
+      assert.equal(ledger.requests.length, 0, "the application was asked");
+      assert.equal(started(), processes, "a process was left behind");
+      assert.equal(leftBehind().length, written, "something written was left behind");
+    } finally {
+      await close(server);
+    }
+  });
+
   test("a write sent while no act is under way is not let go at all, and the check says nothing", async () => {
     let extra = 0;
     const { baseUrl, server } = await app({
@@ -678,14 +819,17 @@ test("the protected check is used by nothing: no run calls it, and nothing here 
     const body = await readFile(full, "utf8");
     // Named by its own tests, by the job that runs them, and by the tripwires of the three parts it puts together, which name it to let it be.
     // And by the demonstration against the synthetic shop, which a person runs by hand and which writes no result.
-    const demonstration = path.join("eval", "demonstrations", "shop-protected", "run.mts");
+    // Two of them: the checks alone, and the whole chain from a signed approval to a signed result.
+    const demonstrations = [path.join("eval", "demonstrations", "shop-protected", "run.mts"), path.join("eval", "demonstrations", "shop-approved", "run.mts")];
+    const isDemonstration = demonstrations.includes(file);
     const names = ["remote-protected-check.test.ts", "remote-check.test.ts", "remote-checkpoint.test.ts", "remote-isolated.test.ts", path.join(".github", "workflows", "tests.yml")];
     // The demonstration is that one file, by its whole path, and no other of its name.
-    if (full !== source && file !== demonstration && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
+    if (full !== source && !isDemonstration && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
     // Nothing refers to the demonstration in its turn: no code, no workflow, no script of a package runs it.
-    if (file !== demonstration && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|demonstrations[\\/]/, `${file} refers to the demonstration`);
+    if (!isDemonstration && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|shop-approved|demonstrations[\\/]/, `${file} refers to the demonstration`);
     // And the demonstration only prints: it writes nothing, and says nothing of a trusted result.
-    if (file === demonstration) assert.doesNotMatch(body, /writeFile|appendFile|createWriteStream|verdictsTrusted/, "the demonstration writes something or speaks of trust");
+    // (A tripwire on how it is spelled, not proof of what is printed: the review of each demonstration is that.)
+    if (isDemonstration) assert.doesNotMatch(body, /writeFile|appendFile|createWriteStream|verdictsTrusted|trusted["']?\s*[:=]\s*["']?true/i, "the demonstration writes something or speaks of trust");
     // And those name it; they do not call it.
     if (names.slice(1, 4).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /carryOutProtectedCheck|\bimport\b[^;]*protected-check/, `${file} uses the protected check`);
     if (full.startsWith(path.join(root, "packages", "agent", "src"))) assert.doesNotMatch(body, /verdictsTrusted\s*[:=]\s*true/, `${file} writes a trusted result`);

@@ -54,14 +54,45 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    shorter length in about a second and a half (low; classify each line once).
    Also: the CI `test` job takes about fifteen minutes; its limit was raised from 20 to 30 minutes. If it keeps
    growing, split the suite across two jobs.
-3. A test that the browser's sandboxed page processes are gone after it is ended (shown in review only).
-4. A test of the engine's outside check for a browser told to go without its sandbox, on its own.
-5. The protected path is tested over plain http on one machine; the three parts together are untested over https.
+3. (Done.) A test that the browser's sandboxed page processes are gone after it is ended: they are counted
+   across the machine before the browser is started, with a page open, and after it is ended.
+4. (Done.) A test of the engine's outside check for a browser told to go without its sandbox, on its own: with
+   the view of the files made as it should be and only the sandbox told off, nothing else refuses it, and the
+   test fails with that check taken out.
+5. The protected path is tested on one machine, over plain http and over https (the three parts together). Not
+   yet: an application on another machine; a real authority's certificate; a setup call over https to an
+   application whose certificate comes from its owner's own authority.
 6. Step D (file and process isolation) is untested on the intended hosting (Fly.io).
 7. Applications that use WebSockets, HTTP authentication, file downloads or speculative loading cannot be
    verified on the protected path: their checks are Unverified.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
+
+9. **Unresolved, seen three times (29 November 2026: twice in CI, once here; not in some twenty further runs):** the
+   test "a request that fails in the last moments of a check is not passed over" found a check verified
+   although the application had been asked for a request that it cut off. The cause is not known. Three
+   changes were made on the plain path, each of which can only make a check unverified: the runner no longer
+   passes over a request cancelled by its own closing of a page; a request a page sends after its closing has
+   begun ends the check; and a cancelled read counts as given up by its page only where that page is known and
+   open. The failure was seen once more with the first of these in place, so that one is not the fix; the other
+   two have not been tried against it. The test now prints what the engine recorded. **A failure of that test
+   in which the application was asked and the check was verified is this item: its printed record is to be
+   added here. Any other failure of the test is a failure of the change under test.** Two paths remain that
+   none of the three covers, by an independent reading of the browser library: a request the library sends on
+   by itself without telling the engine (where it does not know the frame), and a request the application cut
+   off that the browser reports as cancelled on a page that is open (the record will then show a read given
+   up). All of this is on the plain path; the protected path counts what reaches the application at the
+   checkpoint. On the plain path a page that polls the application, or has something under way when it is
+   closed, may now end unverified; what the approver lists as sent by the application itself is exempt, but
+   only without a query.
+   *What the three sightings rule out.* The first was on `main` straight after the merge of part c2a
+   (`342a646`), before the rule about reads a page gives up existed: so that rule is not the cause. The third
+   was with the first of the three changes in place: so the passing over of a cancelled request is not the
+   whole cause either. What is left is the first of the two paths above: a request the browser library sends
+   on by itself, without telling the engine, while a page's frame is being taken down. If that is it, the
+   plain path cannot see such a request at all, and only the checkpoint of the protected path can, where a
+   request without a ticket is refused and counted. Not shown; to be tried by sending such a request through
+   the protected path.
 
 ## What the shop demonstration needs (found 29 November 2026)
 
@@ -74,8 +105,10 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 
 ## Remaining plan, in order
 
-1. The shop demonstration as a repeatable script (done, #67).
-2. The protected path over https (three parts together), and a first run of the shop on it, reported honestly.
+1. The shop demonstration as a repeatable script (done, #67), and the whole chain from a signed approval to a
+   signed result (done, #74).
+2. The protected path over https (done, #72: three parts together against stand-in applications; the shop
+   itself has not been run over https).
 3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
    version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
 4. BINDING-FORMAT-V2 stages 2 to 5 (2a in review; it is taken before items 2 and 3 because the gate on what
@@ -100,6 +133,27 @@ observed must never become a failure). The synthetic shop's framework cancels it
 page, so on the shop a wrong value is reported as "seen, unverified" and not as failed. To let such a check
 fail, the approver would have to say which reads a page may give up (a field of the binding, format version
 2). Until the owner decides, the conservative rule stands.
+
+## What stands between this and a trusted result (29 November 2026)
+
+Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run uses any of the parts above.
+
+1. **The owner's decision on stage 3b** (first of the decisions below). Stages 4 and 5 of binding format
+   version 2 follow from it: the runner carrying version 2 out with the drawing time, and the approval screens.
+2. **Bindings stored, proposed and approved** in the dashboard and its database (TRUSTED-BINDING stage 5).
+   The database work has not been tried on this machine; the hosted database is not to be touched without
+   the owner's approval.
+3. **A result that carries the approved checks** (a new result format version), the dashboard's ingestion of
+   it, and its rendering, untrusted (stage 6). The engine's counting exists; the format does not.
+4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
+   and a named server component that alone may record that an envelope was verified. Which component is a
+   decision of its own. Until then an envelope shows that a result was not altered, not where it came from.
+5. **An independent review of the whole**, with the exact change that activation would make (stage 8).
+6. **Activation** (stage 9): the owner's, explicitly, first for the synthetic shop on a development database.
+7. **The customer workflow** on the protected path: reading a ticket and planning tests need a paid model,
+   for which no budget is approved; hosting needs the Fly.io token.
+8. **The open items above**, among them two intermittent test failures whose causes are not known (items 1
+   and 9), limits on the browser's memory and processor time, and worker-level outbound network restrictions.
 
 ## Decisions the owner still has to make
 
