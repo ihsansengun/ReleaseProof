@@ -562,7 +562,7 @@ export const QUESTION_REFUSALS = {
   tooMuchAround: "more text stands around its quote, or is marked as governing it, than the approver can be shown",
   notWholeLines: "its quote is not whole lines of the criteria text",
   governingNotLines: "a text marked as governing it is not whole lines of the criteria text with a line with nothing on it (or an end of the text) on either side, or is nothing but empty lines",
-  besideValue: "a value taken from its quote has another number, a word that multiplies it, a bracket or a sign standing apart directly beside it, so that it is not plainly that number",
+  besideValue: "a value taken from its quote does not stand between words: a digit, a bracket, a hyphen or a word that multiplies it stands beside it in its block, so that it is not plainly that number",
   twoNumbers: "its quote, a line of the block it stands in, or a text marked as governing it joins two numbers as a range or a choice",
   governingInBlock: "a text marked as governing it lies in the block its quote stands in, which is judged already",
   valueNotNumber: "a value is not at one whole number of its quote, as the engine reads numbers",
@@ -599,7 +599,8 @@ export function plainLine(line: string): boolean {
   const sign = parts[2];
   const body = parts[3] ?? "";
   if (sign !== undefined && body.trim() === "") return false;
-  if (sign !== undefined && /^(?:[-*+]|\d+[.)])(?: |$)/.test(body)) return false;
+  // (After the sign of an item: a heading with a number, "## 2. Scope", is drawn as it is written.)
+  if (sign !== undefined && !sign.startsWith("#") && /^(?:[-*+]|\d+[.)])(?: |$)/.test(body)) return false;
   if (sign === undefined && body.includes("-") && /^[- ]*$/.test(body)) return false;
   if (sign === undefined && /^\d+[.)](?: |$)/.test(body)) return false;
   if (/--|\.\./.test(body) || /[A-Za-z]-$/.test(body.trimEnd())) return false;
@@ -688,12 +689,23 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
       continue;
     }
     values.push({ from: start + value.start, to: start + value.end });
-    // The number as a person reads it: not one group of a number written with spaces ("100 000"), not multiplied
-    // by a word ("100 thousand"), not in brackets (which can mean a negative amount), not after a hyphen that
-    // stands apart from it (a sign, or an item's).
-    const before = quote.slice(0, value.start);
-    const after = quote.slice(value.end);
-    if (/[0-9] $/.test(before) || /^ [0-9]/.test(after) || /^ ?(?:thousand|million|billion|trillion|hundred|dozen|score|k|m|bn)\b/i.test(after) || /\($/.test(before) || /^\)/.test(after) || /(?:^|[^A-Za-z0-9])- +$/.test(before)) refusals.add(QUESTION_REFUSALS.besideValue);
+  }
+  // The block as it is said: the sign of an item or a heading at the beginning of a line is not part of what the
+  // line says. (Put out by spaces, so that every place stays as it is.)
+  const unsigned = (text: string) => text.replace(/^( {0,3})(#{1,6}|[-*+])(?= )/gm, (_whole, space: string, sign: string) => space + " ".repeat(sign.length));
+  const blockSaid = unsigned(criteria.slice(block.from, block.to));
+  // A value is plainly its number only by what stands beside it in its block, read as one line: going out from
+  // it over space (a line's end is space), quotation marks, a sign of money and the stops of a sentence, the
+  // nearest thing on either side is a letter or the end of the block. Not a digit (a group of a longer number,
+  // or a second number), not a bracket (a negative amount, or a number put in brackets), not a hyphen (a sign).
+  // And the word after it does not multiply it.
+  // (Of a block that is plain text: one that is not is refused as that, below, and nothing else is said of it.)
+  const blockPlain = criteria.slice(block.from, block.to).split("\n").every((line) => plainLine(line.replace(/\r$/, "")));
+  for (const value of blockPlain ? values : []) {
+    const before = blockSaid.slice(0, value.from - block.from).replace(/[\s"'$\u00a3\u20ac.,;:!?]+$/, "");
+    const after = blockSaid.slice(value.to - block.from).replace(/^[\s"'.,;:!?%]+/, "");
+    const beside = (text: string) => text === "" || /^[A-Za-z]$/.test(text);
+    if (!beside(before.slice(-1)) || !beside(after.slice(0, 1)) || /^(?:thousands?|millions?|billions?|trillions?|hundreds?|dozens?|score|lakhs?|crores?|grand|gross)\b/i.test(after)) refusals.add(QUESTION_REFUSALS.besideValue);
   }
   // Between a word and a value: nothing but space, a currency sign, a sign of the number, brackets and quotation marks.
   const onlyMoney = (text: string) => /^[\s$\u00a3\u20ac\-()"']*$/.test(text);
@@ -702,12 +714,14 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
     const text = criteria.slice(from, to);
     // Plain text, line by line, or it is not judged.
     if (!text.split("\n").every((line) => plainLine(line.replace(/\r$/, "")))) return void refusals.add(QUESTION_REFUSALS.notPlain);
-    // Two numbers joined as a range or a choice, with nothing between them and the joining word or hyphen but
-    // space, a sign of money, a bracket, a quotation mark or one word (a unit): "100 units to 200 units".
-    if (/[0-9][)"']*(?: [A-Za-z]+)?[ (]*(?:\bto\b|\bor\b|-)[ ($\u00a3\u20ac"']*[0-9]/i.test(text.replace(/\r?\n/g, " "))) refusals.add(QUESTION_REFUSALS.twoNumbers);
     // The sign of an item or a heading at the beginning of a line is not part of what the line says: a wording
-    // that runs from one line to the next is found across it. (Put out by spaces, so that places stay as they are.)
-    const said = text.replace(/^( {0,3})(#{1,6}|[-*+])(?= )/gm, (_whole, space: string, sign: string) => space + " ".repeat(sign.length));
+    // that runs from one line to the next is found across it, and the sign of an item is not a hyphen between two numbers.
+    const said = unsigned(text);
+    // Two numbers joined as a range or a choice: "to", "or" or a hyphen that is not inside a word, with a number
+    // within three words of it on either side, and nothing else between but space, the stops of a clause, a
+    // sign of money, a bracket or a quotation mark. ("100 units to 200 units"; "100, or 200".)
+    const near = `[\\s,;:()"'$\\u00a3\\u20ac]*(?:[A-Za-z]+[\\s,;:()"'$\\u00a3\\u20ac]+){0,3}`;
+    if (new RegExp(`[0-9]${near}(?:\\bto\\b|\\bor\\b|(?<![A-Za-z])-|-(?![A-Za-z]))${near}[0-9]`, "i").test(said)) refusals.add(QUESTION_REFUSALS.twoNumbers);
     const hits = wordingHits(said);
     if (!hits) return void refusals.add(QUESTION_REFUSALS.notPlaced);
     const refuse = (kind: Exclude<WordingKind, "if">) => void refusals.add(`${WORDING_PLACES[place]} ${WORDING_SAYS[kind]}`);

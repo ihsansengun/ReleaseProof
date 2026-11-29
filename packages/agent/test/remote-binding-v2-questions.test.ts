@@ -208,7 +208,7 @@ test("what is marked as governing must be whole lines with something on them, ou
 });
 
 test("a line is plain text only if it reads the same written and drawn", () => {
-  for (const line of ["", "The balance is 100.", "After a customer's first paid order of $24.99 the loyalty balance is 124 points.", "# Points", "###### Points", "- Gold: 100", "* Gold: 100", "+ Gold: 100", "   - Gold: 100", 'He said "100" (first order); 50% of it!', "It costs \u00a35 or \u20ac6?", "A - B", "-Gold", "-100", "well-known", "a.b"])
+  for (const line of ["", "The balance is 100.", "After a customer's first paid order of $24.99 the loyalty balance is 124 points.", "# Points", "###### Points", "- Gold: 100", "* Gold: 100", "+ Gold: 100", "   - Gold: 100", 'He said "100" (first order); 50% of it!', "It costs \u00a35 or \u20ac6?", "A - B", "-Gold", "-100", "well-known", "a.b", "## 2. Scope", "# 1) Scope"])
     assert.equal(plainLine(line), true, JSON.stringify(line));
   const notPlain = [
     // Marks of emphasis and of code, a backslash, the brackets of a link or an image, a table, a quotation, markup.
@@ -277,29 +277,59 @@ test("a value must be one whole number of the quote, as the engine reads numbers
   }
 });
 
-test("a value is refused where it is not plainly that number: beside another group of digits, a word that multiplies it, a bracket, or a hyphen standing apart", () => {
+test("a value is plainly its number only between words: a digit, a bracket, a hyphen or a word that multiplies it beside it in its block refuses", () => {
   const not = { refused: [QUESTION_REFUSALS.besideValue] };
-  for (const line of ["The balance is 100 000 points.", "The balance is 1 100 points.", "The balance is 100 thousand.", "The balance is 100 million points.", "The balance is 100 dozen.", "The balance is 100 k.", "The balance is (100).", "The balance is - 100."])
-    assert.deepEqual(asked([line], line), not, line);
+  const refusedBeside = (lines: string[], quoted = lines.join("\n")) => {
+    const result = asked(lines, quoted);
+    assert.ok(!Array.isArray(result) && result.refused.includes(QUESTION_REFUSALS.besideValue), `${JSON.stringify(lines)}: ${JSON.stringify(result)}`);
+  };
+  for (const line of ["The balance is 100 000 points.", "The balance is 1 100 points.", "The balance is 100 thousand.", "The balance is 100 million points.", "The balance is 100 dozen.", "The balance is 100 thousands.", "The balance is (100).", "The balance is - 100."]) assert.deepEqual(asked([line], line), not, line);
   assert.deepEqual(asked(["It goes up by (100)."], "It goes up by (100)."), { refused: [QUESTION_REFUSALS.besideValue, `${QUOTE} ${BESIDE}`].sort() });
   // A value a step sees, taken from the quote, is held to the same.
   assert.deepEqual(asked(["After 3 000 purchases the balance is 100."], "After 3 000 purchases the balance is 100.", "3"), not);
-  // What is plainly the number stands: a sign of money, a unit, a full stop, a comma.
-  for (const line of ["The balance is $100.", "The balance is 100 points.", "The balance is 100, as shown.", "The balance is 100 kilos."]) assert.deepEqual(asked([line], line), [], line);
+  // Over the end of a line as on one line, whether the next line is of the quote or only of its block; over two
+  // spaces; over the sign of an item or a heading.
+  refusedBeside(["The balance is 100", "000 points."]);
+  refusedBeside(["The balance is 100", "000 points."], "The balance is 100");
+  refusedBeside(["The balance is 100", "thousand points."]);
+  refusedBeside(["The balance is 100", "# thousand"], "The balance is 100");
+  refusedBeside(["The balance is -", "100 points."]);
+  refusedBeside(["The balance is 1", "100 points."], "100 points.");
+  refusedBeside(["The balance is (", "100", ") points."]);
+  refusedBeside(["The balance is 100  000 points."]);
+  const crlf = "The balance is 100 \r\n000 points.\r\n";
+  const crlfResult = questionsOf(bound(crlf, "The balance is 100 \r\n000 points."), crlf);
+  assert.ok(!crlfResult.ok && crlfResult.refusals.includes(QUESTION_REFUSALS.besideValue));
+  // With a sign of money, a space, a stop or a quotation mark between the value and what stands beside it.
+  for (const line of ["It is - $100.", "It is ( 100 ).", "It is ( $100 ).", "It is ($100).", "It is 100 -.", "It is 100, 000.", "It is 100 ,000.", "It is 100'000.", "It is 100 (000).", "It is 100 (thousand).", "It is 100. 5 of them.", 'It is "100" 000.', "It is 100 (after the first one)."]) refusedBeside([line]);
+  // What is plainly the number stands: a sign of money, a unit, a stop, quotation marks, a word in brackets further on.
+  for (const line of ["The balance is $100.", "The balance is 100 points.", "The balance is 100, as shown.", "The balance is 100 kilos.", "The track is 100 m long.", 'The balance is "100".', "The balance is 100; it is shown (as a number).", "The balance is £100!"]) assert.deepEqual(asked([line], line), [], line);
+  // The sign of an item or a heading before a value is not a hyphen before it.
+  assert.deepEqual(asked(["Balance:", "- 100"], "- 100"), ["whole-statement:Balance:"]);
 });
 
 test("two numbers joined as a range or a choice are refused, in the spellings plain text leaves", () => {
-  const joined = ["The fee is $100-$200.", "The fee is \u00a3100-\u00a3200.", "The fee is $100 - $200.", "The fee is $100 to $200.", "The fee is 100 to $200.", "The fee is $100 or $200.", "The fee is 100 (or 200).", "The fee is 100 - (200).", "It is 100 points to 200 points.", "It is 100 points or 200 points.", "It is 100 points - 200 points.", "It is 100 EUR to 200 EUR."];
+  const joined = [
+    "The fee is $100-$200.", "The fee is £100-£200.", "The fee is $100 - $200.", "The fee is $100 to $200.", "The fee is 100 to $200.", "The fee is $100 or $200.", "The fee is 100 (or 200).", "The fee is 100 - (200).",
+    "It is 100 units to 200 units.", "It is 100 units or 200 units.", "It is 100 units - 200 units.", "It is 100 EUR to 200 EUR.",
+    // Words on either side of what joins them, and the stops of a clause.
+    "It is 100 to USD 200.", "It is 100 or EUR 200.", "It is USD 100 - USD 200.", "It is USD 100-USD 200.", "It is GBP 100 to GBP 200.", "It is 100-EUR 200.", "It is 100 or maybe 200.", "It is 100 to maybe 200.", "It is 100 big gold units to 200.", "It is 100, or 200.", "It is 100 units, or 200.", "It is 100 or, 200.", "It is 100, to 200.", "It is 100 to: 200.",
+  ];
   for (const line of joined) {
     const result = asked([line], line);
     assert.ok(!Array.isArray(result) && result.refused.includes(QUESTION_REFUSALS.twoNumbers), `${line}: ${JSON.stringify(result)}`);
   }
-  // In what is marked as governing, too.
+  // Over the end of a line; and in what is marked as governing.
+  const over = asked(["The fee is 100 units or", "200 units."], "The fee is 100 units or");
+  assert.ok(!Array.isArray(over) && over.refused.includes(QUESTION_REFUSALS.twoNumbers));
   const marked = asked(["Fees of 50 to 100:", "", Q], Q, undefined, ["Fees of 50 to 100:"]);
   assert.ok(!Array.isArray(marked) && marked.refused.includes(QUESTION_REFUSALS.twoNumbers));
-  // Two numbers that are not joined so are two numbers.
+  // Two numbers that are not joined so are two numbers; a hyphen inside a word joins nothing; and the signs of
+  // the items of a list are not hyphens between its numbers.
   assert.deepEqual(asked(["After 3 purchases the balance is 100."], "After 3 purchases the balance is 100."), []);
-  assert.deepEqual(asked(["On order 7 the total for the customer is 100."], "On order 7 the total for the customer is 100."), []);
+  assert.deepEqual(asked(["On visit 7 the total for the member is 100."], "On visit 7 the total for the member is 100."), []);
+  assert.deepEqual(asked(["After 3 well-known steps the balance is 100."], "After 3 well-known steps the balance is 100."), []);
+  assert.deepEqual(asked(["The tiers are:", "- 50 units", "- 100 units"], "- 100 units"), ["whole-statement:The tiers are:\n- 50 units"]);
 });
 
 test("a quote that is not whole lines, or more text than can be shown, is refused before anything is judged", () => {

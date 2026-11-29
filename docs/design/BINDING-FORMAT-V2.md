@@ -902,16 +902,30 @@ must cover are written.
      `heading-not-about-value` is gone: a heading is either marked, and
      judged as any marked text, or it is the approver's word that it says
      nothing of the value.
-   - **A value must be plainly its number**, and two numbers joined are
-     refused. A value is refused where another group of digits stands a
-     space away ("100 000"), a word multiplies it ("100 thousand"), it
-     stands in brackets, or a hyphen stands apart before it. A text is
-     refused where two numbers are joined by "to", "or" or a hyphen with
-     nothing between but space, a sign of money, a bracket or one word
-     ("$100 to $200", "100 units or 200 units"). The sign of an item or a
-     heading at the beginning of a line is left out when wordings are
-     looked for, so that "at" on one line and "- least" on the next are
-     found together.
+   - **A value must stand between words.** Its block is read as one line
+     (a line's end is space; the sign of an item or a heading at the
+     beginning of a line is left out). Going out from the value on either
+     side over space, quotation marks, a sign of money and the stops of a
+     sentence, the nearest thing must be a letter, or the end of the block.
+     A digit there (a group of a longer number written with spaces, or a
+     second number), a bracket (a negative amount, or a number in
+     brackets), or a hyphen (a sign) refuses; so does a word after it that
+     multiplies it ("thousand", "million", "dozen" and a few more: a short
+     list, not complete). This says what may stand beside a value, not what
+     may not, and it refuses some plain writing: "100 (after the first
+     one)", "Step 2: 100".
+   - **Two numbers joined are refused**: "to", "or" or a hyphen that is not
+     inside a word, with a number within three words of it on either side
+     and nothing else between but space, the stops of a clause, a sign of
+     money, a bracket or a quotation mark ("$100 to $200", "100 units or
+     200 units", "100, or 200", "USD 100 - USD 200"). The signs of the
+     items of a list are not hyphens between its numbers. Other ways of
+     joining two numbers ("and", "through", a comma alone) are gaps of the
+     kind in (b) below.
+   - The sign of an item or a heading at the beginning of a line is left
+     out when wordings are looked for, so that "at" on one line and
+     "- least" on the next are found together. A numbered heading
+     ("## 2. Scope") is plain.
    - Both new fields are hashed and are in the text the approver signs.
      The wording version of that text is still 1: no version 2 approval
      has been stored or signed outside this engine's tests.
