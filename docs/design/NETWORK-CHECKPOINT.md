@@ -412,27 +412,34 @@ the synthetic shop's does) can be verified. Tests hold: such a page is verified;
 left, by a beacon, by a request that outlives it, or by an ordinary request, is never verified or failed.
 The rule outside this part is unchanged.
 
-**Which request is the pressed element's own (part c2b).** A write is held by the runner before it is sent,
-and what is not let go does not reach the application:
+**Whether a write is the pressed element's form being sent (part c2b).** An act that is to cause a write is
+told by method and address, and by the runner's earlier rules about which document sent it. This part adds
+what can be said beyond that, and says it in the record; it changes no verdict.
 
-- Before it presses an element that is to cause a write, the runner asks the element it holds, in its own
-  world, for the form it belongs to: the names of everything that form would send if that element were
-  pressed now, and the element's own name and value.
-- If it belongs to a form that sends something by name, **one write is let go, and only the sending of that
-  form**: every one of those names is in the request (under its own name, or with a library's own numbering
-  before it, as `_1_name`); everything the engine itself typed into that form is there as it was typed; and
-  the pressed element's own name and value, if it has a name. Anything else that is a write, while that act
-  is under way, is not sent, and the check says nothing (`write-not-as-expected`). So is a second write.
-- Matching field names alone is not taken for proof of which element caused a request: the request must be
-  the one write of an act the engine itself carried out on the element it holds, and carry what the engine
-  typed. Two elements of one form that send the very same thing cannot be told apart by anything, and need
-  not be.
-- An element in no form (a handler that sends a request itself), or in a form that sends nothing by name, is
-  told by method and address, as before. The record says how many of its writes were bound to a form
-  (`writesFormBound`).
+- Before it presses an element that is to cause a write, the runner reads the form the element belongs to:
+  every field with its value, as the browser would send them if that element were pressed now, the pressed
+  element's own name and value among them. It reads the form's controls themselves in its own world, by what
+  the browser keeps for a form and not by anything a page can put a name on, and without the form being told
+  that it is read (a page hears of a form's data being made, and could change it then).
+- **What the engine typed into that form must be in it, once, as it was typed.** Which field of which form
+  it types into, the runner notes before it types. If, at the press, that field is gone from the form, named
+  otherwise, doubled, or holds something else, the form is not as the engine left it: it is not pressed, and
+  the check says nothing (`step-not-done`).
+- A write of the act that is **exactly** that form's sending (the same fields with the same values, no more
+  and no fewer, in a form's own way of sending; with a library's own numbering before every name, as
+  `_1_name`, and its one field `0`, allowed for) is counted in the record as `writesFormBound`. Any other
+  write of the act is let go and counted as before, by method and address, and is not counted so. A form that
+  would send nothing by name, or that has a part that cannot be compared (a file), is as no form.
 - Behind tickets, a write sent while no act is under way is not let go at all (`uncounted-write`).
 
-The runner's earlier rules about which document sent a write stand beside this, unchanged.
+What this does and does not show, plainly. It shows **what** was sent: that the one write of the act carried
+exactly what the form held, the engine's typing included, and nothing else. It does not show **what made the
+page send it**: a page's own script can send the same fields itself, at a moment of its choosing while the act
+is under way, and nothing here tells that from the press. Field names alone prove nothing and are not taken
+to; the values and the completeness are what is held. An application whose form is sent by its script in
+another shape (as text of another kind) is not counted as form-bound, and is told by method and address as
+before. A later rule that asks for more before a result is trusted can ask for `writesFormBound` to equal
+`writesCounted`.
 
 **What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
 only: no address, path, header or body of any request is kept, written or printed by this part, and the
