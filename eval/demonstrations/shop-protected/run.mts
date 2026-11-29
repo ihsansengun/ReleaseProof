@@ -53,7 +53,7 @@ const WORDS: Record<string, string> = {
   "browser-not-had": "the isolated browser could not be started on this machine",
   "read-given-up": "every reading showed another value than the approved one, but the page had given up some of its own loading, so this is not reported as a failure",
 };
-let verified = 0;
+const verified = { fixture: 0, original: 0 };
 const lines: string[] = [];
 for (const statement of statements) {
   const at = statement.text.lastIndexOf(statement.value);
@@ -64,15 +64,15 @@ for (const statement of statements) {
     steps: statement.steps, observation: statement.observation, expected: { start: at, end: at + statement.value.length, value: statement.value },
   });
   const record = await carryOutProtectedCheck({ baseUrl: base, runId: `shop-demonstration-${statement.id}-${Date.now()}`, binding, criteria: statement.text });
-  if (statement.kind === "fixture" && record.outcome === "verified") verified += 1;
-  const read = record.finalReadings.map((reading) => reading.value ?? "not read");
+  if (record.outcome === "verified") verified[statement.kind] += 1;
+  const read = record.finalReadings.map((reading) => reading.value ?? `not read (${reading.problem ?? "no reason given"})`);
   const why = record.outcome === "unverified" ? ` (${WORDS[record.reason ?? ""] ?? record.reason}${record.refused ? `: ${record.refused.join("; ")}` : ""})` : "";
   lines.push(
     `${statement.id} [${statement.kind}] ${statement.text}`,
     `   ${record.outcome.toUpperCase()}${why}`,
-    `   approved value ${record.expected ?? statement.value}; read ${read.length > 0 ? read.join(", ") : "nothing"}; steps done ${record.stepsDone}; writes ${record.writesCounted}; requests seen ${record.requestsSeen}` +
+    `   approved value ${record.expected ?? statement.value}; read ${read.length > 0 ? read.join(", ") : "nothing"}; steps done ${record.stepsDone}; writes ${record.writesCounted}; requests seen ${record.requestsSeen}; reads the pages gave up themselves ${record.readsGivenUp}` +
       (record.network ? `; let go and forwarded ${record.network.forwarded}; refused as unaccounted ${record.network["refused-unmarked"] + record.network["refused-origin"] + record.network["refused-reused"] + record.network["refused-upgrade"] + record.network["refused-malformed"]}; the browser's own, refused ${record.network["refused-browser-own"]}` : ""),
   );
 }
 const fixtures = statements.filter((statement) => statement.kind === "fixture").length;
-console.log([`Shop demonstration on the protected path, against ${base}`, "", ...lines, "", `Fixture: ${verified} of ${fixtures} statements verified. Original criteria: 0 of ${statements.length - fixtures} verified.`, "Trusted verdicts are disabled: nothing above is a trusted result."].join("\n"));
+console.log([`Shop demonstration on the protected path, against ${base}`, "", ...lines, "", `Fixture: ${verified.fixture} of ${fixtures} statements verified. Original criteria: ${verified.original} of ${statements.length - fixtures} verified.`, "Trusted verdicts are disabled: nothing above is a trusted result."].join("\n"));

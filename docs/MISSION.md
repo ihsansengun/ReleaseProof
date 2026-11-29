@@ -35,7 +35,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | CI | Isolation job as an ordinary user; no administrator rights for installs | merged (#58, #59) |
 | RPAI-33 c1 | Check runner uses a and b; one-time tickets; anything unaccounted is Unverified | merged (#64) |
 | RPAI-33 c2a | Leave-time by observation on the protected path | merged (#65) |
-| RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check and never makes one failed | merged (#66) |
+| RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check and never makes one failed | merged (#66; made stricter with the demonstration) |
 | Demonstration | The synthetic shop on the protected path, run by hand (`eval/demonstrations/shop-protected`) | in review; fixture text awaits the owner's approval |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
 | Trusted verification | Binding format V2, approval of bindings, legibility checks, signed results, coverage | not started |
