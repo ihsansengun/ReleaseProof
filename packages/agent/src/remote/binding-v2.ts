@@ -63,9 +63,9 @@ export function bindingV2Problems(binding: BindingV2): string[] {
   const problems = bindingProblems(binding);
   const list = binding.confirmations;
   if (list.some((entry) => entry.end <= entry.start)) problems.push("a confirmation has a place that ends before it starts");
-  const order = (a: (typeof list)[number], b: (typeof list)[number]) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code);
-  if (list.some((entry, index) => index > 0 && order(list[index - 1]!, entry) === 0)) problems.push("a confirmation is there twice");
-  else if (list.some((entry, index) => index > 0 && order(list[index - 1]!, entry) > 0)) problems.push("its confirmations are not sorted by start, end and code");
+  const apart = (a: (typeof list)[number], b: (typeof list)[number]) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code);
+  if (list.some((entry, index) => index > 0 && apart(list[index - 1]!, entry) === 0)) problems.push("a confirmation is there twice");
+  else if (list.some((entry, index) => index > 0 && apart(list[index - 1]!, entry) > 0)) problems.push("its confirmations are not sorted by start, end and code");
   return problems;
 }
 
