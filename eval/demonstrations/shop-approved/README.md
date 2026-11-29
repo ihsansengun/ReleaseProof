@@ -26,13 +26,14 @@ cd packages/agent && BASE=http://localhost:3900 npx tsx ../../eval/demonstration
 ```
 
 It needs a machine that lets an ordinary user make namespaces (see `docs/design/NETWORK-CHECKPOINT.md`). It
-ends with a non-zero status only if the envelope of the unaltered result does not stand, or the altered one does.
+ends with a non-zero status if the envelope of the unaltered result does not stand, or an altered or moved one
+does; and, with the reasons printed, if a signature is refused or the browser cannot be isolated.
 
 ## What it showed on 29 November 2026
 
 Against the shop as it is: both approved checks **verified** (147 requests let go and forwarded for each, none
 unaccounted); the standing "every approved check was verified", `trusted = false`; the envelope stands; the
-altered result is refused.
+altered result, and the same result presented for another run, are refused.
 
 Against a copy of the shop with a deliberate fault (a cart line of two or more is one cent short; see
 `../shop-protected/deliberate-bug.patch`): **neither check verified, and neither reported as failed**. The
@@ -53,5 +54,9 @@ was not as approved (`condition-not-met`). The standing is "the approved checks 
 - **The signatures prove nothing about who signed.** There is no control plane and no worker credential: the
   script makes both keys. They show that each part accepts what the part before it produced, and refuses a
   result altered after signing.
-- **No result is written or sent anywhere**, no dashboard is involved, and no model is called.
+- **No result is written or sent anywhere**, no dashboard is involved, and no model is called. The script
+  writes no file of its own. It does make a synthetic customer and a cart in the shop, as any visit does, and
+  the isolated browser uses a temporary directory that is removed.
+- **The envelope is held against the script's own values**, not against anything a server stored: what is
+  shown is that a signed result is refused once it is altered, or presented for another run.
 - Binding format version 1 is used. Version 2 is not carried out by the engine yet.

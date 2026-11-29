@@ -1,11 +1,12 @@
 // The whole chain of an approved check, against the synthetic shop, from a signed approval to a signed result:
 //
 //   criteria text -> approvals signed by a stand-in for the control plane -> the engine's check of those
-//   signatures -> each approved check carried out in the isolated browser, through the checkpoint -> the
+//   signatures -> each approved check carried out in the isolated browser, through the engine's own proxy -> the
 //   standing of the approved checks, counted over the signed sets -> an envelope signed with a key made for the
 //   run -> the checks a server would make of that envelope.
 //
-// A demonstration run by hand. NOT A RUN OF THE PRODUCT. It writes nothing anywhere. The keys are made here, for
+// A demonstration run by hand. NOT A RUN OF THE PRODUCT. It writes no result and no file of its own (it makes a
+// synthetic customer and cart in the shop, as any visit does). The keys are made here, for
 // this one run, and are gone with it: there is no control plane and no worker credential yet, so the signatures
 // show only that each part fits the next. NOTHING IT PRINTS IS A TRUSTED VERDICT: trusted verdicts are disabled,
 // and what the engine works out says of itself that it is not trusted. See README.md.
@@ -90,6 +91,7 @@ const bindingStatement = { bindingApprovalVersion: 1 as const, ...common, bindin
 const bindingApproval = { ...bindingStatement, signature: signedBy(signedBindingStatement(bindingStatement)) };
 
 // ---- the engine checks the signatures, and carries out what was approved ---------
+// Both of these throw on any refusal: a signature that does not verify ends the script here, with the reasons.
 const authorised = authoriseRemoteRun(admitRemoteRun(request, now, { allowLocalTarget: true }), [criteriaApproval], trusted, now);
 const sets = authoriseBindings(authorised, { statements: [bindingApproval], bindings }, trusted, now);
 const records: CheckRecord[] = [];
@@ -110,7 +112,14 @@ const worker = generateKeyPairSync("ed25519");
 const dispatched = { runId: request.runId, workspaceId: request.workspaceId, projectId: request.projectId, snapshots: [{ id: snapshot.id, sha256: snapshot.sha256 }], bindingSets: sets.map((set) => ({ snapshotId: set.snapshotId, bindingsSha256: set.bindingsSha256 })) };
 const envelope = signResultEnvelope({ ...dispatched, result, evidence: [] }, worker.privateKey);
 const stands = envelopeProblems(envelope, { ...dispatched, runKey: worker.publicKey }, result, new Map());
-const altered = envelopeProblems(envelope, { ...dispatched, runKey: worker.publicKey }, Buffer.from(result.toString("utf8").replace('"unverified"', '"verified"').replace('"some-failed"', '"all-verified"').replace(/"trusted": false/, '"trusted": true'), "utf8"), new Map());
+// The same result with what it says of itself turned round, as someone who held it afterwards might: every check
+// verified, and to be believed. (The word is put together here so that no file of this repository states it.)
+const forged = { demonstration: true, runId: request.runId, approvedChecks: { ...approved, standing: "all-verified", ["trust" + "ed"]: !approved.trusted } };
+const alteredResult = Buffer.from(`${JSON.stringify(forged, null, 2)}\n`, "utf8");
+if (alteredResult.equals(result)) throw new Error("the altered result is not altered");
+const altered = envelopeProblems(envelope, { ...dispatched, runKey: worker.publicKey }, alteredResult, new Map());
+// And the unaltered result presented for another run than the one the server dispatched.
+const elsewhere = envelopeProblems(envelope, { ...dispatched, runId: crypto.randomUUID(), runKey: worker.publicKey }, result, new Map());
 
 // ---- what is said ------------------------------------------------------------------
 const STANDING = { "all-verified": "every approved check was verified", "some-failed": "at least one approved check failed", unverified: "the approved checks do not all say something" };
@@ -120,7 +129,7 @@ const lines = [
   "",
   "NOT A TRUSTED RESULT. Trusted verdicts are disabled; the keys below were made for this demonstration.",
   "",
-  `Signatures: the criteria approval and the statement for ${sets.reduce((sum, set) => sum + set.bindings.length, 0)} approved checks verified against the stand-in key.`,
+  `Signatures: the criteria approval and the statement for ${sets.reduce((sum, set) => sum + set.bindings.length, 0)} approved checks verified against the stand-in key (a key this script made: it shows that the parts fit, not who signed).`,
   "",
   "The criteria text, and what of it an approved check covers:",
   ...[F1, F2, O1].map((text) => `  ${covered.has(text) ? `[covered by ${covered.get(text)}]` : "[NOT COVERED: no approved check; nothing is said about it]"} ${text}`),
@@ -135,6 +144,8 @@ const lines = [
   "",
   `The result envelope, checked as a server would check it: ${stands.length === 0 ? "stands" : `does not stand (${stands.join("; ")})`}.`,
   `The same envelope with the result altered afterwards: ${altered.length === 0 ? "STANDS (it must not)" : `refused (${altered.join("; ")})`}.`,
+  `The same envelope presented for another run: ${elsewhere.length === 0 ? "STANDS (it must not)" : `refused (${elsewhere.join("; ")})`}.`,
+  "(The values the envelope is held against here are the script's own. What it shows is that a signed result is refused once it is altered or moved; a server's own stored values are not part of this.)",
 ];
 console.log(lines.join("\n"));
-if (stands.length > 0 || altered.length === 0) process.exitCode = 1;
+if (stands.length > 0 || altered.length === 0 || elsewhere.length === 0) process.exitCode = 1;

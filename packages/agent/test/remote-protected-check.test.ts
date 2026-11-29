@@ -828,7 +828,8 @@ test("the protected check is used by nothing: no run calls it, and nothing here 
     // Nothing refers to the demonstration in its turn: no code, no workflow, no script of a package runs it.
     if (!isDemonstration && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|shop-approved|demonstrations[\\/]/, `${file} refers to the demonstration`);
     // And the demonstration only prints: it writes nothing, and says nothing of a trusted result.
-    if (isDemonstration) assert.doesNotMatch(body, /writeFile|appendFile|createWriteStream|verdictsTrusted|trusted\s*[:=]\s*true/, "the demonstration writes something or speaks of trust");
+    // (A tripwire on how it is spelled, not proof of what is printed: the review of each demonstration is that.)
+    if (isDemonstration) assert.doesNotMatch(body, /writeFile|appendFile|createWriteStream|verdictsTrusted|trusted["']?\s*[:=]\s*["']?true/i, "the demonstration writes something or speaks of trust");
     // And those name it; they do not call it.
     if (names.slice(1, 4).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /carryOutProtectedCheck|\bimport\b[^;]*protected-check/, `${file} uses the protected check`);
     if (full.startsWith(path.join(root, "packages", "agent", "src"))) assert.doesNotMatch(body, /verdictsTrusted\s*[:=]\s*true/, `${file} writes a trusted result`);
