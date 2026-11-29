@@ -35,9 +35,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | CI | Isolation job as an ordinary user; no administrator rights for installs | merged (#58, #59) |
 | RPAI-33 c1 | Check runner uses a and b; one-time tickets; anything unaccounted is Unverified | merged (#64) |
 | RPAI-33 c2a | Leave-time by observation on the protected path | merged (#65) |
-| RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check | in review |
+| RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check and never makes one failed | merged (#66) |
+| Demonstration | The synthetic shop on the protected path, run by hand (`eval/demonstrations/shop-protected`) | in review; fixture text awaits the owner's approval |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
-| Demonstration | End-to-end against the synthetic shop ("after a first paid order of $24.99 the loyalty balance is 124 points") | not started (after c2) |
 | Trusted verification | Binding format V2, approval of bindings, legibility checks, signed results, coverage | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
@@ -66,7 +66,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 
 ## Remaining plan, in order
 
-1. c2b, then the shop demonstration as a repeatable script.
+1. The shop demonstration as a repeatable script (in review).
 2. The protected path over https (three parts together), and a first run of the shop on it, reported honestly.
 3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
    version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
