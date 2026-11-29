@@ -1090,11 +1090,8 @@ test("a ticket that comes again is counted as refused from the moment it comes: 
     answer(true);
     await late;
     assert.equal(counts["refused-reused"], 2);
-<<<<<<< HEAD
     // Nor is it taken back by a yes that comes after the closing.
     assert.equal(checkpoint.counts()["refused-reused"], 2);
-=======
->>>>>>> origin/main
     assert.equal(app.seen.length, 2);
   } finally {
     await checkpoint.close().catch(() => {});
