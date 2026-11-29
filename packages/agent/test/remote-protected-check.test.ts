@@ -670,14 +670,16 @@ test("the engine says yes for a request it saw follow, by its ticket, its method
 
 test("what this browser asks for by itself, for no page, is on the list of its own names, every one", async () => {
   // The browser as it is shipped, sent through a stand-in for a proxy that answers nothing and writes down who
-  // was asked for. It is shown one empty page and left alone. (No request leaves this machine.)
+  // was asked for. It is shown one page with a form, which is typed into and sent, and left alone. (No request
+  // leaves this machine.)
   const asked = new Set<string>();
   const proxy = createServer((request, response) => {
     try {
       const url = new URL(request.url ?? "");
       if (url.hostname !== "page.example") asked.add(url.hostname);
     } catch {}
-    response.writeHead(url200(request) ? 200 : 502, { "content-type": "text/html" }).end("<p>nothing</p>");
+    // A page with a form in it, as most have: the browser asks its maker about forms too.
+    response.writeHead(url200(request) ? 200 : 502, { "content-type": "text/html" }).end(`<form method="post" action="/save"><label>Quantity <input type="number" name="quantity"></label><label>Email <input name="email"></label><label>Card number <input name="card"></label><button name="go" value="buy">Buy</button></form>`);
   });
   const url200 = (request: IncomingMessage) => (request.url ?? "").startsWith("http://page.example/");
   proxy.on("connect", (request, socket) => {
@@ -689,6 +691,11 @@ test("what this browser asks for by itself, for no page, is on the list of its o
   try {
     const page = await browser.newPage();
     await page.goto("http://page.example/");
+    // Typed into and sent, as a check does.
+    await page.fill("input[name=quantity]", "2");
+    await page.fill("input[name=email]", "someone@page.example");
+    await page.fill("input[name=card]", "4242424242424242");
+    await page.click("button");
     await pause(20_000);
   } finally {
     await browser.close();
