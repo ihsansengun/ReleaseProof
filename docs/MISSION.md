@@ -45,7 +45,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
 | Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
-| Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | written and reviewed three times on `claude/rpai-33-v2-stage4a` (#78); **not merged: waits for the owner's decision below** |
+| Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | reviewed three times, each finding a high; choice (a) below built provisionally; in its fourth review (#78) |
 | Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
@@ -184,7 +184,8 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 
 ## Decisions the owner still has to make
 
-- **Binding format V2, stage 4a (blocks its merge): how strictly a value must be seen to have stayed.** The
+- **Binding format V2, stage 4a: how strictly a value must be seen to have stayed. Choice (a) is built,
+  provisionally, as the strictest that needs no new architecture; the owner may overrule it.** The
   engine reads a page's value through the page's own thread, so a page that keeps that thread busy decides
   when the engine can read. Three reviews each found a way to a clean reading that should not have been one;
   the third, with requests no longer able to hold a sample up, through a busy thread (a value up to 0.3 s late

@@ -592,12 +592,14 @@ export const CHECK_LIMITS = {
   /** Format version 2: between the beginnings of two samples of a value, unless a sample takes longer than this itself. */
   sampleMs: 100,
   /** Format version 2: the moment before the last sample of a reading over which every sample must be the same number. */
-  stableMs: 300,
+  stableMs: 400,
   /**
-   * Format version 2: longer than this, and a sample was held up (a page can keep the browser busy). A reading
-   * that rests on such a sample is not clean, and a hold in which the engine could not look for this long gives no verdict.
+   * Format version 2: the longest the engine may go without having read the value, over the moment a reading
+   * rests on and through a hold. A page can keep the browser busy, and then the engine cannot read: a reading
+   * with such a stretch in its moment is not clean, and a hold with one gives no verdict. What a page shows for
+   * less than this between two reads is not seen.
    */
-  slowMs: 1_000,
+  slowMs: 300,
   /** The fixture call, and the size of its answer. */
   fixtureMs: 15_000,
   fixtureAnswerBytes: 65_536,
@@ -1875,23 +1877,32 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
 export type DrawnSample = { readonly begun: number; readonly read: number; readonly value?: string };
 
 /**
- * Version 2: the number a run of samples ends on, if it stayed. By the design's rule:
+ * Version 2: the number a run of samples ends on, if it stayed and the engine was looking. The design's rule,
+ * and what a page that keeps the browser busy makes necessary besides:
  *
- * - The last sample began at `end` or later, and is a number.
- * - Every sample begun within the moment before the last began, of which there must be one, is that same number.
- *   Earlier samples may be anything. Something that is not a number never counts as the same.
+ * - The last sample began at `end` or later, and no more than `gapMs` later; and it is a number.
+ * - What the reading rests on is every sample that was read within the moment before the last began, or since.
+ *   Each is that same number. Something that is not a number never counts as the same.
+ * - The engine was looking over all of that: the first of those samples was read no more than `gapMs` into the
+ *   moment, each was read no more than `gapMs` after the one before, and none took longer than `gapMs` itself.
+ * - One of them, other than the last, had been read by `end`: the number was there before its time was over.
  *
- * And, since a page can hold a sample up: none of those samples, the last included, took longer than `slowMs`.
- * So every value the reading rests on was read between a moment before the last sample began and `slowMs` after.
- * If the engine was held up before the end, the last sample begins late and has nothing within the moment
- * before it: no number.
+ * So from a moment before the last sample began until it was read, the engine read the value at least every
+ * `gapMs`, and it was always the one number. Samples before that may be anything.
  */
-export function stayedNumber(samples: readonly DrawnSample[], end: number, momentMs: number, slowMs: number): string | undefined {
+export function stayedNumber(samples: readonly DrawnSample[], end: number, momentMs: number, gapMs: number): string | undefined {
   const last = samples[samples.length - 1];
-  if (last === undefined || last.value === undefined || !(last.begun >= end)) return undefined;
-  const judged = samples.filter((sample) => sample.begun >= last.begun - momentMs);
-  if (judged.length < 2) return undefined;
-  return judged.every((sample) => sample.value === last.value && sample.read - sample.begun <= slowMs) ? last.value : undefined;
+  if (last === undefined || last.value === undefined || !(last.begun >= end) || !(last.begun <= end + gapMs)) return undefined;
+  const from = last.begun - momentMs;
+  const rests = samples.filter((sample) => sample.read >= from);
+  if (rests.length < 2 || !(rests[0]!.read <= from + gapMs)) return undefined;
+  if (!rests.some((sample) => sample !== last && sample.read <= end)) return undefined;
+  for (let index = 0; index < rests.length; index++) {
+    const sample = rests[index]!;
+    if (sample.value !== last.value || !(sample.read - sample.begun <= gapMs)) return undefined;
+    if (index > 0 && !(sample.read - rests[index - 1]!.read <= gapMs)) return undefined;
+  }
+  return last.value;
 }
 
 /**

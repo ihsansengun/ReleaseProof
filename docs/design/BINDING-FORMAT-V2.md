@@ -375,20 +375,36 @@ For every reading (a `see`, a final reading, the held reading):
      is over. The moment is three tenths of a second. What a page shows for
      less than a tenth of a second or so between two samples is not seen,
      in a reading and in the hold alike.
-   - **Not closed (third review, 29 November 2026): a page can keep the
-     browser itself busy, and the engine reads through the page's own
-     thread, so the page decides when the engine can read.** As built, a
-     reading that rests on a sample that took more than a second is not
-     clean, and a hold in which the engine could not look for more than a
-     second gives no verdict. That is not enough. Shown with a real browser:
-     a page that blocks its thread across the end of the time and then
-     draws its value was read as clean (the value up to about three tenths
-     of a second late); a page that showed another number while blocking
-     for 0.9 to 1.8 seconds up to just before the end was read as clean; and
-     in the hold a page that blocks for under a second at a time can show
-     another number most of the time unseen. No rule over samples read
-     through the page's thread closes this wholly. **Stage 4a is not
-     merged; what to do is the owner's decision** (docs/MISSION.md).
+   - Samples begin a tenth of a second apart; the moment is four tenths of
+     a second; and the engine may go three tenths of a second without a read.
+   - **A page can keep the browser itself busy, and the engine reads through
+     the page's own thread, so the page decides when the engine can read.**
+     (The third review showed three ways to a clean reading through that.)
+     So the rule asks, besides what is written above, that the engine was
+     looking: the reading rests on every sample that was *read* within the
+     moment before the last began, or since, whenever it began; each is the
+     same number; the first was read no more than three tenths of a second
+     into the moment, each no more than that after the one before, and none
+     took longer than that itself; one of them, other than the last, had
+     been read by the end of the time; and the last began no more than three
+     tenths of a second after the end. In the hold, every sample must be the
+     number of its first reading, and three tenths of a second without a
+     read gives no verdict.
+   - **The limit that remains, stated plainly.** What a page shows for less
+     than three tenths of a second between two reads is not seen, and a
+     page that keeps the browser busy in bursts shorter than that chooses
+     the instants at which it is read. An application that does that to
+     show one number to the engine and another to a person is falsifying
+     what it shows, which the engine does not claim to detect (the threat
+     model of TRUSTED-BINDING.md). An honest page is read as what it shows.
+     **This choice of how far to go is provisional: the owner has not
+     ruled on it** (docs/MISSION.md). The stricter alternative, reading
+     what the browser painted instead of the page's text, is a separate and
+     larger piece of work.
+   - On a slow or loaded worker a sample can take longer than the engine may
+     go without a read, and then every reading ends not drawn in time: the
+     safe direction, and the page is not at fault. Measured: a sample takes
+     60 to 150 ms on an idle machine.
    - A page that polls its application (a read every second, say) is not
      verifiable as built: version 2 closes a page just after a whole-second
      drawing time, when such a read is often under way, and a read under way
@@ -812,9 +828,9 @@ must cover are written.
    refusals) and that the confirmations signed are exactly that list.
    Until 3b a version 2 set that stands is not one whose wording has been
    looked at.
-4. **4a (written, reviewed three times, NOT merged: each review found a
-   high-severity way to a reading that should not have been clean; see
-   "As built" under "Drawing"):** the runner carries out a version 2 binding handed to it
+4. **4a (in its fourth review; the first three each found a high-severity
+   way to a reading that should not have been clean; see "As built" under
+   "Drawing"):** the runner carries out a version 2 binding handed to it
    directly, with the drawing time in every reading and the held reading as
    defined here, and refuses one that is not whole or whose text is not the
    text this engine renders. Version 1 is carried out as before, except

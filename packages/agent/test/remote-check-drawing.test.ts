@@ -230,6 +230,30 @@ test("a value that is another number for a second, in a reading and in the hold,
   assert.equal(record.finalReadings.at(-1)?.value, "7");
 });
 
+// A page can keep the browser busy, and while it does the engine cannot read. Each of these was read as clean
+// before the rule asked that the engine had been looking.
+const busy = (ms: number) => `{ const from = performance.now(); while (performance.now() - from < ${ms}); }`;
+
+test("a page that keeps the browser busy across the end of the drawing time and then draws its value is not read as having drawn it in time", async () => {
+  const { record } = await check({ account: drawn("7", `setTimeout(() => { ${busy(190)} b.textContent = value; }, 1930)`) });
+  assert.equal(record.outcome, "unverified", said(record));
+  assert.ok(record.finalReadings.every((one) => one.value !== "100"), said(record));
+});
+
+test("a page that shows another number while it keeps the browser busy until just before the end of the drawing time is not read as clean", async () => {
+  const { record } = await check({ account: drawn("100", `setTimeout(() => { b.textContent = "7"; requestAnimationFrame(() => setTimeout(() => { ${busy(900)} b.textContent = value; })); }, 1000)`) });
+  assert.equal(record.outcome, "unverified", said(record));
+});
+
+test("a hold in which the page keeps the browser busy, so that the engine cannot look, gives no verdict", async () => {
+  // Only the page of the hold (the fifth of the account) does it, at four seconds, for 900 ms; its value never changes.
+  let opened = 0;
+  const { record } = await check({ account: (shop) => (++opened === 5 ? drawn("100", `setTimeout(() => ${busy(900)}, 4000)`)(shop) : plain(shop)) }, second({ settling: 4 }));
+  unverified(record, "final-readings-disagree");
+  assert.equal(record.finalReadings.at(-1)?.problem, "page-not-at-rest");
+  assert.deepEqual(record.finalReadings.slice(0, 4).map((one) => one.value), ["100", "100", "100", "100"]);
+});
+
 test("a value that never settles is not drawn in time", async () => {
   // A number that is never the same twice.
   const { record } = await check({ account: drawn("100", `let n = 100; setInterval(() => (b.textContent = String(n++)), 60)`) });
@@ -237,32 +261,45 @@ test("a value that never settles is not drawn in time", async () => {
 });
 
 test("what counts as a number that stayed", () => {
-  // Samples as [begun, read, value]; the drawing time ends at 1000, the moment is 300, and a sample over 1000 long was held up.
-  const at = (...samples: [number, number, string?][]) => stayedNumber(samples.map(([begun, read, value]) => (value === undefined ? { begun, read } : { begun, read, value })), 1000, 300, 1000);
-  assert.equal(at([900, 960, "100"], [1000, 1060, "100"]), "100");
-  assert.equal(at([600, 660, "7"], [700, 760, "100"], [800, 860, "100"], [900, 960, "100"], [1000, 1060, "100"]), "100", "samples before the moment may differ");
-  assert.equal(at([699, 760, "7"], [700, 760, "100"], [1000, 1060, "100"]), "100", "the moment begins exactly its length before the last sample");
-  // The last sample began before the end of the time.
-  assert.equal(at([900, 960, "100"], [999, 1060, "100"]), undefined);
-  assert.equal(at([500, 560, "100"], [600, 660, "100"]), undefined);
-  // No sample within the moment before the last: one sample alone, or the engine held up before the end.
-  assert.equal(at([1000, 1060, "100"]), undefined);
-  assert.equal(at([699, 760, "100"], [1000, 1060, "100"]), undefined);
-  assert.equal(at([400, 460, "100"], [765, 3630, "100"], [3630, 3700, "100"]), undefined);
-  // A sample within the moment is another number, or not a number.
-  assert.equal(at([900, 960, "7"], [1000, 1060, "100"]), undefined);
-  assert.equal(at([700, 760, "7"], [800, 860, "100"], [900, 960, "100"], [1000, 1060, "100"]), undefined);
-  assert.equal(at([900, 960], [1000, 1060, "100"]), undefined);
-  assert.equal(at([800, 860, "100"], [900, 960], [1000, 1060, "100"]), undefined);
-  // The last sample is not a number.
-  assert.equal(at([900, 960, "100"], [1000, 1060]), undefined);
+  // Samples as [begun, read, value]. The drawing time ends at 1000, the moment is 400, and the engine may go 300 without a read.
+  const at = (...samples: [number, number, string?][]) => stayedNumber(samples.map(([begun, read, value]) => (value === undefined ? { begun, read } : { begun, read, value })), 1000, 400, 300);
+  const usual: [number, number, string][] = [[600, 680, "100"], [700, 780, "100"], [800, 880, "100"], [900, 980, "100"], [1000, 1080, "100"]];
+  assert.equal(at(...usual), "100");
+  assert.equal(at([300, 380, "7"], [400, 480], [500, 580, "7"], ...usual), "100", "what was read before the moment may be anything");
+  // The last sample began before the end of the time, or too long after it.
+  assert.equal(at(...usual.slice(0, 4)), undefined);
+  assert.equal(at([700, 780, "100"], [800, 880, "100"], [900, 980, "100"], [999, 1080, "100"]), undefined);
+  assert.equal(at([700, 780, "100"], [800, 880, "100"], [900, 980, "100"], [1000, 1080, "100"], [1100, 1180, "100"], [1301, 1380, "100"]), undefined);
+  // The last sample is not a number; there is no sample at all.
+  assert.equal(at(...usual.slice(0, 4), [1000, 1080]), undefined);
   assert.equal(at(), undefined);
-  // The last sample was held up. (One before it that was held up leaves nothing within the moment: above.)
-  assert.equal(at([900, 960, "100"], [1000, 2001, "100"]), undefined);
-  assert.equal(at([900, 960, "100"], [1000, 2000, "100"]), "100");
-  assert.equal(at([100, 1650, "100"], [1900, 1960, "100"], [2000, 2060, "100"]), "100");
+  // Read within the moment, or since: another number, or not a number. (Read at 600 exactly is within; at 599 is before.)
+  assert.equal(at([520, 600, "7"], [700, 780, "100"], [800, 880, "100"], [900, 980, "100"], [1000, 1080, "100"]), undefined);
+  assert.equal(at([519, 599, "7"], [700, 780, "100"], [800, 880, "100"], [900, 980, "100"], [1000, 1080, "100"]), "100");
+  assert.equal(at([600, 680, "100"], [700, 780, "100"], [800, 880], [900, 980, "100"], [1000, 1080, "100"]), undefined);
+  assert.equal(at([600, 680, "100"], [700, 780, "100"], [800, 880, "100"], [900, 980, "7"], [1000, 1080, "100"]), undefined);
+  // A sample that began long before and was read within the moment counts, whatever it began as: the page kept the browser busy.
+  assert.equal(at([100, 950, "7"], [950, 990, "100"], [1000, 1080, "100"]), undefined);
+  assert.equal(at([100, 950, "100"], [950, 990, "100"], [1000, 1080, "100"]), undefined, "a sample that took longer than the engine may go without a read");
+  // The engine was not looking over all of the moment: nothing read early enough in it, or a stretch without a read.
+  assert.equal(at([1000, 1080, "100"]), undefined);
+  assert.equal(at([900, 980, "100"], [1000, 1080, "100"]), undefined, "the first read is more than 300 into the moment");
+  assert.equal(at([820, 900, "100"], [1000, 1080, "100"]), "100", "the first read is exactly 300 into the moment");
+  assert.equal(at([560, 640, "100"], [900, 941, "100"], [1000, 1080, "100"]), undefined, "301 between two reads");
+  assert.equal(at([560, 640, "100"], [900, 940, "100"], [1000, 1080, "100"]), "100");
+  // The last sample itself was held up: read more than 300 after it began, or after the read before.
+  assert.equal(at(...usual.slice(0, 4), [1000, 1301, "100"]), undefined);
+  assert.equal(at(...usual.slice(0, 4), [1000, 1280, "100"]), "100");
+  // No sample but the last had been read by the end: the number was not seen before its time was over.
+  assert.equal(at([1000, 1080, "100"], [1100, 1180, "100"], [1200, 1280, "100"]), undefined);
+  assert.equal(at([900, 1000, "100"], [1100, 1180, "100"], [1200, 1280, "100"]), "100");
+  assert.equal(at([800, 1001, "100"], [1001, 1080, "100"]), undefined);
+  assert.equal(at([800, 1000, "100"], [1001, 1080, "100"]), undefined, "and nothing read early enough in the moment");
+  assert.equal(at([800, 880, "100"], [930, 1001, "100"], [1001, 1080, "100"]), "100");
+  // A value drawn as a busy page lets go just after the end: the samples before were another number.
+  assert.equal(at([1749, 1809, "7"], [1849, 1909, "7"], [1950, 2225, "100"], [2225, 2300, "100"]), undefined);
   // A time that is no time gives nothing.
-  assert.equal(stayedNumber([{ begun: 900, read: 960, value: "100" }, { begun: 1000, read: 1060, value: "100" }], Number.NaN, 300, 1000), undefined);
+  assert.equal(stayedNumber(usual.map(([begun, read, value]) => ({ begun, read, value })), Number.NaN, 400, 300), undefined);
 });
 
 test("something that is not a number at the end of the drawing time is not drawn in time", async () => {
@@ -342,9 +379,9 @@ test("a condition after a write is tried again while the settling time lasts, ea
 
 test("the engine's interval, moment and limit for one sample are constants, and the moment holds several samples", () => {
   assert.equal(CHECK_LIMITS.sampleMs, 100);
-  assert.equal(CHECK_LIMITS.stableMs, 300);
-  assert.equal(CHECK_LIMITS.slowMs, 1_000);
-  assert.ok(CHECK_LIMITS.stableMs >= 3 * CHECK_LIMITS.sampleMs);
+  assert.equal(CHECK_LIMITS.stableMs, 400);
+  assert.equal(CHECK_LIMITS.slowMs, 300);
+  assert.ok(CHECK_LIMITS.stableMs >= 3 * CHECK_LIMITS.sampleMs && CHECK_LIMITS.slowMs >= 2 * CHECK_LIMITS.sampleMs && CHECK_LIMITS.slowMs < CHECK_LIMITS.stableMs);
 });
 
 test("the runner does not throw for what it is handed in place of a binding, whatever that does when it is read", async () => {
