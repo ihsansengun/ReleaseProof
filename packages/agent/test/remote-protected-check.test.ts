@@ -390,10 +390,15 @@ describe("a check in the browser that can reach nothing but the target", { skip:
         const record = await carry(baseUrl);
         // A read the engine saw and let go is a read like any other. Anything else sent on leaving: the check says nothing.
         if (how.startsWith("a read")) {
-          if (record.outcome !== "unverified") assert.equal(record.network!.forwarded <= record.requestsSeen, true);
+          if (record.outcome !== "unverified") assert.deepEqual([record.network!.forwarded <= record.requestsSeen, left], [true, 0]);
         } else {
           assert.equal(record.outcome, "unverified", `${JSON.stringify(record)} (the application heard of it ${left} times)`);
           assert.ok(["uncounted-write", "request-not-accounted", "request-failed", "page-not-at-rest"].includes(record.reason!), record.reason);
+          // And the application never heard of it: it was stopped, not only noticed.
+          assert.equal(left, 0, "what the page sent as it was left reached the application");
+          // As this browser library has it, what a page sends once it is being closed is not shown to the engine at
+          // all: it is at the checkpoint that it stops. Held here, so that a library that begins to show it is noticed.
+          if (record.reason === "request-not-accounted") assert.ok(record.network!["refused-unmarked"] > 0 && record.requestsSeen <= 9, JSON.stringify(record));
         }
         holdsNothingOfARequest(record, baseUrl);
       } finally {

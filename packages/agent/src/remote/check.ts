@@ -652,6 +652,10 @@ export type CheckOptions = {
    * lets go, into `header`. What reads it forwards a ticket once. When the browser is sent on by an answer it
    * sends the next request with the same header: `followed` is handed the engine's answer to "is this a request
    * you have seen follow from the one you let go on this ticket?", which is yes once for each such request seen.
+   *
+   * Given only by what has a browser whose every way out is something that forwards a ticket once and refuses
+   * all else: with this, the runner leaves pages with their script on and does not let go a write nobody
+   * approved, and both rest on nothing reaching the application that bears no ticket.
    */
   readonly released?: { readonly header: string; mark(): string; followed(seen: (asked: { ticket: string; method: string; origin: string; target: string }) => Promise<boolean>): void };
   /** The target's address. Only its origin is used: a binding's paths are paths of the origin. */

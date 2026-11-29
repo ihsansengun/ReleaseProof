@@ -400,14 +400,39 @@ did not hold for the browser as shipped, and the launcher is as it was.)
 
 **Leaving a page (part c2a).** Outside this part the runner switches a page's script off before closing it,
 and a page that had anything registered for being left makes its check say nothing, because what such a page
-sends as it is left is shown to nobody. Behind tickets that reason is gone: what a page sends as it is left
-either is told to the engine, and is then counted like any other request (a write nobody approved ends the
-check), or is not, and then bears no ticket and is refused at the checkpoint, which ends the check when the
-counts are read. So here a page is left as a person leaves it, with its script on, and is judged by what it
+sends as it is left is shown to nobody. Behind tickets that reason is gone. What a page sends as it is left
+is, as the browser library has it, not shown to the engine at all (measured by the review of this part: in
+about fifty runs, never), so it bears no ticket and is refused at the checkpoint, which ends the check when
+the counts are read. Were it shown to the engine, it would be counted like any other request, and a write
+nobody approved ends the check. A third thing happens too: the browser does not send it at all before it is
+ended, and then nothing happened and the check goes on; so the same page may be verified in one run and say
+nothing in the next, and in neither has the application heard anything. So here a page is left as a person leaves it, with its script on, and is judged by what it
 sends and not by its having something registered. A page whose framework only notes that it is going (as
 the synthetic shop's does) can be verified. Tests hold: such a page is verified; a page that writes as it is
 left, by a beacon, by a request that outlives it, or by an ordinary request, is never verified or failed.
 The rule outside this part is unchanged.
+
+**Which request is the pressed element's own (part c2b).** A write is held by the runner before it is sent,
+and what is not let go does not reach the application:
+
+- Before it presses an element that is to cause a write, the runner asks the element it holds, in its own
+  world, for the form it belongs to: the names of everything that form would send if that element were
+  pressed now, and the element's own name and value.
+- If it belongs to a form that sends something by name, **one write is let go, and only the sending of that
+  form**: every one of those names is in the request (under its own name, or with a library's own numbering
+  before it, as `_1_name`); everything the engine itself typed into that form is there as it was typed; and
+  the pressed element's own name and value, if it has a name. Anything else that is a write, while that act
+  is under way, is not sent, and the check says nothing (`write-not-as-expected`). So is a second write.
+- Matching field names alone is not taken for proof of which element caused a request: the request must be
+  the one write of an act the engine itself carried out on the element it holds, and carry what the engine
+  typed. Two elements of one form that send the very same thing cannot be told apart by anything, and need
+  not be.
+- An element in no form (a handler that sends a request itself), or in a form that sends nothing by name, is
+  told by method and address, as before. The record says how many of its writes were bound to a form
+  (`writesFormBound`).
+- Behind tickets, a write sent while no act is under way is not let go at all (`uncounted-write`).
+
+The runner's earlier rules about which document sent a write stand beside this, unchanged.
 
 **What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
 only: no address, path, header or body of any request is kept, written or printed by this part, and the
@@ -430,7 +455,8 @@ none in the record, and holds that nothing is said aloud.
   protocol an answer advertises, for reports an answer asks for, and anything over https.
 - **A page that loads something ahead of time, or anything else the browser sends unseen, makes its check
   unverified.** That is the rule working, and it means such applications cannot be verified yet.
-- **How the intended act's request is told from another** is part c2b. The runner's rule for it is as it was.
+- **An approved description of a request for an element in no form** (which header or body names it must
+  carry) is not built: it needs a field of the binding that the approver signs, which is for format version 2.
 - **What a page writes to the browser's own storage as it is left** is seen by nothing here. Each check has
   a browser of its own, ended with the check, so nothing of it outlives the check.
 - **A start of about a second** is added to every check, for the browser.
@@ -443,7 +469,7 @@ none in the record, and holds that nothing is said aloud.
 | b | A browser that cannot go round it, kept from the engine's files and processes; a check refuses to run otherwise | built |
 | c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
 | c2a | Leave-time by what is observed | built, used by no run |
-| c2b | How the intended act's request is told from another | not started |
+| c2b | How the intended act's request is told from another: the form-bound write | built, used by no run |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The
 existing restrictions of the runner stay as they are until c is built and reviewed.

@@ -34,8 +34,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | RPAI-33 b | Browser isolated from the network, files and processes; own sandbox on | merged (#57, #61, #62) |
 | CI | Isolation job as an ordinary user; no administrator rights for installs | merged (#58, #59) |
 | RPAI-33 c1 | Check runner uses a and b; one-time tickets; anything unaccounted is Unverified | merged (#64) |
-| RPAI-33 c2a | Leave-time by observation on the protected path | in review |
-| RPAI-33 c2b | Telling the intended act's request from another (form-bound write) | not started |
+| RPAI-33 c2a | Leave-time by observation on the protected path | merged (#65) |
+| RPAI-33 c2b | Telling the intended act's request from another (form-bound write) | in review |
 | Demonstration | End-to-end against the synthetic shop ("after a first paid order of $24.99 the loyalty balance is 124 points") | not started (after c2) |
 | Trusted verification | Binding format V2, approval of bindings, legibility checks, signed results, coverage | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
@@ -65,7 +65,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 
 ## Remaining plan, in order
 
-1. c2a (leave-time by observation), then c2b (form-bound write).
+1. c2b (form-bound write).
 2. The protected path over https (three parts together), and a first run of the shop on it, reported honestly.
 3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
    version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
