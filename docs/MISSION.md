@@ -62,10 +62,14 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    approval is needed before that part of the workflow can be exercised for real.
 
 9. **Seen once in CI, not reproduced (29 November 2026):** "a request that fails in the last moments of a check
-   is not passed over" gave a verified check where the application had been asked. The likely cause, a request a
-   page sends after the engine has begun to close it, is closed off (such a request now ends the check as
-   "page not at rest"); the failure itself could not be made to happen again here, with or without the change,
-   so it stays on this list until it has not recurred for some time.
+   is not passed over" gave a verified check where the application had been asked. An independent review
+   showed by elimination where such a request can be lost: the runner passed over a request cancelled by its own
+   closing of a page. It no longer does (such a request, and any a page sends after its closing has begun, ends
+   the check as "page not at rest"). How the request came to be under way at that moment is not established, the
+   failure could not be made to happen again here with or without the change, and the new rule has no test of
+   its own that fails without it: it stays on this list until it has not recurred for some time. A page that
+   polls the application now and then may end unverified for it; the approver's list of what the application
+   sends by itself is the way out.
 
 ## What the shop demonstration needs (found 29 November 2026)
 

@@ -1137,6 +1137,16 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // A request to another host that the browser was sent to by an answer: not one the engine could block.
     if (!url && request.redirectedFrom() && /^https?:/i.test(request.url())) watch.wrong ??= "redirect-to-other-host";
     const method = request.method();
+    if (!url || method === "GET" || method === "HEAD" || listed(binding.background, method, url)) return;
+    // With a query, a write is not the write that was named: it is recorded with one, and matches nothing.
+    const written: Written = { method, path: `${url.pathname}${url.search}` };
+    writes.set(request, written);
+    if (window) window.written.push(written);
+    else watch.wrong ??= "uncounted-write";
+  });
+  context.on("request", (request) => {
+    const url = toTarget(request);
+    const method = request.method();
     // A page that sends something to the application after the engine has begun to close it was not at rest when
     // the engine took it to be. What becomes of such a request is not seen (closing the page cancels it, and a
     // request cancelled by the engine's own closing is passed over), though the application may have had it:
@@ -1144,12 +1154,6 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // sends then is judged where the tickets are read. And not what the approver listed as sent by itself.
     const sender = pageOf(request);
     if (url && sender && watch.closing.has(sender) && !watch.behindTickets && !listed(binding.background, method, url)) watch.wrong ??= "page-not-at-rest";
-    if (!url || method === "GET" || method === "HEAD" || listed(binding.background, method, url)) return;
-    // With a query, a write is not the write that was named: it is recorded with one, and matches nothing.
-    const written: Written = { method, path: `${url.pathname}${url.search}` };
-    writes.set(request, written);
-    if (window) window.written.push(written);
-    else watch.wrong ??= "uncounted-write";
   });
   context.on("response", (response) => {
     const request = response.request();
@@ -1170,8 +1174,15 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     if (!toTarget(request)) return;
     const cancelled = request.failure()?.errorText === "net::ERR_ABORTED";
     const page = pageOf(request);
-    // Cancelled because the engine itself closed the page it had finished with.
-    if (cancelled && page && watch.closing.has(page)) return;
+    // Cancelled because the engine itself closed the page it had finished with. The engine closes a page it took
+    // to be at rest: a request of the page's to the application that was still under way then says it was not,
+    // and what became of that request at the application is not known. (Behind tickets, and for what the
+    // approver listed as sent by the application itself, as above.)
+    if (cancelled && page && watch.closing.has(page)) {
+      const aimed = toTarget(request);
+      if (aimed && !watch.behindTickets && !listed(binding.background, request.method(), aimed)) watch.wrong ??= "page-not-at-rest";
+      return;
+    }
     if (cancelled && window) return void (window.aborted += 1);
     // A read the page asked for by its own script and gave up itself, as a framework does with pages it had begun
     // to load ahead for links nobody followed. It is the page's own doing and not the engine's (what the engine
