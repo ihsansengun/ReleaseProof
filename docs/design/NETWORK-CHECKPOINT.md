@@ -160,8 +160,8 @@ not to pass through it at this stage.
 
 ## The browser's side
 
-Built as a part by itself (`packages/agent/src/remote/isolated.ts` and `isolated-inside.mjs`) and **used by
-nothing**.
+Built as a part by itself (`packages/agent/src/remote/isolated.ts`, `isolated-inside.mjs` and
+`isolated-confined.mjs`) and **used by nothing**.
 
 A browser is not asked to stay behind the checkpoint: it is put where there is nothing else. The engine starts
 it in a **network namespace of its own**, which the operating system makes with one interface, the loopback.
@@ -174,8 +174,8 @@ What runs first inside that namespace is the engine's own small program, which:
 4. goes through the door once itself, so that a loopback that was not really raised, or a socket nobody
    listens on, is found out before any browser exists;
 5. writes down the namespace's name and its interfaces for the engine;
-6. only then starts the browser, as its own child. It ends the browser when it is told to end, and when
-   the engine that started it is gone. (If this program itself is killed outright, the browser lives on in the
+6. only then starts the browser, not as it is but in a view of the machine of its own (below). It ends the
+   browser when it is told to end, and when the engine that started it is gone. (If this program itself is killed outright, the browser lives on in the
    namespace, with no door, until the engine ends it.)
 
 The namespace is made **as a user namespace's own administrator**, and in no other way (owner's decision,
@@ -192,9 +192,10 @@ trust, in two steps:
 
 - it reads what was written down, and refuses unless the namespace is another than its own and has the
   loopback and nothing else;
-- it then asks the browser for its processes and asks the kernel, from outside, which namespace each one is
-  in, and refuses unless every one is in the namespace that was written down. What is written down alone
-  would be the word of whatever was started; this is the browser itself, looked at.
+- it then asks the browser for its processes and asks the kernel, from outside, about each one, and about
+  every other process that descends from the program inside the namespace (below, "The engine looks").
+  What is written down alone would be the word of whatever was started; this is the browser itself, looked
+  at.
 
 Every way out of starting a browser is a refusal from a fixed list, with the browser ended and what the
 launcher wrote removed, whatever went wrong and whatever it was handed. Each wait has an end: five seconds for
@@ -213,22 +214,92 @@ name makes no namespace; when it makes none and writes down exactly what the eng
 is written down is nothing or nonsense; when the loopback cannot be raised or the tool for it does not come
 back; and when the socket is not there, is not a socket, or has nobody behind it.
 
+### The browser's files and processes (owner's requirement, 28 November 2026)
+
+The network is not all. A browser that had been taken over by a page, in a namespace with no way out, could
+still read the engine's files, signal its processes, or open the checkpoint's socket itself. So inside the
+network namespace the browser is started through one more small program of the engine's
+(`isolated-confined.mjs`), which is the first process of a **process namespace and a mount namespace of its
+own** and makes, before any browser exists:
+
+- **Files: a new, empty root.** Into it go, for reading only, the system's programs and libraries (`/usr`
+  and the names that lead there), the fonts' settings, the library cache, and the browser's own
+  installation; five ordinary devices; a list of processes; and one empty place to write, in memory, that
+  is gone with the browser. Nothing else. The project, the engine's files, home directories, the evidence,
+  the checkpoint's socket and whatever holds a credential are not left out one by one: they were never put
+  in. The old root is then let go of for good.
+- **Processes: a list of its own**, in which that program is number one. Nothing outside it can be seen,
+  named or signalled from inside. When number one ends, the kernel ends everything else in the list, so
+  ending a browser ends all of it.
+- **Rights: none.** The browser is started as an ordinary user with no capability in there. That is also
+  what lets **the browser's own sandbox be on**: it is never told to go without it, and a browser that is
+  told so is not started. With it on, the processes that handle a page's content are held a second time, by
+  the browser itself: no files at all, no network at all, and a filter on what they may ask of the kernel.
+- **What it is told: four fixed lines** of environment. Nothing of the engine's own is passed on.
+
+The program then looks, itself: the engine's files are not there, nothing can be written outside the one
+place, and the only processes to be seen are its own. If any step cannot be done or shown, it ends with a
+number that means so, the answer is the refusal `not-confined`, and no browser is started.
+
+**The engine looks, from outside**, before it hands a browser over. The browser gives its processes by the
+numbers they have in its own list; the kernel says which numbers each process has in every list it is in, so
+each is found among what descends from the program inside the namespace. A number that is not found there,
+or found twice, is a refusal. Then, for every process found there, named by the browser or not:
+
+- its network has the loopback and nothing else and is not the engine's (the browser's sandbox gives some
+  of its processes a network of their own with nothing in it, which is no way out either);
+- its list of processes and its view of the files are not the engine's;
+- the engine's own program is not among the files it has (or it has no files at all).
+
+And the browser's first process is in the very network namespace that is held, and was not told to go
+without its sandbox. A process that ends while it is looked at makes that look worthless; three looks are
+taken before the answer is a refusal.
+
+What the tests show (as an ordinary user and as the administrator): asked through the browser itself, a
+file of the project, its directory, home directories and the tests' own temporary directory are not there,
+its root holds only what was put in, and its list of processes holds only its own; from outside, it is in
+none of the engine's namespaces, has no capability, was told nothing of the engine's, and the processes that
+draw a page are under the kernel filter in a list of their own. And that no browser is started, or the one
+that was is ended, when the machine does not let such lists be made; when something says it made them and
+made nothing; when the browser is told to go without its sandbox (in either spelling); and when it has a
+list of processes of its own but the engine's files are still there for it.
+
 ### Limits to know about
 
-- **Only the network is confined.** The browser sees the same files and processes as the engine. A socket
-  on the file system (the checkpoint's own is one) is reachable to anything that runs as the same user. A
-  page cannot open such a socket; a browser that had been taken over could. The browser's own sandbox is as
-  the browser library starts it, which is off. Confinement of files and processes is the worker's business
-  (KAN-16) and is a gate before hosted use.
+- **Underneath, the browser is still the same user of the machine as the engine.** A user namespace made
+  without the administrator can only stand for the user who made it. What keeps the browser from the
+  engine's files and processes is that it can neither see nor name them, not that the kernel would refuse
+  it if it could. So the list of what is put into its view is the boundary, and it is short on purpose.
+- **What is in its view** is the system's programs and libraries, read-only, and the browser's
+  installation where it is on the machine: the directories that lead to it are there by name, with nothing
+  else in them (under a home directory, that is the user's name and no more). An engine installed under
+  `/usr`, or a browser installed among the engine's files, makes every launch a refusal (the engine's own
+  program would be there for the browser), and does not make an unconfined browser.
+- **Not confined: how much processor time and memory the browser uses.** That is the worker's business
+  when hosted. The places the browser can write are kept in memory and have no size set, so writing to them
+  uses the machine's memory like anything else the browser does.
+- **How the browser's own sandboxed processes are ended.** The browser's sandbox gives the processes that
+  handle a page a network of their own, so they are not in the network namespace the engine holds and are
+  not found by its sweep of that namespace. They are ended because the first process of their list of
+  processes is ended, and the kernel then ends everything in that list; that first process is in the
+  namespace held, so the sweep ends it even when it is stopped dead. Shown by the review of this part (with
+  that process and the browser both stopped dead, nothing was left); no test in the repository counts those
+  processes on their own.
+- **Against a fault in the kernel itself this is no protection**; the machine the worker runs on is (when
+  hosted, a virtual machine of its own).
+- **The machine must let an ordinary user make these namespaces, the nested ones included**, and mount a
+  list of processes in one. Where it does not (containers that cover parts of `/proc` are one case), the
+  answer is a refusal. Not yet tried where the worker is to be hosted.
+- **`unshare` must know `--map-user`** (util-linux 2.38 or later), and `mount`, `umount`, `pivot_root`
+  and `cp` must be there. Without them: a refusal.
 - **The machine must allow user namespaces.** Where it does not (some shared build machines, as they
   come), the answer is a refusal, the administrator's rights notwithstanding, and the tests there show only
   the refusals.
 - **One of two ordinary tools** must be present to raise the loopback.
-- **The processes looked at are the ones the browser names**: itself, its network, storage and graphics
-  services, and the pages it has by then. Its helpers that start others, and its crash reporters, are not in
-  that list; they were seen in the namespace, and what they start later is started there. A tool for
-  namespaces that set out to deceive could still start part of a browser elsewhere under a name the browser
-  gives; the tools on the engine's own path are trusted not to.
+- **The processes looked at** are the ones the browser names and everything else that descends from the
+  program inside the namespace and is in a list of processes of its own, its helpers and crash reporters
+  included. A tool for namespaces that set out to deceive could still start part of a browser elsewhere,
+  outside that descent; the tools on the engine's own path are trusted not to.
 - **The socket's path is at most 107 bytes.** A longer one would be cut short without a word and lead to
   whatever is at the shortened path, so it is refused.
 - **The looking is done once, when the browser has started.** It is not done again later. The kernel's
