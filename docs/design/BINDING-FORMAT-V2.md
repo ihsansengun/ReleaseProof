@@ -838,6 +838,35 @@ must cover are written.
       as number 4 below.
    The engineer's recommendation is 2, with 3 as what stands until then.
 
+   **What a third independent review found, and why patching stops here
+   (29 November 2026).** With the guessing at structure gone, a fresh
+   review still found three bindings standing that should not: a wording
+   that runs over the lines of a heading written on two lines (headings are
+   read a line at a time); markup that a person does not read and the
+   engine does (a backslash before a sign, as in "100\%" or "100\-200",
+   and a backslash at a line's end); and two characters that are not seen
+   and are not refused (the variation selectors), which can part a word.
+   Each can be patched. Three reviews have each found another such case,
+   and the reason is one: **the engine reads the text as written, and the
+   approver reads it as it is drawn.** Every kind of markup is a place
+   where the two differ, and a list of markup to see through is never
+   complete. These are not patched on this branch.
+
+   **The structural answer proposed (the engineer's recommendation, for
+   the owner):** turn the rule round. A text may be judged only if it reads
+   the same written and drawn: in the lines that are judged (the quote's
+   block, the block above it, the block below it, the headings), nothing
+   but letters of the English alphabet, digits, spaces, and a short list of
+   plain punctuation; the sign that begins a heading or an item at the
+   start of a line; nothing else. No backslash, no marks of emphasis or
+   code, no brackets of a link, no entity, no character outside that list.
+   A requirement written with markup in it cannot be bound until its text
+   is written plainly, which is a new approved revision of the criteria.
+   Headings are read whole, and the block below is judged as the block
+   above is. This refuses more, and what it lets through is what a person
+   read. It goes with whichever of the three choices above the owner takes
+   for text further up.
+
    Known and smaller, for stage 4 or a later safeguard version: a wording
    parted by a mark of code or a link ("at `least` 100") is not found; a
    number written with spaces between its groups ("100 000") is read as two;
