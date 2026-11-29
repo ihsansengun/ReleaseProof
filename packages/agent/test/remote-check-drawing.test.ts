@@ -407,6 +407,17 @@ test("the time a polling page is given is not time for its value: one that shows
   assert.deepEqual(record.finalReadings.map((one) => one.value), ["100", "100", "100", "100", "7"]);
 });
 
+test("in the time a polling page is given, what it sends is judged as at any other time: a write nobody approved, or an answer that is an error, ends the check", async () => {
+  // The page asks again every second. Its reading is made at two seconds; it is then kept until its next read
+  // is answered, at about three. At two and a half it sends something else.
+  const then = (script: string) => (shop: Shop) => `${plain(shop)}<script>setInterval(() => fetch("/poll").catch(() => {}), 1000); setTimeout(() => { ${script} }, 2500)</script>`;
+  const wrote = await check({ account: then(`fetch("/purchase", { method: "POST" }).catch(() => {});`), routes: { "GET /poll": () => ({ afterMs: 50 }) } });
+  unverified(wrote.record, "uncounted-write");
+  assert.ok(wrote.state.asked.includes("POST /purchase"));
+  const failed = await check({ account: then(`fetch("/missing").catch(() => {});`), routes: { "GET /poll": () => ({ afterMs: 50 }) } });
+  unverified(failed.record, "error-answer");
+});
+
 test("a page that does not send anything by itself is not kept before it is closed", async () => {
   const { record } = await check({});
   assert.equal(record.outcome, "verified", said(record));

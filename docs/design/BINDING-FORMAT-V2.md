@@ -432,7 +432,15 @@ For every reading (a `see`, a final reading, the held reading):
      page sends is seen and counted as at any other time. A page that sends
      nothing by itself is not kept. (Approved by the owner, 29 November
      2026, on condition that it never extends the drawing time or weakens
-     the rules of the network.) What remains: a page that asks again more
+     the rules of the network.) **What this changes besides:** a read of the
+     page's own that is under way at its last sample and is answered within
+     that time no longer ends the check, whatever its answer then does to
+     the page; before, such a page ended as not at rest. Nothing is claimed
+     of a page after its last read, as of any reading. And the page's script
+     runs for that much longer: a write it sends then reaches the
+     application and ends the check, as a write nobody approved does at any
+     other time. A page that sent one thing after it came to rest and
+     nothing more is kept the whole time, on every page. What remains: a page that asks again more
      often than it can be at rest for three tenths of a second is never at
      rest when opened, and cannot be read; and a read that takes longer
      than the time given still ends the check as not at rest.

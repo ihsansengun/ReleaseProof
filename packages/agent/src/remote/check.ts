@@ -2020,7 +2020,8 @@ async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: stri
  * itself (one that asks its application again every second, say) has one under way much of the time, and a page
  * closed with a read under way ends the check as not at rest. So a page that has sent anything since it came to
  * rest, or has something under way, is given a short time: until what is under way has been answered, or, if
- * nothing is, until the next thing it sends has been. Then it is closed, with the longest time before its next.
+ * nothing is, until the next thing it sends has been. Then it is closed: for a page that asks again at a steady
+ * pace, with the longest time before its next. (What is sent is counted for the whole context, not for the page.)
  *
  * Nothing is read here: the reading was made, at its time, and is what it was. Everything the page sends is
  * seen and counted as at any other time. A page that has sent nothing since it came to rest is not kept.
