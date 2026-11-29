@@ -1,7 +1,7 @@
 /**
  * One approved check, carried out in a browser that can reach nothing but the
- * target, with every request it sends held by the engine and let go, one by
- * one, through the network checkpoint. Design: docs/design/NETWORK-CHECKPOINT.md,
+ * target, with every request the engine is shown held by it and let go, one
+ * by one, through the network checkpoint, where what it was not shown stops. Design: docs/design/NETWORK-CHECKPOINT.md,
  * "The three parts together".
  *
  * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
@@ -64,7 +64,7 @@ export type ProtectedCheckRecord = CheckRecord & {
  * Failed on the way: an answer was not had whole. More forwarded than seen, or none forwarded where some were
  * seen: what went through is not what the runner saw go. (Fewer forwarded than seen is a request the browser
  * gave up before sending. It cannot stand in for one the engine did not see: every forwarding is of a ticket
- * the engine made for a request it saw, used once.)
+ * the engine made for a request it saw, used once, and once more for each request it saw follow from that one.)
  */
 export function notAccounted(counts: NetworkCounts, requestsSeen: number): "request-not-accounted" | "request-failed" | undefined {
   for (const outcome of CHECKPOINT_OUTCOMES) if (!Number.isSafeInteger(counts[outcome]) || counts[outcome] < 0) return "request-not-accounted";

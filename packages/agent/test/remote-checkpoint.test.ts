@@ -1046,6 +1046,55 @@ test("with tickets, a release is good for one request: a second on the same tick
     await app.close();
   }
   await assert.rejects(openCheckpoint({ origins: [origin], browserOwn: ["Not A Name"] }), CheckpointRefused);
+  // A target under a name the browser asks for by itself: what nobody saw going there by another way would be taken for the browser's own.
+  await assert.rejects(openCheckpoint({ origins: ["https://own.example"], browserOwn: ["own.example"] }), CheckpointRefused);
+  await assert.rejects(openCheckpoint({ origins: ["http://own.example:8080"], browserOwn: ["own.example"] }), CheckpointRefused);
+});
+
+test("a ticket that comes again is counted as refused from the moment it comes: the browser giving it up, or the checkpoint closing, does not uncount it", async () => {
+  const app = await plainApp();
+  const origin = `http://127.0.0.1:${app.port}`;
+  let answer: (yes: boolean) => void = () => {};
+  const checkpoint = await openCheckpoint({ origins: [origin], singleUse: { again: () => new Promise<boolean>((resolve) => (answer = resolve)) } });
+  const header = { [CHECKPOINT_MARK_HEADER]: `${checkpoint.mark}.${"a".repeat(32)}` };
+  const until = async (count: number) => {
+    for (let waited = 0; checkpoint.counts()["refused-reused"] !== count && waited < 3_000; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(checkpoint.counts()["refused-reused"], count);
+  };
+  try {
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/one`, header)).status, 200);
+    // It comes again, and the browser's side goes away while the engine is still being asked.
+    const proxy = new URL(checkpoint.url!);
+    const leaving = http.request({ host: proxy.hostname, port: proxy.port, method: "GET", path: `${origin}/one`, headers: { host: new URL(origin).host, ...header }, agent: false });
+    leaving.on("error", () => {});
+    leaving.end();
+    await until(1);
+    leaving.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    answer(false);
+    await until(1);
+    assert.equal(app.seen.length, 1);
+    // Again, and the engine says yes: not a refusal after all, and forwarded.
+    const followed = viaProxy(checkpoint, "GET", `${origin}/two`, header);
+    await until(2);
+    answer(true);
+    assert.equal((await followed).status, 200);
+    await until(1);
+    assert.equal(checkpoint.counts().forwarded, 2);
+    assert.deepEqual(checkpoint.notes().map((note) => `${note.outcome} ${note.path}`), ["forwarded /one", "refused-reused /one", "forwarded /two"]);
+    // Again, and the checkpoint is closed while the engine is asked: the count stands as it was read, and nothing is sent.
+    const late = viaProxy(checkpoint, "GET", `${origin}/three`, header).catch(() => undefined);
+    await until(2);
+    const counts = { ...checkpoint.counts() };
+    await checkpoint.close();
+    answer(true);
+    await late;
+    assert.equal(counts["refused-reused"], 2);
+    assert.equal(app.seen.length, 2);
+  } finally {
+    await checkpoint.close().catch(() => {});
+    await app.close();
+  }
 });
 
 test("without tickets asked for, the mark alone releases, as before, and a ticket after it does not", async () => {

@@ -15,7 +15,7 @@ import { after, describe, test } from "node:test";
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import { Binding } from "../src/remote/binding.ts";
-import { UNVERIFIED_REASONS } from "../src/remote/check.ts";
+import { carryOutCheck, UNVERIFIED_REASONS } from "../src/remote/check.ts";
 import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
 import { carryOutProtectedCheck, notAccounted, type NetworkCounts, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
@@ -287,6 +287,37 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
+  test("a request that follows is let through once: the browser sending that one a second time by itself is refused too", async () => {
+    // The purchase sends the browser on to itself, keeping its method; the request that follows is asked for a
+    // password, which the page's script has given: the browser sends it again by itself. The engine saw one
+    // request follow from the one it let go, and says yes for one. (Found by the second review, by taking the
+    // "once" out.)
+    const again = `<button onclick="const x=new XMLHttpRequest();x.open('POST','/${TOKEN}/purchase',true,'u','p');x.send()">Buy</button>`;
+    let asked = 0;
+    const { baseUrl, server, ledger } = await app({
+      buy: again,
+      more: (key, request, response, held) => {
+        if (key !== `POST /${TOKEN}/purchase`) return false;
+        asked += 1;
+        if (asked === 1) return (response.writeHead(307, { location: `/${TOKEN}/purchase` }).end(), true);
+        if (request.headers.authorization === undefined) return (response.writeHead(401, { "www-authenticate": 'Basic realm="x"' }).end(), true);
+        held.balance += 100;
+        held.count += 1;
+        return (response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}'), true);
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "unverified", JSON.stringify(record));
+      // The one let go, and the one that followed it: two. The third, sent by the browser by itself, never arrived.
+      assert.equal(ledger.requests.filter((line) => line.includes("/purchase")).length, 2);
+      assert.equal(ledger.count, 0);
+      assert.ok(record.network!["refused-reused"] > 0, JSON.stringify(record.network));
+    } finally {
+      await close(server);
+    }
+  });
+
   test("what the browser sends unseen to somewhere nobody knows makes the check say nothing; its own asking after its maker's services does not", async () => {
     // Loaded ahead of time from another host: never shown to the engine, refused at the checkpoint, and not a
     // name the browser is known to ask for by itself.
@@ -441,6 +472,49 @@ describe("where the protected browser cannot be had, the check says nothing and 
       assert.ok(record.reason === "setup-failed" || record.reason === "browser-not-had", `${baseUrl}: ${record.reason}`);
     }
   });
+});
+
+// ---- which request follows from which ------------------------------------------
+
+test("the engine says yes for a request it saw follow, by its ticket, its method and its address, and for each one once", async () => {
+  // The check runner by itself, in an ordinary browser, with something in the checkpoint's place that only
+  // remembers what it is handed: the application here is shown the header, and asks the questions.
+  let seenToFollow: (asked: { ticket: string; method: string; origin: string; target: string }) => Promise<boolean> = async () => false;
+  const answers: Record<string, boolean> = {};
+  const header = "x-test-released";
+  const { baseUrl, server } = await app({
+    more: (key, request, response, held) => {
+      if (key === `POST /${TOKEN}/purchase`) {
+        held.balance += 100;
+        held.count += 1;
+        return (response.writeHead(303, { location: `/${TOKEN}/done?n=1` }).end(), true);
+      }
+      if (key !== `GET /${TOKEN}/done`) return false;
+      // The request that follows, with the header of the one let go. Asked while it is on its way.
+      const ticket = String(request.headers[header]).split(".")[1]!;
+      const origin = `http://${request.headers.host}`;
+      void (async () => {
+        answers["another method"] = await seenToFollow({ ticket, method: "POST", origin, target: `/${TOKEN}/done?n=1` });
+        answers["another address"] = await seenToFollow({ ticket, method: "GET", origin, target: `/${TOKEN}/done?n=2` });
+        answers["another path"] = await seenToFollow({ ticket, method: "GET", origin, target: `/${TOKEN}/purchase` });
+        answers["another origin"] = await seenToFollow({ ticket, method: "GET", origin: "http://127.0.0.1:1", target: `/${TOKEN}/done?n=1` });
+        answers["another ticket"] = await seenToFollow({ ticket: "0".repeat(32), method: "GET", origin, target: `/${TOKEN}/done?n=1` });
+        answers["the one that followed"] = await seenToFollow({ ticket, method: "GET", origin, target: `/${TOKEN}/done?n=1` });
+        answers["the same again"] = await seenToFollow({ ticket, method: "GET", origin, target: `/${TOKEN}/done?n=1` });
+        response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+      })();
+      return true;
+    },
+  });
+  const browser = await chromium.launch();
+  try {
+    const record = await carryOutCheck({ browser, baseUrl, runId: "run-1", ...bound(), released: { header, mark: () => "m".repeat(64), followed: (seen) => void (seenToFollow = seen) } });
+    assert.equal(record.outcome, "verified", JSON.stringify(record));
+    assert.deepEqual(answers, { "another method": false, "another address": false, "another path": false, "another origin": false, "another ticket": false, "the one that followed": true, "the same again": false });
+  } finally {
+    await browser.close();
+    await close(server);
+  }
 });
 
 // ---- what the browser asks for by itself ---------------------------------------

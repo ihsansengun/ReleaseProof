@@ -357,7 +357,9 @@ exactly as before.
    again, the checkpoint asks the runner whether this is a request it has seen follow from the first: the
    browser sent on by an answer, to that method and that address. The runner says yes once for each such
    request the browser has told it of, and waits up to a second for the browser to tell it. Anything else on
-   a used ticket is refused before the application sees it (`refused-reused`).
+   a used ticket is refused before the application sees it (`refused-reused`). It is counted as refused from
+   the moment it comes, and stays so unless the engine says yes: a browser that gives the request up while
+   the engine is being asked does not make it uncounted.
 6. When the check is over **and the browser is ended**, what the checkpoint counted is held against what the
    runner saw. The check is **unverified, whatever it had come to**, if:
    - the checkpoint refused anything that was for the target (something without the mark, something on a
@@ -389,8 +391,10 @@ its maker's services for signing in, for updating its parts, for the time and fo
 tens of askings in a check). Each is refused at the checkpoint like anything else that is not the target, and
 nothing leaves. They are counted apart (`refused-browser-own`), by a short list of names kept beside the
 browser's launcher, and do not make a check say nothing. A request for any other place that is not the
-target does: nobody can say whose it was. A test starts the browser as it is shipped and holds that every name
-it asks for by itself is on the list; a browser that begins to ask for another makes that test fail and
+target does: nobody can say whose it was. (Held by the checkpoint's own tests and the test of the rule, by
+hand: the browser used here does not load ahead of time from another host, so no test shows it end to end.)
+A target under one of the listed names is refused when the checkpoint is opened. A test starts the browser as
+it is shipped and holds that every name it asks for by itself is on the list; a browser that begins to ask for another makes that test fail and
 checks say nothing, not wrongly something. (The first version told the browser where not to send these; that
 did not hold for the browser as shipped, and the launcher is as it was.)
 
