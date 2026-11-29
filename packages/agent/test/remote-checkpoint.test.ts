@@ -964,8 +964,15 @@ describe("a browser that trusts the checkpoint's key and nothing else", () => {
     assert.equal(answered?.status(), 200);
     assert.equal(await page.locator("#which").textContent(), "through the checkpoint");
     assert.equal(await page.evaluate("isSecureContext && location.origin"), origin);
-    // A write the engine releases arrives; one sent as the page is left was never held, so it is refused.
+    // A write the engine releases arrives. One from a page the engine holds nothing of is refused: that one is
+    // certain to be sent. One sent as the page is left was never held either, but whether and when the browser
+    // sends it is the browser's business, so of that one it is required only that it did not arrive, and that if
+    // it came to the checkpoint it was refused there.
     assert.equal(await page.evaluate(`fetch("/order", { method: "POST", body: "n=1" }).then((r) => r.status)`), 200);
+    const unheld = await context.newPage();
+    await unheld.evaluate(`fetch(${JSON.stringify(`${origin}/unheld`)}, { method: "POST", body: "x", mode: "no-cors" }).catch(() => {})`);
+    assert.ok(outcomes(checkpoint).includes(`refused-unmarked POST ${origin}/unheld`), outcomes(checkpoint).join("; "));
+    await unheld.close();
     await page.evaluate(`addEventListener("pagehide", () => navigator.sendBeacon("/left", "x"))`);
     await page.close();
     // The browser sends it when it gets round to it: waited for, up to a limit, and then a moment more for
@@ -974,7 +981,8 @@ describe("a browser that trusts the checkpoint's key and nothing else", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.ok(app.seen.some((seen) => seen.method === "POST" && seen.url === "/order"));
     assert.ok(!app.seen.some((seen) => seen.url === "/left"), "what the page sent as it was left reached the application");
-    assert.ok(outcomes(checkpoint).includes(`refused-unmarked POST ${origin}/left`));
+    assert.ok(!app.seen.some((seen) => seen.url === "/unheld"), "what an unheld page sent reached the application");
+    assert.ok(outcomes(checkpoint).filter((line) => line.endsWith(`${origin}/left`)).every((line) => line.startsWith("refused-unmarked ")), outcomes(checkpoint).join("; "));
     assert.ok(app.seen.every((seen) => seen.headers[CHECKPOINT_MARK_HEADER] === undefined));
     await context.close();
   });

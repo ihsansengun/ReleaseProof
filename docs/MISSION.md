@@ -71,7 +71,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
-9. **Unresolved, seen three times (29 November 2026: twice in CI, once here; not in some twenty further runs):** the
+9. **Unresolved, seen four times (29 November 2026: three times in CI, once here; not in some twenty further runs):** the
    test "a request that fails in the last moments of a check is not passed over" found a check verified
    although the application had been asked for a request that it cut off. The cause is not known. Three
    changes were made on the plain path, each of which can only make a check unverified: the runner no longer
@@ -88,6 +88,20 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    checkpoint. On the plain path a page that polls the application, or has something under way when it is
    closed, may now end unverified; what the approver lists as sent by the application itself is exempt, but
    only without a query.
+   *Fourth sighting* (CI on the pull request that adds the closing-page test for the protected path, a change to
+   tests only, all three changes in place): cut off 2620 ms after the page loaded;
+   `{"outcome":"verified","expected":"100","stepsDone":1,"writesCounted":0,"requestsSeen":5,"readsGivenUp":0,"contradictionSeen":false,"finalReadings":[{"afterMs":1775,"value":"100"},{"afterMs":3513,"value":"100"},{"afterMs":5164,"value":"100"},{"afterMs":6763,"value":"100"},{"afterMs":9451,"value":"100"}],"durationMs":9575}`.
+   The engine saw five requests, counted no read as given up, and verified. So none of the three changes is
+   the fix, and the record agrees with a request the engine was never told of. The test took 91 seconds.
+   *Two other failures in the same three CI runs, neither in a file the change touched.* (a) The secure-page
+   test of the checkpoint required that a beacon sent as a page is left reach the checkpoint within ten
+   seconds; once it did not. The test now requires the refusal of a request that is certain to be sent, and of
+   the beacon only that it never reaches the application and that any record of it is a refusal (independently
+   checked: the changed test fails for a checkpoint broken three ways). When the browser sends no beacon, the
+   beacon's two requirements say nothing, and the test waits its ten seconds. (b) `independent-evidence.test.ts`
+   stopped for 25 minutes in "opening a page that sends the browser back to the one typed into" and the job
+   was cancelled at its limit; not seen in 20 runs here; cause not known; the tests of that file have no time
+   limit of their own, so one stop costs the whole job.
    *What the three sightings rule out.* The first was on `main` straight after the merge of part c2a
    (`342a646`), before the rule about reads a page gives up existed: so that rule is not the cause. The third
    was with the first of the three changes in place: so the passing over of a cancelled request is not the

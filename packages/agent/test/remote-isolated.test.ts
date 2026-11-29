@@ -4,6 +4,7 @@
 // Whether a network namespace can be made depends on the machine. Where it can, these tests show the browser
 // cannot get out. Where it cannot, they show that no browser is started, and say so.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import dgram from "node:dgram";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -465,6 +466,55 @@ exec ${real} "$@"
     for (let waited = 0; waited < 5_000 && left > 0; waited += 100) (await pause(100), (left = inIt()));
     assert.equal(left, 0, "something went on running in the namespace after the engine was killed");
     await door.close();
+  });
+
+  test("a page that is sending when it is closed gets nothing to the application without a ticket", async () => {
+    // At closing, the browser library neither holds nor tells of every request (eval/investigations/unseen-requests).
+    // What it does not hold bears no ticket, since the ticket is put on where requests are held. Behind the
+    // checkpoint that is the end of it: the application receives exactly what was forwarded with a ticket.
+    const received: string[] = [];
+    const sending = `<!doctype html><p>sending</p><script>let n = 0; setInterval(() => { for (let i = 0; i < 3; i++) fetch("/late?" + (n++)).catch(() => {}); }, 1)</script>`;
+    const busy = http.createServer((request, response) => {
+      received.push(`${request.method} ${request.url}`);
+      if ((request.url ?? "").startsWith("/late")) return void response.writeHead(204).end();
+      response.writeHead(200, { "content-type": "text/html" }).end(sending);
+    });
+    await new Promise<void>((resolve) => busy.listen(0, "127.0.0.1", resolve));
+    const busyOrigin = `http://127.0.0.1:${(busy.address() as net.AddressInfo).port}`;
+    const door = path.join(temporary("rp-door-"), "checkpoint.sock");
+    const forThis = await openCheckpoint({ origins: [busyOrigin], listen: { path: door }, singleUse: { again: async () => false } });
+    const second = await launchIsolatedBrowser({ checkpointSocket: door, keyPin: forThis.keyPin });
+    let ticketed = 0;
+    try {
+      for (let round = 0; round < 12; round++) {
+        const context = await second.browser.newContext();
+        // Held, and let go with a ticket of its own, as the check runner lets a request go.
+        await context.route("**/*", (route) => {
+          ticketed += 1;
+          return route.continue({ headers: { ...route.request().headers(), [CHECKPOINT_MARK_HEADER]: `${forThis.mark}.${randomBytes(16).toString("hex")}` } });
+        });
+        const sender = await context.newPage();
+        await sender.goto(`${busyOrigin}/page`);
+        await pause(10 + round * 3);
+        await sender.close();
+        await pause(40);
+        await context.close();
+      }
+      await pause(500);
+      const counts = forThis.counts();
+      const withoutTicket = counts["refused-unmarked"] + counts["refused-reused"];
+      // The application received what was forwarded, and nothing else; nothing was forwarded that was not given a ticket.
+      assert.equal(received.length, counts.forwarded, JSON.stringify(counts));
+      assert.ok(counts.forwarded <= ticketed, `${counts.forwarded} forwarded, ${ticketed} given a ticket`);
+      assert.ok(received.filter((line) => line.startsWith("GET /late")).length > 0, "the pages sent nothing");
+      // Whether any request comes without a ticket differs from run to run: in this arrangement none has been seen,
+      // which says the requests the library does not hold do not leave the browser here. The count is printed, not required.
+      console.log(`# came to the checkpoint without a ticket and were refused: ${withoutTicket} of ${withoutTicket + counts.forwarded}`);
+    } finally {
+      await second.close();
+      await forThis.close();
+      await new Promise<void>((resolve) => (busy.closeAllConnections(), busy.close(() => resolve())));
+    }
   });
 
   test("ending it ends everything in its namespace and leaves nothing written", async () => {
