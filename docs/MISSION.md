@@ -37,12 +37,15 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | RPAI-33 c2a | Leave-time by observation on the protected path | merged (#65) |
 | RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check and never makes one failed | merged (#66; made stricter with the demonstration) |
 | Demonstration | The synthetic shop on the protected path, run by hand (`eval/demonstrations/shop-protected`) | merged (#67); fixture text awaits the owner's approval |
-| Binding format V2, stage 2a | The version 2 binding as a type, its field sequence, and the text an approver is shown, rendered by a fixed template | in review |
-| Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | in review |
+| Binding format V2, stage 2a | The version 2 binding as a type, its field sequence, and the text an approver is shown, rendered by a fixed template | merged (#68) |
+| Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | merged (#69) |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
-| Binding format V2, stage 3a | Version 2's hashes; a signed statement may name version 2; refused unless made under this engine's wording and list versions and rendered as this engine renders it | in review |
-| Binding format V2, stage 3b | The engine's own questions about the text a binding rests on; the signed confirmations must be exactly those | in review |
-| Trusted verification | Binding format V2 stages 4 and 5, approval of bindings, legibility checks, signed results, coverage | not started |
+| Binding format V2, stage 3a | Version 2's hashes; a signed statement may name version 2; refused unless made under this engine's wording and list versions and rendered as this engine renders it | merged (#70) |
+| Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | merged (#74); the statements it checks await the owner's approval |
+| Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
+| Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
+| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
+| Trusted verification, the rest | Binding format V2 stages 4 and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -157,11 +160,16 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 
 ## Decisions the owner still has to make
 
-- **Binding format V2, stage 3b (blocks its merge):** how the engine finds text that governs a quoted requirement
-  from further up than the block directly above it. Three choices are written out in
-  `docs/design/BINDING-FORMAT-V2.md`, "Stages", 3b: a fixed window above the quote; the approver marks what
-  governs the quote (recommended); or leave it as a stated limit. Stage 3b is written and tested on its branch
-  (`claude/rpai-33-v2-stage3b`) and is not merged.
+- **Binding format V2, stage 3b (blocks its merge and stages 4 and 5):** how the engine finds text that governs
+  a quoted requirement from further up than the block directly above it. Three choices: judge and show a fixed
+  window above the requirement; have the approver mark what governs it (recommended); or leave it as a stated
+  limit. Written out in `docs/design/BINDING-FORMAT-V2.md` on the branch `claude/rpai-33-v2-stage3b` and on
+  RPAI-33.
+- **The demonstration statements:** whether the two statements the demonstrations check are approved as an
+  authoritative example (the second can be read two ways: 49 points for this cart, or 149 with the welcome
+  points; the demonstration checks 49).
+- Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
+  rule), and whether the approver may list reads a page may give up, so that such a page can be reported failed.
 
 - Activation of trusted verdicts (never without explicit approval).
 - A budget for paid model calls, when the workflow needs them.
