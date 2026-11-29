@@ -193,7 +193,7 @@ function surroundings(criteria: string, start: number, end: number) {
   const lines = criteria.split("\n").map((line) => line.replace(/\r$/, ""));
   const first = criteria.slice(0, start).split("\n").length - 1;
   const last = criteria.slice(0, end).split("\n").length - 1;
-  // The runner's own tests of where a sentence ends and where an item begins (check.ts, `criteriaProblems`).
+  // The runner's own tests of where a sentence ends and where an item begins, as it applies them to the criteria text.
   const closes = (line: string) => line.trim() === "" || /^\s*#/.test(line) || (/[.!?]["')\]*_`]*\s*$/.test(line) && !/(?<![a-z])(?:e\.g|i\.e|max|min|approx|ca|etc|vs|no|nr|incl|excl)\.["')\]*_`]*\s*$/i.test(line));
   const opens = (line: string) => /^\s*(?:[-*+]|\d+[.)]|#+|\|)\s/.test(line);
   const heading: string[] = [];

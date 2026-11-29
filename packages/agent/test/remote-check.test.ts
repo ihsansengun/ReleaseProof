@@ -1507,8 +1507,9 @@ test("the runner is used by no run, and no source writes a trusted result", asyn
   assert.ok(files.length > 20);
   for (const file of files) {
     const text = await readFile(file, "utf8");
+    // (The test of the second binding format holds its own spelling of a value against the runner's.)
     // But for the part that gives it a browser that can reach nothing but the target, which a tripwire of its own holds to being used by no run.
-    if (file !== runner && !file.endsWith("remote-check.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    if (file !== runner && !file.endsWith("remote-check.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
 });
