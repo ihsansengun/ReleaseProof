@@ -72,7 +72,15 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
-9. **Unresolved, seen four times (29 November 2026: three times in CI, once here; not in some twenty further runs):** the
+9. **Cause established (29 November 2026); the test still fails now and then, and what to do with it is the
+   owner's decision.** Run 1,320 times through the runner by a harness (`eval/investigations/unseen-requests`,
+   "In the runner itself"): in the 1,014 runs in which the application was asked, the check ended verified in
+   exactly the 3 in which the engine was never told of the request, each arriving 3 to 6 ms after the engine's
+   last reading, as its page was being closed; in the 1,011 in which it was told, never. So the failure is a
+   request the browser library does not report as a page is closed, not a fault in what the runner does with a
+   request it sees. The plain path cannot see such a request; on the protected path it bears no ticket and is
+   refused at the checkpoint. The history, as it was written while the cause was not known:
+   **Seen four times (29 November 2026: three times in CI, once here; not in some twenty further runs):** the
    test "a request that fails in the last moments of a check is not passed over" found a check verified
    although the application had been asked for a request that it cut off. The cause is not known. Three
    changes were made on the plain path, each of which can only make a check unverified: the runner no longer
@@ -192,9 +200,12 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
   approved drawing deadline or weakens network security.
 - **Decided, 29 November 2026. Binding format V2, stage 3b:** plain text only; and a human approver marks
   which surrounding text governs a requirement. To be rebuilt on those two rules.
-- **Decided, 29 November 2026. The intermittent runner failure (open item 9):** to be investigated first,
-  in particular whether requests the browser does not report as a page is shut down explain it; kept on
-  record until the cause is established.
+- **The intermittent runner failure (open item 9): investigated first, as decided on 29 November 2026, and
+  its cause established** (requests the browser does not report as a page is shut down). **Now the owner's to
+  decide: what the test should claim.** (a) Leave it: it fails about once in a few runs of the suite and a
+  job is re-run. (b) Restate it for the plain path: a request the engine is told of is never passed over;
+  one it is not told of is a stated limit of the plain path. (c) Move the claim to the protected path, where
+  it holds (recommended, with (b)'s limit stated for the plain path).
 - **Shown to the owner, awaiting approval: the two demonstration statements** (cart subtotal 49.98; 49
   potential loyalty points), exactly as in `eval/demonstrations/shop-approved`.
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the
