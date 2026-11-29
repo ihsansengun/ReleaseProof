@@ -152,6 +152,12 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
 /**
  * `authoriseBindings` for a run that may be handed sets of either version. A
  * set is of one version, the one its statement names. Called by nothing.
+ *
+ * NOTHING MAY CARRY OUT A VERSION 2 SET THIS RETURNS, YET. Until the second
+ * part of stage 3, a version 2 set that stands here is one that was signed
+ * and whose text is the text this engine renders: not one whose wording has
+ * been looked at, and not one whose confirmations have been held against the
+ * engine's own questions.
  */
 export function authoriseBindingsOfEitherVersion(authorised: AuthorisedRun, evidence: unknown, trusted: TrustedKeys, now: Date = new Date()): SignedSetOf<Binding | BindingV2>[] {
   return authoriseBindingSets(authorised, evidence, trusted, now, [FORMAT_1, FORMAT_2] as readonly BindingFormat[]) as SignedSetOf<Binding | BindingV2>[];

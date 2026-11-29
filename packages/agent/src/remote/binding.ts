@@ -325,7 +325,10 @@ export const BindingEvidence = z.strictObject({
  * criteria text, and not carried out.
  */
 export type SignedSetOf<B extends BindingBody> = {
-  /** The layout every binding of the set has. */
+  /**
+   * The layout every binding of the set has. A set of version 2 that stands is, until the second part of that
+   * format's stage 3, not one whose wording has been looked at: nothing may carry it out.
+   */
   readonly formatVersion: number;
   readonly snapshotId: string;
   readonly snapshotSha256: string;
@@ -485,7 +488,7 @@ export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknow
       return;
     }
     const carried = authorised.snapshots.find((candidate) => candidate.id === parsed.binding.snapshotId);
-    const problems = format.problems(parsed.binding, carried && sha256Hex(carried.content) === carried.sha256 ? carried.content : undefined);
+    const problems = format.problems(parsed.binding, carried && typeof carried.content === "string" && sha256Hex(carried.content) === carried.sha256 ? carried.content : undefined);
     if (problems.length > 0) {
       reasons.push(`${label} is refused because ${problems.join(", and ")}`);
       return;

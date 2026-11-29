@@ -593,8 +593,11 @@ questions to the customer in groups. For bindings that means:
 - **The result format** gains the new reasons below only with the result
   format version that stage 6 of RPAI-33 introduces. Until then nothing
   writes them.
-- An engine that knows only version 1 refuses a version 2 statement
-  (`bindingFormatVersion` is a literal there), which is the right failure.
+- An engine that knows only version 1 refuses a version 2 statement as
+  malformed (it takes the versions it is given, and is given version 1
+  alone), which is the right failure. Since stage 3a the words of that
+  refusal name the version field in another way than before; what is
+  refused is the same.
 
 ## Reasons
 

@@ -144,6 +144,8 @@ test("the hashes of version 2 are these, are its own, and cover every new field"
   assert.equal(binding.interpretationSha256, "8eb8b851f377e8c4d0dbcee83b92f808c131f9fe43a205cc7c88d6ffa0fb712f");
   assert.equal(bindingV2Sha256(binding), "a5fe4903e285e3b244817ca8e2cae416d336ab73dff8fb464052fe663c299240");
   assert.equal(bindingsV2Sha256([binding, two((raw) => (raw.id = "balance-again"))]), "865e236ee484e58ca0d7ba51b75c23ff2af04d50ef7868dc3deac6229a177145");
+  // With every new field another value than its neighbour's, so that the sequence they are hashed in is held too.
+  assert.equal(bindingV2Sha256(BindingV2.parse({ ...binding, safeguardVersion: 7, drawing: { within: 5 }, templateVersion: 9, confirmations: [{ code: "not-a-rate", start: 3, end: 11 }] })), "fbca82e58ddc113d9626461baf7e76b442d7a953d54e1b27616248b2f73cbcb5");
   // In whatever sequence a set arrives.
   const set = [two(), two((raw) => (raw.id = "balance-again")), two((raw) => (raw.id = "a-third"))];
   assert.equal(bindingsV2Sha256([set[2]!, set[0]!, set[1]!]), bindingsV2Sha256(set));
@@ -193,7 +195,7 @@ test("neither version stands under the other's statement", () => {
   assert.match(refused({ statements: [forTwo(set)], bindings: [two((binding) => (binding.drawing = { within: 3 }))] }), /are not the set its statement covers/);
 });
 
-test("a version 2 binding that is malformed, or not as this engine would render and ask, is refused with every other", () => {
+test("a version 2 binding that is malformed, made under other versions, or not as this engine renders it, is refused with every other", () => {
   const sign2 = (bindings: Raw[]) => statementFor(2, "0".repeat(64), bindings.length);
   const malformed: [string, (binding: Raw) => void][] = [
     ["another operator", (binding) => (binding.comparison = { operator: "at-least" })],
