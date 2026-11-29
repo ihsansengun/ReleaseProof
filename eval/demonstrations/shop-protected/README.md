@@ -41,7 +41,7 @@ Against the shop as it is:
 
 ```
 F1 VERIFIED    approved 49.98; read 49.98 five times; 3 writes; 147 requests seen, 147 let go and forwarded,
-               0 unaccounted; 1 of the browser's own refused; some 40 reads the pages gave up themselves
+               0 unaccounted; 1 of the browser's own refused; 30 to 40 reads (it varies) the pages gave up themselves
 F2 VERIFIED    approved 49; read 49 five times; 3 writes; 147 requests seen, 147 let go and forwarded,
                0 unaccounted; 1 of the browser's own refused
 O1 UNVERIFIED  the journey cannot be written as an approved check under the present rules

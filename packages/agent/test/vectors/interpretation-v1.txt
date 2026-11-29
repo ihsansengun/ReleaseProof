@@ -1,0 +1,113 @@
+ReleaseProof: what this check does and asserts. Wording version 1.
+Check balance-after-purchase, binding format version 2.
+Criteria T-1, revision 21af4f6c0407e350cc019dedc6884a97b75623caa88c492dd9c176daa3b7a93c.
+
+REQUIREMENT
+The quoted text, characters 29 to 69 of the criteria text:
+> - After one purchase the balance is 100.
+The heading it stands under:
+> # Points
+Lines above it that introduce it (the line that introduces its list, the earlier rows of its table):
+> Rules for members:
+Lines of the same sentence before the quoted text:
+(none)
+Lines of the same sentence after the quoted text:
+(none)
+
+WHAT IS CHECKED
+Comparison: equals.
+After the steps below,
+the page at /account, in
+the element with this test id:
+> balance
+must show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100). No currency sign or code may stand beside it.
+It is taken from the requirement at characters 36 to 39 of the quoted text. On its line, what stands before it:
+> - After one purchase the balance is 
+  in escaped form: "- After one purchase the balance is "
+the number itself:
+> 100
+and what stands after it:
+> .
+Any other number shown there on every reading is reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.
+
+STEPS
+Step 1 of 10: open the page at /sign-in.
+Step 2 of 10: on the page at /sign-in, type into
+the element with the role textbox and this name:
+> Email
+the value the setup gave back in its field email, which is not from the criteria text.
+Step 3 of 10: on the page at /sign-in, type into
+the element with this test id:
+> pass
+this text, which is not from the criteria text:
+> café pass
+  in escaped form: "caf\u00e9 pass"
+Step 4 of 10: on the page at /sign-in, press
+the element with the role button and this name:
+> Sign in
+It must send exactly one write: POST /sign-in.
+Step 5 of 10: before the check goes on,
+the page at /account, in
+the element with this test id:
+> balance
+must show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0). No currency sign or code may stand beside it.
+This value is not from the criteria text.
+If it does not, the check says nothing about the requirement: that is never a failure.
+Step 6 of 10: before the check goes on,
+the page at /account, in
+the element with this test id:
+> purchases
+must show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0). No currency sign or code may stand beside it.
+This value is not from the criteria text.
+If it does not, the check says nothing about the requirement: that is never a failure.
+Step 7 of 10: open the page at /buy.
+Step 8 of 10: on the page at /buy, press
+the element with the role button and this name:
+> Buy
+It must send no write.
+Step 9 of 10: on the page at /buy, press
+the element with the role button and this name:
+> Buy
+It must send exactly one write: POST /buy.
+Step 10 of 10: before the check goes on,
+the page at /account, in
+the element with this test id:
+> purchases
+must show exactly 1 (a plain number with no unit, written without decimals; on the page it reads 1). No currency sign or code may stand beside it.
+It is taken from the requirement at characters 8 to 11 of the quoted text. On its line, what stands before it:
+> - After 
+  in escaped form: "- After "
+the number itself:
+> one
+and what stands after it:
+>  purchase the balance is 100.
+  in escaped form: " purchase the balance is 100."
+If it does not, the check says nothing about the requirement: that is never a failure.
+
+SETUP
+A new browser with nothing stored. Before the steps, the engine sends POST /api/test/members with this body, with a key of its own for the run where {{key}} stands:
+  in escaped form: "{\"key\":\"{{key}}\"}"
+
+WHAT IS NOT COUNTED OR IS TOLERATED
+Requests the application sends by itself, which are not counted as writes:
+- GET /api/ping
+Answers of 400 or above that are accepted as normal:
+- GET /favicon.ico answering 404
+
+HOW THE BROWSER IS SET
+Language: en-GB. Time zone: Europe/London.
+
+TIMES
+A page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.
+The application may take up to 5 seconds to show a write.
+The value is read 3 times.
+
+WHAT YOU AFFIRMED
+(equals-not-bound-not-change)
+The requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.
+
+WHAT YOU CONFIRMED
+Wording list version 1.
+Question 1 of 1 (heading-not-about-value): The marked heading does not make 100 a change or something that holds only sometimes. If it does, a correct page can be reported as failed.
+The marked text, characters 0 to 8 of the criteria text:
+> # Points

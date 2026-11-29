@@ -668,6 +668,23 @@ must cover are written.
    every field changes the text; the safeguard reporting its hits singly,
    with kind, place and a version, and the assignment of every alternative
    of its lists to a row of the table. Used by nothing.
+   *Done in two parts.* **2a (done):** the type, the field sequence and
+   the interpretation template, wording version 1
+   (`packages/agent/src/remote/binding-v2.ts`; the reference text is
+   `packages/agent/test/vectors/interpretation-v1.txt`). What 2a decided
+   beyond this note: every piece of text that is not the template's own is a
+   line of its own beginning with "> ", followed by its escaped form on a
+   second line wherever it is not plain printable ASCII or begins or ends
+   with a space; a fixture's body is shown in escaped form only; the place a
+   value was taken from is shown as three blocks (what stands before it on
+   its line, the number, what stands after), not by marks put into the
+   quote, which text of the quote could imitate; before a quote that begins
+   in the middle of a sentence, the line that begins its item is shown and
+   nothing above it; and no more than 600 code units of a sentence may
+   adjoin a quote on either side. The renderer refuses, in fixed words, what
+   it cannot show whole. **2b (not started):** the safeguard reporting its
+   hits singly, with kind, place and a version, and the assignment of every
+   alternative of its lists to a row of the table.
 3. Engine: the version 2 hashes with vectors, and the statement accepting
    either version. A version 2 binding parses and hashes and **is not
    carried out**. Negative suite: any operator but `equals`; a missing

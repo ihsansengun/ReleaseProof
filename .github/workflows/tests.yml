@@ -17,7 +17,9 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The whole suite takes about fifteen minutes (29 November 2026) and grows with every part. The limit is
+    # there to end a job that hangs, not to fail one that is slow: it is kept at about twice what a run takes.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

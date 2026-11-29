@@ -36,9 +36,10 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | RPAI-33 c1 | Check runner uses a and b; one-time tickets; anything unaccounted is Unverified | merged (#64) |
 | RPAI-33 c2a | Leave-time by observation on the protected path | merged (#65) |
 | RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check and never makes one failed | merged (#66; made stricter with the demonstration) |
-| Demonstration | The synthetic shop on the protected path, run by hand (`eval/demonstrations/shop-protected`) | in review; fixture text awaits the owner's approval |
+| Demonstration | The synthetic shop on the protected path, run by hand (`eval/demonstrations/shop-protected`) | merged (#67); fixture text awaits the owner's approval |
+| Binding format V2, stage 2a | The version 2 binding as a type, its field sequence, and the text an approver is shown, rendered by a fixed template | in review |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
-| Trusted verification | Binding format V2, approval of bindings, legibility checks, signed results, coverage | not started |
+| Trusted verification | Binding format V2 stages 2b to 5, approval of bindings, legibility checks, signed results, coverage | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -46,6 +47,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 1. **Unresolved:** an intermittent failure of "evidence says what it does not have" in `test/evidence.test.ts`
    (CI, once). Not reproduced in about 80 further runs. The tests now print the cause if it recurs.
 2. Memory and processor limits for the browser, with a size cap on its in-memory writable places.
+   Also: the CI `test` job takes about fifteen minutes; its limit was raised from 20 to 30 minutes. If it keeps
+   growing, split the suite across two jobs.
 3. A test that the browser's sandboxed page processes are gone after it is ended (shown in review only).
 4. A test of the engine's outside check for a browser told to go without its sandbox, on its own.
 5. The protected path is tested over plain http on one machine; the three parts together are untested over https.
@@ -66,11 +69,12 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 
 ## Remaining plan, in order
 
-1. The shop demonstration as a repeatable script (in review).
+1. The shop demonstration as a repeatable script (done, #67).
 2. The protected path over https (three parts together), and a first run of the shop on it, reported honestly.
 3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
    version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
-4. BINDING-FORMAT-V2 stages 2 to 5.
+4. BINDING-FORMAT-V2 stages 2 to 5 (2a in review; it is taken before items 2 and 3 because the gate on what
+   an act's request must carry, and the approval screens of item 3, both need the version 2 shape).
 5. The customer workflow on the protected path: ticket and pull request in, GitHub Check and dashboard out.
 6. Product readiness: limits, costs, credentials handling.
 

@@ -1,0 +1,377 @@
+/**
+ * Binding format version 2: its shape, the sequence its fields are hashed in,
+ * and the text an approver is shown before signing ("the interpretation").
+ * Design: docs/design/BINDING-FORMAT-V2.md, stage 2.
+ *
+ * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
+ * out or is reported; no statement can name this version yet; no version 2
+ * binding is hashed, authorised or carried out. The format is not final
+ * until stage 4 of the design has been reviewed.
+ *
+ * The interpretation is written by nobody. It is rendered from the binding's
+ * fields and the criteria text by the one template below, as one plain text:
+ * UTF-8, line feeds, no markup. Every field that is hashed is in it, so that
+ * no field can change how a check is judged without the approver having been
+ * shown it. The one field it cannot hold is its own hash.
+ */
+import { z } from "zod";
+import { Binding, bindingProblems, encodedFields, Offset, Sha256, type Encoded } from "./binding.ts";
+import { sha256Hex } from "./request.ts";
+
+export const BINDING_FORMAT_VERSION_2 = 2;
+/** The wording of the interpretation below. Changing a word of it changes this number, and ends every approval made under the old one. */
+export const TEMPLATE_VERSION = 1;
+/** The questions an approver can be asked about a quote. Part of the format version. */
+export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "heading-not-about-value", "whole-statement"] as const;
+export type ConfirmationCode = (typeof CONFIRMATION_CODES)[number];
+/** The approver's own statement of the comparison, asked on every binding. */
+export const AFFIRMED = "equals-not-bound-not-change";
+
+const MAX_CONFIRMATIONS = 40;
+/** As many code units as a quote may hold: the most that may adjoin it on either side, since the approver must be shown all of it. */
+const MAX_ADJOINING = 600;
+
+const Confirmation = z.strictObject({ code: z.enum(CONFIRMATION_CODES), start: Offset, end: Offset });
+
+/** Every field of version 1, and the new ones. Nothing is optional and nothing has a default. */
+export const BindingV2 = z.strictObject({
+  ...Binding.shape,
+  formatVersion: z.literal(BINDING_FORMAT_VERSION_2),
+  /** What is asserted of the observation. Any operator but this one is malformed. */
+  comparison: z.strictObject({ operator: z.literal("equals") }),
+  affirmed: z.literal(AFFIRMED),
+  /** What the approver was asked and confirmed, by place in the snapshot's text. Sorted by start, end, code. */
+  confirmations: z.array(Confirmation).max(MAX_CONFIRMATIONS),
+  /** Which list of wordings the questions came from. */
+  safeguardVersion: z.number().int().min(1).max(1_000_000),
+  /** How long a page may take, after it has loaded, to show the value it is going to show. Whole seconds. */
+  drawing: z.strictObject({ within: z.number().int().min(1).max(60) }),
+  templateVersion: z.number().int().min(1).max(1_000_000),
+  /** The hash of the exact text shown to the approver. */
+  interpretationSha256: Sha256,
+});
+export type BindingV2 = z.infer<typeof BindingV2>;
+
+const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
+/**
+ * What is wrong with a version 2 binding beyond its shape, as far as that can
+ * be told without the criteria text: the rules of version 1, and that its
+ * confirmations are one list in one sequence. Refused, never repaired.
+ */
+export function bindingV2Problems(binding: BindingV2): string[] {
+  const problems = bindingProblems(binding);
+  const list = binding.confirmations;
+  if (list.some((entry) => entry.end <= entry.start)) problems.push("a confirmation has a place that ends before it starts");
+  const order = (a: (typeof list)[number], b: (typeof list)[number]) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code);
+  if (list.some((entry, index) => index > 0 && order(list[index - 1]!, entry) === 0)) problems.push("a confirmation is there twice");
+  else if (list.some((entry, index) => index > 0 && order(list[index - 1]!, entry) > 0)) problems.push("its confirmations are not sorted by start, end and code");
+  return problems;
+}
+
+/**
+ * A version 2 binding as it will be hashed: the fields of version 1 in their
+ * sequence, then the new ones. Every field of the binding is in it, and
+ * nothing else. The hash itself, and its vectors, belong to stage 3.
+ */
+export function encodedV2(binding: BindingV2): Encoded {
+  return [
+    binding.formatVersion,
+    ...encodedFields(binding),
+    [binding.comparison.operator],
+    binding.affirmed,
+    binding.confirmations.map((entry) => [entry.start, entry.end, entry.code]),
+    binding.safeguardVersion,
+    [binding.drawing.within],
+    binding.templateVersion,
+    binding.interpretationSha256,
+  ];
+}
+
+// ---- the interpretation --------------------------------------------------------
+
+/** Why no interpretation can be rendered. Fixed words: nothing of the binding or the criteria is in them. */
+export const INTERPRETATION_REFUSALS = [
+  "the criteria text is not well-formed text",
+  "the criteria text is not the revision the binding is for",
+  "the binding was made under another wording of the interpretation",
+  "the quote lies outside the criteria text",
+  "the quote or a line shown with it holds characters that are not seen",
+  "more text adjoins the quote in its sentence than can be shown",
+  "a value's place is not on one line inside the quote",
+  "a value cannot be written in the unit of its reading",
+  "a confirmation's place lies outside the criteria text",
+] as const;
+export type InterpretationRefusal = (typeof INTERPRETATION_REFUSALS)[number];
+export type Interpretation = { ok: true; text: string; sha256: string } | { ok: false; refusal: InterpretationRefusal };
+
+class Refused extends Error {
+  constructor(readonly refusal: InterpretationRefusal) {
+    super(refusal);
+  }
+}
+
+const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+/** Control and format characters and blanks that are not space. Asked of one line, with its tabs taken out. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}͏ᅟᅠ⠀ㅤ]/u;
+
+/** A text in escaped form: printable ASCII as it is, everything else by its number. One line, whatever the text holds. */
+const escaped = (text: string) => {
+  let out = "";
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    if (char === '"' || char === "\\") out += `\\${char}`;
+    else if (/^[\x20-\x7e]$/.test(char)) out += char;
+    else out += `\\u${text.charCodeAt(at).toString(16).padStart(4, "0")}`;
+  }
+  return `"${out}"`;
+};
+/** Text that reads the same shown as it is and in escaped form: printable ASCII that neither begins nor ends with a space. */
+const plainlyShown = (text: string) => /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(text);
+/**
+ * One piece of text that is not the template's own, as a block of its own: a
+ * line that begins with "> " and holds nothing else. If it does not read the
+ * same in escaped form, that form follows on a second line.
+ */
+const shown = (text: string): string[] => (plainlyShown(text) ? [`> ${text}`] : [`> ${text.replace(/\t/g, " ")}`, `  in escaped form: ${escaped(text)}`]);
+/** Text that may hold line breaks or anything else (a fixture's body): in escaped form only. */
+const shownEscaped = (text: string): string[] => [`  in escaped form: ${escaped(text)}`];
+const blocks = (lines: string[]): string[] => (lines.length === 0 ? ["(none)"] : lines.flatMap(shown));
+
+type Reading = BindingV2["observation"];
+type BoundLocator = Reading["locator"];
+
+/** The one spelling of a value in a unit, as the runner compares it; undefined if the unit cannot spell it. */
+function spelledIn(value: string, unit: Reading["unit"]): string | undefined {
+  if (/^-[0.]*$/.test(value)) return undefined;
+  if (unit !== "currency-units") return /^-?[0-9]+$/.test(value) ? value : undefined;
+  const match = /^(-?[0-9]+)(?:\.([0-9]{1,2}))?$/.exec(value);
+  if (!match) return undefined;
+  const spelled = `${match[1]!}.${(match[2] ?? "").padEnd(2, "0")}`;
+  return /^-[0.]*$/.test(spelled) ? undefined : spelled;
+}
+
+/** A number from its signed decimal string, with its sign in words. Never through anything that depends on a language setting. */
+const inWords = (value: string) => (value.startsWith("-") ? `minus ${value.slice(1)}` : value);
+const UNIT_WORDS: Record<Reading["unit"], string> = {
+  plain: "a plain number with no unit, written without decimals",
+  "currency-units": "an amount in whole currency units, written with two decimals",
+  "currency-hundredths": "an amount in hundredths of the currency unit, written without decimals",
+};
+const KIND_WORDS: Record<Reading["valueKind"], string> = {
+  number: "No currency sign or code may stand beside it.",
+  amount: "One currency sign or code may stand beside it; which currency is shown is not checked.",
+};
+
+function valueWords(value: string, reading: Reading): string {
+  const spelled = spelledIn(value, reading.unit);
+  if (spelled === undefined) throw new Refused("a value cannot be written in the unit of its reading");
+  return `exactly ${inWords(value)} (${UNIT_WORDS[reading.unit]}; on the page it reads ${inWords(spelled)}). ${KIND_WORDS[reading.valueKind]}`;
+}
+
+const locatorWords = (locator: BoundLocator): string[] =>
+  locator.by === "testid" ? ["the element with this test id:", ...shown(locator.value)] : [`the element with the role ${locator.role} and this name:`, ...shown(locator.name)];
+const readingWords = (reading: Reading): string[] => [`the page at ${reading.path}, in`, ...locatorWords(reading.locator)];
+
+/** The fixed words of each question, as the approver sees them. `n` is the expected value in words. */
+const QUESTIONS: Record<ConfirmationCode, (n: string) => string> = {
+  "not-a-rate": (n) => `The marked word does not make ${n} an amount per something or added to something: ${n} is the value that is shown. If this is wrong, a correct page can be reported as failed.`,
+  "condition-established": () => "The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.",
+  "heading-not-about-value": (n) => `The marked heading does not make ${n} a change or something that holds only sometimes. If it does, a correct page can be reported as failed.`,
+  "whole-statement": (n) => `The marked lines are the whole statement about ${n}; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed.`,
+};
+const AFFIRMATION = (n: string) =>
+  `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
+
+/**
+ * What stands around a quote and is shown with it: the heading above; the
+ * lines above that introduce it (the line that introduces its list, the
+ * earlier rows of its table); and, where the quote begins or ends in the
+ * middle of a sentence, the adjoining lines of that sentence.
+ */
+function surroundings(criteria: string, start: number, end: number) {
+  const lines = criteria.split("\n").map((line) => line.replace(/\r$/, ""));
+  const first = criteria.slice(0, start).split("\n").length - 1;
+  const last = criteria.slice(0, end).split("\n").length - 1;
+  // The runner's own tests of where a sentence ends and where an item begins (check.ts, `criteriaProblems`).
+  const closes = (line: string) => line.trim() === "" || /^\s*#/.test(line) || (/[.!?]["')\]*_`]*\s*$/.test(line) && !/(?<![a-z])(?:e\.g|i\.e|max|min|approx|ca|etc|vs|no|nr|incl|excl)\.["')\]*_`]*\s*$/i.test(line));
+  const opens = (line: string) => /^\s*(?:[-*+]|\d+[.)]|#+|\|)\s/.test(line);
+  const heading: string[] = [];
+  for (let at = first - 1; at >= 0; at--) {
+    if (/^\s*#/.test(lines[at]!)) {
+      heading.push(lines[at]!);
+      break;
+    }
+  }
+  const introducing: string[] = [];
+  for (let at = first - 1; at >= 0 && lines[at]!.trim() !== ""; at--) {
+    if (/:\s*$/.test(lines[at]!) || (/^\s*\|/.test(lines[first]!) && /^\s*\|/.test(lines[at]!))) introducing.unshift(lines[at]!);
+  }
+  // Outwards from the quote: up to but not including an empty line or a heading; up to and including the first
+  // line that ends a sentence. Before the quote, the line that begins the item the sentence is in is included,
+  // and nothing above it; after the quote, a line that begins another item is not.
+  const before: string[] = [];
+  if (first > 0 && !closes(lines[first - 1]!) && !opens(lines[first]!)) {
+    for (let at = first - 1; at >= 0; at--) {
+      const line = lines[at]!;
+      if (line.trim() === "" || /^\s*#/.test(line)) break;
+      before.unshift(line);
+      if (closes(line) || opens(line)) break;
+    }
+  }
+  const after: string[] = [];
+  if (last < lines.length - 1 && !closes(lines[last]!) && !opens(lines[last + 1]!) && lines[last + 1]!.trim() !== "") {
+    for (let at = last + 1; at < lines.length; at++) {
+      const line = lines[at]!;
+      if (line.trim() === "" || /^\s*#/.test(line) || opens(line)) break;
+      after.push(line);
+      if (closes(line)) break;
+    }
+  }
+  const size = (list: string[]) => list.reduce((sum, line) => sum + line.length + 1, 0);
+  if (size(before) > MAX_ADJOINING || size(after) > MAX_ADJOINING) throw new Refused("more text adjoins the quote in its sentence than can be shown");
+  return { heading, introducing, before, after };
+}
+
+/**
+ * The text an approver is shown before signing, and its hash.
+ *
+ * `criteria` is the snapshot's text, whole and exactly as approved. Pure. It
+ * decides nothing about whether the binding is a good one: the rules of
+ * `bindingV2Problems`, of the runner and of the wording safeguard apply
+ * besides, whatever is rendered here.
+ */
+export function interpretationOf(binding: BindingV2, criteria: string): Interpretation {
+  try {
+    const text = render(binding, criteria);
+    return { ok: true, text, sha256: sha256Hex(text) };
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal };
+    throw error;
+  }
+}
+
+function render(binding: BindingV2, criteria: string): string {
+  if (typeof criteria !== "string" || LONE_HALF.test(criteria)) throw new Refused("the criteria text is not well-formed text");
+  if (sha256Hex(criteria) !== binding.snapshotSha256) throw new Refused("the criteria text is not the revision the binding is for");
+  if (binding.templateVersion !== TEMPLATE_VERSION) throw new Refused("the binding was made under another wording of the interpretation");
+  const { start, end } = binding.quote;
+  if (end <= start || end > criteria.length) throw new Refused("the quote lies outside the criteria text");
+  const quote = criteria.slice(start, end);
+  const quoteLines = quote.split("\n").map((line) => line.replace(/\r$/, ""));
+  const around = surroundings(criteria, start, end);
+  const unseen = (line: string) => UNSEEN.test(line.replace(/\t/g, ""));
+  if ([...quoteLines, ...around.heading, ...around.introducing, ...around.before, ...around.after].some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
+
+  /** Where in the quote a value was taken from: the number itself, and what stands before and after it on its line, each a block of its own. */
+  const place = (span: { start: number; end: number }): string[] => {
+    const taken = quote.slice(span.start, span.end);
+    if (span.end <= span.start || span.end > quote.length || /[\r\n]/.test(taken)) throw new Refused("a value's place is not on one line inside the quote");
+    const lineStart = quote.lastIndexOf("\n", span.start - 1) + 1;
+    const lineEnd = quote.indexOf("\n", span.end) === -1 ? quote.length : quote.indexOf("\n", span.end);
+    return [
+      `It is taken from the requirement at characters ${span.start} to ${span.end} of the quoted text. On its line, what stands before it:`,
+      ...shown(quote.slice(lineStart, span.start)),
+      "the number itself:",
+      ...shown(taken),
+      "and what stands after it:",
+      ...shown(quote.slice(span.end, lineEnd).replace(/\r$/, "")),
+    ];
+  };
+
+  const n = inWords(binding.expected.value);
+  const out: string[] = [];
+  const section = (title: string, lines: string[]) => out.push("", title, ...lines);
+
+  out.push(`ReleaseProof: what this check does and asserts. Wording version ${binding.templateVersion}.`);
+  out.push(`Check ${binding.id}, binding format version ${binding.formatVersion}.`);
+  out.push(`Criteria ${binding.snapshotId}, revision ${binding.snapshotSha256}.`);
+
+  section("REQUIREMENT", [
+    `The quoted text, characters ${start} to ${end} of the criteria text:`,
+    ...blocks(quoteLines),
+    "The heading it stands under:",
+    ...blocks(around.heading),
+    "Lines above it that introduce it (the line that introduces its list, the earlier rows of its table):",
+    ...blocks(around.introducing),
+    "Lines of the same sentence before the quoted text:",
+    ...blocks(around.before),
+    "Lines of the same sentence after the quoted text:",
+    ...blocks(around.after),
+  ]);
+
+  section("WHAT IS CHECKED", [
+    `Comparison: ${binding.comparison.operator}.`,
+    "After the steps below,",
+    ...readingWords(binding.observation),
+    `must show ${valueWords(binding.expected.value, binding.observation)}`,
+    ...place(binding.expected),
+    "Any other number shown there on every reading is reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.",
+  ]);
+
+  const steps: string[] = [];
+  binding.steps.forEach((step, index) => {
+    const label = `Step ${index + 1} of ${binding.steps.length}:`;
+    switch (step.kind) {
+      case "open":
+        steps.push(`${label} open the page at ${step.path}.`);
+        break;
+      case "fill":
+        steps.push(`${label} on the page at ${step.path}, type into`, ...locatorWords(step.locator));
+        if (step.value.from === "literal") steps.push("this text, which is not from the criteria text:", ...shown(step.value.text));
+        else steps.push(`the value the setup gave back in its field ${step.value.field}, which is not from the criteria text.`);
+        break;
+      case "act":
+        steps.push(`${label} on the page at ${step.path}, press`, ...locatorWords(step.locator));
+        steps.push(step.expects.write === "one" ? `It must send exactly one write: ${step.expects.method} ${step.expects.path}.` : "It must send no write.");
+        break;
+      case "see":
+        steps.push(`${label} before the check goes on,`, ...readingWords(step.reading), `must show ${valueWords(step.expected.value, step.reading)}`);
+        if (step.expected.from === "quote") steps.push(...place(step.expected));
+        else steps.push("This value is not from the criteria text.");
+        steps.push("If it does not, the check says nothing about the requirement: that is never a failure.");
+        break;
+    }
+  });
+  section("STEPS", steps);
+
+  section(
+    "SETUP",
+    binding.setup.kind === "fresh-browser"
+      ? ["A new browser with nothing stored. Nothing is sent to the application before the steps."]
+      : [
+          `A new browser with nothing stored. Before the steps, the engine sends ${binding.setup.method} ${binding.setup.path} with this body, with a key of its own for the run where {{key}} stands:`,
+          ...shownEscaped(binding.setup.body),
+        ],
+  );
+
+  section("WHAT IS NOT COUNTED OR IS TOLERATED", [
+    "Requests the application sends by itself, which are not counted as writes:",
+    ...(binding.background.length === 0 ? ["(none)"] : binding.background.map((entry) => `- ${entry.method} ${entry.path}`)),
+    "Answers of 400 or above that are accepted as normal:",
+    ...(binding.tolerated.length === 0 ? ["(none)"] : binding.tolerated.map((entry) => `- ${entry.method} ${entry.path} answering ${entry.status}`)),
+  ]);
+
+  section("HOW THE BROWSER IS SET", [`Language: ${binding.locale}. Time zone: ${binding.timezone}.`]);
+
+  const seconds = (count: number) => `${count} ${count === 1 ? "second" : "seconds"}`;
+  section("TIMES", [
+    `A page may take up to ${seconds(binding.drawing.within)} after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.`,
+    `The application may take up to ${seconds(binding.settling.within)} to show a write.`,
+    `The value is read ${binding.settling.readings} times.`,
+  ]);
+
+  section("WHAT YOU AFFIRMED", [`(${binding.affirmed})`, AFFIRMATION(n)]);
+
+  const confirmed: string[] = [`Wording list version ${binding.safeguardVersion}.`];
+  if (binding.confirmations.length === 0) confirmed.push("Nothing was asked about the wording of this requirement.");
+  binding.confirmations.forEach((entry, index) => {
+    if (entry.end <= entry.start || entry.end > criteria.length) throw new Refused("a confirmation's place lies outside the criteria text");
+    const raised = criteria.slice(entry.start, entry.end).split("\n").map((line) => line.replace(/\r$/, ""));
+    if (raised.some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
+    confirmed.push(`Question ${index + 1} of ${binding.confirmations.length} (${entry.code}): ${QUESTIONS[entry.code](n)}`, `The marked text, characters ${entry.start} to ${entry.end} of the criteria text:`, ...blocks(raised));
+  });
+  section("WHAT YOU CONFIRMED", confirmed);
+
+  return `${out.join("\n")}\n`;
+}

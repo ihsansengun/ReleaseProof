@@ -53,7 +53,7 @@ const plain = (text: string) => !LONE_SURROGATE.test(text) && !/[\u0000-\u001f\u
 const Line = z.string().min(1).max(500).refine(plain, "must be one line of well-formed text without control or unseen characters");
 const Name = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/, "must be a plain name of at most 64 letters, digits, hyphens or underscores");
 const KeyId = z.string().regex(/^[A-Za-z0-9._-]{1,100}$/, "must be letters, digits, dot, underscore or hyphen");
-const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 /** A static path of the target: exact, with no query, no fragment and no pattern. */
 const StaticPath = z
   .string()
@@ -67,7 +67,7 @@ const StaticPath = z
   .refine((path) => !path.includes("//") && !path.split("/").some((part) => part === "." || part === ".."), "must not hold an empty segment, or a segment that is one or two dots");
 /** A number in plain decimal form. It is hashed as written: "1" and "1.0" are two texts, and two hashes. */
 const Decimal = z.string().max(40).regex(/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/, "must be a number in plain decimal form");
-const Offset = z.number().int().min(0).max(200_000);
+export const Offset = z.number().int().min(0).max(200_000);
 const Span = z.strictObject({ start: Offset, end: Offset }).refine((span) => span.end > span.start, "must end after it starts");
 const WriteMethod = z.enum(["POST", "PUT", "PATCH", "DELETE"]);
 const AnyMethod = z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
@@ -144,13 +144,15 @@ export const Binding = z.strictObject({
   expected: z.strictObject({ start: Offset, end: Offset, value: Decimal }),
 });
 export type Binding = z.infer<typeof Binding>;
+/** What every format version of a binding holds: the fields of version 1, under whatever version number. */
+export type BindingBody = Omit<Binding, "formatVersion"> & { formatVersion: number };
 
 /**
  * What is wrong with a binding beyond its shape, as far as that can be told
  * without the criteria text and without a browser. A binding with any of these
  * is refused, never repaired.
  */
-export function bindingProblems(binding: Binding): string[] {
+export function bindingProblems(binding: BindingBody): string[] {
   const problems: string[] = [];
   // Text is taken as written. A text in another Unicode form than NFC could be made to look like one that is approved.
   const texts: string[] = [];
@@ -188,7 +190,7 @@ export function bindingProblems(binding: Binding): string[] {
 
 // ---- the hash of a set ---------------------------------------------------------
 
-type Encoded = string | number | Encoded[];
+export type Encoded = string | number | Encoded[];
 
 const locatorOf = (locator: z.infer<typeof Locator>): Encoded => (locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name]);
 const readingOf = (reading: z.infer<typeof Reading>): Encoded => [reading.path, locatorOf(reading.locator), reading.valueKind, reading.unit];
@@ -201,8 +203,12 @@ const readingOf = (reading: z.infer<typeof Reading>): Encoded => [reading.path, 
  * `BINDING_FORMAT_VERSION`.
  */
 function encoded(binding: Binding): Encoded {
+  return [binding.formatVersion, ...encodedFields(binding)];
+}
+
+/** The fields every format version has, in their one sequence: what follows the version number in what is hashed. */
+export function encodedFields(binding: BindingBody): Encoded[] {
   return [
-    binding.formatVersion,
     binding.id,
     binding.snapshotId,
     binding.snapshotSha256,
