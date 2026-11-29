@@ -1137,6 +1137,13 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // A request to another host that the browser was sent to by an answer: not one the engine could block.
     if (!url && request.redirectedFrom() && /^https?:/i.test(request.url())) watch.wrong ??= "redirect-to-other-host";
     const method = request.method();
+    // A page that sends something to the application after the engine has begun to close it was not at rest when
+    // the engine took it to be. What becomes of such a request is not seen (closing the page cancels it, and a
+    // request cancelled by the engine's own closing is passed over), though the application may have had it:
+    // so the check gives no verdict. Not where the page is left as a person leaves it, behind tickets: what it
+    // sends then is judged where the tickets are read. And not what the approver listed as sent by itself.
+    const sender = pageOf(request);
+    if (url && sender && watch.closing.has(sender) && !watch.behindTickets && !listed(binding.background, method, url)) watch.wrong ??= "page-not-at-rest";
     if (!url || method === "GET" || method === "HEAD" || listed(binding.background, method, url)) return;
     // With a query, a write is not the write that was named: it is recorded with one, and matches nothing.
     const written: Written = { method, path: `${url.pathname}${url.search}` };

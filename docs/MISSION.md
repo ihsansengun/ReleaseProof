@@ -61,6 +61,12 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
+9. **Seen once in CI, not reproduced (29 November 2026):** "a request that fails in the last moments of a check
+   is not passed over" gave a verified check where the application had been asked. The likely cause, a request a
+   page sends after the engine has begun to close it, is closed off (such a request now ends the check as
+   "page not at rest"); the failure itself could not be made to happen again here, with or without the change,
+   so it stays on this list until it has not recurred for some time.
+
 ## What the shop demonstration needs (found 29 November 2026)
 
 - The shop's requirement ("after a first paid order of $24.99 the loyalty balance is 124 points") cannot be
