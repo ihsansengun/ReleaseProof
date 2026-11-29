@@ -44,7 +44,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | merged (#74); the statements it checks await the owner's approval |
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
-| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | in review |
+| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | rebuilt and reviewed four times on `claude/rpai-33-v2-stage3b-plain` (#81); **not merged: waits for the owner's decision below** |
 | Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | merged (#78), after six reviews: the first three and the fifth each found a high, all fixed; the fourth and sixth found none. Reads at particular instants, at most 0.3 s apart: not proof of what was shown between |
 | Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
@@ -200,6 +200,20 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the
   owner's behalf, even when the option seems conservative. (Choice (a) was built before the owner ruled;
   that was wrong, and is not to be repeated.)
+- **Binding format V2, stage 3b: two refinements of the plain-text rule (blocks its merge and stages 4b and
+  5).** The rebuilding on the owner's two rules had no high finding at its first review; the three reviews
+  after each found one or two, always in a rule added to answer the review before, of the kind that lists
+  what may not stand in a text. Two rules that say what a plain text is would close what still passes:
+  (1) **a list is a block of its own**: a block that holds a list item holds nothing but items, so the sign of
+  an item never stands under a sentence, where written it reads as minus, times or plus ("The balance is 100"
+  and under it "- twenty units"). Cost: a requirement written as an introducing line with items directly
+  under it cannot be bound until a line with nothing on it is put between them (a new approved revision).
+  (2) **a hyphen that touches a digit is not plain**, but for the sign of a number after a space: "USD
+  100-USD 200", "50-100", and also "2-item cart", which would have to be written "two-item" or "2 item".
+  The alternatives: narrower rules by pattern (the reviewer proposes: an item under a line only if that line
+  ends in a colon and every item begins with a letter; a hyphen between a digit and a letter joins only if the
+  other number follows within a word), which refuse less and are again lists of cases; or to state what still
+  passes as a limit and rest on the approver's affirmation. Recommended: (1) and (2).
 - **The demonstration statements:** whether the two statements the demonstrations check are approved as an
   authoritative example (the second can be read two ways: 49 points for this cart, or 149 with the welcome
   points; the demonstration checks 49).

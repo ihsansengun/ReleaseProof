@@ -956,6 +956,29 @@ must cover are written.
      list under a new safeguard version; none is added here. The approver's
      affirmation is what stands against them until then.
 
+   **Not merged: stopped after its fourth review (29 November 2026), for
+   the owner.** The first review of this rebuilding found no high; each of
+   the next three found one or two, every one in a rule added to answer
+   the review before: rules that list what may NOT stand in a plain text
+   (two numbers joined, what stands beside a value, an item under a line),
+   and such a list is never whole. As the branch stands, these still pass:
+   - *The sign of an item read as an operator.* "The balance is 100" and
+     under it "- twenty units" (or "* two", "+ twenty"): written, 100
+     minus twenty; drawn, a paragraph and an item. Also with an item that
+     begins with a word between ("is" / "- net" / "- 100 units"). The rule
+     as built looks only at an item that begins with a number, and only at
+     the line directly above it.
+   - *A range of money written with a hyphen against a letter.* "USD
+     100-USD 200" with the value 200: the hyphen is taken for part of a
+     word, as in "2-item".
+   Two rules that say what a plain text IS would close both, and each
+   refuses writing that is bound today, so they are the owner's to decide
+   (docs/MISSION.md): (1) a list is a block of its own: a block that holds
+   an item holds nothing but items, so that the sign of an item is never
+   under a sentence; (2) a hyphen that touches a digit is not plain, but
+   for the sign of a number after a space. Nothing more is patched until
+   then.
+
    Until 3b is merged a version 2 set that stands is not one whose wording
    has been looked at.
 4. **4a (done, after six reviews: the first three and the fifth each found
