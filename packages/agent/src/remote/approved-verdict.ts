@@ -64,7 +64,11 @@ export type ApprovedChecks = {
   readonly counts: { readonly total: number; readonly verified: number; readonly failed: number; readonly unverified: number };
 };
 
-/** What was handed over cannot be counted: a record for a check nobody approved, two for one, or one that does not say what it is. */
+/**
+ * What was handed over cannot be counted: a set that is not a set (not the one its hash says, two for one
+ * snapshot, a format nobody knows), a record for a check nobody approved, two for one, or one that does not
+ * say what it came to.
+ */
 export class ApprovedChecksRefused extends Error {}
 
 /** The formats there are, and no other: a format nobody has written rules for is not counted by default. */
@@ -82,10 +86,10 @@ const sha256OfBytes = (bytes: Buffer) => createHash("sha256").update(bytes).dige
 /**
  * The standing of every approved check of a run, and of the run.
  *
- * `sets` is what `authoriseBindingSets` returned for the run, and is held to
- * that as far as it can be here: each set's hash is the hash of its bindings,
- * each binding is of its set's snapshot, revision and format, and there is
- * one set a snapshot.
+ * `sets` is what `authoriseBindingSets` returned for the run: plain data, read
+ * as it is given. It is held to that as far as it can be here: each set's hash
+ * is the hash of its bindings (an empty set's too), each binding is of its
+ * set's snapshot, revision and format, and there is one set a snapshot.
  *
  * The denominator is the signed sets. A binding with no record was not
  * carried out and is unverified; a binding of version 2 is not carried out by
@@ -100,17 +104,26 @@ const sha256OfBytes = (bytes: Buffer) => createHash("sha256").update(bytes).dige
  *
  * One unverified check does not erase the failure of another.
  */
-export function approvedChecksOf(sets: readonly SignedSetOf<BindingBody>[], records: readonly CheckRecord[]): ApprovedChecks {
+export function approvedChecksOf(given: readonly SignedSetOf<BindingBody>[], records: readonly CheckRecord[]): ApprovedChecks {
+  try {
+    return counted(given, records);
+  } catch (error) {
+    // Whatever cannot be read as sets and records is refused as that, and as nothing else.
+    if (error instanceof ApprovedChecksRefused) throw error;
+    throw new ApprovedChecksRefused("what was handed over is not sets and records");
+  }
+}
+
+function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly CheckRecord[]): ApprovedChecks {
+  // Each set as it is now: what is hashed below is what is counted below.
+  const sets = given.map((set) => ({ formatVersion: set.formatVersion, snapshotId: set.snapshotId, snapshotSha256: set.snapshotSha256, bindingsSha256: set.bindingsSha256, bindings: [...set.bindings] }));
   const known = new Map<string, { snapshotId: string; binding: BindingBody }>();
   if (new Set(sets.map((set) => set.snapshotId)).size !== sets.length) throw new ApprovedChecksRefused("there are two sets for one snapshot");
   for (const set of sets) {
     if (set.bindings.some((binding) => binding.formatVersion !== set.formatVersion || binding.snapshotId !== set.snapshotId || binding.snapshotSha256 !== set.snapshotSha256)) throw new ApprovedChecksRefused("a binding is not of the set it stands in");
-    const first = set.bindings[0];
-    if (first !== undefined) {
-      hashOf(first);
-      const whole = isOne(first) ? bindingsSha256(set.bindings as readonly Binding[]) : bindingsV2Sha256(set.bindings as readonly BindingV2[]);
-      if (whole !== set.bindingsSha256) throw new ApprovedChecksRefused("a set is not the set its hash says it is");
-    }
+    if (set.formatVersion !== BINDING_FORMAT_VERSION && set.formatVersion !== BINDING_FORMAT_VERSION_2) throw new ApprovedChecksRefused("a binding is of a format this engine does not know");
+    const whole = set.formatVersion === BINDING_FORMAT_VERSION ? bindingsSha256(set.bindings as unknown as readonly Binding[]) : bindingsV2Sha256(set.bindings as unknown as readonly BindingV2[]);
+    if (whole !== set.bindingsSha256) throw new ApprovedChecksRefused("a set is not the set its hash says it is");
     for (const binding of set.bindings) {
       const hash = hashOf(binding);
       if (known.has(hash)) throw new ApprovedChecksRefused("one binding stands in two places");

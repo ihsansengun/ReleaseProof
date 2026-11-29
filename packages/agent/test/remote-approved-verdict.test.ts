@@ -126,18 +126,38 @@ test("a pile that holds something that should not be there is not counted at all
   refused([], [{ ...setOf([a]), formatVersion: 2 }]);
   refused([], [{ ...setOf([a]), bindingsSha256: "f".repeat(64) }]);
   refused([record(a, "verified")], [{ ...setOf([a]), bindingsSha256: bindingsSha256([a, b]) }]);
-  for (const version of [3, 0, undefined]) {
+  for (const version of [3, 0, undefined, "1"]) {
     const unknown = { ...a, formatVersion: version } as never;
-    refused([], [{ ...setOf([a]), formatVersion: version as never, bindings: [unknown] }]);
+    // With the hash of those very bindings, so that it is the format that refuses it and nothing else.
+    assert.throws(() => approvedChecksOf([{ ...setOf([a]), formatVersion: version as never, bindings: [unknown], bindingsSha256: bindingsSha256([unknown]) }], [{ ...record(a, "verified"), bindingSha256: bindingSha256(unknown) }]), /format this engine does not know/, String(version));
   }
+  // An empty set is held to its hash and its format as any other.
+  refused([], [{ ...setOf([a]), bindings: [] }]);
+  refused([], [{ ...setOf([a]), bindings: [], bindingsSha256: bindingsSha256([]), formatVersion: 99 }]);
+  assert.equal(approvedChecksOf([{ ...setOf([a]), bindings: [], bindingsSha256: bindingsSha256([]) }], []).standing, "unverified");
+  // What is not sets and records at all is refused as that.
+  refused([null as never]);
+  refused([], [null as never]);
+  refused([], [{ ...setOf([a]), bindings: [a, a] }]);
+  refused([], [{ ...setOf([a]), bindings: [{ formatVersion: 1, id: "a", snapshotId: a.snapshotId, snapshotSha256: a.snapshotSha256 } as never] }]);
+  // A set that gives other bindings the second time it is asked is counted as it was hashed.
+  let asked = 0;
+  const shifty = { ...setOf([a, b]) };
+  Object.defineProperty(shifty, "bindings", { get: () => (asked++ === 0 ? [a, b] : [a]), enumerable: true });
+  assert.deepEqual(approvedChecksOf([shifty], [record(a, "verified")]).counts, { total: 2, verified: 1, failed: 0, unverified: 1 });
   // A record that answers one thing when it is judged and another when it is counted is read once.
   let reads = 0;
   const shifting = { ...record(a, "unverified") };
   Object.defineProperty(shifting, "outcome", { get: () => (reads++ === 0 ? "unverified" : "verified"), enumerable: true });
-  Object.defineProperty(shifting, "reason", { get: () => "condition-not-met", enumerable: true });
+  let [reasons, seens, hashes, names] = [0, 0, 0, 0];
+  Object.defineProperty(shifting, "reason", { get: () => (reasons++ === 0 ? "condition-not-met" : undefined), enumerable: true });
+  Object.defineProperty(shifting, "contradictionSeen", { get: () => seens++ > 0, enumerable: true });
+  Object.defineProperty(shifting, "bindingSha256", { get: () => (hashes++ === 0 ? bindingSha256(a) : bindingSha256(b)), enumerable: true });
+  Object.defineProperty(shifting, "bindingId", { get: () => (names++ === 0 ? "a" : "b"), enumerable: true });
   const read = approvedChecksOf([setOf([a])], [shifting as CheckRecord]);
   assert.equal(read.standing, "unverified");
-  assert.equal(read.checks[0]!.outcome, "unverified");
+  assert.deepEqual(read.checks[0], { snapshotId: a.snapshotId, bindingId: "a", bindingSha256: bindingSha256(a), bindingFormatVersion: 1, outcome: "unverified", reason: "condition-not-met", contradictionSeen: false });
+  assert.deepEqual([reads, reasons, seens, hashes, names], [1, 1, 1, 1, 1]);
 });
 
 // ---- the envelope ----------------------------------------------------------------
@@ -169,6 +189,7 @@ test("what a worker signs is this exact text, and an envelope signed with the ru
       `rules-r3 ${"1".repeat(64)}`,
       "1",
       `rules-r3 ${"3".repeat(64)}`,
+      // The hash of the result's bytes (here they are text, and the hash of that text is the same).
       sha256Hex(RESULT.toString("utf8")),
       "2",
       // The hash of the six bytes of the picture as they are: 89 50 4e 47 00 ff.

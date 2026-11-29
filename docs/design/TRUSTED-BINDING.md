@@ -463,10 +463,11 @@ real one.
   evidence its reference and the SHA-256 of its bytes. The engine signs,
   not a script after it. Evidence travels beside the result, not inside
   it, so adding pictures does not change what was signed. The result is
-  submitted as text and hashed before it is parsed.
+  submitted as it was written and hashed, as bytes, before it is read as
+  text or parsed.
 - **What the server checks**: the signature, with the run's registered
   key; that the ids are the token's run; that the snapshot and set hashes
-  are those stored at dispatch; that the submitted text hashes to the
+  are those stored at dispatch; that the submitted bytes hash to the
   signed value; that each stored piece of evidence hashes to its signed
   value.
 - **Refusal.** A result that claims trust and fails any check is refused
