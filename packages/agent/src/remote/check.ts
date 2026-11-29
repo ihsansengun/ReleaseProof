@@ -851,7 +851,13 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
             }
             // What the engine typed into this form is in it now, once, as it was typed: or the form is not as the
             // engine left it (a field renamed, emptied, doubled or changed by the page), and it is not pressed.
-            for (const one of (typed.get(page) ?? []).filter((kept) => kept.form === read.form)) {
+            // And it is into this form that it typed: an element that now belongs to another form than the one
+            // the engine typed into on this page (moved, or pointed elsewhere, by the page) is not pressed.
+            if ((typed.get(page) ?? []).some((kept) => kept.form !== read.form)) {
+              await bound!.release();
+              throw new Stop("step-not-done");
+            }
+            for (const one of typed.get(page) ?? []) {
               const sent = read.entries.filter(([name]) => name === one.name);
               if (sent.length !== 1 || sent[0]![1] !== one.text) {
                 await bound!.release();

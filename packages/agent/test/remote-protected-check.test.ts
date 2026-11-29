@@ -511,6 +511,7 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       ["changed", `setTimeout(() => { this.value = '7' }, 0)`],
       ["doubled", `if (!this.form.querySelector('[data-twin]')) this.insertAdjacentHTML('afterend', '<input data-twin name=quantity value=7>')`],
       ["taken out of the form", `document.body.append(this)`],
+      ["left behind: the element to be pressed is pointed at another form, with another value in it", `if (!document.getElementById('other')) { document.body.insertAdjacentHTML('beforeend', '<form id=other><input type=hidden name=item value=tote><input name=quantity value=7></form>'); this.form.querySelector('button').setAttribute('form', 'other'); }`],
     ] as const) {
       const seen: string[] = [];
       const page = form(`<label>Quantity <input type="number" name="quantity" oninput="${change}"></label>`);
