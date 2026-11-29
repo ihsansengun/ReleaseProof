@@ -96,6 +96,14 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    plain path cannot see such a request at all, and only the checkpoint of the protected path can, where a
    request without a ticket is refused and counted. Not shown; to be tried by sending such a request through
    the protected path.
+   *Shown since, by the browser library alone* (`eval/investigations/unseen-requests`): when a page is closed
+   while its script is sending, some requests reach the server that the library never tells of (310 of 4,448
+   in one run; 77 of 4,885 with script switched off first, as the runner does). An independent reviewer set
+   out to refute it and confirmed it, also for a single request on a timer, which is the test's own shape (22
+   of 400 rounds; 6 of 400 with script off), and found a second kind: requests told of that the route never
+   held. That is enough to explain the failure, and it is not shown to be what happened in the three sightings. The plain path cannot count what it
+   is not told of; the protected path refuses a request without a ticket before the application sees it. What
+   to do with the test, which asserts of the plain path something it cannot promise, is for the owner.
 
 ## What the shop demonstration needs (found 29 November 2026)
 
