@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
+import { generateKeyPairSync } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,7 +18,7 @@ import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import { Binding } from "../src/remote/binding.ts";
 import { carryOutCheck, UNVERIFIED_REASONS } from "../src/remote/check.ts";
-import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
+import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
 import { carryOutProtectedCheck, notAccounted, type NetworkCounts, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -54,10 +56,10 @@ type Ledger = { balance: number; count: number; requests: string[]; marked: numb
 type Extra = { account?: string; buy?: string; purchase?: (ledger: Ledger) => void; more?: (key: string, request: IncomingMessage, response: ServerResponse, ledger: Ledger) => boolean };
 /** An account with a balance, a page to buy on, and a purchase that adds 100 to the balance. The address has something in it nobody else is to see. */
 const TOKEN = "tok-5f1d-not-for-reports";
-async function app(extra: Extra = {}): Promise<{ baseUrl: string; server: Server; ledger: Ledger }> {
+async function app(extra: Extra = {}, secure?: { key: string; cert: string }): Promise<{ baseUrl: string; server: Server; ledger: Ledger }> {
   const ledger: Ledger = { balance: 0, count: 0, requests: [], marked: 0 };
   const page = (body: string) => `<html><body style="margin:0">${body}</body></html>`;
-  const server = createServer((request, response) => {
+  const answer = (request: IncomingMessage, response: ServerResponse) => {
     request.resume();
     request.on("end", () => {
       ledger.requests.push(`${request.method} ${request.url}`);
@@ -74,9 +76,18 @@ async function app(extra: Extra = {}): Promise<{ baseUrl: string; server: Server
       if (key === "POST /fixture") return void response.writeHead(200, { "content-type": "application/json" }).end("{}");
       response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
     });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, ledger };
+  };
+  // Over https the application has a name, as an application has: the certificate is for it.
+  const server: Server = secure ? (createSecureServer(secure, answer) as unknown as Server) : createServer(answer);
+  await new Promise<void>((resolve) => server.listen(0, secure ? "localhost" : "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  return { baseUrl: secure ? `https://localhost:${port}` : `http://127.0.0.1:${port}`, server, ledger };
+}
+/** A key and a certificate for the name the secure stand-in answers to, made here: an authority of the application's owner. */
+function ownAuthority(): { key: string; cert: string } {
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+  const cert = `-----BEGIN CERTIFICATE-----\n${certificateFor("localhost", key, 60 * 60_000).toString("base64").replace(/(.{64})/g, "$1\n")}\n-----END CERTIFICATE-----\n`;
+  return { key: key.export({ type: "pkcs8", format: "pem" }) as string, cert };
 }
 const close = (server: Server) => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve())));
 
@@ -406,6 +417,74 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       }
     });
   }
+
+  // ---- over https: the three parts together ----
+
+  test("over https it is carried out and verified: the browser speaks to the checkpoint, and the checkpoint verifies the application", async () => {
+    const authority = ownAuthority();
+    const { baseUrl, server, ledger } = await app({}, authority);
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.equal(ledger.count, 1);
+      assert.ok(record.network);
+      assert.deepEqual(butOrdinary(record.network), NONE);
+      assert.equal(record.network.forwarded, ledger.requests.length);
+      assert.ok(record.network.forwarded > 0 && record.network.forwarded <= record.requestsSeen);
+      assert.equal(ledger.marked, 0, "the application was shown the engine's mark");
+      holdsNothingOfARequest(record, baseUrl);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("over https a check that should fail fails, and nothing of a page that reaches for another origin gets there", async () => {
+    const authority = ownAuthority();
+    const wrong = await app({ purchase: (ledger) => void ((ledger.balance += 90), (ledger.count += 1)) }, authority);
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl: wrong.baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+      assert.equal(record.outcome, "failed", JSON.stringify(record));
+      assert.equal(record.contradictionSeen, true);
+    } finally {
+      await close(wrong.server);
+    }
+    // The same name on another port is another origin: nothing is let go to it.
+    // (Plain http from a secure page the browser does not send at all: the application there is not asked either.)
+    const other = await app({}, authority);
+    const plain = await app();
+    const reaching = (to: string) => `<script>fetch(${JSON.stringify(`${to}/${TOKEN}/account`)}, { mode: "no-cors" }).catch(() => {})</script>`;
+    const mixed = await app({ account: reaching(other.baseUrl) + reaching(plain.baseUrl) }, authority);
+    try {
+      const record = await carryOutProtectedCheck({ baseUrl: mixed.baseUrl, runId: "run-1", ...bound(), applicationAuthorities: authority.cert });
+      // The engine holds such a request back itself, as it does over plain http, so nothing of it comes to the checkpoint.
+      assert.ok(record.network, JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network), NONE);
+      assert.equal(record.network.forwarded, mixed.ledger.requests.length);
+      assert.equal(other.ledger.requests.length, 0, "a request reached another origin");
+      assert.equal(plain.ledger.requests.length, 0, "a request reached another origin over plain http");
+    } finally {
+      await close(mixed.server);
+      await close(other.server);
+      await close(plain.server);
+    }
+  });
+
+  test("over https an application the checkpoint cannot verify is asked nothing, and the check says nothing", async () => {
+    const authority = ownAuthority();
+    const another = ownAuthority();
+    // Its certificate is from an authority the checkpoint was not given; and, apart from that, one this machine does not trust.
+    for (const given of [another.cert, undefined]) {
+      const { baseUrl, server, ledger } = await app({}, authority);
+      try {
+        const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), ...(given === undefined ? {} : { applicationAuthorities: given }) });
+        assert.equal(record.outcome, "unverified", JSON.stringify(record));
+        assert.equal(ledger.requests.length, 0, "the application was asked");
+        assert.ok(record.network && record.network.forwarded === 0);
+      } finally {
+        await close(server);
+      }
+    }
+  });
 
   test("a write sent while no act is under way is not let go at all, and the check says nothing", async () => {
     let extra = 0;

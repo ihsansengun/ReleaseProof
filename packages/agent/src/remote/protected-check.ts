@@ -45,7 +45,15 @@ import { carryOutCheck, type CheckOptions, type CheckRecord } from "./check.ts";
 import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, openCheckpoint, type Checkpoint, type CheckpointOutcome } from "./checkpoint.ts";
 import { BROWSER_OWN_NAMES, launchIsolatedBrowser, type IsolatedBrowser } from "./isolated.ts";
 
-export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released">;
+export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released"> & {
+  /**
+   * Authorities the application's certificate is verified against at the checkpoint, IN PLACE OF the ones this
+   * machine trusts. For an application whose certificate comes from an authority of its owner's, and for tests.
+   * It can only narrow whom the checkpoint takes the application to be; there is no way to switch the
+   * verification off.
+   */
+  applicationAuthorities?: string | Buffer | (string | Buffer)[];
+};
 
 /** How many times each thing came about at the checkpoint during the check. Numbers only. */
 export type NetworkCounts = Readonly<Record<CheckpointOutcome, number>>;
@@ -78,7 +86,7 @@ export function notAccounted(counts: NetworkCounts, requestsSeen: number): "requ
  * Carries out one approved check in a browser that can reach nothing but the target. Never throws for anything
  * the application, the binding or the machine does: every such thing is an outcome.
  */
-export async function carryOutProtectedCheck(options: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
+export async function carryOutProtectedCheck({ applicationAuthorities, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
   let directory: string | undefined;
   let checkpoint: Checkpoint | undefined;
   let isolated: IsolatedBrowser | undefined;
@@ -101,7 +109,13 @@ export async function carryOutProtectedCheck(options: ProtectedCheckOptions): Pr
       const origin = new URL(options.baseUrl).origin;
       directory = await mkdtemp(path.join(tmpdir(), "rp-check-"));
       const socket = path.join(directory, "c.sock");
-      checkpoint = await openCheckpoint({ origins: [origin], listen: { path: socket }, singleUse: { again: (asked) => seenToFollow(asked) }, browserOwn: BROWSER_OWN_NAMES });
+      checkpoint = await openCheckpoint({
+        origins: [origin],
+        listen: { path: socket },
+        singleUse: { again: (asked) => seenToFollow(asked) },
+        browserOwn: BROWSER_OWN_NAMES,
+        ...(applicationAuthorities === undefined ? {} : { upstreamCa: applicationAuthorities }),
+      });
       isolated = await launchIsolatedBrowser({ checkpointSocket: socket, keyPin: checkpoint.keyPin });
       return isolated.browser;
     };

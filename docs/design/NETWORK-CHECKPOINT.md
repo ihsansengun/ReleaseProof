@@ -471,8 +471,15 @@ none in the record, and holds that nothing is said aloud.
 
 - **The setup call is the engine's own**, made from outside any browser as before, and does not go through
   the checkpoint.
-- **Carried out against applications made in the tests, over plain http on this machine.** Over https each
-  part is tested by itself (the checkpoint's own tests); the three together are not yet.
+- **Carried out against applications made in the tests, on this machine, over plain http and over https.**
+  Over https the three parts together carry a check out and verify it, fail one that should fail, let nothing
+  reach another origin, and ask nothing of an application whose certificate the checkpoint cannot verify
+  (from another authority than the one it was given, or from none this machine trusts). The application's
+  certificate is verified against this machine's authorities, or against those given in their place
+  (`applicationAuthorities`, for an owner's own authority and for tests); the verification cannot be switched
+  off. Not shown: an application on another machine, a real authority's certificate, and a setup call over
+  https to an application with an authority of its owner's (the setup call is the engine's own and does not
+  take that option yet).
 - **A page that uses a socket (WebSocket) to its own host** was let through by the runner; behind the
   checkpoint it is refused there, and the check is unverified. So is a page that offers a file to save.
 - **An application that asks for a password in the browser's own way (HTTP authentication) cannot be
