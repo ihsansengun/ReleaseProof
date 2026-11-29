@@ -73,7 +73,7 @@ test("a text that words an equality and nothing else raises no question", () => 
 test("every wording that refuses, refuses in the block the quote stands in", () => {
   assert.deepEqual(asked(["The balance is at least 100."], "The balance is at least 100."), refusedFor(QUOTE, BOUND));
   assert.deepEqual(asked(["The balance is about 100."], "The balance is about 100."), refusedFor(QUOTE, BOUND));
-  assert.deepEqual(asked(["The balance is 100+."], "The balance is 100+."), refusedFor(QUOTE, BOUND));
+  assert.deepEqual(asked(["The balance is 100 or more."], "The balance is 100 or more."), refusedFor(QUOTE, BOUND));
   assert.deepEqual(asked(["The balance is not 100."], "The balance is not 100."), refusedFor(QUOTE, NEGATION));
   assert.deepEqual(asked(["The balance is minus 100."], "The balance is minus 100."), refusedFor(QUOTE, NEGATION));
   assert.deepEqual(asked(["The balance doubles to make 100."], "The balance doubles to make 100."), refusedFor(QUOTE, CHANGE));
@@ -93,13 +93,17 @@ test("the block a quote stands in is read as one text and judged as the quote is
     [["Members can hold up", "to 100 points."], "to 100 points."],
     [["Members can hold at", "most 100 points."], "most 100 points."],
     [["Members hold at", "least 100 points."], "least 100 points."],
-    [["The reward is 50 to", "100 points."], "100 points."],
-    [["The balance goes from 50", "to 100 points."], "to 100 points."],
     [["Members can hold as many", "as 100 points."], "as 100 points."],
     [["The balance is 100 or", "so points."], "The balance is 100 or"],
     [["The balance is 100 and", "up."], "The balance is 100 and"],
   ];
   for (const [lines, quoted] of split) assert.deepEqual(asked(lines, quoted), refusedFor(QUOTE, BOUND), lines.join(" / "));
+  // Two numbers joined over the end of a line are a range, and refused as one besides.
+  for (const [lines, quoted] of [[["The reward is 50 to", "100 points."], "100 points."], [["The balance goes from 50", "to 100 points."], "to 100 points."]] as [string[], string][])
+    assert.deepEqual(asked(lines, quoted), { refused: [`${QUOTE} ${BOUND}`, QUESTION_REFUSALS.twoNumbers].sort() }, lines.join(" / "));
+  // The sign of an item at the beginning of a line does not part a wording that runs on from the line above.
+  assert.deepEqual(asked(["The balance is at", "- least 100"], "- least 100"), refusedFor(QUOTE, BOUND));
+  assert.deepEqual(asked(["# The balance is up", "to 100"], "to 100"), refusedFor(QUOTE, BOUND));
   // The other lines of the block are asked about, above and below, each once.
   assert.deepEqual(asked(["Gold members.", Q, "Shown on the account page."], Q), ["whole-statement:Gold members.", "whole-statement:Shown on the account page."]);
   assert.deepEqual(asked(["Gold members.", "Since 2020.", Q], Q), ["whole-statement:Gold members.\nSince 2020."]);
@@ -169,8 +173,17 @@ test("what is marked as governing must be whole lines with something on them, ou
   assert.deepEqual(of([heading, notes]), { ok: true, questions: [{ code: "whole-statement", start: 39, end: 44 }] });
   // Not whole lines: begins or ends inside a line, or takes the end of its line with it.
   for (const span of [{ start: 2, end: 14 }, { start: 0, end: 6 }, { start: 0, end: 15 }, { start: 16, end: 38 }]) assert.deepEqual(of([span]), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] }, JSON.stringify(span));
-  // Nothing but an empty line; beyond the text.
+  // Nothing but an empty line, or a line of spaces; beyond the text.
   assert.deepEqual(of([{ start: 15, end: 16 }]), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] });
+  const spaced = "# Gold members\n\n   \n\nThe balance is 100.\n";
+  assert.deepEqual(questionsOf(BindingV2.parse({ ...bound(spaced, Q), governing: { spans: [{ start: 16, end: 19 }], nothingElse: "nothing-else-governs" } }), spaced), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] });
+  // Part of a paragraph: a wording that runs over its lines would not be read whole. All of it, or none.
+  const para = "All values below are at\nmost what is shown here:\n\nThe balance is 100.\n";
+  assert.deepEqual(questionsOf(bound(para, Q, undefined, [], ["most what is shown here:"]), para), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] });
+  assert.deepEqual(questionsOf(bound(para, Q, undefined, [], ["All values below are at"]), para), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] });
+  assert.deepEqual(questionsOf(bound(para, Q, undefined, [], ["All values below are at\nmost what is shown here:"]), para), { ok: false, refusals: [`${MARKED} ${BOUND}`] });
+  // Two blocks marked as one, with the empty line between them, are whole lines between empty lines: judged as one text.
+  assert.deepEqual(of([{ start: 0, end: 37 }]), { ok: true, questions: [{ code: "whole-statement", start: 39, end: 44 }] });
   assert.deepEqual(of([{ start: 0, end: criteria.length + 5 }]), { ok: false, refusals: [QUESTION_REFUSALS.governingNotLines] });
   // In the block the quote stands in, which is judged already; or running into it.
   assert.deepEqual(of([{ start: 39, end: 44 }]), { ok: false, refusals: [QUESTION_REFUSALS.governingInBlock] });
@@ -195,7 +208,7 @@ test("what is marked as governing must be whole lines with something on them, ou
 });
 
 test("a line is plain text only if it reads the same written and drawn", () => {
-  for (const line of ["", "The balance is 100.", "After a customer's first paid order of $24.99 the loyalty balance is 124 points.", "# Points", "###### Points", "- Gold: 100", "* Gold: 100", "+ Gold: 100", "   - Gold: 100", 'He said "100" (first order); and/or 50% = half!', "It costs £5 or €6?", "A - B", "x = 100", "a+b", "-Gold", "-100"])
+  for (const line of ["", "The balance is 100.", "After a customer's first paid order of $24.99 the loyalty balance is 124 points.", "# Points", "###### Points", "- Gold: 100", "* Gold: 100", "+ Gold: 100", "   - Gold: 100", 'He said "100" (first order); 50% of it!', "It costs \u00a35 or \u20ac6?", "A - B", "-Gold", "-100", "well-known", "a.b"])
     assert.equal(plainLine(line), true, JSON.stringify(line));
   const notPlain = [
     // Marks of emphasis and of code, a backslash, the brackets of a link or an image, a table, a quotation, markup.
@@ -206,14 +219,18 @@ test("a line is plain text only if it reads the same written and drawn", () => {
     "Points # one", "####### Points", "#Points", "- - Gold *",
     // Drawn as something else than written: a line under a heading or a rule, a numbered item, a line set in.
     "===", "---", "- - -", "  ---  ", "=", "-", "1. The balance is 100.", "12) The balance is 100.", "1.", "    The balance is 100.",
+    // An item with nothing in it, an item within an item, a numbered item after an item's sign.
+    "+", "- ", "* ", "#", "## ", "- + x", "+ +", "- - 100", "- 7. The balance is 100", "* 1) one",
+    // Two hyphens or two full stops together, a word broken at the end of its line, and the signs that spell other things.
+    "100--200", "100 -- 200", "100---200", "100...200", "100..200", "100 .. 200", "and so on..", "The mini-", "x = 100", "a+b", "100 +- 5", "100 + 5", "100 +", "+100", "balance != 100", "balance =/= 100", "and/or", "100 / 200", "1/2", "http://x.test",
     // Outside the plain characters: other letters, other signs, other spaces, and what is not seen.
-    "Le solde est égal à 100.", "naıve", "The balance is 100 points.", "a\tb", "• Gold: 100", "100–200", "100 — 200", "≤ 100", "≥ 100", "¥100", "customer’s", "“100”", "The bal️ance", "The bal︎ance", "The bal​ance", "The bal­ance", "﻿The balance", "café", "100 😀", "x\ry",
+    "Le solde est \u00e9gal \u00e0 100.", "na\u0131ve", "The balance is 100\u00a0points.", "a\tb", "\u2022 Gold: 100", "100\u2013200", "100 \u2014 200", "\u2264 100", "\u2265 100", "\u00a5100", "customer\u2019s", "\u201c100\u201d", "The bal\ufe0fance", "The bal\ufe0eance", "The bal\u200bance", "The bal\u00adance", "\ufeffThe balance", "cafe\u0301", "100 \ud83d\ude00", "x\ry",
   ];
   for (const line of notPlain) assert.equal(plainLine(line), false, JSON.stringify(line));
 });
 
 test("a text that is not plain is not judged at all: in the quote, in a line of its block, in what is marked", () => {
-  for (const line of ["The balance is **100**.", "The balance is `100`.", "The balance is 100\\%.", "The balance is [100](http://x.test).", "The balance is &ge; 100.", "Le solde est égal à 100.", "The bal️ance is 100.", "| Gold | 100 |", "1. The balance is 100.", "The balance is 100 points."])
+  for (const line of ["The balance is **100**.", "The balance is `100`.", "The balance is 100\\%.", "The balance is [100](http://x.test).", "The balance is &ge; 100.", "Le solde est \u00e9gal \u00e0 100.", "The bal\ufe0fance is 100.", "| Gold | 100 |", "1. The balance is 100.", "The balance is 100\u00a0points."])
     assert.deepEqual(asked([line], line), NOT_PLAIN, JSON.stringify(line));
   // A line of the block that is not the quote.
   assert.deepEqual(asked(["*Members*", Q], Q), NOT_PLAIN);
@@ -224,7 +241,7 @@ test("a text that is not plain is not judged at all: in the quote, in a line of 
   // What is marked as governing: a heading written on two lines with its line under it, markup, other letters.
   assert.deepEqual(asked(["Upper", "limits", "===", "", Q], Q, undefined, ["Upper\nlimits\n==="]), NOT_PLAIN);
   assert.deepEqual(asked(["**Maximum balances**", "", Q], Q, undefined, ["**Maximum balances**"]), NOT_PLAIN);
-  assert.deepEqual(asked(["Soldes à 100", "", Q], Q, undefined, ["Soldes à 100"]), NOT_PLAIN);
+  assert.deepEqual(asked(["Soldes \u00e0 100", "", Q], Q, undefined, ["Soldes \u00e0 100"]), NOT_PLAIN);
   // Not being plain is said once, and nothing else is said of a text that is not judged.
   assert.deepEqual(asked(["The balance is at least **100**."], "The balance is at least **100**."), NOT_PLAIN);
   // What is neither in the block nor marked may be anything: it is not judged.
@@ -232,7 +249,9 @@ test("a text that is not plain is not judged at all: in the quote, in a line of 
 });
 
 test("a word that makes a number a rate or an addition refuses where it stands directly beside a value taken from the quote", () => {
-  const beside = ["The balance goes to another 100.", "The balance is extra $100.", "The balance is 100 plus the bonus.", "The balance is plus  100.", "It goes up by +100.", "It goes up by (100).", 'It goes up by "100".', "It goes up by £100."];
+  const beside = ["The balance goes to another 100.", "The balance is extra $100.", "The balance is 100 plus the bonus.", "The balance is plus  100.", 'It goes up by "100".', "It goes up by \u00a3100."];
+  // (A hyphen directly before the number is the number's sign, as the engine reads numbers: the value is then not that number.)
+  assert.deepEqual(asked(["It goes up by -100."], "It goes up by -100."), { refused: [QUESTION_REFUSALS.valueNotNumber] });
   for (const line of beside) assert.deepEqual(asked([line], line), refusedFor(QUOTE, BESIDE), line);
   // On the line above or below in its block, as on its own line.
   assert.deepEqual(asked(["The balance goes up by", "100 points."], "100 points."), refusedFor(QUOTE, BESIDE));
@@ -256,6 +275,31 @@ test("a value must be one whole number of the quote, as the engine reads numbers
     const other = BindingV2.parse({ ...binding, expected: { ...binding.expected, ...change } });
     assert.deepEqual(questionsOf(other, criteria), { ok: false, refusals: [QUESTION_REFUSALS.valueNotNumber] });
   }
+});
+
+test("a value is refused where it is not plainly that number: beside another group of digits, a word that multiplies it, a bracket, or a hyphen standing apart", () => {
+  const not = { refused: [QUESTION_REFUSALS.besideValue] };
+  for (const line of ["The balance is 100 000 points.", "The balance is 1 100 points.", "The balance is 100 thousand.", "The balance is 100 million points.", "The balance is 100 dozen.", "The balance is 100 k.", "The balance is (100).", "The balance is - 100."])
+    assert.deepEqual(asked([line], line), not, line);
+  assert.deepEqual(asked(["It goes up by (100)."], "It goes up by (100)."), { refused: [QUESTION_REFUSALS.besideValue, `${QUOTE} ${BESIDE}`].sort() });
+  // A value a step sees, taken from the quote, is held to the same.
+  assert.deepEqual(asked(["After 3 000 purchases the balance is 100."], "After 3 000 purchases the balance is 100.", "3"), not);
+  // What is plainly the number stands: a sign of money, a unit, a full stop, a comma.
+  for (const line of ["The balance is $100.", "The balance is 100 points.", "The balance is 100, as shown.", "The balance is 100 kilos."]) assert.deepEqual(asked([line], line), [], line);
+});
+
+test("two numbers joined as a range or a choice are refused, in the spellings plain text leaves", () => {
+  const joined = ["The fee is $100-$200.", "The fee is \u00a3100-\u00a3200.", "The fee is $100 - $200.", "The fee is $100 to $200.", "The fee is 100 to $200.", "The fee is $100 or $200.", "The fee is 100 (or 200).", "The fee is 100 - (200).", "It is 100 points to 200 points.", "It is 100 points or 200 points.", "It is 100 points - 200 points.", "It is 100 EUR to 200 EUR."];
+  for (const line of joined) {
+    const result = asked([line], line);
+    assert.ok(!Array.isArray(result) && result.refused.includes(QUESTION_REFUSALS.twoNumbers), `${line}: ${JSON.stringify(result)}`);
+  }
+  // In what is marked as governing, too.
+  const marked = asked(["Fees of 50 to 100:", "", Q], Q, undefined, ["Fees of 50 to 100:"]);
+  assert.ok(!Array.isArray(marked) && marked.refused.includes(QUESTION_REFUSALS.twoNumbers));
+  // Two numbers that are not joined so are two numbers.
+  assert.deepEqual(asked(["After 3 purchases the balance is 100."], "After 3 purchases the balance is 100."), []);
+  assert.deepEqual(asked(["On order 7 the total for the customer is 100."], "On order 7 the total for the customer is 100."), []);
 });
 
 test("a quote that is not whole lines, or more text than can be shown, is refused before anything is judged", () => {

@@ -27,6 +27,9 @@ import { quotedNumbers } from "../validate.ts";
 
 export const BINDING_FORMAT_VERSION_2 = 2;
 /** The wording of the interpretation below. Changing a word of it changes this number, and ends every approval made under the old one. */
+// (Still 1 after the changes of stage 3b, which added a section and took a question away: no version 2 approval
+// has ever been stored or signed outside this engine's own tests, and none is until stage 4 has been reviewed.
+// From the first one stored, any change of a word is a new number.)
 export const TEMPLATE_VERSION = 1;
 /** The questions an approver can be asked about a quote. Part of the format version. */
 export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "whole-statement"] as const;
@@ -558,7 +561,9 @@ export const QUESTION_REFUSALS = {
   notPlain: "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones",
   tooMuchAround: "more text stands around its quote, or is marked as governing it, than the approver can be shown",
   notWholeLines: "its quote is not whole lines of the criteria text",
-  governingNotLines: "a text marked as governing it is not whole lines of the criteria text, or is nothing but empty lines",
+  governingNotLines: "a text marked as governing it is not whole lines of the criteria text with a line with nothing on it (or an end of the text) on either side, or is nothing but empty lines",
+  besideValue: "a value taken from its quote has another number, a word that multiplies it, a bracket or a sign standing apart directly beside it, so that it is not plainly that number",
+  twoNumbers: "its quote, a line of the block it stands in, or a text marked as governing it joins two numbers as a range or a choice",
   governingInBlock: "a text marked as governing it lies in the block its quote stands in, which is judged already",
   valueNotNumber: "a value is not at one whole number of its quote, as the engine reads numbers",
   missing: "a question this engine asks of its text was not confirmed",
@@ -569,21 +574,35 @@ export type Questions = { ok: true; questions: z.infer<typeof Confirmation>[] } 
 
 /**
  * Whether a line reads the same written and drawn, as far as a rule can say: nothing in it but letters of the
- * English alphabet, digits, spaces and a short list of plain punctuation, after at most one sign at its beginning
- * that makes it a heading ("#" to "######") or an item ("-", "*", "+"). No mark of emphasis or of code, no
- * backslash, no bracket of a link, nothing that stands for another character, no tab, and no letter, sign or
- * unseen character from outside that list. Nor a line that is drawn as something else than it is written: a
- * line of "=" or "-" alone (which makes a heading of the line above it, or a rule), a line that begins as a
- * numbered item (whose number is drawn by its place, not as written), or a line set in by four spaces.
+ * English alphabet, digits, spaces and a short list of plain punctuation ( . , ; : ! ? ' " ( ) % $ and the signs
+ * of the pound and the euro, and the hyphen ), after at most one sign at its beginning that makes it a heading
+ * ("#" to "######") or an item ("-", "*", "+"), which must have text after it. No mark of emphasis or of code,
+ * no backslash, no bracket of a link, nothing that stands for another character, no tab, and no letter, sign or
+ * unseen character from outside that list.
+ *
+ * Nor what is drawn, or read, as something else than it is written:
+ * - a line of "-" alone (which makes a heading of the line above it, or a rule), a line that begins as a numbered
+ *   item (whose number is drawn by its place), a line set in by four spaces, a second sign of an item or a
+ *   number of an item after the first sign (an item within an item);
+ * - two hyphens or two full stops together (which stand for a dash and for an ellipsis, and are drawn as those
+ *   by some), and a word broken at the end of its line by a hyphen;
+ * - the signs "+", "=" and "/" anywhere but as the sign of an item: with the plain characters they spell "plus or
+ *   minus", "not equal", a fraction and a choice, which the words looked for do not know in those spellings.
  *
  * A text that is not plain is not judged at all: the engine reads a text as it is written, and the approver
- * reads it as it is drawn, and this is the only kind of text of which the two are known to be the same.
+ * reads it as it is drawn, and this is the only kind of text of which the two are known to be the same, line by
+ * line. (What stands around a line, far from it, can still change how it is drawn: see the design note.)
  */
 export function plainLine(line: string): boolean {
-  if (!/^ {0,3}(?:#{1,6} +|[-*+] +)?[A-Za-z0-9 .,;:!?'"()%$£€\/+=-]*$/.test(line)) return false;
-  if (/^ {4}/.test(line)) return false;
-  if (/^ *[-= ]*[-=][-= ]*$/.test(line)) return false;
-  if (/^ {0,3}\d+[.)](?: |$)/.test(line)) return false;
+  const parts = /^( {0,3})(#{1,6} +|[-*+] +)?([A-Za-z0-9 .,;:!?'"()%$£€-]*)$/.exec(line);
+  if (!parts || /^ {4}/.test(line)) return false;
+  const sign = parts[2];
+  const body = parts[3] ?? "";
+  if (sign !== undefined && body.trim() === "") return false;
+  if (sign !== undefined && /^(?:[-*+]|\d+[.)])(?: |$)/.test(body)) return false;
+  if (sign === undefined && body.includes("-") && /^[- ]*$/.test(body)) return false;
+  if (sign === undefined && /^\d+[.)](?: |$)/.test(body)) return false;
+  if (/--|\.\./.test(body) || /[A-Za-z]-$/.test(body.trimEnd())) return false;
   return true;
 }
 
@@ -649,8 +668,12 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   // What the approver marked as governing: whole lines, with something on them, outside that block, and no more
   // of each than can be shown. (That they are in their sequence and apart is a rule of the binding's shape.)
   for (const span of binding.governing.spans) {
-    if (!wholeLines(span.start, span.end) || /^[ \t\r\n]*$/.test(criteria.slice(span.start, span.end))) refusals.add(QUESTION_REFUSALS.governingNotLines);
-    else if (span.start < block.to && span.end > block.from) refusals.add(QUESTION_REFUSALS.governingInBlock);
+    // Whole blocks, as the quote's block is: a wording that runs over the lines of a paragraph is read whole or not at all.
+    const firstLine = criteria.slice(0, span.start).split("\n").length - 1;
+    const lastLine = criteria.slice(0, Math.max(span.start, span.end - 1)).split("\n").length - 1;
+    const wholeBlock = wholeLines(span.start, span.end) && (firstLine === 0 || blank(firstLine - 1)) && (lastLine >= lines.length - 1 || blank(lastLine + 1)) && !blank(firstLine) && !blank(lastLine);
+    if (span.start < block.to && span.end > block.from && span.end <= criteria.length) refusals.add(QUESTION_REFUSALS.governingInBlock);
+    else if (!wholeBlock) refusals.add(QUESTION_REFUSALS.governingNotLines);
     else if (span.end - span.start > MAX_AROUND) refusals.add(QUESTION_REFUSALS.tooMuchAround);
   }
   if (refusals.size > 0) return done();
@@ -660,17 +683,32 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   const numbers = quotedNumbers(quote);
   const values: { from: number; to: number }[] = [];
   for (const value of [binding.expected, ...binding.steps.flatMap((step) => (step.kind === "see" && step.expected.from === "quote" ? [step.expected] : []))]) {
-    if (numbers.some((number) => number.start === value.start && number.end === value.end)) values.push({ from: start + value.start, to: start + value.end });
-    else refusals.add(QUESTION_REFUSALS.valueNotNumber);
+    if (!numbers.some((number) => number.start === value.start && number.end === value.end)) {
+      refusals.add(QUESTION_REFUSALS.valueNotNumber);
+      continue;
+    }
+    values.push({ from: start + value.start, to: start + value.end });
+    // The number as a person reads it: not one group of a number written with spaces ("100 000"), not multiplied
+    // by a word ("100 thousand"), not in brackets (which can mean a negative amount), not after a hyphen that
+    // stands apart from it (a sign, or an item's).
+    const before = quote.slice(0, value.start);
+    const after = quote.slice(value.end);
+    if (/[0-9] $/.test(before) || /^ [0-9]/.test(after) || /^ ?(?:thousand|million|billion|trillion|hundred|dozen|score|k|m|bn)\b/i.test(after) || /\($/.test(before) || /^\)/.test(after) || /(?:^|[^A-Za-z0-9])- +$/.test(before)) refusals.add(QUESTION_REFUSALS.besideValue);
   }
   // Between a word and a value: nothing but space, a currency sign, a sign of the number, brackets and quotation marks.
-  const onlyMoney = (text: string) => /^[\s$£€+\-()"']*$/.test(text);
+  const onlyMoney = (text: string) => /^[\s$\u00a3\u20ac\-()"']*$/.test(text);
 
   const look = (place: WordingPlace, from: number, to: number) => {
     const text = criteria.slice(from, to);
     // Plain text, line by line, or it is not judged.
     if (!text.split("\n").every((line) => plainLine(line.replace(/\r$/, "")))) return void refusals.add(QUESTION_REFUSALS.notPlain);
-    const hits = wordingHits(text);
+    // Two numbers joined as a range or a choice, with nothing between them and the joining word or hyphen but
+    // space, a sign of money, a bracket, a quotation mark or one word (a unit): "100 units to 200 units".
+    if (/[0-9][)"']*(?: [A-Za-z]+)?[ (]*(?:\bto\b|\bor\b|-)[ ($\u00a3\u20ac"']*[0-9]/i.test(text.replace(/\r?\n/g, " "))) refusals.add(QUESTION_REFUSALS.twoNumbers);
+    // The sign of an item or a heading at the beginning of a line is not part of what the line says: a wording
+    // that runs from one line to the next is found across it. (Put out by spaces, so that places stay as they are.)
+    const said = text.replace(/^( {0,3})(#{1,6}|[-*+])(?= )/gm, (_whole, space: string, sign: string) => space + " ".repeat(sign.length));
+    const hits = wordingHits(said);
     if (!hits) return void refusals.add(QUESTION_REFUSALS.notPlaced);
     const refuse = (kind: Exclude<WordingKind, "if">) => void refusals.add(`${WORDING_PLACES[place]} ${WORDING_SAYS[kind]}`);
     for (const hit of hits) {

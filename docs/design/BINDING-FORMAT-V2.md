@@ -88,6 +88,10 @@ Binding (version 2): every field of version 1, and
   formatVersion          2
   comparison             what is asserted of the observation   (see Comparison)
   affirmed               the approver's own statement of the comparison (see Affirmation)
+  governing              spans: what the approver marked as saying something about
+                         the value, besides the block the quote stands in; and
+                         nothingElse: the approver's word that nothing else does
+                         (see Stages, 3b)
   confirmations          what the approver was asked and confirmed (see Confirmations)
   safeguardVersion       which list of wordings the questions came from
   drawing                within: how long a page may take to show a value
@@ -305,7 +309,7 @@ The questions, in the fixed words the approver sees:
 
 ```
 Confirmations      a list, sorted by start, end, code; no duplicates
-  code               one of the four above
+  code               one of those above (three since stage 3b: see Stages)
   start, end         where the text that raised the question stands, as
                      offsets into the snapshot's text
 ```
@@ -855,14 +859,18 @@ must cover are written.
 
    - **Plain text only.** A line is judged only if it reads the same
      written and drawn: letters of the English alphabet, digits, spaces,
-     and `. , ; : ! ? ' " ( ) % $ £ € / + = -`, after at most one sign at
-     its beginning that makes it a heading (`#` to `######`) or an item
-     (`-`, `*`, `+`). No mark of emphasis or of code, no backslash, no
-     bracket of a link, no table, no markup, nothing that stands for
-     another character, no tab, no letter or sign from outside that list,
-     no character that is not seen. Nor a line that is drawn as something
-     else than it is written: a line of `=` or `-` alone, a numbered item,
-     a line set in by four spaces. **A text that is not plain is not judged
+     and `. , ; : ! ? ' " ( ) % $ £ € -`, after at most one sign at its
+     beginning that makes it a heading (`#` to `######`) or an item (`-`,
+     `*`, `+`), which must have text after it. No mark of emphasis or of
+     code, no backslash, no bracket of a link, no table, no markup, nothing
+     that stands for another character, no tab, no letter or sign from
+     outside that list, no character that is not seen. Nor what is drawn,
+     or read, as something else than it is written: a line of `-` alone, a
+     numbered item, a line set in by four spaces, an item within an item;
+     two hyphens or two full stops together, a word broken by a hyphen at
+     the end of its line; and the signs `+`, `=` and `/`, which with the
+     plain characters spell "plus or minus", "not equal", a fraction and a
+     choice in ways the list of wordings does not know. **A text that is not plain is not judged
      at all: the binding is refused**, and the requirement can be bound
      once its text is written plainly, which is a new approved revision of
      the criteria. This refuses much ordinary writing (a curly apostrophe,
@@ -872,8 +880,11 @@ must cover are written.
      two kinds of place and guesses at neither: the block the quote stands
      in (every line above and below it up to a line with nothing on it),
      read as one text; and each text the approver marked as governing
-     (`governing.spans`: whole lines, by place, at most ten, outside that
-     block). The approver also affirms (`governing.nothingElse`) that
+     (`governing.spans`: by place, at most ten, outside that block, each
+     whole lines with a line with nothing on it or an end of the text on
+     either side, as the quote's block is, so that a wording that runs over
+     the lines of a paragraph is read whole; each no more than 600 code
+     units, and the quote's block no more than 1,800). The approver also affirms (`governing.nothingElse`) that
      nothing else in the criteria text says anything about the value.
      **The engine does not look for such text by itself.** A heading that
      says "Maximum balances" and is not marked is not judged: that it does
@@ -891,7 +902,35 @@ must cover are written.
      `heading-not-about-value` is gone: a heading is either marked, and
      judged as any marked text, or it is the approver's word that it says
      nothing of the value.
+   - **A value must be plainly its number**, and two numbers joined are
+     refused. A value is refused where another group of digits stands a
+     space away ("100 000"), a word multiplies it ("100 thousand"), it
+     stands in brackets, or a hyphen stands apart before it. A text is
+     refused where two numbers are joined by "to", "or" or a hyphen with
+     nothing between but space, a sign of money, a bracket or one word
+     ("$100 to $200", "100 units or 200 units"). The sign of an item or a
+     heading at the beginning of a line is left out when wordings are
+     looked for, so that "at" on one line and "- least" on the next are
+     found together.
    - Both new fields are hashed and are in the text the approver signs.
+     The wording version of that text is still 1: no version 2 approval
+     has been stored or signed outside this engine's tests.
+   - **Limits that remain, found by the review of this stage and not
+     closed.** (a) The plain rule is of a line. What stands far above a
+     line can still change how it is drawn: a requirement between the
+     marks of an HTML block or a comment, or under front matter, is drawn
+     struck out or not at all, and is judged as it is written. That it does
+     not govern the requirement is, like any unmarked text, the approver's
+     word; the opening mark need not be among the lines they are shown.
+     Refusing any criteria text that holds such a block is a possible
+     further rule, for the owner. (b) The list of wordings is English and
+     is not complete (residual risk 5): conditions other than "if" ("when",
+     "once", "after", "provided"), many hedges ("should", "normally",
+     "expected"), approximations ("close to", "in excess of"), changes
+     ("rises", "becomes", "credited"), rates ("a month", "monthly", "out
+     of") and others stand with no question. Each is an addition to the
+     list under a new safeguard version; none is added here. The approver's
+     affirmation is what stands against them until then.
 
    Until 3b is merged a version 2 set that stands is not one whose wording
    has been looked at.
