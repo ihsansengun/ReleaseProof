@@ -33,8 +33,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | RPAI-33 a | Network checkpoint | merged (#56, fixes #60) |
 | RPAI-33 b | Browser isolated from the network, files and processes; own sandbox on | merged (#57, #61, #62) |
 | CI | Isolation job as an ordinary user; no administrator rights for installs | merged (#58, #59) |
-| RPAI-33 c1 | Check runner uses a and b; one-time tickets; anything unaccounted is Unverified | PR #64, in review |
-| RPAI-33 c2 | Telling the intended act's request from another; leave-time by observation | not started (after c1) |
+| RPAI-33 c1 | Check runner uses a and b; one-time tickets; anything unaccounted is Unverified | merged (#64) |
+| RPAI-33 c2a | Leave-time by observation on the protected path | in review |
+| RPAI-33 c2b | Telling the intended act's request from another (form-bound write) | not started |
 | Demonstration | End-to-end against the synthetic shop ("after a first paid order of $24.99 the loyalty balance is 124 points") | not started (after c2) |
 | Trusted verification | Binding format V2, approval of bindings, legibility checks, signed results, coverage | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
@@ -52,6 +53,25 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    verified on the protected path: their checks are Unverified.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
+
+## What the shop demonstration needs (found 29 November 2026)
+
+- The shop's requirement ("after a first paid order of $24.99 the loyalty balance is 124 points") cannot be
+  written as a version 1 binding: the rules ask for a second value on a page that changes with each write (a
+  witness), and the shop shows none for the payment. By the owner's earlier decision the demonstration uses a
+  separately approved fixture of exact statements, and criteria that are not bound stay Unverified; the shop
+  and the requirement are not changed to fit. The fixture's text must be shown to the owner before it is used.
+- The model-free path for the existing engine is its replay mode; planning from a ticket needs a paid model.
+
+## Remaining plan, in order
+
+1. c2a (leave-time by observation), then c2b (form-bound write).
+2. The protected path over https (three parts together), and a first run of the shop on it, reported honestly.
+3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
+   version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
+4. BINDING-FORMAT-V2 stages 2 to 5.
+5. The customer workflow on the protected path: ticket and pull request in, GitHub Check and dashboard out.
+6. Product readiness: limits, costs, credentials handling.
 
 ## Decisions the owner still has to make
 

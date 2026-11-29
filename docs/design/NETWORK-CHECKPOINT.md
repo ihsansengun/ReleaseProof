@@ -398,6 +398,17 @@ it is shipped and holds that every name it asks for by itself is on the list; a 
 checks say nothing, not wrongly something. (The first version told the browser where not to send these; that
 did not hold for the browser as shipped, and the launcher is as it was.)
 
+**Leaving a page (part c2a).** Outside this part the runner switches a page's script off before closing it,
+and a page that had anything registered for being left makes its check say nothing, because what such a page
+sends as it is left is shown to nobody. Behind tickets that reason is gone: what a page sends as it is left
+either is told to the engine, and is then counted like any other request (a write nobody approved ends the
+check), or is not, and then bears no ticket and is refused at the checkpoint, which ends the check when the
+counts are read. So here a page is left as a person leaves it, with its script on, and is judged by what it
+sends and not by its having something registered. A page whose framework only notes that it is going (as
+the synthetic shop's does) can be verified. Tests hold: such a page is verified; a page that writes as it is
+left, by a beacon, by a request that outlives it, or by an ordinary request, is never verified or failed.
+The rule outside this part is unchanged.
+
 **What is given back** is the runner's record and eight numbers from the checkpoint. Fixed words and numbers
 only: no address, path, header or body of any request is kept, written or printed by this part, and the
 checkpoint's notes, which hold paths, are not read. A test looks for a made-up secret in the path and finds
@@ -419,8 +430,9 @@ none in the record, and holds that nothing is said aloud.
   protocol an answer advertises, for reports an answer asks for, and anything over https.
 - **A page that loads something ahead of time, or anything else the browser sends unseen, makes its check
   unverified.** That is the rule working, and it means such applications cannot be verified yet.
-- **How the intended act's request is told from another, and leave-time by what is observed**, are part c2.
-  The runner's rules for both are as they were.
+- **How the intended act's request is told from another** is part c2b. The runner's rule for it is as it was.
+- **What a page writes to the browser's own storage as it is left** is seen by nothing here. Each check has
+  a browser of its own, ended with the check, so nothing of it outlives the check.
 - **A start of about a second** is added to every check, for the browser.
 
 ## Stages
@@ -430,7 +442,8 @@ none in the record, and holds that nothing is said aloud.
 | a | This checkpoint, by itself | built |
 | b | A browser that cannot go round it, kept from the engine's files and processes; a check refuses to run otherwise | built |
 | c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
-| c2 | Leave-time by what is observed; how the intended act's request is told from another | not started |
+| c2a | Leave-time by what is observed | built, used by no run |
+| c2b | How the intended act's request is told from another | not started |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The
 existing restrictions of the runner stay as they are until c is built and reviewed.
