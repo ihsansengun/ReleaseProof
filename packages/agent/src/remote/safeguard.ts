@@ -95,6 +95,16 @@ const DASHES = /[-‐-―−﹘﹣－­⁃֊…→]/g;
  */
 export const asRead = (text: string) => text.normalize("NFC").toLowerCase().replace(APOSTROPHES, "'").replace(DASHES, "-").replace(/[_*]/g, "").replace(/\s+/gu, " ");
 
+/**
+ * Whether a line ends a sentence, as far as a line can tell: it is empty, it is a heading, or it ends with a
+ * full stop, an exclamation mark or a question mark that does not belong to an abbreviation. A colon or a
+ * semicolon does not end one.
+ */
+export const endsSentence = (line: string) =>
+  line.trim() === "" || /^\s*#/.test(line) || (/[.!?]["')\]*_`]*\s*$/.test(line) && !/(?<![a-z])(?:e\.g|i\.e|max|min|approx|ca|etc|vs|no|nr|incl|excl)\.["')\]*_`]*\s*$/i.test(line));
+/** Whether a line begins an item of its own: of a list, a heading, a row of a table. */
+export const beginsItem = (line: string) => /^\s*(?:[-*+]|\d+[.)]|#+|\|)\s/.test(line);
+
 export type WordingHit = { kind: WordingKind; start: number; end: number };
 
 /**

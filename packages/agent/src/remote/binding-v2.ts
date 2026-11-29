@@ -20,7 +20,7 @@ import { z } from "zod";
 import type { AuthorisedRun, TrustedKeys } from "./authority.ts";
 import { authoriseBindingSets, Binding, bindingProblems, encodedFields, FORMAT_1, Offset, Sha256, type BindingFormat, type Encoded, type SignedSetOf } from "./binding.ts";
 import { sha256Hex } from "./request.ts";
-import { SAFEGUARD_VERSION } from "./safeguard.ts";
+import { asRead, beginsItem, endsSentence, SAFEGUARD_VERSION, wordingHits, type WordingKind } from "./safeguard.ts";
 
 export const BINDING_FORMAT_VERSION_2 = 2;
 /** The wording of the interpretation below. Changing a word of it changes this number, and ends every approval made under the old one. */
@@ -125,10 +125,13 @@ export const V2_REFUSALS = {
  * criteria text. So the control plane and the engine cannot have rendered
  * differently without it being seen here.
  *
- * NOT YET HERE (stage 3, second part): that the confirmations it carries are
- * exactly the questions the engine's own safeguard raises for its quote, and
- * the refusals of the design's table. Until then a set that stands here is
- * not one whose wording has been looked at, and nothing may carry it out.
+ * And the confirmations it carries are exactly the questions the engine's own
+ * safeguard raises about its text, no more and no fewer, and that text words
+ * nothing the design's table refuses (`questionsOf`).
+ *
+ * NOT YET HERE (stage 4): the rules of carrying a check out, among them that
+ * a value is the number written at its place in the quote. Nothing may carry
+ * a version 2 binding out until then.
  */
 export const FORMAT_2: BindingFormat<BindingV2> = {
   version: BINDING_FORMAT_VERSION_2,
@@ -144,7 +147,9 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
     if (criteria === undefined) return [V2_REFUSALS.noCriteria];
     const rendered = interpretationOf(binding, criteria);
     if (!rendered.ok) return [`${V2_REFUSALS.notRendered}: ${rendered.refusal}`];
-    return rendered.sha256 === binding.interpretationSha256 ? [] : [V2_REFUSALS.otherText];
+    if (rendered.sha256 !== binding.interpretationSha256) return [V2_REFUSALS.otherText];
+    // The text is the one that was shown. What it was asked about must be exactly what this engine asks.
+    return confirmationProblems(binding, criteria);
   },
   setSha256: (bindings) => bindingsV2Sha256(bindings),
 };
@@ -153,11 +158,10 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
  * `authoriseBindings` for a run that may be handed sets of either version. A
  * set is of one version, the one its statement names. Called by nothing.
  *
- * NOTHING MAY CARRY OUT A VERSION 2 SET THIS RETURNS, YET. Until the second
- * part of stage 3, a version 2 set that stands here is one that was signed
- * and whose text is the text this engine renders: not one whose wording has
- * been looked at, and not one whose confirmations have been held against the
- * engine's own questions.
+ * NOTHING MAY CARRY OUT A VERSION 2 SET THIS RETURNS, YET. A version 2 set
+ * that stands here was signed, its text is the text this engine renders, and
+ * its confirmations are the engine's own questions. The rules of carrying a
+ * check out (stage 4) have not been applied to it.
  */
 export function authoriseBindingsOfEitherVersion(authorised: AuthorisedRun, evidence: unknown, trusted: TrustedKeys, now: Date = new Date()): SignedSetOf<Binding | BindingV2>[] {
   return authoriseBindingSets(authorised, evidence, trusted, now, [FORMAT_1, FORMAT_2] as readonly BindingFormat[]) as SignedSetOf<Binding | BindingV2>[];
@@ -320,11 +324,13 @@ function surroundings(criteria: string, start: number, end: number) {
     return { level: under[1]!.startsWith("=") ? 1 : 2, from, to: at + 1 };
   };
   const headings: string[] = [];
+  const headingLines: number[] = [];
   let above = 7;
   for (let at = first - 1; at >= 0 && above > 1; at--) {
     const found = heading(at);
     if (found && found.level < above) {
       headings.unshift(...lines.slice(found.from, found.to + 1));
+      for (let line = found.to; line >= found.from; line--) headingLines.unshift(line);
       above = found.level;
     }
   }
@@ -346,7 +352,7 @@ function surroundings(criteria: string, start: number, end: number) {
   const blockBelow = belowStart < lines.length ? lines.slice(belowStart, belowEnd + 1) : [];
   // Each of the five, with its line breaks, in no more code units than this.
   if ([headings, before, after, blockAbove, blockBelow].some((list) => list.join("\n").length > MAX_AROUND)) throw new Refused("more text stands around the quote than can be shown");
-  return { headings, before, after, blockAbove, blockBelow };
+  return { headings, headingLines, before, after, blockAbove, blockBelow };
 }
 
 /**
@@ -498,4 +504,185 @@ function render(binding: BindingV2, criteria: string): string {
   // A place that begins or ends inside a pair leaves half of it: text with no one spelling in bytes.
   if (LONE_HALF.test(text)) throw new Refused("a text or a place holds half a character");
   return text;
+}
+
+// ---- the questions an approver must have been asked ----------------------------
+
+/** Why the wording of a binding's text refuses it. Fixed words: a place and a kind, nothing of the text. */
+const WORDING_PLACES = {
+  quote: "its quote",
+  sentence: "a line of its sentence beside its quote",
+  introducing: "a line that introduces its quote, or a row above it in its table,",
+  heading: "a heading above its quote",
+} as const;
+type WordingPlace = keyof typeof WORDING_PLACES;
+const WORDING_SAYS: Record<Exclude<WordingKind, "if">, string> = {
+  bound: "words a bound, a comparison, a range or an approximation",
+  negation: "words a negation, or a sign as a word",
+  change: "words a change or a share",
+  hedge: "words something that holds only sometimes",
+  rate: "puts a word that makes a number a rate or an addition directly beside a value taken from it",
+  otherwise: "names a condition that is in another sentence",
+};
+export const QUESTION_REFUSALS = {
+  notPlaced: "the wording of its text cannot be placed, so it cannot be asked about",
+  notEnglish: "its quote or a line of its sentence holds letters outside the English alphabet, and the words looked for are known in English only",
+  tooMuchSentence: "more of its sentence stands beside its quote than the approver can be shown",
+  tooMuchAround: "more text stands around its quote than the approver can be shown",
+  notWholeLines: "its quote is not whole lines of the criteria text",
+  missing: "a question this engine asks of its text was not confirmed",
+  unasked: "it carries a confirmation of a question this engine does not ask of its text",
+} as const;
+
+export type Questions = { ok: true; questions: z.infer<typeof Confirmation>[] } | { ok: false; refusals: string[] };
+
+/**
+ * The questions the engine itself raises about the text a binding rests on,
+ * or why that text refuses the binding outright. Worked out from the criteria
+ * text and the binding alone; what a binding says it was asked plays no part.
+ *
+ * By the design's table. The safeguard's hits are looked for in four places:
+ * the quote; the lines of its sentence beside it, where the quote begins or
+ * ends in the middle of a sentence (judged as the quote is); the lines that
+ * introduce its list and the rows above it in its table; and the headings
+ * above it. A bound or a negation refuses wherever it stands. A change, a
+ * hedge or "otherwise" refuses, but in a heading is a question. A word that
+ * can make a number a rate or an addition is a question, and refuses where it
+ * stands directly beside a value taken from the quote. "if" is a question.
+ * A refusal anywhere wins; otherwise every question at every place is asked.
+ *
+ * It decides nothing else about a binding. `criteria` must be the revision
+ * the binding is for.
+ */
+export function questionsOf(binding: BindingV2, criteria: string): Questions {
+  const { start, end } = binding.quote;
+  const quote = criteria.slice(start, end);
+  const endsLine = end === criteria.length || criteria[end] === "\n" || (criteria[end] === "\r" && criteria[end + 1] === "\n");
+  if (end <= start || end > criteria.length || (start > 0 && criteria[start - 1] !== "\n") || !endsLine || /[\r\n]$/.test(quote)) return { ok: false, refusals: [QUESTION_REFUSALS.notWholeLines] };
+
+  // Every line, with where it begins in the text.
+  const lines: { text: string; at: number }[] = [];
+  let offset = 0;
+  for (const line of criteria.split("\n")) {
+    lines.push({ text: line.replace(/\r$/, ""), at: offset });
+    offset += line.length + 1;
+  }
+  const first = criteria.slice(0, start).split("\n").length - 1;
+  const last = criteria.slice(0, end).split("\n").length - 1;
+  const lineEnd = (index: number) => lines[index]!.at + lines[index]!.text.length;
+  const blank = (index: number) => lines[index]!.text.trim() === "";
+  const isHeading = (index: number) => /^\s*#/.test(lines[index]!.text);
+
+  const refusals = new Set<string>();
+  const questions = new Map<string, z.infer<typeof Confirmation>>();
+  const ask = (code: ConfirmationCode, from: number, to: number) => questions.set(`${from} ${to} ${code}`, { code, start: from, end: to });
+
+  // The lines of its sentence beside the quote: outwards, up to and including the first line that ends a
+  // sentence, and up to but not including an empty line or a heading. Above, the line that begins the item the
+  // sentence is in is included and nothing above it; below, a line that begins another item is not.
+  const beside: { from: number; to: number }[] = [];
+  if (first > 0 && !endsSentence(lines[first - 1]!.text) && !beginsItem(lines[first]!.text)) {
+    let top = first;
+    for (let index = first - 1; index >= 0; index--) {
+      if (blank(index) || isHeading(index)) break;
+      top = index;
+      if (endsSentence(lines[index]!.text) || beginsItem(lines[index]!.text)) break;
+    }
+    if (top < first) beside.push({ from: lines[top]!.at, to: lineEnd(first - 1) });
+  }
+  if (last < lines.length - 1 && !endsSentence(lines[last]!.text) && !beginsItem(lines[last + 1]!.text) && !blank(last + 1)) {
+    let bottom = last;
+    for (let index = last + 1; index < lines.length; index++) {
+      if (blank(index) || isHeading(index) || beginsItem(lines[index]!.text)) break;
+      bottom = index;
+      if (endsSentence(lines[index]!.text)) break;
+    }
+    if (bottom > last) beside.push({ from: lines[last + 1]!.at, to: lineEnd(bottom) });
+  }
+  if (beside.some((span) => span.to - span.from > MAX_AROUND)) refusals.add(QUESTION_REFUSALS.tooMuchSentence);
+  // The approver is asked whether the quote is the whole statement, with those lines marked.
+  for (const span of beside) ask("whole-statement", span.from, span.to);
+
+  // What introduces the quote: the line that introduces its list, and the rows above it in its table (the
+  // runner's rule), each a line of its own.
+  const introducing: number[] = [];
+  for (let index = first - 1; index >= 0 && !blank(index); index--) {
+    if (/:\s*$/.test(lines[index]!.text) || (/^\s*\|/.test(lines[first]!.text) && /^\s*\|/.test(lines[index]!.text))) introducing.push(index);
+  }
+  // The headings above: those the approver is shown, and the nearest line that begins with the sign, which is
+  // what the runner reads as the heading.
+  let around: ReturnType<typeof surroundings>;
+  try {
+    around = surroundings(criteria, start, end);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    refusals.add(error.refusal === "more text stands around the quote than can be shown" ? QUESTION_REFUSALS.tooMuchAround : QUESTION_REFUSALS.notPlaced);
+    return { ok: false, refusals: [...refusals].sort(byCodeUnit) };
+  }
+  const headings = new Set<number>(around.headingLines);
+  for (let index = first - 1; index >= 0; index--) {
+    if (isHeading(index)) {
+      headings.add(index);
+      break;
+    }
+  }
+
+  // The values taken from the quote, by where they stand in it.
+  const values = [binding.expected, ...binding.steps.flatMap((step) => (step.kind === "see" && step.expected.from === "quote" ? [step.expected] : []))].map((value) => ({ from: start + value.start, to: start + value.end }));
+  const onlyMoney = (text: string) => /^[\s\p{Sc}]*$/u.test(text);
+
+  const look = (place: WordingPlace, from: number, to: number) => {
+    const text = criteria.slice(from, to);
+    const hits = wordingHits(text);
+    if (!hits) return void refusals.add(QUESTION_REFUSALS.notPlaced);
+    const refuse = (kind: Exclude<WordingKind, "if">) => void refusals.add(`${WORDING_PLACES[place]} ${WORDING_SAYS[kind]}`);
+    for (const hit of hits) {
+      const [hitFrom, hitTo] = [from + hit.start, from + hit.end];
+      switch (hit.kind) {
+        case "bound":
+        case "negation":
+          refuse(hit.kind);
+          break;
+        case "change":
+        case "hedge":
+        case "otherwise":
+          if (place === "heading") ask("heading-not-about-value", hitFrom, hitTo);
+          else refuse(hit.kind);
+          break;
+        case "rate": {
+          const said = asRead(criteria.slice(hitFrom, hitTo));
+          const before = ["by", "plus", "another", "extra", "additional"].includes(said) && values.some((value) => value.from >= hitTo && onlyMoney(criteria.slice(hitTo, value.from)));
+          const after = said === "plus" && values.some((value) => value.to <= hitFrom && onlyMoney(criteria.slice(value.to, hitFrom)));
+          if ((place === "quote" || place === "sentence") && (before || after)) refuse("rate");
+          else ask("not-a-rate", hitFrom, hitTo);
+          break;
+        }
+        case "if":
+          ask("condition-established", hitFrom, hitTo);
+          break;
+      }
+    }
+  };
+  look("quote", start, end);
+  for (const span of beside) look("sentence", span.from, span.to);
+  for (const index of introducing) look("introducing", lines[index]!.at, lineEnd(index));
+  for (const index of headings) look("heading", lines[index]!.at, lineEnd(index));
+  // The words are English. Letters of another alphabet, or with marks on them, say the text may not be.
+  if ([{ from: start, to: end }, ...beside].some((span) => /[^\u0000-\u007f]/u.test(criteria.slice(span.from, span.to).normalize("NFC").replace(/[^\p{L}\p{M}]|[︎️]/gu, "")))) refusals.add(QUESTION_REFUSALS.notEnglish);
+
+  if (refusals.size > 0) return { ok: false, refusals: [...refusals].sort(byCodeUnit) };
+  return { ok: true, questions: [...questions.values()].sort((a, b) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code)) };
+}
+
+/** What is wrong with the confirmations a binding carries, held against the engine's own questions: none, or fixed words. */
+export function confirmationProblems(binding: BindingV2, criteria: string): string[] {
+  const asked = questionsOf(binding, criteria);
+  if (!asked.ok) return asked.refusals;
+  const key = (entry: { code: string; start: number; end: number }) => `${entry.start} ${entry.end} ${entry.code}`;
+  const mine = new Set(asked.questions.map(key));
+  const theirs = new Set(binding.confirmations.map(key));
+  const problems: string[] = [];
+  if ([...mine].some((entry) => !theirs.has(entry))) problems.push(QUESTION_REFUSALS.missing);
+  if ([...theirs].some((entry) => !mine.has(entry))) problems.push(QUESTION_REFUSALS.unasked);
+  return problems;
 }

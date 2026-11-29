@@ -41,7 +41,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | in review |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
 | Binding format V2, stage 3a | Version 2's hashes; a signed statement may name version 2; refused unless made under this engine's wording and list versions and rendered as this engine renders it | in review |
-| Trusted verification | Binding format V2 stages 3b to 5, approval of bindings, legibility checks, signed results, coverage | not started |
+| Binding format V2, stage 3b | The engine's own questions about the text a binding rests on; the signed confirmations must be exactly those | in review |
+| Trusted verification | Binding format V2 stages 4 and 5, approval of bindings, legibility checks, signed results, coverage | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)

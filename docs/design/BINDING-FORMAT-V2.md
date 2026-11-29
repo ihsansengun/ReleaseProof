@@ -773,11 +773,22 @@ must cover are written.
    version 2 binding stands only if it was made under this engine's
    template and safeguard versions and the hash it carries is the hash of
    the text this engine renders for it. Called by nothing; nothing carries
-   a version 2 binding out. **3b (not started):** the engine's own list of
-   questions for a binding (the safeguard's hits by place, the table's
-   refusals) and that the confirmations signed are exactly that list.
-   Until 3b a version 2 set that stands is not one whose wording has been
-   looked at.
+   a version 2 binding out. **3b (done):** the engine's own list of questions for
+   a binding (`questionsOf`): the safeguard's hits in the quote, in the
+   lines of its sentence beside it, in what introduces it and in the
+   headings above, judged by the table; a refusal anywhere wins; and a
+   version 2 binding stands only if the confirmations it carries are
+   exactly that list. What 3b decided beyond this note: the headings looked
+   at are those the approver is shown and, besides, the nearest line that
+   begins with "#", which is what the runner reads as the heading; a
+   `whole-statement` question marks the lines of the sentence on one side
+   of the quote, so a quote in the middle of a sentence raises two; "beside
+   a value" means only space or a currency sign between; a quote or a line
+   of its sentence with letters outside the English alphabet, and a text
+   the safeguard cannot place, refuse. Still not applied to a version 2
+   binding, and left to stage 4 with the runner: the rules of carrying a
+   check out, among them that a value is the number written at its place
+   in the quote.
 4. Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for
