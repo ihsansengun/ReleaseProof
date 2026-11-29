@@ -657,6 +657,17 @@ run reports until the last.
 7. The result envelope: a worker credential separate from the run's token;
    registration of the run key with it; worker signing; server
    verification by a named component.
+   *The engine's side of 6 and 7 is written and used by nothing*
+   (`packages/agent/src/remote/approved-verdict.ts`): the standing of each
+   approved check and of the run, counted over the signed sets, which says
+   of itself that it is not trusted; the exact text a worker signs; and the
+   checks a server makes of an envelope, as a function with no server
+   around it. Not done: the result that carries them (a new format
+   version), the dashboard's ingestion and rendering, the worker's own
+   credential, the registration of the run's key, and the named server
+   component that alone may record that an envelope was verified. Until a
+   worker credential exists an envelope shows that a result was not
+   altered, not where it came from.
 8. Independent security review of the whole, including the exact change
    that activation would make.
 9. Activation, needing the owner's explicit approval: the engine constant;

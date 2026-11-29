@@ -1,0 +1,245 @@
+// What the approved checks of a run come to, and the envelope a result is signed in: the engine's side of stages
+// 6 and 7 of docs/design/TRUSTED-BINDING.md. Used by no run; a test below holds that, and that trust stays off.
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { ApprovedChecksRefused, approvedChecksOf, ENVELOPE_REFUSALS, envelopeProblems, NOT_CARRIED_OUT, signedEnvelopeText, signResultEnvelope, type ResultEnvelope } from "../src/remote/approved-verdict.ts";
+import { Binding, bindingSha256, bindingsSha256, type BindingBody, type SignedSetOf } from "../src/remote/binding.ts";
+import { BindingV2, bindingsV2Sha256, bindingV2Sha256 } from "../src/remote/binding-v2.ts";
+import type { CheckRecord } from "../src/remote/check.ts";
+import { sha256Hex } from "../src/remote/request.ts";
+
+const TEXT = "After one purchase the balance shows 124.\n";
+const READING = { path: "/account", locator: { by: "testid", value: "balance" }, valueKind: "number", unit: "plain" };
+const body = (id: string, snapshotId: string) => ({
+  id,
+  snapshotId,
+  snapshotSha256: sha256Hex(TEXT),
+  quote: { start: 0, end: TEXT.length - 1 },
+  locale: "en-GB",
+  timezone: "Europe/London",
+  background: [],
+  tolerated: [],
+  settling: { within: 10, readings: 3 },
+  setup: { kind: "fresh-browser" },
+  steps: [{ kind: "see", reading: { ...READING, path: "/start" }, expected: { from: "literal", value: "0" } }],
+  observation: READING,
+  expected: { start: 37, end: 40, value: "124" },
+});
+const one = (id: string, snapshotId = "rules-r3") => Binding.parse({ formatVersion: 1, ...body(id, snapshotId) });
+const two = (id: string, snapshotId = "terms-r1") =>
+  BindingV2.parse({ formatVersion: 2, ...body(id, snapshotId), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64) });
+const AUTHORITY = { keyId: "k", approvedBy: "owner@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z", issuedAt: "2026-11-22T11:00:00Z", expiresAt: "2026-11-22T13:00:00Z" };
+const setOf = (bindings: Binding[]): SignedSetOf<BindingBody> => ({ formatVersion: 1, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsSha256(bindings), bindings, authority: AUTHORITY });
+const setOfTwo = (bindings: BindingV2[]): SignedSetOf<BindingBody> => ({ formatVersion: 2, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsV2Sha256(bindings), bindings, authority: AUTHORITY });
+const record = (binding: Binding, outcome: CheckRecord["outcome"], more: Partial<CheckRecord> = {}): CheckRecord => ({
+  bindingId: binding.id,
+  bindingSha256: bindingSha256(binding),
+  outcome,
+  ...(outcome === "unverified" ? { reason: "condition-not-met" as const } : {}),
+  contradictionSeen: outcome === "failed",
+  finalReadings: [],
+  stepsDone: 1,
+  writesCounted: 0,
+  readsGivenUp: 0,
+  requestsSeen: 3,
+  durationMs: 10,
+  ...more,
+});
+
+test("the denominator is the signed sets: every approved check has a standing, and the run's is counted over all of them", () => {
+  const [a, b, c] = [one("a"), one("b"), one("c", "limits-r1")];
+  const sets = [setOf([a, b]), setOf([c])];
+  const all = approvedChecksOf(sets, [record(a, "verified"), record(b, "verified"), record(c, "verified")]);
+  assert.equal(all.standing, "all-verified");
+  assert.deepEqual(all.counts, { total: 3, verified: 3, failed: 0, unverified: 0 });
+  assert.deepEqual(all.checks.map((check) => [check.snapshotId, check.bindingId, check.outcome, check.bindingSha256 === bindingSha256(check.bindingId === "a" ? a : check.bindingId === "b" ? b : c)]), [["limits-r1", "c", "verified", true], ["rules-r3", "a", "verified", true], ["rules-r3", "b", "verified", true]]);
+  assert.deepEqual(all.sets.map((set) => [set.snapshotId, set.bindingCount, set.bindingFormatVersion]), [["limits-r1", 1, 1], ["rules-r3", 2, 1]]);
+  // In whatever sequence the records come.
+  assert.deepEqual(approvedChecksOf(sets, [record(c, "verified"), record(a, "verified"), record(b, "verified")]), all);
+  // One failed: the run's checks have failed, and one that says nothing does not erase it.
+  const failed = approvedChecksOf(sets, [record(a, "verified"), record(b, "failed"), record(c, "unverified")]);
+  assert.equal(failed.standing, "some-failed");
+  assert.deepEqual(failed.counts, { total: 3, verified: 1, failed: 1, unverified: 1 });
+  // One says nothing and none failed: the run says nothing, however many were verified.
+  assert.equal(approvedChecksOf(sets, [record(a, "verified"), record(b, "verified"), record(c, "unverified")]).standing, "unverified");
+  // A check with no record was not carried out: it says nothing, and so does the run.
+  const partial = approvedChecksOf(sets, [record(a, "verified"), record(b, "verified")]);
+  assert.equal(partial.standing, "unverified");
+  assert.deepEqual(partial.checks.find((check) => check.bindingId === "c"), { snapshotId: "limits-r1", bindingId: "c", bindingSha256: bindingSha256(c), bindingFormatVersion: 1, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false });
+  // Nothing approved, nothing verified: an empty run is not a pass.
+  assert.equal(approvedChecksOf([], []).standing, "unverified");
+  assert.deepEqual(approvedChecksOf([], []).counts, { total: 0, verified: 0, failed: 0, unverified: 0 });
+  // A contradiction seen in a check that says nothing is told, and is not a failure.
+  const seen = approvedChecksOf([setOf([a])], [record(a, "unverified", { contradictionSeen: true })]);
+  assert.equal(seen.standing, "unverified");
+  assert.equal(seen.checks[0]!.contradictionSeen, true);
+});
+
+test("what it says of itself is that it is not trusted, whatever it was handed", () => {
+  const a = one("a");
+  for (const records of [[record(a, "verified")], [record(a, "failed")], []]) assert.equal(approvedChecksOf([setOf([a])], records).trusted, false);
+  assert.equal(approvedChecksOf([], []).trusted, false);
+  assert.equal(approvedChecksOf([setOf([a])], [record(a, "verified")]).version, 1);
+});
+
+test("a check of the second binding format is not carried out by this engine: it says nothing, and a record for it is refused", () => {
+  const [a, v] = [one("a"), two("v")];
+  const sets = [setOf([a]), setOfTwo([v])];
+  const result = approvedChecksOf(sets, [record(a, "verified")]);
+  assert.equal(result.standing, "unverified");
+  assert.deepEqual(result.checks.find((check) => check.bindingId === "v"), { snapshotId: "terms-r1", bindingId: "v", bindingSha256: bindingV2Sha256(v), bindingFormatVersion: 2, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false });
+  assert.throws(() => approvedChecksOf(sets, [record(a, "verified"), { ...record(a, "verified"), bindingId: "v", bindingSha256: bindingV2Sha256(v) }]), ApprovedChecksRefused);
+});
+
+test("a pile that holds something that should not be there is not counted at all", () => {
+  const [a, b, stranger] = [one("a"), one("b"), one("stranger")];
+  const sets = [setOf([a, b])];
+  const refused = (records: CheckRecord[], given = sets) => assert.throws(() => approvedChecksOf(given, records), ApprovedChecksRefused);
+  // A record for a check nobody approved; one under an approved name with another binding's hash; two for one check.
+  refused([record(a, "verified"), record(stranger, "verified")]);
+  refused([{ ...record(a, "verified"), bindingSha256: bindingSha256(stranger) }]);
+  refused([{ ...record(a, "verified"), bindingId: "b" }]);
+  refused([record(a, "verified"), record(a, "verified")]);
+  refused([record(a, "verified"), record(a, "unverified")]);
+  // A record that does not say what its check came to.
+  refused([record(a, "unverified", { reason: undefined })]);
+  refused([record(a, "unverified", { reason: "because" as never })]);
+  refused([record(a, "verified", { reason: "condition-not-met" })]);
+  refused([record(a, "failed", { reason: "condition-not-met" })]);
+  refused([record(a, "passed" as never)]);
+  refused([record(a, "verified", { contradictionSeen: true })]);
+  refused([record(a, "failed", { contradictionSeen: false })]);
+  refused([record(a, "verified", { contradictionSeen: "no" as never })]);
+  // Sets that are not sets: one binding in two, a binding under another snapshot or version than its set's.
+  refused([], [setOf([a]), setOf([a])]);
+  refused([], [{ ...setOf([a]), snapshotId: "other" }]);
+  refused([], [{ ...setOf([a]), formatVersion: 2 }]);
+});
+
+// ---- the envelope ----------------------------------------------------------------
+
+const RUN = { runId: "a0000000-0000-4000-8000-000000000401", workspaceId: "a0000000-0000-4000-8000-00000000000a", projectId: "a0000000-0000-4000-8000-000000000101" };
+const SNAPSHOTS = [{ id: "rules-r3", sha256: "1".repeat(64) }, { id: "limits-r1", sha256: "2".repeat(64) }];
+const SETS = [{ snapshotId: "rules-r3", bindingsSha256: "3".repeat(64) }];
+const RESULT = '{"formatVersion":1,"verdict":"unverified"}\n';
+const PICTURE = { reference: "0a1b2c3d-0000-4000-8000-000000000001", bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255]) };
+const TRACE = { reference: "0a1b2c3d-0000-4000-8000-000000000002", bytes: Buffer.from("trace") };
+const worker = generateKeyPairSync("ed25519");
+const signed = (change: Partial<Parameters<typeof signResultEnvelope>[0]> = {}, key = worker.privateKey) => signResultEnvelope({ ...RUN, snapshots: SNAPSHOTS, bindingSets: SETS, resultText: RESULT, evidence: [TRACE, PICTURE], ...change }, key);
+const stored = (change: Record<string, unknown> = {}) => ({ ...RUN, snapshots: SNAPSHOTS, bindingSets: SETS, runKey: worker.publicKey, ...change });
+const kept = new Map([[PICTURE.reference, PICTURE.bytes], [TRACE.reference, TRACE.bytes]]);
+
+test("what a worker signs is this exact text, and an envelope signed with the run's key stands", () => {
+  const envelope = signed();
+  const { signature: _signature, ...statement } = envelope;
+  assert.equal(
+    signedEnvelopeText(statement),
+    [
+      "releaseproof-result-envelope-v1",
+      "1",
+      RUN.runId,
+      RUN.workspaceId,
+      RUN.projectId,
+      "2",
+      `limits-r1 ${"2".repeat(64)}`,
+      `rules-r3 ${"1".repeat(64)}`,
+      "1",
+      `rules-r3 ${"3".repeat(64)}`,
+      sha256Hex(RESULT),
+      "2",
+      `${PICTURE.reference} 5f0ab1a1a1a7a3b0a0c7fd6ca0ef5d3e9b5c5b3e9b5c5b3e9b5c5b3e9b5c5b3e`,
+      `${TRACE.reference} ${sha256Hex("trace")}`,
+    ]
+      .join("\n")
+      .replace("5f0ab1a1a1a7a3b0a0c7fd6ca0ef5d3e9b5c5b3e9b5c5b3e9b5c5b3e9b5c5b3e", envelope.evidence[0]!.sha256),
+  );
+  assert.match(envelope.evidence[0]!.sha256, /^[0-9a-f]{64}$/);
+  assert.notEqual(envelope.evidence[0]!.sha256, sha256Hex(PICTURE.bytes.toString("utf8")), "evidence is hashed as bytes, not as text");
+  assert.deepEqual(envelopeProblems(envelope, stored(), RESULT, kept), []);
+  // In whatever sequence the worker listed things, and whatever sequence the server kept them in.
+  assert.deepEqual(signed({ snapshots: [...SNAPSHOTS].reverse(), evidence: [PICTURE, TRACE] }), envelope);
+  assert.deepEqual(envelopeProblems(envelope, stored({ snapshots: [...SNAPSHOTS].reverse() }), RESULT, new Map([...kept].reverse())), []);
+  // A run with no evidence and no set signs that too.
+  const bare = signed({ bindingSets: [], evidence: [] });
+  assert.deepEqual(envelopeProblems(bare, stored({ bindingSets: [] }), RESULT, new Map()), []);
+  assert.throws(() => signResultEnvelope({ ...RUN, snapshots: SNAPSHOTS, bindingSets: SETS, resultText: RESULT, evidence: [] }, worker.publicKey));
+});
+
+test("an envelope that is not for this run, these sets, this result and this evidence does not stand", () => {
+  const envelope = signed();
+  const problems = (given: unknown, store = stored(), text = RESULT, evidence: ReadonlyMap<string, Buffer> = kept) => envelopeProblems(given, store, text, evidence);
+  // Signed by another key; altered after signing in any field; not an envelope at all.
+  assert.deepEqual(problems(signed({}, generateKeyPairSync("ed25519").privateKey)), [ENVELOPE_REFUSALS.signature]);
+  const altered: Partial<ResultEnvelope>[] = [
+    { runId: "b0000000-0000-4000-8000-000000000401" },
+    { workspaceId: RUN.projectId },
+    { projectId: RUN.workspaceId },
+    { resultSha256: "4".repeat(64) },
+    { snapshots: [envelope.snapshots[0]!] },
+    { bindingSets: [] },
+    { bindingSets: [{ snapshotId: "rules-r3", bindingsSha256: "5".repeat(64) }] },
+    { evidence: [envelope.evidence[0]!] },
+    { evidence: [{ ...envelope.evidence[0]!, sha256: "6".repeat(64) }, envelope.evidence[1]!] },
+  ];
+  for (const change of altered) assert.deepEqual(problems({ ...envelope, ...change }), [ENVELOPE_REFUSALS.signature], JSON.stringify(change).slice(0, 60));
+  for (const wrong of [undefined, null, "envelope", {}, { ...envelope, more: 1 }, { ...envelope, envelopeVersion: 2 }, { ...envelope, signature: `${envelope.signature}A` }, { ...envelope, snapshots: [...envelope.snapshots].reverse() }, { ...envelope, evidence: [envelope.evidence[0], envelope.evidence[0]] }]) {
+    assert.deepEqual(problems(wrong), [ENVELOPE_REFUSALS.malformed], JSON.stringify(wrong)?.slice(0, 60));
+  }
+  assert.deepEqual(problems(envelope, stored({ runKey: worker.privateKey })), [ENVELOPE_REFUSALS.key]);
+  assert.deepEqual(problems(envelope, stored({ runKey: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey })), [ENVELOPE_REFUSALS.key]);
+  // Genuinely signed, and for something else than the server stored for this run.
+  assert.deepEqual(problems(envelope, stored({ runId: "b0000000-0000-4000-8000-000000000401" })), [ENVELOPE_REFUSALS.run]);
+  assert.deepEqual(problems(envelope, stored({ projectId: RUN.workspaceId })), [ENVELOPE_REFUSALS.run]);
+  assert.deepEqual(problems(envelope, stored({ snapshots: [SNAPSHOTS[0]] })), [ENVELOPE_REFUSALS.snapshots]);
+  assert.deepEqual(problems(envelope, stored({ snapshots: [SNAPSHOTS[0], { ...SNAPSHOTS[1]!, sha256: "7".repeat(64) }] })), [ENVELOPE_REFUSALS.snapshots]);
+  assert.deepEqual(problems(envelope, stored({ bindingSets: [] })), [ENVELOPE_REFUSALS.sets]);
+  assert.deepEqual(problems(envelope, stored({ bindingSets: [{ snapshotId: "rules-r3", bindingsSha256: "8".repeat(64) }] })), [ENVELOPE_REFUSALS.sets]);
+  assert.deepEqual(problems(signed({ bindingSets: [] }), stored()), [ENVELOPE_REFUSALS.sets]);
+  // The result submitted is not, byte for byte, the one signed.
+  for (const text of [`${RESULT} `, RESULT.trimEnd(), RESULT.replace("unverified", "passed"), ""]) assert.deepEqual(problems(envelope, stored(), text), [ENVELOPE_REFUSALS.result], JSON.stringify(text));
+  // Evidence: one missing, one more, one altered, one under another's reference.
+  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, PICTURE.bytes]])), [ENVELOPE_REFUSALS.evidenceMissing]);
+  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([...kept, ["0a1b2c3d-0000-4000-8000-000000000003", Buffer.from("x")]])), [ENVELOPE_REFUSALS.evidenceMissing]);
+  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 254])], [TRACE.reference, TRACE.bytes]])), [ENVELOPE_REFUSALS.evidenceAltered]);
+  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, TRACE.bytes], [TRACE.reference, PICTURE.bytes]])), [ENVELOPE_REFUSALS.evidenceAltered]);
+  // Every reason is one of the fixed ones and holds nothing of what was handed over.
+  for (const reason of Object.values(ENVELOPE_REFUSALS)) assert.ok(!/[0-9a-f]{8}/.test(reason));
+});
+
+test("nothing signed for another purpose verifies as an envelope, and no field can run into the next", () => {
+  const envelope = signed();
+  const { signature: _signature, ...statement } = envelope;
+  assert.ok(signedEnvelopeText(statement).startsWith("releaseproof-result-envelope-v1\n"));
+  // The lengths of the lists are in the text: a snapshot cannot be read as a set, nor a set as evidence.
+  const moved = signedEnvelopeText({ ...statement, snapshots: [statement.snapshots[1]!], bindingSets: [{ snapshotId: statement.snapshots[0]!.id, bindingsSha256: statement.snapshots[0]!.sha256 }, ...statement.bindingSets] });
+  assert.notEqual(moved, signedEnvelopeText(statement));
+  // What has no one sequence has no text to sign.
+  assert.throws(() => signedEnvelopeText({ ...statement, evidence: [...statement.evidence].reverse() }));
+  assert.throws(() => signedEnvelopeText({ ...statement, snapshots: [statement.snapshots[0]!, statement.snapshots[0]!] }));
+  // A reference or an id that could hold a space or a line break is no envelope.
+  for (const reference of ["a b", "a\nb", "", "0A1B2C3D-0000-4000-8000-000000000001"]) assert.throws(() => signed({ evidence: [{ reference, bytes: Buffer.from("x") }] }));
+  for (const id of ["a b", "a\nb", ""]) assert.throws(() => signed({ snapshots: [{ id, sha256: "1".repeat(64) }] }));
+});
+
+test("none of this is used by a run, and nothing here or anywhere in the engine says a result is trusted", () => {
+  const src = path.join(import.meta.dirname, "../src");
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const file = path.join(dir, name);
+      if (statSync(file).isDirectory()) walk(file);
+      else if (/\.[cm]?[jt]sx?$/.test(file)) files.push(file);
+    }
+  };
+  walk(src);
+  const mine = path.join(src, "remote", "approved-verdict.ts");
+  const refers = /approved-verdict|approvedChecksOf|ApprovedChecks|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|NOT_CARRIED_OUT/;
+  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
+  const code = readFileSync(mine, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.equal((code.match(/trusted: false,/g) ?? []).length, 1, "trust is written once, as the constant false");
+  assert.doesNotMatch(code, /trusted\s*[:=]\s*true|verdictsTrusted/);
+  assert.match(code, /readonly trusted: false;/);
+});
