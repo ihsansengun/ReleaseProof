@@ -326,8 +326,8 @@ export const BindingEvidence = z.strictObject({
  */
 export type SignedSetOf<B extends BindingBody> = {
   /**
-   * The layout every binding of the set has. A set of version 2 that stands is, until the second part of that
-   * format's stage 3, not one whose wording has been looked at: nothing may carry it out.
+   * The layout every binding of the set has. A set of version 2 that stands has not had the rules of carrying
+   * a check out applied to it (that format's stage 4): nothing may carry it out.
    */
   readonly formatVersion: number;
   readonly snapshotId: string;
