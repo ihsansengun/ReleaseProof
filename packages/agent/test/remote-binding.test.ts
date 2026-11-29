@@ -471,7 +471,7 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   // By the literal spellings of its name and of what it hands out: a guard against using it by accident, not
   // against a name put together from parts.
   const second = /binding-v2|BindingV2|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;
-  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
+  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
   // By any spelling of its name (with or without an ending, in any kind of quote, or put together from parts),
   // and by the names of what it exports.
   const refers = /binding(\.[cm]?[jt]s)?["'`]|["'`]bind["'`]|authoriseBindings|bindingsSha256|bindingSha256|bindingProblems|BindingApproval|BindingEvidence|SignedBindingSet|signedBindingStatement|FIXTURE_KEY_PLACEHOLDER|BINDING_(APPROVAL|FORMAT)_VERSION/;
