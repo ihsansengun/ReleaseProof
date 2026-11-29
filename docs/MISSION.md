@@ -61,15 +61,15 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
-9. **Seen once in CI, not reproduced (29 November 2026):** "a request that fails in the last moments of a check
-   is not passed over" gave a verified check where the application had been asked. An independent review
-   showed by elimination where such a request can be lost: the runner passed over a request cancelled by its own
-   closing of a page. It no longer does (such a request, and any a page sends after its closing has begun, ends
-   the check as "page not at rest"). How the request came to be under way at that moment is not established, the
-   failure could not be made to happen again here with or without the change, and the new rule has no test of
-   its own that fails without it: it stays on this list until it has not recurred for some time. A page that
-   polls the application now and then may end unverified for it; the approver's list of what the application
-   sends by itself is the way out.
+9. **Unresolved, seen twice (29 November 2026: once in CI, once here; not in some twenty further runs):** the
+   test "a request that fails in the last moments of a check is not passed over" found a check verified
+   although the application had been asked for a request that it cut off. The cause is not known. Two places
+   where such a request could be lost were closed off and neither removed it (it was seen once more with the
+   first in place): the runner no longer passes over a request cancelled by its own closing of a page, and a
+   cancelled read counts as given up by its page only where that page is known and open. The test now prints
+   what the engine recorded, so that the next failure shows which path it took. It is on the plain path, which
+   no run uses; the protected path counts what reaches the application at the checkpoint. Until it is
+   understood, a failure of this test is this item and not a fault of the change under test.
 
 ## What the shop demonstration needs (found 29 November 2026)
 
