@@ -732,9 +732,29 @@ must cover are written.
    not seen follows the Unicode tables of the engine's runtime: another
    renderer on other tables may refuse where the engine renders, or the
    reverse, and never renders another text.
-   **2b (not started):** the safeguard reporting its
-   hits singly, with kind, place and a version, and the assignment of every
-   alternative of its lists to a row of the table.
+   **2b (done):** the safeguard as a module of its own
+   (`packages/agent/src/remote/safeguard.ts`), version 1. The runner's
+   lists were moved there unchanged and the runner reads them from there;
+   a test holds the runner's three answers against a copy of the lists as
+   they stood, for every listed word and for texts put together at random.
+   Every alternative is under one of seven kinds: `bound` (a bound, a
+   comparison, a range, an approximation, a symbol), `negation` (a
+   negation, or a sign written as a word), `change` (a verb of change or a
+   share: "adds", "doubles", "half", "twice", "increases", "decreases",
+   "reduces", "raises", "drops", "grows", "gains", "loses", a percentage),
+   `hedge`, `rate` ("by", "plus", "per", "each", "every", "extra",
+   "additional", "another", "times"), `otherwise` and `if`. Hits are
+   reported singly: for each kind, from the left, the longest match at a
+   place, the next looked for after it; hits of different kinds may
+   overlap. A hit's place is the span of the given text its characters
+   were rewritten from (case, space, marks of emphasis, apostrophes and
+   dashes are read through). A text that cannot be read piece by piece to
+   the same result as whole (letters put together across pieces) is not
+   placed at all, and whoever asks must refuse. Left to stage 3, which has
+   the binding: which place a hit stands in (the quote, an introducing
+   line, a heading), and the row of the table that needs to know where a
+   number taken from the quote stands ("by", "plus" and the like directly
+   before it). The single hits are read by nothing yet.
 3. Engine: the version 2 hashes with vectors, and the statement accepting
    either version. A version 2 binding parses and hashes and **is not
    carried out**. Negative suite: any operator but `equals`; a missing

@@ -311,6 +311,11 @@ export function validatePlan(
  * bound, an upper bound, a negation. English, and matched against the text in
  * lower case. One list, used wherever the engine asks what kind of comparison
  * a text states.
+ *
+ * These three are also part of the lists of the wording safeguard
+ * (remote/safeguard.ts), which have a version that is signed: a change here
+ * is a change of that list, and needs a new version number there. A test
+ * holds the safeguard against a copy of these as they stood.
  */
 export const WORDING = {
   atLeast: /\b(at least|or more|minimum|no less than|not less than|or greater|or above)\b/,
