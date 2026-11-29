@@ -45,7 +45,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
 | Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
-| Trusted verification, the rest | Binding format V2 stages 4 and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
+| Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | in review |
+| Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -164,7 +165,8 @@ fail, the approver would have to say which reads a page may give up (a field of 
 Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run uses any of the parts above.
 
 1. **The owner's decision on stage 3b** (first of the decisions below). Stages 4 and 5 of binding format
-   version 2 follow from it: the runner carrying version 2 out with the drawing time, and the approval screens.
+   version 2 follow from it: signed version 2 sets handed to the runner and version 1 no longer carried out
+   (4b), and the approval screens. The runner's own part, the drawing time, does not wait for it (4a).
 2. **Bindings stored, proposed and approved** in the dashboard and its database (TRUSTED-BINDING stage 5).
    The database work has not been tried on this machine; the hosted database is not to be touched without
    the owner's approval.
@@ -182,7 +184,7 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 
 ## Decisions the owner still has to make
 
-- **Binding format V2, stage 3b (blocks its merge and stages 4 and 5):** how the engine finds text that governs
+- **Binding format V2, stage 3b (blocks its merge and stages 4b and 5):** how the engine finds text that governs
   a quoted requirement from further up than the block directly above it. Three choices: judge and show a fixed
   window above the requirement; have the approver mark what governs it (recommended); or leave it as a stated
   limit. Written out in `docs/design/BINDING-FORMAT-V2.md` on the branch `claude/rpai-33-v2-stage3b` and on

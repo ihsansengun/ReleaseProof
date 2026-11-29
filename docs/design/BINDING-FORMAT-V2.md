@@ -364,6 +364,14 @@ For every reading (a `see`, a final reading, the held reading):
    engine's fixed moment before it, of which there is at least one, are that
    same number.** Earlier samples that differ are allowed and recorded.
    Something that is not a number never counts as the same.
+   *As built (stage 4, first part).* A sample takes about a third of a second,
+   because a full reading waits for the page to be at rest; so it is when a
+   sample was **read** that counts, not when it began. The reading is clean
+   only if the last sample is a number, the latest sample read a whole
+   moment (300 ms) or more before the last was read is that number, and so
+   is every sample since; there must be such a sample. A page that changes
+   its value shortly before the end of the drawing time and then keeps it
+   is therefore read as that value, as a page that draws in time should be.
 
 What follows, and what does not:
 
@@ -778,7 +786,20 @@ must cover are written.
    refusals) and that the confirmations signed are exactly that list.
    Until 3b a version 2 set that stands is not one whose wording has been
    looked at.
-4. Engine: version 2 carried out, with the drawing time in every reading
+4. **4a (done):** the runner carries out a version 2 binding handed to it
+   directly, with the drawing time in every reading and the held reading as
+   defined here, and refuses one that is not whole or whose text is not the
+   text this engine renders. Version 1 is carried out as before. Nothing
+   hands the runner a version 2 binding from a signed set: that waits for
+   3b. A page that is not at rest within the engine's own limit for rest
+   (ten seconds) still ends as not at rest, not as not drawn in time; with a
+   drawing time above ten seconds that limit, not the drawing time, is what
+   ends such a reading. Not done: refusing at approval a binding whose worst
+   case exceeds what a run allows (stage 5), and the new reason in the
+   result format (stage 6 of RPAI-33). **4b (not started, after 3b):** the
+   runner's whole suite moved to version 2 and version 1 no longer carried
+   out. The whole of stage 4 as designed:
+   Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for
    the drawing time: a placeholder within and beyond the time; a value that

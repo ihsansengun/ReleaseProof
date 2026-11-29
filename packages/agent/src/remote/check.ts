@@ -26,6 +26,7 @@ import { randomBytes } from "node:crypto";
 import { selectors, type Browser, type BrowserContext, type CDPSession, type Locator, type Page, type Request } from "playwright";
 import { SECRET_FIELDS } from "../execute/capture.ts";
 import { bindingProblems, bindingSha256, FIXTURE_KEY_PLACEHOLDER, type Binding } from "./binding.ts";
+import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";
 import { sha256Hex } from "./request.ts";
 import { asRead, NOT_EQUALITY } from "./safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
@@ -47,6 +48,11 @@ export const UNVERIFIED_REASONS = [
   /** The element is a heading, a label or a field: not a place a value is shown. */
   "element-not-a-value",
   "reading-not-a-number",
+  /**
+   * Format version 2 only. By the end of the approved drawing time the page did not show one number that
+   * stayed: it was not at rest, or showed no number, or showed one that had only just changed.
+   */
+  "not-drawn-in-time",
   "secret-field-literal",
   "write-not-as-expected",
   /** A write was sent, and the browser does not say it came from the document the engine opened, at its bound address. */
@@ -583,6 +589,10 @@ export const CHECK_LIMITS = {
   restMs: 10_000,
   /** Between two tries of a `see` after a write. */
   retryMs: 500,
+  /** Format version 2: between the beginnings of two samples of a value, at the least. A sample takes longer than this itself. */
+  sampleMs: 100,
+  /** Format version 2: the moment, ending when the last sample was read, over which the value must have been the same. */
+  stableMs: 300,
   /** The fixture call, and the size of its answer. */
   fixtureMs: 15_000,
   fixtureAnswerBytes: 65_536,
@@ -615,7 +625,11 @@ export type CheckOptions = {
   /** The target's address. Only its origin is used: a binding's paths are paths of the origin. */
   readonly baseUrl: string;
   readonly runId: string;
-  readonly binding: Binding;
+  /**
+   * A binding of format version 1 or 2. One of version 2 is carried out with its approved drawing time in
+   * every reading. Nothing hands this a version 2 binding from a signed set: the note in binding-v2.ts says why.
+   */
+  readonly binding: Binding | BindingV2;
   /** The text of the criteria snapshot the binding is for, whole and exactly as approved. */
   readonly criteria: string;
   /** The whole check may take this long. Default: a time worked out from the binding. */
@@ -638,12 +652,25 @@ async function sleepUntil(moment: number): Promise<void> {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 /** The key the engine puts into a fixture's body: its own for the run and the exact binding. */
-export const fixtureKey = (runId: string, binding: Binding) => `rp-${sha256Hex(`${runId}\n${bindingSha256(binding)}`).slice(0, 24)}`;
+export const fixtureKey = (runId: string, binding: Binding | BindingV2) => `rp-${sha256Hex(`${runId}\n${hashOf(binding)}`).slice(0, 24)}`;
+
+/** Whether a binding says it is of format version 2. What says so is held to the whole shape of that version before it is carried out. */
+const second = (binding: Binding | BindingV2): binding is BindingV2 => (binding as { formatVersion?: unknown }).formatVersion === 2;
+/** A binding's hash, by its own version's rule: every field of a version 2 binding is in it. */
+const hashOf = (binding: Binding | BindingV2): string => (second(binding) ? bindingV2Sha256(binding) : bindingSha256(binding));
 
 /** How long a check may take if the caller sets no limit: its steps and readings at the engine's limits, and the approved settling time. */
-export function defaultLimitMs(binding: Binding): number {
+export function defaultLimitMs(binding: Binding | BindingV2): number {
   const pages = binding.steps.length + binding.settling.readings;
-  return 30_000 + pages * 20_000 + binding.settling.within * 3_000;
+  const plain = 30_000 + pages * 20_000 + binding.settling.within * 3_000;
+  if (!second(binding)) return plain;
+  // Version 2: every reading takes its drawing time. A `see` is tried for as long as the settling time, and a try
+  // that has begun is finished; the held reading stays for the drawing time and the settling time, and may wait
+  // out the settling time after the last write besides.
+  const sees = binding.steps.filter((step) => step.kind === "see").length;
+  const draw = binding.drawing.within * 1_000;
+  const settle = binding.settling.within * 1_000;
+  return plain + sees * (settle + 2 * draw) + binding.settling.readings * draw + 2 * (draw + settle);
 }
 
 /**
@@ -653,11 +680,13 @@ export function defaultLimitMs(binding: Binding): number {
  * design; everything else is `unverified` with one reason.
  */
 export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord> {
-  const { binding } = options;
+  const given = options.binding;
+  // The fields both versions have, read as those of version 1: what is of version 2 alone is read from `given`.
+  const binding = given as Binding;
   const began = now();
   const base = {
     bindingId: binding.id,
-    bindingSha256: bindingSha256(binding),
+    bindingSha256: second(given) ? (BindingV2.safeParse(given).success ? bindingV2Sha256(given) : "") : bindingSha256(binding),
   };
   const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
   const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0 } as const;
@@ -665,7 +694,16 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   // Against the criteria text first: a binding for another text is not looked at further.
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
   const refused = [...againstText, ...checkProblems(binding)];
+  if (second(given)) {
+    // Version 2: the whole shape of that version, its own rules, and that the text shown to the approver is the
+    // text this engine renders for the binding and the criteria. Nothing of version 2 is carried out on less.
+    const shaped = BindingV2.safeParse(given);
+    const more = !shaped.success ? ["it is not a binding of format version 2"] : FORMAT_2.problems(shaped.data, typeof options.criteria === "string" ? options.criteria : undefined);
+    for (const problem of more) if (!refused.includes(problem)) refused.push(problem);
+  }
   if (refused.length > 0) return record({ outcome: "unverified", reason: "binding-refused", refused, ...nothing });
+  /** Version 2: how long a page is given, after its load, to show its value. Version 1 has none. */
+  const drawMs = second(given) ? given.drawing.within * 1_000 : undefined;
   const expected = expectedInUnit(binding.expected.value, binding.observation.unit)!;
 
   let origin: string;
@@ -677,7 +715,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     return record({ outcome: "unverified", reason: "setup-failed", expected, ...nothing });
   }
 
-  const deadline = began + (options.limitMs ?? defaultLimitMs(binding));
+  const deadline = began + (options.limitMs ?? defaultLimitMs(given));
   let givenUp = false;
   const inTime = () => {
     // A check that has been given up does nothing more to the application.
@@ -707,7 +745,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     inTime();
     // 1. Setup. The fixture call is made from here, outside any browser context: nothing it sets is carried into one.
     let fixtureAnswer: Record<string, unknown> | undefined;
-    if (binding.setup.kind === "fixture") fixtureAnswer = await callFixture(origin, binding.setup, fixtureKey(options.runId, binding), deadline);
+    if (binding.setup.kind === "fixture") fixtureAnswer = await callFixture(origin, binding.setup, fixtureKey(options.runId, given), deadline);
 
     // 2. A browser context with nothing stored, set as the approver saw the application.
     await registerEngine();
@@ -825,7 +863,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
           let problem: UnverifiedReason | undefined;
           let value: string | undefined;
           try {
-            value = await readOnce(context, watch, origin, step.reading, deadline);
+            value = await readOnce(context, watch, origin, step.reading, deadline, drawMs);
           } catch (stop) {
             if (!(stop instanceof Stop)) throw stop;
             problem = stop.reason;
@@ -834,7 +872,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
           if (value === want) break;
           // After a write the application may take the approved time to show it. Before any write, there is nothing to wait for.
           const until = lastWriteAt === undefined ? 0 : lastWriteAt + binding.settling.within * 1_000;
-          const waitable = problem === undefined || problem === "element-missing" || problem === "element-not-displayed" || problem === "reading-not-a-number";
+          const waitable = problem === undefined || problem === "element-missing" || problem === "element-not-displayed" || problem === "reading-not-a-number" || problem === "not-drawn-in-time";
           if (!waitable) throw new Stop(problem!);
           if (now() >= until) throw new Stop(problem ?? "condition-not-met");
           await sleep(Math.min(CHECK_LIMITS.retryMs, until - now(), deadline - now()));
@@ -858,7 +896,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       sound();
       const afterMs = Math.floor(now() - began);
       try {
-        const value = await readOnce(context, watch, origin, binding.observation, deadline);
+        const value = await readOnce(context, watch, origin, binding.observation, deadline, drawMs);
         progress.finalReadings.push({ afterMs, value });
         if (value !== expected) progress.contradictionSeen = true;
       } catch (stop) {
@@ -884,9 +922,15 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       // And it may be what a page shows before it has drawn its value, or before it corrects it. One more reading
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
       const afterMs = Math.floor(now() - began);
-      const held = await readHeld(context, watch, origin, binding.observation, binding.settling.within * 1_000, deadline);
-      progress.finalReadings.push({ afterMs, value: held[0] }, { afterMs: Math.floor(now() - began), value: held[1] });
-      if (held[0] !== expected || held[1] !== expected) progress.contradictionSeen = true;
+      const settleMs = binding.settling.within * 1_000;
+      const held: [string, string | undefined] =
+        drawMs === undefined
+          ? await readHeld(context, watch, origin, binding.observation, settleMs, deadline)
+          : await readHeldDrawn(context, watch, origin, binding.observation, drawMs, settleMs, lastWriteAt, deadline);
+      const endMs = Math.floor(now() - began);
+      // In the hold of version 2 a sample that is not a number ends it: recorded as that, and as no value.
+      progress.finalReadings.push({ afterMs, value: held[0] }, held[1] === undefined ? { afterMs: endMs, problem: "reading-not-a-number" } : { afterMs: endMs, value: held[1] });
+      if (held[0] !== expected || (held[1] !== undefined && held[1] !== expected)) progress.contradictionSeen = true;
       const stood = verified ? expected : values[0];
       if (held[0] !== stood || held[1] !== stood) throw new Stop("final-readings-disagree");
     }
@@ -1391,6 +1435,7 @@ async function openPage(context: BrowserContext, watch: Watch, origin: string, p
     navigations.unknown = true;
   }
   const answer = await page.goto(address, { waitUntil: "load", timeout: Math.max(1, Math.min(CHECK_LIMITS.actionMs, deadline - now())) }).catch(() => null);
+  LOADED.set(page, now());
   if (watch.wrong !== undefined) throw new Stop(watch.wrong);
   if (!answer || answer.status() < 200 || answer.status() > 299 || answer.request().redirectedFrom() !== null) throw new Stop("address-not-bound");
   await atRest(page, watch, deadline);
@@ -1703,20 +1748,88 @@ const ACT_ON = `function () {
 }`;
 
 /** The number a displayed element shows, read from its one node; and the same again after a moment, or it is not at rest. */
-async function readShown(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number): Promise<string> {
-  const read = async () => {
-    const { facts } = await displayed(page, watch, reading.locator, deadline, true);
-    if (!facts.value) throw new Stop("element-not-a-value");
-    // Still the page that was opened: nothing has taken it elsewhere while it was read.
-    await pageAt(page, origin, reading.path);
-    const value = readStrictNumber(String(facts.text).trim(), reading.valueKind, reading.unit);
-    if (value === undefined) throw new Stop("reading-not-a-number");
-    return value;
-  };
+async function readShown(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number): Promise<string> {
+  if (drawMs !== undefined) {
+    // Version 2. A page that was not at rest by the end of its drawing time is not read at all.
+    const end = (LOADED.get(page) ?? -Infinity) + drawMs;
+    if (!(now() <= end)) throw new Stop("not-drawn-in-time");
+    return sampledTo(page, watch, origin, reading, deadline, end);
+  }
+  const read = () => sampleOf(page, watch, origin, reading, deadline);
   const value = await read();
   await sleep(CHECK_LIMITS.quietMs);
   if ((await read()) !== value) throw new Stop("page-not-at-rest");
   return value;
+}
+
+/** When the browser said a page the engine opened had loaded: what a drawing time is counted from. */
+const LOADED = new WeakMap<Page, number>();
+
+/** One full reading under all the rules: one element, displayed, a place a value is shown, a number by the strict grammar. */
+async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number): Promise<string> {
+  const { facts } = await displayed(page, watch, reading.locator, deadline, true);
+  if (!facts.value) throw new Stop("element-not-a-value");
+  // Still the page that was opened: nothing has taken it elsewhere while it was read.
+  await pageAt(page, origin, reading.path);
+  const value = readStrictNumber(String(facts.text).trim(), reading.valueKind, reading.unit);
+  if (value === undefined) throw new Stop("reading-not-a-number");
+  return value;
+}
+
+/** In a hold, a sample that was not the number held: another number, or (`value` absent) not a number. */
+class Differs extends Error {
+  constructor(readonly value: string | undefined) {
+    super("differs");
+  }
+}
+
+/**
+ * Version 2. Samples a value on an open page, one sample after another, until a sample has begun at `end` or
+ * later; the reading is the number of that last sample, if `stayedNumber` says it stayed. A sample that finds the
+ * element missing, not displayed or not a number is a sample without a number, and the sampling goes on; one
+ * that stops for another reason ends the reading with that reason.
+ *
+ * With `held`, every sample must be that number: the first that is not ends the sampling with `Differs`.
+ */
+async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string): Promise<string> {
+  if (end > deadline) throw new Stop("time-ran-out");
+  const samples: DrawnSample[] = [];
+  for (;;) {
+    if (watch.wrong !== undefined) throw new Stop(watch.wrong);
+    const begun = now();
+    if (begun >= deadline) throw new Stop("time-ran-out");
+    let value: string | undefined;
+    try {
+      value = await sampleOf(page, watch, origin, reading, deadline);
+    } catch (stop) {
+      if (!(stop instanceof Stop) || (stop.reason !== "element-missing" && stop.reason !== "element-not-displayed" && stop.reason !== "reading-not-a-number")) throw stop;
+    }
+    if (held !== undefined && value !== held) throw new Differs(value);
+    samples.push(value === undefined ? { read: now() } : { read: now(), value });
+    if (begun >= end) break;
+    await sleepUntil(Math.min(begun + CHECK_LIMITS.sampleMs, end));
+  }
+  const value = stayedNumber(samples, CHECK_LIMITS.stableMs);
+  if (value === undefined) throw new Stop("not-drawn-in-time");
+  return value;
+}
+
+/** One sample of a value: when it had been read, and the number it found, if it found one. */
+export type DrawnSample = { readonly read: number; readonly value?: string };
+
+/**
+ * Version 2: the number a run of samples ends on, if it stayed. The last sample is a number; so is the latest
+ * sample read a whole moment or more before the last was read, of which there must be one; and that one and
+ * every sample since are the same number. Earlier samples may be anything. Something that is not a number
+ * never counts as the same. A sample takes a moment itself, so it is when a sample was read that counts.
+ */
+export function stayedNumber(samples: readonly DrawnSample[], momentMs: number): string | undefined {
+  const last = samples[samples.length - 1];
+  if (last === undefined || last.value === undefined) return undefined;
+  let from = samples.length - 2;
+  while (from >= 0 && samples[from]!.read > last.read - momentMs) from -= 1;
+  if (from < 0) return undefined;
+  return samples.slice(from).every((sample) => sample.value === last.value) ? last.value : undefined;
 }
 
 /**
@@ -1725,10 +1838,10 @@ async function readShown(page: Page, watch: Watch, origin: string, reading: Read
  * shown; its text; a number by the strict grammar. The page is closed again.
  * Returns the number in plain decimal form.
  */
-async function readOnce(context: BrowserContext, watch: Watch, origin: string, reading: Reading, deadline: number): Promise<string> {
+async function readOnce(context: BrowserContext, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number): Promise<string> {
   const page = await openPage(context, watch, origin, reading.path, deadline);
   try {
-    return await readShown(page, watch, origin, reading, deadline);
+    return await readShown(page, watch, origin, reading, deadline, drawMs);
   } finally {
     await closeByEngine(watch, page);
   }
@@ -1749,6 +1862,30 @@ async function readHeld(context: BrowserContext, watch: Watch, origin: string, r
     await sleepUntil(opened + holdMs);
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
     return [first, await readShown(page, watch, origin, reading, deadline)];
+  } finally {
+    await closeByEngine(watch, page);
+  }
+}
+
+/**
+ * The held reading of version 2: one page, kept open from its opening until the later of (its load, the drawing
+ * time and the settling time) and (the last write and the settling time). Its first reading is made as any
+ * reading is, at the end of the drawing time; from then to the end every sample must be that number, and the
+ * end is read as a reading is. Returns the first reading and the last; or, if a sample in the hold was another
+ * number or not a number, the first reading and that (absent for not a number).
+ */
+async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: string, reading: Reading, drawMs: number, settleMs: number, lastWriteAt: number | undefined, deadline: number): Promise<[string, string | undefined]> {
+  const page = await openPage(context, watch, origin, reading.path, deadline);
+  try {
+    const loaded = LOADED.get(page) ?? -Infinity;
+    const first = await readShown(page, watch, origin, reading, deadline, drawMs);
+    const end = Math.max(loaded + drawMs + settleMs, (lastWriteAt ?? -Infinity) + settleMs);
+    try {
+      return [first, await sampledTo(page, watch, origin, reading, deadline, end, first)];
+    } catch (differs) {
+      if (!(differs instanceof Differs)) throw differs;
+      return [first, differs.value];
+    }
   } finally {
     await closeByEngine(watch, page);
   }
