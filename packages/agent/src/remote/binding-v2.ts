@@ -207,16 +207,23 @@ function surroundings(criteria: string, start: number, end: number) {
   // Code fences: opened by three or more of one sign (a backtick fence with no backtick after it on its line),
   // closed by a line of the same sign, at least as many, and nothing else. One that is never closed is no fence.
   const fenced: boolean[] = lines.map(() => false);
+  // For each sign, the shortest opening that found no close: none at least as long, further down, finds one either.
+  const unclosed: Record<string, number> = { "`": Infinity, "~": Infinity };
   for (let at = 0; at < lines.length; at++) {
     const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[at]!);
     if (!open || (open[1]!.startsWith("`") && open[2]!.includes("`"))) continue;
+    const sign = open[1]![0]!;
+    if (open[1]!.length >= unclosed[sign]!) continue;
     let close = at + 1;
     while (close < lines.length) {
       const found = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[close]!);
-      if (found && found[1]![0] === open[1]![0] && found[1]!.length >= open[1]!.length) break;
+      if (found && found[1]![0] === sign && found[1]!.length >= open[1]!.length) break;
       close++;
     }
-    if (close >= lines.length) continue;
+    if (close >= lines.length) {
+      unclosed[sign] = open[1]!.length;
+      continue;
+    }
     for (let line = at; line <= close; line++) fenced[line] = true;
     at = close;
   }

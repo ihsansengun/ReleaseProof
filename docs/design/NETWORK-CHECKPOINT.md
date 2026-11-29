@@ -495,10 +495,17 @@ The checkpoint counted its own ending of a request, after the browser had gone a
 as the application failing. A page that gives up a read of its own at the wrong moment therefore made a check
 unverified with the reason "request-failed", now and then: this failed a test in CI once. It erred to the safe
 side, and it was wrong: this note already said that a browser gone first is not the application's failure, and
-the code did so only once an answer had begun. Now it does so from the start. The request stays counted as
-forwarded; the engine, which sees the page give it up, judges it by its own rules (a read given up never lets
-a check end failed; a write given up stops the check). An application that says nothing to a browser that
-stays is counted as before.
+the code did so only once an answer had begun. Now it does so from the start. A request that had been sent on
+stays counted as forwarded (one given up before the connection to the application stood is counted as nothing,
+and nothing reached the application); the engine, which sees the page give it up, judges it by its own rules
+(a read given up never lets a check end failed; a write given up stops the check). An application that says
+nothing to a browser that stays is counted as before, and so is a request cut off by the checkpoint itself
+(its connection's time was up, or what came on the connection was no request): the browser gave nothing up.
+
+What this means, plainly: a read that a page asks for and gives up before the application answers no longer
+makes a check unverified by itself, even if the application would never have answered it or would have
+answered with an error. The check can be verified with it, never failed. That was already so for a read given
+up after its answer had begun.
 
 ## Stages
 

@@ -1166,15 +1166,32 @@ test("the checkpoint is used by no run: only by the part that carries a check ou
 test("a browser that gives its request up before any answer is not counted as the application failing", async () => {
   const app = await plainApp();
   const origin = `http://127.0.0.1:${app.port}`;
-  const checkpoint = await openCheckpoint({ origins: [origin], shorter: { upstreamMs: 400, connectionMs: 5_000 } });
-  // Sent on, and then the browser's side goes away while the application has not answered.
-  await sendRaw(checkpoint, `GET ${origin}/hangs HTTP/1.1\r\nHost: 127.0.0.1:${app.port}\r\n${CHECKPOINT_MARK_HEADER}: ${checkpoint.mark}\r\n\r\n`, (socket) => setTimeout(() => socket.destroy(), 150));
-  // Longer than the application's allowed silence: nothing is counted later either.
-  await pause(700);
-  assert.deepEqual(outcomes(checkpoint), [`forwarded GET ${origin}/hangs`]);
-  // An application that says nothing to a browser that stays is counted, as before.
-  assert.equal((await viaProxy(checkpoint, "GET", `${origin}/hangs`, { [CHECKPOINT_MARK_HEADER]: checkpoint.mark })).status, 502);
-  assert.deepEqual(outcomes(checkpoint), [`forwarded GET ${origin}/hangs`, `forwarded GET ${origin}/hangs`, `upstream-failed GET ${origin}/hangs`]);
-  await checkpoint.close();
-  await app.close();
+  const checkpoint = await openCheckpoint({ origins: [origin], shorter: { upstreamMs: 1_500, connectionMs: 20_000 } });
+  const short = await openCheckpoint({ origins: [origin], shorter: { upstreamMs: 5_000, connectionMs: 400 } });
+  try {
+    // Sent on, and then the browser's side goes away, once the application has the request and has not answered.
+    const gone = sendRaw(checkpoint, `GET ${origin}/hangs HTTP/1.1\r\nHost: 127.0.0.1:${app.port}\r\n${CHECKPOINT_MARK_HEADER}: ${checkpoint.mark}\r\n\r\n`, (socket) => {
+      const look = setInterval(() => {
+        if (app.seen.length === 0) return;
+        clearInterval(look);
+        socket.destroy();
+      }, 10);
+    });
+    await gone;
+    // Longer than the application's allowed silence: nothing is counted later either.
+    await pause(2_000);
+    assert.deepEqual(outcomes(checkpoint), [`forwarded GET ${origin}/hangs`]);
+    // An application that says nothing to a browser that stays is counted, as before.
+    assert.equal((await viaProxy(checkpoint, "GET", `${origin}/hangs`, { [CHECKPOINT_MARK_HEADER]: checkpoint.mark })).status, 502);
+    assert.deepEqual(outcomes(checkpoint), [`forwarded GET ${origin}/hangs`, `forwarded GET ${origin}/hangs`, `upstream-failed GET ${origin}/hangs`]);
+    // And so is a request cut off by the checkpoint itself, when its connection's time is up: the browser gave nothing up.
+    await viaProxy(short, "GET", `${origin}/hangs`, { [CHECKPOINT_MARK_HEADER]: short.mark }).catch(() => undefined);
+    // (The browser's side hears of the cut a moment before the count is made.)
+    for (let waited = 0; waited < 3_000 && outcomes(short).length < 2; waited += 50) await pause(50);
+    assert.deepEqual(outcomes(short), [`forwarded GET ${origin}/hangs`, `upstream-failed GET ${origin}/hangs`]);
+  } finally {
+    await checkpoint.close();
+    await short.close();
+    await app.close();
+  }
 });

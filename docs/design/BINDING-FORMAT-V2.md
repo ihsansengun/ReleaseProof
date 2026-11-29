@@ -693,10 +693,10 @@ must cover are written.
      bound until it is shorter.
    - **What a heading is, is read simply, and the text's own label says
      so** ("as far as the engine tells a heading"): up to three spaces, one
-     to six "#", space, and text; or the lines of a paragraph with a line
+     to six "#", a blank, and text; or the lines of a paragraph with a line
      of "=" or "-" under it, above the quote, unless a line of that
      paragraph begins an item, a row or a quotation or is set in by four
-     spaces. Lines of a code fence are not looked at: a fence opens with
+     spaces or a tab. Lines of a code fence are not looked at: a fence opens with
      three or more backticks or tildes (backticks: with no backtick after
      them on the line) and closes with a line of the same sign, at least as
      many, and nothing else; one that is never closed is no fence. A line

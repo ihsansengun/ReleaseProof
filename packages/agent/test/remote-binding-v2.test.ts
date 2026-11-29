@@ -363,6 +363,14 @@ test("what stands around a quote is shown with it: its headings, the rest of its
   const began = Date.now();
   assert.deepEqual(interpretationOf(base(slow, Q), slow), { ok: false, refusal: "more text stands around the quote than can be shown" });
   assert.ok(Date.now() - began < 2_000, `${Date.now() - began} ms`);
+  // Nor do a great many openings of a fence that is never closed.
+  for (const opening of ["~~~x", "```x", "~~~~", "````"]) {
+    const many = `${`${opening}\n`.repeat(35_000)}\n# Upper limits\n\n${Q}\n`;
+    const from = Date.now();
+    const text = textOf(base(many, Q), many);
+    assert.ok(text.includes("the outermost first:\n> # Upper limits\n"), opening);
+    assert.ok(Date.now() - from < 2_000, `${opening}: ${Date.now() - from} ms`);
+  }
   // More than can be shown, in any of the five: nothing is rendered. Six hundred code units with their line breaks are shown; one more is not.
   const of = (length: number) => "w".repeat(length);
   const places: ((much: string) => string)[] = [(much) => `${much}\n${Q}\n`, (much) => `${Q}\n${much}\n`, (much) => `${much}\n\n${Q}\n`, (much) => `${Q}\n\n${much}\n`, (much) => `# ${much.slice(2)}\n\nx\n\n${Q}\n\nx\n`];
