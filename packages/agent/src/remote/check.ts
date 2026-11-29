@@ -1194,8 +1194,9 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     // anything of a page (script, style, picture) given up, and anything that fails otherwise, stops the check
     // as before.
     // Only where the page it came from is known and open: of a request whose page cannot be told, it cannot be
-    // said that the page gave it up.
-    if (cancelled && page && !page.isClosed() && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void givenUp();
+    // said that the page gave it up. (Behind tickets as it was: there, what reached the application is counted
+    // where the tickets are read.)
+    if (cancelled && page && (watch.behindTickets || !page.isClosed()) && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void givenUp();
     // A request that fails because its answer sent the browser to a host the engine blocks is that, and not a
     // failure of the application's. The browser may tell of the failure before it tells of the answer: the answer
     // is asked for, and until it is known the request counts as in flight, so that no step goes on without it.

@@ -63,13 +63,21 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 
 9. **Unresolved, seen twice (29 November 2026: once in CI, once here; not in some twenty further runs):** the
    test "a request that fails in the last moments of a check is not passed over" found a check verified
-   although the application had been asked for a request that it cut off. The cause is not known. Two places
-   where such a request could be lost were closed off and neither removed it (it was seen once more with the
-   first in place): the runner no longer passes over a request cancelled by its own closing of a page, and a
-   cancelled read counts as given up by its page only where that page is known and open. The test now prints
-   what the engine recorded, so that the next failure shows which path it took. It is on the plain path, which
-   no run uses; the protected path counts what reaches the application at the checkpoint. Until it is
-   understood, a failure of this test is this item and not a fault of the change under test.
+   although the application had been asked for a request that it cut off. The cause is not known. Three
+   changes were made on the plain path, each of which can only make a check unverified: the runner no longer
+   passes over a request cancelled by its own closing of a page; a request a page sends after its closing has
+   begun ends the check; and a cancelled read counts as given up by its page only where that page is known and
+   open. The failure was seen once more with the first of these in place, so that one is not the fix; the other
+   two have not been tried against it. The test now prints what the engine recorded. **A failure of that test
+   in which the application was asked and the check was verified is this item: its printed record is to be
+   added here. Any other failure of the test is a failure of the change under test.** Two paths remain that
+   none of the three covers, by an independent reading of the browser library: a request the library sends on
+   by itself without telling the engine (where it does not know the frame), and a request the application cut
+   off that the browser reports as cancelled on a page that is open (the record will then show a read given
+   up). All of this is on the plain path; the protected path counts what reaches the application at the
+   checkpoint. On the plain path a page that polls the application, or has something under way when it is
+   closed, may now end unverified; what the approver lists as sent by the application itself is exempt, but
+   only without a query.
 
 ## What the shop demonstration needs (found 29 November 2026)
 
