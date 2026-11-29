@@ -103,12 +103,13 @@ const SOCKET_PATH_BYTES = 107;
 const INSIDE = fileURLToPath(new URL("./isolated-inside.mjs", import.meta.url));
 /**
  * Names this browser asks for by itself, for no page: its maker's services for signing in, for updating its
- * parts, for the time and for messages. Measured, with the browser as it is shipped; a test holds the list
+ * parts, for the time, for messages, and (where a page has a form that is typed into) for what kind of
+ * fields a form has. Measured, with the browser as it is shipped; a test holds the list
  * against what the browser asks for. Behind the checkpoint every one of them is refused like anything else
  * that is not the target. The list is only for telling them, when they are counted, from a request nobody
  * can account for.
  */
-export const BROWSER_OWN_NAMES = Object.freeze(["accounts.google.com", "android.clients.google.com", "clients2.google.com", "update.googleapis.com", "www.google.com"] as const);
+export const BROWSER_OWN_NAMES = Object.freeze(["accounts.google.com", "android.clients.google.com", "clients2.google.com", "content-autofill.googleapis.com", "update.googleapis.com", "www.google.com"] as const);
 /** How often the browser's processes are looked at before the answer is that they could not be shown confined. */
 const LOOKS = 3;
 
