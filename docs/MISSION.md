@@ -46,6 +46,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
 | Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
 | Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | merged (#78), after six reviews: the first three and the fifth each found a high, all fixed; the fourth and sixth found none. Reads at particular instants, at most 0.3 s apart: not proof of what was shown between |
+| Binding format V2, pages that poll | Once a version 2 reading is made, a page that sends reads by itself is given up to a second and a half for one to be answered before it is closed; nothing is read in that time | in review |
 | Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 

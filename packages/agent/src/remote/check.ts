@@ -589,6 +589,12 @@ export const CHECK_LIMITS = {
   restMs: 10_000,
   /** Between two tries of a `see` after a write. */
   retryMs: 500,
+  /**
+   * Format version 2: how long a page that sends reads of its own by itself is given, once its reading has been
+   * made, for the read under way or the next one to be answered, so that it is not closed in the middle of one.
+   * Nothing is read in this time, and no reading is later for it.
+   */
+  answeredMs: 1_500,
   /** Format version 2: between the beginnings of two samples of a value, unless a sample takes longer than this itself. */
   sampleMs: 100,
   /** Format version 2: the moment before the last sample of a reading over which every sample must be the same number. */
@@ -1082,6 +1088,8 @@ type Watch = {
    */
   readonly behindTickets: boolean;
   readonly inFlight: Set<Request>;
+  /** How many requests the engine has been told of, of any kind, since the check began. */
+  sent: number;
   readonly closing: Set<Page>;
   openWindow(page: Page): ActWindow;
   closeWindow(window: ActWindow): Written[];
@@ -1103,6 +1111,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     leaveSuppressed: false,
     behindTickets: released !== undefined,
     inFlight: new Set(),
+    sent: 0,
     closing: new Set(),
     openWindow(page) {
       const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)) };
@@ -1206,6 +1215,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
   };
   context.on("request", (request) => {
     watch.inFlight.add(request);
+    watch.sent += 1;
     const url = toTarget(request);
     if (url) seen();
     // Sent on by an answer to a request the engine let go: it goes under that one's ticket.
@@ -1947,7 +1957,10 @@ export function stayedNumber(samples: readonly DrawnSample[], end: number, momen
 async function readOnce(context: BrowserContext, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number): Promise<string> {
   const page = await openPage(context, watch, origin, reading.path, deadline);
   try {
-    return await readShown(page, watch, origin, reading, deadline, drawMs);
+    const sentAtRest = watch.sent;
+    const value = await readShown(page, watch, origin, reading, deadline, drawMs);
+    if (drawMs !== undefined) await answeredBeforeClosing(watch, sentAtRest, deadline);
+    return value;
   } finally {
     await closeByEngine(watch, page);
   }
@@ -1986,15 +1999,39 @@ async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: stri
     const loaded = LOADED.get(page) ?? -Infinity;
     // When the last read of the first reading began: the hold counts from there, with nothing between unlooked at.
     const lastRead = { begun: Number.NaN };
+    const sentAtRest = watch.sent;
     const first = await readShown(page, watch, origin, reading, deadline, drawMs, lastRead);
     const end = Math.max(loaded + drawMs + settleMs, (lastWriteAt ?? -Infinity) + settleMs);
     try {
-      return [first, await sampledTo(page, watch, origin, reading, deadline, end, first, lastRead)];
+      const last = await sampledTo(page, watch, origin, reading, deadline, end, first, lastRead);
+      await answeredBeforeClosing(watch, sentAtRest, deadline);
+      return [first, last];
     } catch (differs) {
       if (!(differs instanceof Differs)) throw differs;
       return [first, differs.found];
     }
   } finally {
     await closeByEngine(watch, page);
+  }
+}
+
+/**
+ * Version 2, once a reading has been made and before its page is closed. A page that sends reads of its own by
+ * itself (one that asks its application again every second, say) has one under way much of the time, and a page
+ * closed with a read under way ends the check as not at rest. So a page that has sent anything since it came to
+ * rest, or has something under way, is given a short time: until what is under way has been answered, or, if
+ * nothing is, until the next thing it sends has been. Then it is closed, with the longest time before its next.
+ *
+ * Nothing is read here: the reading was made, at its time, and is what it was. Everything the page sends is
+ * seen and counted as at any other time. A page that has sent nothing since it came to rest is not kept.
+ */
+async function answeredBeforeClosing(watch: Watch, sentAtRest: number, deadline: number): Promise<void> {
+  if (watch.sent === sentAtRest && watch.inFlight.size === 0) return;
+  const until = Math.min(deadline, now() + CHECK_LIMITS.answeredMs);
+  // With something under way, its answer is waited for; with nothing, the next thing sent and its answer.
+  const sentBefore = watch.inFlight.size > 0 ? -1 : watch.sent;
+  while (now() < until && watch.wrong === undefined) {
+    if (watch.inFlight.size === 0 && watch.sent !== sentBefore) return;
+    await sleep(5);
   }
 }
