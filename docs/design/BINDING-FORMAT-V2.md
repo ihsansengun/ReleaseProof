@@ -364,6 +364,72 @@ For every reading (a `see`, a final reading, the held reading):
    engine's fixed moment before it, of which there is at least one, are that
    same number.** Earlier samples that differ are allowed and recorded.
    Something that is not a number never counts as the same.
+   *As built (stage 4, first part).* The rule above, as written, with
+   these particulars:
+   - The page is brought to rest once, when it is opened. **A sample does
+     not wait for the page**: it reads what is shown, whether or not the
+     page has a request under way. (As first built, a sample waited for
+     rest; two reviews showed that this left to the page how long the
+     engine looked away, and it was taken out.)
+   - Samples begin a tenth of a second apart; the moment is four tenths of
+     a second; and the engine may go three tenths of a second without a read.
+   - **A page can keep the browser itself busy, and the engine reads through
+     the page's own thread, so the page decides when the engine can read.**
+     (The third review showed three ways to a clean reading through that.)
+     So the rule asks, besides what is written above, that the engine kept
+     reading. What counts is when the text itself was read (the instants
+     just before and after the element is asked for it), not when a sample
+     began or was over, since a sample does more than read the text. The
+     reading rests on every sample whose text had been read within the
+     moment before the last read began, or since; each is the same number;
+     the first had been read no more than three tenths of a second into the
+     moment; from the beginning of each read to the end of the next is no
+     more than three tenths of a second; one of them, other than the last,
+     had been read by the end of the time; and the last read began no more
+     than three tenths of a second after the end. In the hold, every sample
+     must be the number of its first reading, and three tenths of a second
+     from the beginning of one read to the end of the next gives no
+     verdict; that is counted from the last read of the hold's own first
+     reading, so that what a page does between its reading and its hold is
+     within the hold. (A review of the change below found that stretch left
+     uncounted: a page could show another number there for a second and a
+     half.) (The fourth review found that, counted from the ends of
+     samples, the engine could go about twice as long without reading the
+     text; that is what counting the reads themselves closes.)
+   - **The limit that remains, stated plainly (owner's decision, 29
+     November 2026: the strictest practical sampling rule within this
+     architecture, with the limit documented).** Sampling proves what was
+     observed at particular times, not what remained visible between
+     readings. A clean reading says: at every time the engine read the
+     value over the moment, at most three tenths of a second apart, it was
+     this number. It does not say the number was displayed without
+     interruption, and nothing the engine reports may say so. What a page
+     shows for less than three tenths of a second between two reads is not
+     seen, and a page that keeps the browser busy in bursts shorter than
+     that chooses the instants at which it is read. An application that
+     does that to show one number to the engine and another to a person is
+     falsifying what it shows, which the engine does not claim to detect
+     (the threat model of TRUSTED-BINDING.md). An honest page is read as
+     what it shows, or is not read: a page with one long task of its own of
+     a fifth of a second or more near the end of its time or in the hold,
+     or one that moves the value on the page as it is being read, can end
+     with no verdict. Reading what the browser
+     painted instead of the page's text would be a separate and larger
+     piece of work, not decided on.
+   - On a slow or loaded worker a sample can take longer than the engine may
+     go without a read, and then every reading ends not drawn in time: the
+     safe direction, and the page is not at fault. Measured: a sample takes
+     40 to 170 ms on an idle machine (72 at the middle), and with sixteen
+     busy processes on four cores up to 290.
+   - A page that polls its application (a read every second, say) is not
+     verifiable as built: version 2 closes a page just after a whole-second
+     drawing time, when such a read is often under way, and a read under way
+     at closing ends the check as not at rest. The safe direction, and a
+     loss against version 1.
+   - A page whose own read is still under way when the engine closes it
+     ends the check as not at rest, as before, whatever was read.
+   - The samples themselves are not kept in the record; the record holds
+     each reading's value or the reason it was not clean.
 
 What follows, and what does not:
 
@@ -387,8 +453,10 @@ What follows, and what does not:
 - **The held reading stays.** It is one page, kept open from its opening
   until the later of (its load, plus the drawing time, plus the settling
   time) and (the last write, plus the settling time). It is sampled
-  throughout, and its end is read as a reading is: stable over the engine's
-  moment. A sample in the hold that is another number, or not a number,
+  throughout, to a last sample that begins at its end. (As built, the hold
+  has its own rule, which is the stricter: every sample is the number of
+  its first reading, and the engine never goes more than three tenths of a
+  second without a read.) A sample in the hold that is another number, or not a number,
   gives no verdict. A verdict needs the same number at its first clean reading and at
   its end. This is longer than today's hold, never shorter.
 - A `failed` needs everything it needs today, on readings that are all
@@ -778,7 +846,28 @@ must cover are written.
    refusals) and that the confirmations signed are exactly that list.
    Until 3b a version 2 set that stands is not one whose wording has been
    looked at.
-4. Engine: version 2 carried out, with the drawing time in every reading
+4. **4a (done, after six reviews: the first three and the fifth each found
+   a high-severity way to a reading that should not have been clean, all
+   fixed; the fourth and the sixth found none; see "As built" under
+   "Drawing"):** the runner carries out a version 2 binding handed to it
+   directly, with the drawing time in every reading and the held reading as
+   defined here, and refuses one that is not whole or whose text is not the
+   text this engine renders. Version 1 is carried out as before, except
+   that the runner now holds what it is handed to the whole shape of the
+   version it names before carrying any of it out: what names neither version,
+   or is not whole, is refused where it was once carried out as far as it
+   went, or made the runner throw. The reason `not-drawn-in-time` is in the
+   runner's list of reasons; no result format carries it yet. Nothing
+   hands the runner a version 2 binding from a signed set: that waits for
+   3b. A page that is not at rest within the engine's own limit for rest
+   (ten seconds) still ends as not at rest, not as not drawn in time; with a
+   drawing time above ten seconds that limit, not the drawing time, is what
+   ends such a reading. Not done: refusing at approval a binding whose worst
+   case exceeds what a run allows (stage 5), and the new reason in the
+   result format (stage 6 of RPAI-33). **4b (not started, after 3b):** the
+   runner's whole suite moved to version 2 and version 1 no longer carried
+   out. The whole of stage 4 as designed:
+   Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for
    the drawing time: a placeholder within and beyond the time; a value that

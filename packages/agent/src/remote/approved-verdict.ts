@@ -92,8 +92,8 @@ const sha256OfBytes = (bytes: Buffer) => createHash("sha256").update(bytes).dige
  * set's snapshot, revision and format, and there is one set a snapshot.
  *
  * The denominator is the signed sets. A binding with no record was not
- * carried out and is unverified; a binding of version 2 is not carried out by
- * this engine yet and is unverified whatever is handed over for it. A record
+ * carried out and is unverified; a binding of version 2 is unverified whatever
+ * is handed over for it, since no signed set of version 2 is carried out yet. A record
  * for a binding that is in no signed set, a second record for one binding, or
  * a record whose outcome and reason do not fit, refuses the whole: nothing is
  * counted from a pile that holds something that should not be there.
