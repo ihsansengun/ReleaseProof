@@ -912,6 +912,55 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.ok(runs.some((run) => run.asked), "the server was asked in at least one run");
   });
 
+  // The same journey many times over, by hand, to find out what the engine was told in a run that ends verified
+  // although the application was asked (docs/MISSION.md, open item 9). Not part of the suite: it runs only when
+  // RP_CUT_ROUNDS says how many rounds, and it asserts nothing. One line a run that matters, and a count.
+  test("by hand: what the engine was told of a request cut off as its page is closed", { skip: !process.env.RP_CUT_ROUNDS }, async () => {
+    const rounds = Number(process.env.RP_CUT_ROUNDS);
+    const tally = { runs: 0, asked: 0, askedAndVerified: 0, askedAndSeen: 0, askedNotSeen: 0, askedNotSeenVerified: 0, askedSeenVerified: 0 };
+    for (let round = 0; round < rounds; round++) {
+      // The suite's own moments (2000 to 2700 ms after a page loads, 20 apart), or others: RP_CUT_FROM and RP_CUT_STEP.
+      const from = Number(process.env.RP_CUT_FROM ?? 2000);
+      const step = Number(process.env.RP_CUT_STEP ?? 20);
+      const moments = [0, 1, 2, 3].map((index) => from + ((round * 4 + index) % 36) * step);
+      await Promise.all(
+        moments.map(async (after) => {
+          const { baseUrl, server, ledger } = await app({
+            "GET /account": (shop) => html(`<p data-testid="balance">100</p><p data-testid="count">${shop.count}</p><script>setTimeout(() => fetch("/cut").catch(() => {}), ${after})</script>`),
+          });
+          const began = performance.now();
+          let arrived: number | undefined;
+          server.prependListener("request", (request) => {
+            if (request.url === "/cut") {
+              arrived ??= Math.round(performance.now() - began);
+              request.socket.destroy();
+            }
+          });
+          try {
+            const record = await carry({ browser, baseUrl, runId: `cccccccc-cccc-4ccc-8ccc-${String(round * 10_000 + after).padStart(12, "0")}`, binding: binding({ steps: [see("count", "0")] }) });
+            // Five pages are opened (one condition, three final readings, the hold): five requests. A sixth is the one cut off.
+            const seen = record.requestsSeen > 5;
+            tally.runs += 1;
+            if (arrived === undefined) return;
+            tally.asked += 1;
+            if (seen) tally.askedAndSeen += 1;
+            else tally.askedNotSeen += 1;
+            if (record.outcome === "verified") {
+              tally.askedAndVerified += 1;
+              if (seen) tally.askedSeenVerified += 1;
+              else tally.askedNotSeenVerified += 1;
+            }
+            if (!seen || record.outcome === "verified") console.log(`# cut ${after}: arrived ${arrived} ms; ${record.outcome}${record.reason ? ` (${record.reason})` : ""}; requestsSeen ${record.requestsSeen}; last reading at ${record.finalReadings.at(-1)?.afterMs} ms; check over at ${record.durationMs} ms`);
+          } finally {
+            server.closeAllConnections();
+            await new Promise((resolve) => server.close(resolve));
+          }
+        }),
+      );
+    }
+    console.log(`# ${JSON.stringify(tally)}`);
+  });
+
   // ---- an action reaches the document the engine looked at, or nothing ----
 
   /** A check whose typing is the last thing done in its page: nothing later looks at that page again. */

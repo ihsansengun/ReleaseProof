@@ -73,3 +73,69 @@ Numbers vary from run to run and from machine to machine. In no run made were th
   What to do with it is a decision: keep it as a known intermittent failure until the plain path is retired;
   restate what it claims for the plain path; or move its claim to the protected path, where it holds. It is
   not changed here.
+
+## In the runner itself (29 November 2026, later the same day)
+
+The above uses the browser library alone. To find out whether it is what happens in the failing test, the
+test's own journey was run many times through the check runner, by a harness in the runner's test file that
+is skipped unless asked for and asserts nothing:
+
+```
+cd packages/agent
+RP_CUT_ROUNDS=60 npx tsx --test --test-force-exit --test-name-pattern="by hand: what the engine was told" test/remote-check.test.ts
+RP_CUT_ROUNDS=90 RP_CUT_FROM=2380 RP_CUT_STEP=6 npx tsx --test ...   # aimed at the moments a page is being closed
+```
+
+A check of that journey opens five pages, so the engine sees five requests; the request the application cuts
+off is a sixth. For every run in which the application was asked for it, the harness says whether the engine
+was told (its count of requests), when the request arrived, and how the check ended.
+
+| Batch | Checks | Application asked | Engine told | of those, verified | Engine not told | of those, verified |
+|---|---|---|---|---|---|---|
+| The suite's moments | 240 | 190 | 189 | 0 | 1 | 1 |
+| The same | 360 | 274 | 274 | 0 | 0 | 0 |
+| The same | 360 | 290 | 290 | 0 | 0 | 0 |
+| Aimed at the closing | 360 | 260 | 258 | 0 | 2 | 2 |
+| **All** | **1,320** | **1,014** | **1,011** | **0** | **3** | **3** |
+
+The three:
+
+| Sent after its page loaded | Arrived (ms into the check) | Engine's last reading | Check over | Requests the engine saw |
+|---|---|---|---|---|
+| 2480 ms | 8495 | 8492 | 8596 | 5 |
+| 2560 ms | 8982 | 8976 | 9081 | 5 |
+| 2554 ms | 9083 | 9079 | 9183 | 5 |
+
+Each arrived three to six milliseconds after the stamp of the engine's last reading, which is taken once the
+engine has closed the page it held (the request was sent before or during the closing and reached the
+application just after it), and about a hundred milliseconds before the check was over. The record printed by
+the fourth sighting in CI (docs/MISSION.md, open item 9) is of the same kind: five requests seen, none given
+up, verified.
+
+**What this establishes.** In 1,014 runs in which the application was asked, the check ended verified exactly
+when the engine had not been told of the request, and never when it had. The failure of the test is a request
+that reaches the application just after its page has been closed and of which the runner is never told
+through the browser library's events: a few in a thousand of the runs in which the application is asked at
+these moments (the rate varies from batch to batch). It is not a fault in what the runner does with a request
+it is told of. Established for the harness's runs and, by its record, the fourth sighting.
+
+**Checked independently.** A reviewer set out to refute this and could not. The harness again: 186 asked, 2
+not told, both verified, 184 told, none verified. And a probe of the reviewer's own around the real runner,
+with its own listeners on the context and on each page, the page's close stamped on the server's clock, and
+300 ms of listening after the check: 278 asked in two runs, 1 not told (verified), 277 told (none verified);
+in that one, the page's close event at 8981.9 ms, the request at the application at 8984.6 ms, and no request
+event on the context or the page then or after. The reviewer also confirmed from the code that a request the
+runner is told of is always counted, before any rule, and that every one of the 277 came from the held page.
+Altogether: 1,478 asked, 6 not told and all 6 verified, 1,472 told and none verified.
+
+**What it does not establish.** Why the runner is not told (the first part of this file shows that the library
+does not tell, not why); whether the browser itself reported the request to the library, which was not
+measured in the runner (an observer on the browser's own channel, attached to every page, over five hundred
+or more asked runs, would settle it); and the two earliest sightings, of which no record was printed. In the
+reviewer's one case the application received the request twice, 0.4 ms apart, probably the browser trying
+again on a connection that was reset.
+
+**What it means for the test.** On the plain path the runner cannot see such a request, so the test asks for
+something the plain path cannot give every time. On the protected path such a request bears no ticket and is
+refused at the checkpoint before it reaches the application. What to do with the test is the owner's decision
+(docs/MISSION.md): it is left as it is, and will go on failing now and then, until that is made.
