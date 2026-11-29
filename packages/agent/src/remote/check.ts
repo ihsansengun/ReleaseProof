@@ -629,6 +629,8 @@ export const CHECK_LIMITS = {
   fixtureValueLength: 500,
   /** How long the browser is given to switch a page's script off before the page is closed. */
   leaveMs: 2_000,
+  /** After a page is left with its script on, how long what it sent on being left is given to be told of. */
+  leftMs: 250,
   /** How long a request that comes again on a used ticket is waited for to be told of by the browser as one that follows from the first. */
   followedMs: 1_000,
   /** Past the check's own limit, how long the browser is given before the check is given up and its context closed. */
@@ -1023,6 +1025,11 @@ type Watch = {
   blockedOtherHost: boolean;
   /** A page the engine closed had something registered to do on being left, which the engine kept it from. */
   leaveSuppressed: boolean;
+  /**
+   * What the browser sends goes nowhere but through what reads the engine's tickets: a request the engine has not
+   * let go is refused there, whoever does not tell the engine of it. A page is then left as a person leaves it.
+   */
+  readonly behindTickets: boolean;
   readonly inFlight: Set<Request>;
   readonly closing: Set<Page>;
   openWindow(page: Page): ActWindow;
@@ -1043,6 +1050,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: B
     wrong: undefined,
     blockedOtherHost: false,
     leaveSuppressed: false,
+    behindTickets: released !== undefined,
     inFlight: new Set(),
     closing: new Set(),
     openWindow(page) {
@@ -1215,6 +1223,16 @@ const LEAVING = new Set(["pagehide", "unload", "visibilitychange", "freeze"]);
 async function closeByEngine(watch: Watch, page: Page): Promise<void> {
   if (page.isClosed()) return;
   watch.closing.add(page);
+  if (watch.behindTickets) {
+    // Left as a person leaves it: what it registered for being left is run. What it sends then is judged by what
+    // is sent and not by its having something registered. A request it sends that the engine is told of is
+    // counted like any other (a write nobody approved ends the check); one the engine is not told of bears no
+    // ticket and is refused where the tickets are read, and that refusal ends the check when it is counted.
+    await page.close().catch(() => {});
+    // What the page sent as it was left is given a moment to be told of.
+    await sleep(CHECK_LIMITS.leftMs);
+    return;
+  }
   const off = (async () => {
     const session = await page.context().newCDPSession(page);
     // What the page meant to do on being left is not done. If it meant to do anything, the check must not go on
