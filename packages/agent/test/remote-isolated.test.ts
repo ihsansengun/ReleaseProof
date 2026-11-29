@@ -587,6 +587,16 @@ describe("when the browser cannot be isolated, none is started", () => {
     const bare = (extra: string) => halfway(`if [ "$1" = true ]; then exit 0; fi\nshift 3\nexec ${real} --pid --mount --fork --kill-child -- "$@" ${extra}`);
     await withPath(bare("--no-sandbox"), async () => refused(["not-confined"]));
     await withPath(bare("-no-sandbox=1"), async () => refused(["not-confined"]));
+    // The same with the view of the files made as it should be, and only the sandbox told off: by a copy of the
+    // program that makes the view from which its own refusal of that has been taken out. Nothing is left but the
+    // engine's own look at what the browser was started with, from outside, and that is what refuses it.
+    const lenient = path.join(temporary("rp-lenient-"), "confined.mjs");
+    const strict = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "remote", "isolated-confined.mjs"), "utf8");
+    const refusal = /^if \(told\.some\(\(argument\) => .*no-sandbox.*\) refuse\(\);$/m;
+    assert.match(strict, refusal, "the program that makes the view no longer refuses a browser without its sandbox where this test looks for it");
+    writeFileSync(lenient, strict.replace(refusal, ""));
+    const sandboxOff = halfway(`if [ "$1" = true ]; then exit 0; fi\nnode="$1"; shift 2\nexec ${real} --pid --mount --fork --kill-child -- "$node" ${lenient} "$@" --no-sandbox`);
+    await withPath(sandboxOff, async () => refused(["not-confined"]));
     // The same as a user without rights, with its sandbox on and a list of processes of its own, but no view of
     // the files of its own: the engine's own files are there for it. The engine finds that out, and it is ended.
     const filesLeft = halfway(`if [ "$1" = true ]; then exit 0; fi\nshift 3\nexec ${real} --pid --mount --fork --kill-child --mount-proc -- ${real} --user --map-user=65534 --map-group=65534 -- "$@"`);
