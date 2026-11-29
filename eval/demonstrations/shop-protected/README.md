@@ -40,12 +40,25 @@ Against a copy of the shop with one deliberate bug (`deliberate-bug.patch`: a ca
 cent short):
 
 ```
-F1 FAILED      approved 49.98; read 49.97 five times
+F1 UNVERIFIED  every reading showed another value than the approved one, but the page had given up some of
+               its own loading, so this is not reported as a failure
+               approved 49.98; read 49.97 five times
 F2 UNVERIFIED  something the journey relies on was not as approved before the final reading
+Fixture: 0 of 2 statements verified. Original criteria: 0 of 1 verified.
 ```
 
-F2 says nothing there, and rightly: its own precondition (the subtotal reading $49.98 after the change) was not
-met, and an unmet precondition is never reported as a failure of the statement.
+The bug is caught and shown with its evidence (49.97 read five times against an approved 49.98), and the
+statement is no longer verified. It is **not reported as Failed**, and that is a limit of the present rules,
+stated plainly: the shop's framework begins to load pages ahead for its links and cancels those loads itself,
+on every page. The engine cannot tell such a cancelled load from a page that stopped waiting for its own
+numbers, and something not observed must never be reported as a failure; so a check whose final readings come
+from a page that cancelled a read of its own can be verified but not failed. For an application whose pages
+cancel nothing, the same wrong value is reported Failed (the engine's tests hold that against a stand-in
+application). Letting it be Failed for the shop needs the approver to say which loads a page may cancel: a
+field of the binding, and the owner's decision.
+
+F2 says nothing there, and rightly, for its own reason: its precondition (the subtotal reading $49.98 after
+the change) was not met, and an unmet precondition is never reported as a failure of the statement.
 
 ## Why the original requirement is Unverified
 

@@ -51,6 +51,7 @@ const WORDS: Record<string, string> = {
   "condition-not-met": "something the journey relies on was not as approved before the final reading",
   "request-not-accounted": "something was sent that the engine had not let go",
   "browser-not-had": "the isolated browser could not be started on this machine",
+  "read-given-up": "every reading showed another value than the approved one, but the page had given up some of its own loading, so this is not reported as a failure",
 };
 let verified = 0;
 const lines: string[] = [];
