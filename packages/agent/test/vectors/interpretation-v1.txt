@@ -5,14 +5,16 @@ Criteria T-1, revision 21af4f6c0407e350cc019dedc6884a97b75623caa88c492dd9c176daa
 REQUIREMENT
 The quoted text, characters 29 to 69 of the criteria text:
 > - After one purchase the balance is 100.
-The headings it stands under, the outermost first:
+The headings it stands under, as far as the engine tells a heading, the outermost first:
 > # Points
-The lines directly above it, up to the nearest empty line:
+The lines directly above it, up to the nearest line with nothing on it:
 > Rules for members:
-The lines directly below it, up to the nearest empty line:
+The lines directly below it, up to the nearest line with nothing on it:
 > - Other.
-The nearest line with text above those:
+The nearest lines with text above those, as far as they run together:
 > # Points
+The nearest lines with text below those, as far as they run together:
+(none)
 
 WHAT IS CHECKED
 Comparison: equals.
@@ -20,7 +22,7 @@ After the steps below,
 the page at /account, in
 the element with this test id:
 > balance
-must show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where digits before the point may be grouped in threes with commas). No currency sign or code may stand beside it.
+must show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.
 It is taken from the requirement at characters 36 to 39 of the quoted text. On its line, what stands before it:
 > - After one purchase the balance is 
   in escaped form: "- After one purchase the balance is "
@@ -50,14 +52,14 @@ Step 5 of 10: before the check goes on,
 the page at /account, in
 the element with this test id:
 > balance
-must show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where digits before the point may be grouped in threes with commas). No currency sign or code may stand beside it.
+must show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.
 This value is not from the criteria text.
 If it does not, the check says nothing about the requirement: that is never a failure.
 Step 6 of 10: before the check goes on,
 the page at /account, in
 the element with this test id:
 > purchases
-must show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where digits before the point may be grouped in threes with commas). No currency sign or code may stand beside it.
+must show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.
 This value is not from the criteria text.
 If it does not, the check says nothing about the requirement: that is never a failure.
 Step 7 of 10: open the page at /buy.
@@ -73,7 +75,7 @@ Step 10 of 10: before the check goes on,
 the page at /account, in
 the element with this test id:
 > purchases
-must show exactly 1 (a plain number with no unit, written without decimals; on the page it reads 1, where digits before the point may be grouped in threes with commas). No currency sign or code may stand beside it.
+must show exactly 1 (a plain number with no unit, written without decimals; on the page it reads 1, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.
 It is taken from the requirement at characters 8 to 11 of the quoted text. On its line, what stands before it:
 > - After 
   in escaped form: "- After "
@@ -100,7 +102,7 @@ Language: en-GB. Time zone: Europe/London.
 TIMES
 A page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.
 The application may take up to 5 seconds to show a write.
-The value is read 3 times on pages opened anew, and on one page that is kept open meanwhile.
+The value is read 3 times on pages opened anew, and once more on one page that is kept open.
 
 WHAT YOU AFFIRMED
 (equals-not-bound-not-change)

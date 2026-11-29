@@ -120,7 +120,7 @@ test("the interpretation of a binding is this exact text, with this hash", () =>
   const expected = readFileSync(new URL("./vectors/interpretation-v1.txt", import.meta.url), "utf8");
   assert.equal(rendered.text, expected);
   assert.equal(rendered.sha256, sha256Hex(expected));
-  assert.equal(rendered.sha256, "104c2513c3d5e89f1515883e35562597749663be72a508c73677a1f433a08e4b");
+  assert.equal(rendered.sha256, "796f29e8e49d6b879cdc0eaa8baf30fde50322676d8c8b41ab22f725b09ad519");
   assert.equal(TEMPLATE_VERSION, 1, "a change of the wording is a new template version, with new vectors");
   // Rendered twice, it is the same text.
   assert.equal(textOf(parsed()), rendered.text);
@@ -267,10 +267,10 @@ test("a sign and a unit are said in words, from the decimal text as it is signed
       (binding.steps as Raw[])[9]!.expected = { from: "literal", value: "1" };
       binding.confirmations = [];
     });
-  assert.match(textOf(binding("plain", "number", "-5", "-5"), criteria), /\nmust show exactly minus 5 \(a plain number with no unit, written without decimals; on the page it reads minus 5, where digits before the point may be grouped in threes with commas\)\. No currency sign or code may stand beside it\.\n/);
+  assert.match(textOf(binding("plain", "number", "-5", "-5"), criteria), /\nmust show exactly minus 5 \(a plain number with no unit, written without decimals; on the page it reads minus 5, where its whole part may be grouped in threes with commas\)\. No currency sign or code may stand beside it\.\n/);
   assert.match(
     textOf(binding("currency-units", "amount", "1234.5", "1234.5"), criteria),
-    /\nmust show exactly 1234\.5 \(an amount in whole currency units, written with two decimals; on the page it reads 1234\.50, where digits before the point may be grouped in threes with commas\)\. One currency sign or code may stand beside it; which currency is shown is not checked\.\n/,
+    /\nmust show exactly 1234\.5 \(an amount in whole currency units, written with two decimals; on the page it reads 1234\.50, where its whole part may be grouped in threes with commas\)\. One currency sign or code may stand beside it; which currency is shown is not checked\.\n/,
   );
   assert.match(textOf(binding("currency-hundredths", "amount", "-5", "-5"), criteria), /exactly minus 5 \(an amount in hundredths of the currency unit, written without decimals; on the page it reads minus 5, /);
   assert.match(textOf(binding("plain", "number", "-5", "-5"), criteria), /It does not say at least minus 5, at most minus 5, about minus 5,/);
@@ -288,7 +288,7 @@ test("a sign and a unit are said in words, from the decimal text as it is signed
   }
 });
 
-test("what stands around a quote is shown with it: its headings, the rest of its block, and the nearest line above that", () => {
+test("what stands around a quote is shown with it: its headings, the rest of its block, and the nearest blocks above and below", () => {
   const base = (criteria: string, quoted: string) => {
     const start = criteria.indexOf(quoted);
     return parsed(criteria, (binding) => {
@@ -302,47 +302,58 @@ test("what stands around a quote is shown with it: its headings, the rest of its
     const text = textOf(base(criteria, quoted), criteria);
     return text.slice(text.indexOf("The headings it stands under"), text.indexOf("\n\nWHAT IS CHECKED"));
   };
-  const said = (headings: string[], before: string[], after: string[], nearest: string[]) => {
-    const block = (list: string[]) => (list.length === 0 ? ["(none)"] : list.map((line) => `> ${line}`));
+  const said = (headings: string[], before: string[], after: string[], above: string[], below: string[]) => {
+    // A line that begins or ends with a space is followed by its escaped form (these lines are plain otherwise).
+    const block = (list: string[]) => (list.length === 0 ? ["(none)"] : list.flatMap((line) => (line === line.trim() ? [`> ${line}`] : [`> ${line}`, `  in escaped form: ${JSON.stringify(line)}`])));
     return [
-      "The headings it stands under, the outermost first:",
+      "The headings it stands under, as far as the engine tells a heading, the outermost first:",
       ...block(headings),
-      "The lines directly above it, up to the nearest empty line:",
+      "The lines directly above it, up to the nearest line with nothing on it:",
       ...block(before),
-      "The lines directly below it, up to the nearest empty line:",
+      "The lines directly below it, up to the nearest line with nothing on it:",
       ...block(after),
-      "The nearest line with text above those:",
-      ...block(nearest),
+      "The nearest lines with text above those, as far as they run together:",
+      ...block(above),
+      "The nearest lines with text below those, as far as they run together:",
+      ...block(below),
     ].join("\n");
   };
-  // A row of a table: the rows above it, the row below, the heading.
-  const table = ["# Tiers", "", "| Tier | Points |", "| --- | --- |", "| Silver | 50 |", "| Gold | 100 |", "| Black | 500 |", ""].join("\n");
-  assert.equal(around(table, "| Gold | 100 |"), said(["# Tiers"], ["| Tier | Points |", "| --- | --- |", "| Silver | 50 |"], ["| Black | 500 |"], ["# Tiers"]));
-  // The middle of a sentence: every line of its paragraph, whatever it begins with.
-  const sentence = ["## Later", "When a member has bought", "three things, the balance", "is 100 and", "#or more, never exactly that.", "- or less", ""].join("\n");
-  assert.equal(around(sentence, "three things, the balance\nis 100 and"), said(["## Later"], ["## Later", "When a member has bought"], ["#or more, never exactly that.", "- or less"], []));
-  // What says something about the quote from further up, in each way the first review of this part found left out.
-  const cases: [string[], string, string[], string[], string[], string[]][] = [
-    [["This paragraph lists maximums only.", "The balance is 100."], "The balance is 100.", [], ["This paragraph lists maximums only."], [], []],
-    [["Each of these is a ceiling the page must stay under", "- The balance is 100."], "- The balance is 100.", [], ["Each of these is a ceiling the page must stay under"], [], []],
-    [["For members who are suspended, none of this holds:", "", "- The balance is 100."], "- The balance is 100.", [], [], [], ["For members who are suspended, none of this holds:"]],
-    [["- Suspended members never see this", "  - The balance is 100."], "  - The balance is 100.", [], ["- Suspended members never see this"], [], []],
-    [["| Tier | Maximum |", "| --- | --- |", "", "| Gold | 100 |"], "| Gold | 100 |", [], [], [], ["| --- | --- |"]],
-    [["The balance is 100", "- or more, for gold members."], "The balance is 100", [], [], ["- or more, for gold members."], []],
-    // Headings: the nearest of each higher level, a line that only begins with the sign is no heading, and a heading by underlining is one.
-    [["# Maximum balances (upper limits, not exact values)", "", "#", "", "The balance is 100."], "The balance is 100.", ["#"], [], [], ["#"]],
-    [["# Maximum balances", "", "#gold", "", "The balance is 100."], "The balance is 100.", ["# Maximum balances"], [], [], ["#gold"]],
-    [["# Maximum balances", "", "## Gold", "", "### Now", "", "## Silver", "", "#### Deep", "", "The balance is 100."], "The balance is 100.", ["# Maximum balances", "## Silver", "#### Deep"], [], [], ["#### Deep"]],
-    [["Maximum balances", "================", "", "Gold", "----", "", "The balance is 100."], "The balance is 100.", ["Maximum balances", "Gold"], [], [], ["----"]],
+  const Q = "The balance is 100.";
+  const cases: [string, string[], string, string[], string[], string[], string[], string[]][] = [
+    ["a row of a table", ["# Tiers", "", "| Tier | Points |", "| --- | --- |", "| Silver | 50 |", "| Gold | 100 |", "| Black | 500 |"], "| Gold | 100 |", ["# Tiers"], ["| Tier | Points |", "| --- | --- |", "| Silver | 50 |"], ["| Black | 500 |"], ["# Tiers"], []],
+    ["the middle of a sentence", ["## Later", "When a member has bought", "three things, the balance", "is 100 and", "#or more, never exactly that.", "- or less"], "three things, the balance\nis 100 and", ["## Later"], ["## Later", "When a member has bought"], ["#or more, never exactly that.", "- or less"], [], []],
+    ["a heading directly above", ["# Limits", Q], Q, ["# Limits"], ["# Limits"], [], [], []],
+    ["the sentence before, in its paragraph", ["This paragraph lists maximums only.", Q], Q, [], ["This paragraph lists maximums only."], [], [], []],
+    ["a line above an item, with no colon", ["Each of these is a ceiling the page must stay under", "- The balance is 100."], "- The balance is 100.", [], ["Each of these is a ceiling the page must stay under"], [], [], []],
+    ["an introducing paragraph of two lines, after a line with nothing on it", ["Each value below is an upper limit, never exact,", "for all members:", "", "- The balance is 100."], "- The balance is 100.", [], [], [], ["Each value below is an upper limit, never exact,", "for all members:"], []],
+    ["a line of blanks is a line with nothing on it", ["Above.", " \t ", Q, "\t", "Below."], Q, [], [], [], ["Above."], ["Below."]],
+    ["the item above", ["- Suspended members never see this", "  - The balance is 100."], "  - The balance is 100.", [], ["- Suspended members never see this"], [], [], []],
+    ["the head of a table after a line with nothing on it", ["| Tier | Maximum |", "| --- | --- |", "", "| Gold | 100 |"], "| Gold | 100 |", [], [], [], ["| Tier | Maximum |", "| --- | --- |"], []],
+    ["a line below that looks like an item", ["The balance is 100", "- or more, for gold members."], "The balance is 100", [], [], ["- or more, for gold members."], [], []],
+    ["what goes on with an item below it", ["- The balance is 100.", "", "  This is a maximum, not an exact value.", "  Really.", "", "Later."], "- The balance is 100.", [], [], [], [], ["  This is a maximum, not an exact value.", "  Really."]],
+    // Headings.
+    ["a sign with no text is no heading", ["# Maximum balances (upper limits, not exact values)", "", "#", "", "# ", "", "## ##", "", Q], Q, ["# Maximum balances (upper limits, not exact values)"], [], [], ["## ##"], []],
+    ["a line that only begins with the sign is no heading", ["# Maximum balances", "", "#gold", "", Q], Q, ["# Maximum balances"], [], [], ["#gold"], []],
+    ["a sign four spaces in is no heading; three is", ["   # Maximum balances", "", "    ## Gold", "", Q], Q, ["   # Maximum balances"], [], [], ["    ## Gold"], []],
+    ["the nearest of each higher level", ["# Maximum balances", "", "## Gold", "", "### Now", "", "## Silver", "", "#### Deep", "", Q], Q, ["# Maximum balances", "## Silver", "#### Deep"], [], [], ["#### Deep"], []],
+    ["headings by underlining", ["Maximum balances", "================", "", "Gold", "----", "", Q], Q, ["Maximum balances", "================", "Gold", "----"], [], [], ["Gold", "----"], []],
+    ["a heading of two lines, underlined", ["Upper limits, never exact values, for", "Gold members", "====", "", Q], Q, ["Upper limits, never exact values, for", "Gold members", "===="], [], [], ["Upper limits, never exact values, for", "Gold members", "===="], []],
+    ["a rule under an item is no heading", ["## Usually shown balances", "", "- see below", "---", "", "### Gold", "", "Intro.", "", Q], Q, ["## Usually shown balances", "### Gold"], [], [], ["Intro."], []],
+    ["a sign inside a code fence is no heading", ["# Maximum balances (upper limits)", "", "```", "# Not this", "```", "", Q], Q, ["# Maximum balances (upper limits)"], [], [], ["```", "# Not this", "```"], []],
   ];
-  for (const [lines, quoted, headings, before, after, nearest] of cases) {
+  for (const [what, lines, quoted, headings, before, after, above, below] of cases) {
     const criteria = `${lines.join("\n")}\n`;
-    assert.equal(around(criteria, quoted), said(headings, before, after, nearest), JSON.stringify(lines));
+    assert.equal(around(criteria, quoted), said(headings, before, after, above, below), what);
   }
-  // More than can be shown, in any of the four: nothing is rendered.
-  const much = "word ".repeat(130);
-  for (const criteria of [`${much}\nThe balance is 100.\n`, `The balance is 100.\n${much}\n`, `${much}\n\nThe balance is 100.\n`, `# ${much}\n\nx\n\nThe balance is 100.\n`]) {
-    assert.deepEqual(interpretationOf(base(criteria, "The balance is 100."), criteria), { ok: false, refusal: "more text stands around the quote than can be shown" });
+  // More than can be shown, in any of the five: nothing is rendered. Six hundred code units with their line breaks are shown; one more is not.
+  const of = (length: number) => "w".repeat(length);
+  const places: ((much: string) => string)[] = [(much) => `${much}\n${Q}\n`, (much) => `${Q}\n${much}\n`, (much) => `${much}\n\n${Q}\n`, (much) => `${Q}\n\n${much}\n`, (much) => `# ${much.slice(2)}\n\nx\n\n${Q}\n\nx\n`];
+  for (const place of places) {
+    for (const much of [of(600), `${of(299)}\n${of(300)}`]) assert.ok(interpretationOf(base(place(much), Q), place(much)).ok);
+    for (const much of [of(601), `${of(300)}\n${of(300)}`]) {
+      if (place === places[4] && much.includes("\n")) continue;
+      assert.deepEqual(interpretationOf(base(place(much), Q), place(much)), { ok: false, refusal: "more text stands around the quote than can be shown" });
+    }
   }
 });
 
@@ -392,19 +403,48 @@ test("what cannot be rendered is refused in fixed words that hold nothing of the
     ),
     "a value's place is not on one line inside the quote",
   );
-  // Characters that are not seen: in the quote, in the heading above it, in what a question marks.
-  for (const unseen of ["\u200b", "\u202e", "\u00ad", "\r", "\u0007", "\u2028", "\ufeff", "\u034f", "\u115f", "\u1160", "\u2800", "\u3164"]) {
-    for (const criteria of [`# Points\n\nThe bal${unseen}ance is 100.\n`, `# Po${unseen}ints\n\nThe balance is 100.\n`, `# Points\n\nNo${unseen}te\nThe balance is 100.\n`, `# Points\n\nThe balance is 100.\nNo${unseen}te\n`, `No${unseen}te\n\nThe balance is 100.\n`]) {
-      const start = criteria.indexOf("The");
+  // Characters that are not seen: in the quote, and in each kind of text shown with it, one at a time.
+  const Q = "The balance is 100.";
+  for (const unseen of ["​", "‮", "­", "\r", "\u0007", " ", "﻿", "͏", "ᅟ", "ᅠ", "⠀", "ㅤ"]) {
+    const odd = `No${unseen}te`;
+    const texts: [string, string][] = [
+      ["the quote", `Fine.\n\nThe bal${unseen}ance is 100.\n`],
+      ["a heading", `# ${odd}\n\nFine.\n\n${Q}\n`],
+      ["a line directly above", `Fine.\n\n${odd}\n${Q}\n`],
+      ["a line directly below", `Fine.\n\n${Q}\n${odd}\n`],
+      ["the lines above those", `${odd}\nFine.\n\n${Q}\n`],
+      ["the lines below those", `${Q}\n\nFine.\n${odd}\n`],
+    ];
+    for (const [what, criteria] of texts) {
+      const quoted = criteria.split("\n").find((line) => line.includes("100"))!;
+      const start = criteria.indexOf(quoted);
       const binding = parsed(criteria, (binding) => {
-        binding.quote = { start, end: criteria.length - 1 };
-        binding.expected = { start: criteria.indexOf("100") - start, end: criteria.indexOf("100") - start + 3, value: "100" };
+        binding.quote = { start, end: start + quoted.length };
+        binding.expected = { start: quoted.indexOf("100"), end: quoted.indexOf("100") + 3, value: "100" };
         (binding.steps as Raw[])[9]!.expected = { from: "literal", value: "1" };
         binding.confirmations = [];
       });
-      assert.equal(refusal(binding, criteria), "the quote or a line shown with it holds characters that are not seen", JSON.stringify(criteria));
+      assert.equal(refusal(binding, criteria), "the quote or a line shown with it holds characters that are not seen", `${what}: ${JSON.stringify(criteria)}`);
     }
+    // And in what a question marks, which here is shown nowhere else.
+    const far = `Fine.\n\n${Q}\n\nFine.\n\nFine.\n\n${odd}\n`;
+    const marks = parsed(far, (binding) => {
+      binding.quote = { start: 7, end: 7 + Q.length };
+      binding.expected = { start: 15, end: 18, value: "100" };
+      (binding.steps as Raw[])[9]!.expected = { from: "literal", value: "1" };
+      binding.confirmations = [{ code: "not-a-rate", start: far.indexOf("No"), end: far.indexOf("te\n") + 2 }];
+    });
+    assert.equal(refusal(marks, far), "the quote or a line shown with it holds characters that are not seen", JSON.stringify(far));
   }
+  // A place that begins or ends inside a pair of code units that make one character.
+  const pair = `# Points 😀\n\n${Q}\n`;
+  const cut = parsed(pair, (binding) => {
+    binding.quote = { start: pair.indexOf(Q), end: pair.indexOf(Q) + Q.length };
+    binding.expected = { start: 15, end: 18, value: "100" };
+    (binding.steps as Raw[])[9]!.expected = { from: "literal", value: "1" };
+    binding.confirmations = [{ code: "heading-not-about-value", start: 0, end: 10 }];
+  });
+  assert.equal(refusal(cut, pair), "a place cuts a character in two");
   // A line that ends with a carriage return and a line feed is a line: the carriage return is not shown and not refused.
   const windows = "# Points\r\n\r\nThe balance is 100.\r\n";
   const start = windows.indexOf("The");
@@ -417,5 +457,5 @@ test("what cannot be rendered is refused in fixed words that hold nothing of the
     }),
     windows,
   );
-  assert.ok(text.includes("\n> The balance is 100.\nThe headings it stands under, the outermost first:\n> # Points\n") && !text.includes("\r"));
+  assert.ok(text.includes("\n> The balance is 100.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n> # Points\n") && !text.includes("\r"));
 });

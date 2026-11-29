@@ -685,21 +685,40 @@ must cover are written.
      put into the quote, which text of the quote could imitate.
    - **What is shown around a quote** is fixed by position, not by what the
      lines say: the headings it stands under (going up, the nearest of each
-     higher level; a heading is one to six "#" and a space, or a line
-     underlined with "=" or "-"); every line directly above and directly
-     below it up to an empty line (the block it stands in); and the nearest
-     line with text above that block. Each of the four may hold at most 600
-     code units, or nothing is rendered. This shows more than the runner's
-     own "what is said from above" rule reads, on purpose; a long table or
-     a long paragraph around a quote cannot be bound until it is shorter.
+     higher level); every line directly above and directly below it up to a
+     line with nothing on it (the block it stands in); and the nearest
+     block above that one and the nearest below it. Each of the five may
+     hold at most 600 code units, line breaks counted, or nothing is
+     rendered: a long table or a long paragraph around a quote cannot be
+     bound until it is shorter.
+   - **What a heading is, is read simply, and the text's own label says
+     so** ("as far as the engine tells a heading"): up to three spaces, one
+     to six "#", space, and text; or the lines of a paragraph with a line
+     of "=" or "-" under it, unless the line above that begins an item, a
+     row or a quotation. Lines between code fences are not looked at. This
+     is not a reader of Markdown, and it is not the runner's rule either
+     (the runner takes the nearest line that begins with "#", however it
+     goes on): a document can be written so that a line a person takes for
+     a heading is not shown as one. It is then still shown if it stands in
+     the quote's block or the nearest block above. Otherwise the approver
+     has the full revision on request. This is a residual risk of the
+     same kind as number 4 below, and the stage that asks the
+     `heading-not-about-value` question (2b, 3) must show the line its
+     question is about, whichever rule found it.
    - A quote that is not whole lines is refused by the renderer too.
    - The renderer refuses, in fixed words, what it cannot show whole.
    - Whoever displays the text must keep its spaces as they are (a fixed
      pitch, no collapsing): two spaces inside a line have no escaped form.
-   Known and left: the renderer keeps its own copies of two of the
-   runner's small rules (which characters are not seen; how a value is
-   spelled in its unit); the second is held against the runner's by a test,
-   and both go into one place when stage 4 moves the runner to version 2.
+   - A place (of a value, of a confirmation) that cuts a character in two
+     is refused: the text must have one spelling in bytes.
+   Known and left: the renderer keeps its own copies of four of the
+   runner's small rules (which characters are not seen; half a surrogate
+   pair; what whole lines are; how a value is spelled in its unit). Only
+   the last is held against the runner's by a test. They go into one place
+   when stage 4 moves the runner to version 2. Which characters count as
+   not seen follows the Unicode tables of the engine's runtime: another
+   renderer on other tables may refuse where the engine renders, or the
+   reverse, and never renders another text.
    **2b (not started):** the safeguard reporting its
    hits singly, with kind, place and a version, and the assignment of every
    alternative of its lists to a row of the table.
