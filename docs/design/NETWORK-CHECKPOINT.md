@@ -500,9 +500,12 @@ stays counted as forwarded (one given up before the connection to the applicatio
 and nothing reached the application); the engine, which sees the page give it up, judges it by its own rules
 (a read given up never lets a check end failed; a write given up stops the check). An application that says
 nothing to a browser that stays is counted as before, and so is a request cut off by the checkpoint itself
-(its connection's time was up, or what came on the connection was no request and was turned away): the
-browser gave nothing up. A browser that breaks its connection off, or ends it in the middle of what it was
-sending, has gone away, however the reader of requests reports it. Not covered: a request under way when the
+(its connection's time was up; what came on the connection could not be read as a request; or what came
+next on it was refused and the connection turned away): the browser gave nothing up. A browser that breaks its
+connection off, or ends it in the middle of what it was sending, has gone away, although the reader of requests
+reports that as an error of its own: three of its words for an error are taken to mean this (the connection
+reset, the pipe broken, the end in the middle of a message), and every other one is still the checkpoint's cut,
+which errs towards unverified. Not covered: a request under way when the
 checkpoint is closed is counted as it stood, and the counts are read after the browser has been ended.
 
 What this means, plainly: a read that a page asks for and gives up before the application answers no longer
