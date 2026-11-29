@@ -193,9 +193,15 @@ test("a placeholder that is a number, gone within the drawing time, is not read:
 });
 
 test("a condition is read with the drawing time too: a placeholder that is the expected number, gone within the time, does not meet it", async () => {
-  // The count shows 1 at once, which is what the condition expects, and its true value, 5, within the time.
-  const { record } = await check({ account: (shop) => `<p data-testid="count" id="c">1</p><p data-testid="balance">${shop.balance}</p><script>setTimeout(() => (document.getElementById("c").textContent = "${shop.count}"), 400)</script>` }, second(), { start: { count: 5 } });
+  // The count shows 1 for more than a second, which is what the condition expects and what a reading without a
+  // drawing time would take, and then its true value, 5.
+  const { record } = await check({ account: (shop) => `<p data-testid="count" id="c">1</p><p data-testid="balance">${shop.balance}</p><script>setTimeout(() => (document.getElementById("c").textContent = "${shop.count}"), 1200)</script>` }, second(), { start: { count: 5 } });
   unverified(record, "condition-not-met");
+});
+
+test("the minimum drawing time of one second can be read", async () => {
+  const { record } = await check({}, second({ drawing: 1 }));
+  assert.equal(record.outcome, "verified", said(record));
 });
 
 test("a placeholder still there at the end of the drawing time: not drawn in time, never a failure", async () => {
@@ -204,13 +210,24 @@ test("a placeholder still there at the end of the drawing time: not drawn in tim
 });
 
 test("a value drawn after the drawing time, by a read of the page's own that begins within it and is answered after it, is not drawn in time", async () => {
-  // The page is at rest at once. At 700 ms it begins a read, answered two and a half seconds later, and then
-  // draws its value: a sample under way at the end of the time is held up by that read, and is not a reading.
+  // The page is at rest at once. At 700 ms it begins a read, answered three and a half seconds later, and then
+  // draws its value, more than two seconds after its time. No sample waits for that read.
+  const { record } = await check({ account: drawn("…", `setTimeout(() => fetch("/slow").then(() => (b.textContent = value)), 700)`), routes: { "GET /slow": () => ({ afterMs: 3_500 }) } }, second({ settling: 4 }));
+  // Not drawn in time; or, as the page is closed with that read still under way, not at rest. Never a value.
+  assert.equal(record.outcome, "unverified", said(record));
+  assert.ok(record.reason === "not-drawn-in-time" || record.reason === "page-not-at-rest", said(record));
+  assert.ok(record.finalReadings.every((one) => one.value === undefined), said(record));
+});
+
+test("a value that is another number for a second, in a reading and in the hold, while a read of the page's own is under way, is seen", async () => {
+  // A page cannot make the engine look away by keeping a request in flight: the samples go on at their interval.
+  // In the hold (six seconds from load), the page begins a read at 3000 that takes two seconds and shows 7 from 3500 to 4500.
   const { record } = await check(
-    { account: drawn("…", `setTimeout(() => fetch("/slow").then(() => (b.textContent = value)), 700)`), routes: { "GET /slow": () => ({ afterMs: 2_500 }) } },
-    second({ drawing: 1, settling: 4 }),
+    { account: drawn("100", `setTimeout(() => fetch("/slow"), 3000); setTimeout(() => (b.textContent = "7"), 3500); setTimeout(() => (b.textContent = value), 4500)`), routes: { "GET /slow": () => ({ afterMs: 2_000 }) } },
+    second({ settling: 4 }),
   );
-  unverified(record, "not-drawn-in-time");
+  unverified(record, "final-readings-disagree");
+  assert.equal(record.finalReadings.at(-1)?.value, "7");
 });
 
 test("a value that never settles is not drawn in time", async () => {
@@ -220,35 +237,32 @@ test("a value that never settles is not drawn in time", async () => {
 });
 
 test("what counts as a number that stayed", () => {
-  // Samples as [begun, read, value]; the drawing time ends at 1000 and the moment is 300.
-  const at = (...samples: [number, number, string?][]) => stayedNumber(samples.map(([begun, read, value]) => (value === undefined ? { begun, read } : { begun, read, value })), 1000, 300);
-  assert.equal(at([400, 750, "100"], [1000, 1350, "100"]), "100");
-  assert.equal(at([0, 300, "7"], [400, 750, "100"], [1000, 1350, "100"]), "100", "earlier samples may differ");
+  // Samples as [begun, read, value]; the drawing time ends at 1000, the moment is 300, and a sample over 1000 long was held up.
+  const at = (...samples: [number, number, string?][]) => stayedNumber(samples.map(([begun, read, value]) => (value === undefined ? { begun, read } : { begun, read, value })), 1000, 300, 1000);
+  assert.equal(at([900, 960, "100"], [1000, 1060, "100"]), "100");
+  assert.equal(at([600, 660, "7"], [700, 760, "100"], [800, 860, "100"], [900, 960, "100"], [1000, 1060, "100"]), "100", "samples before the moment may differ");
+  assert.equal(at([699, 760, "7"], [700, 760, "100"], [1000, 1060, "100"]), "100", "the moment begins exactly its length before the last sample");
   // The last sample began before the end of the time.
-  assert.equal(at([400, 750, "100"], [999, 1350, "100"]), undefined);
-  assert.equal(at([200, 500, "100"], [600, 900, "100"]), undefined);
-  // A sample before the last was still under way at the end: the page was not at rest then.
-  assert.equal(at([700, 1001, "100"], [1001, 1350, "100"]), undefined);
-  assert.equal(at([400, 750, "100"], [765, 3630, "100"], [3630, 4002, "100"]), undefined);
-  assert.equal(at([765, 3630, "100"], [3630, 4002, "100"]), undefined);
-  // Nothing read a whole moment before the last: one sample, or two too close together.
-  assert.equal(at([1000, 1350, "100"]), undefined);
-  assert.equal(at([950, 1000, "100"], [1000, 1200, "100"]), undefined);
-  assert.equal(at([400, 750, "100"], [950, 1000, "100"], [1000, 1200, "100"]), "100");
-  // The sample a moment before, or one since, is another number, or not a number.
-  assert.equal(at([400, 750, "7"], [1000, 1350, "100"]), undefined);
-  assert.equal(at([400, 750, "100"], [950, 1000, "7"], [1000, 1200, "100"]), undefined);
-  assert.equal(at([400, 750], [1000, 1350, "100"]), undefined);
-  assert.equal(at([400, 750, "100"], [950, 1000], [1000, 1200, "100"]), undefined);
+  assert.equal(at([900, 960, "100"], [999, 1060, "100"]), undefined);
+  assert.equal(at([500, 560, "100"], [600, 660, "100"]), undefined);
+  // No sample within the moment before the last: one sample alone, or the engine held up before the end.
+  assert.equal(at([1000, 1060, "100"]), undefined);
+  assert.equal(at([699, 760, "100"], [1000, 1060, "100"]), undefined);
+  assert.equal(at([400, 460, "100"], [765, 3630, "100"], [3630, 3700, "100"]), undefined);
+  // A sample within the moment is another number, or not a number.
+  assert.equal(at([900, 960, "7"], [1000, 1060, "100"]), undefined);
+  assert.equal(at([700, 760, "7"], [800, 860, "100"], [900, 960, "100"], [1000, 1060, "100"]), undefined);
+  assert.equal(at([900, 960], [1000, 1060, "100"]), undefined);
+  assert.equal(at([800, 860, "100"], [900, 960], [1000, 1060, "100"]), undefined);
   // The last sample is not a number.
-  assert.equal(at([400, 750, "100"], [1000, 1350]), undefined);
+  assert.equal(at([900, 960, "100"], [1000, 1060]), undefined);
   assert.equal(at(), undefined);
-  // Exactly a moment before counts; the latest such sample is the one that must agree, not an earlier one.
-  assert.equal(at([700, 1000, "100"], [1000, 1300, "100"]), "100");
-  assert.equal(at([0, 300, "100"], [400, 750, "7"], [1000, 1350, "100"]), undefined);
-  assert.equal(at([0, 300, "7"], [400, 750, "100"], [1000, 1350, "100"]), "100");
+  // The last sample was held up. (One before it that was held up leaves nothing within the moment: above.)
+  assert.equal(at([900, 960, "100"], [1000, 2001, "100"]), undefined);
+  assert.equal(at([900, 960, "100"], [1000, 2000, "100"]), "100");
+  assert.equal(at([100, 1650, "100"], [1900, 1960, "100"], [2000, 2060, "100"]), "100");
   // A time that is no time gives nothing.
-  assert.equal(stayedNumber([{ begun: 400, read: 750, value: "100" }, { begun: 1000, read: 1350, value: "100" }], Number.NaN, 300), undefined);
+  assert.equal(stayedNumber([{ begun: 900, read: 960, value: "100" }, { begun: 1000, read: 1060, value: "100" }], Number.NaN, 300, 1000), undefined);
 });
 
 test("something that is not a number at the end of the drawing time is not drawn in time", async () => {
@@ -326,7 +340,29 @@ test("a condition after a write is tried again while the settling time lasts, ea
   assert.ok(state.asked.filter((key) => key === "GET /account").length >= 8);
 });
 
-test("the engine's moment is a constant, and is the time a page must be quiet to be at rest", () => {
+test("the engine's interval, moment and limit for one sample are constants, and the moment holds several samples", () => {
+  assert.equal(CHECK_LIMITS.sampleMs, 100);
   assert.equal(CHECK_LIMITS.stableMs, 300);
-  assert.equal(CHECK_LIMITS.stableMs, CHECK_LIMITS.quietMs);
+  assert.equal(CHECK_LIMITS.slowMs, 1_000);
+  assert.ok(CHECK_LIMITS.stableMs >= 3 * CHECK_LIMITS.sampleMs);
+});
+
+test("the runner does not throw for what it is handed in place of a binding, whatever that does when it is read", async () => {
+  const { binding, criteria } = second();
+  const throwing = (name: string) => Object.defineProperty({ ...binding }, name, { enumerable: true, get: () => { throw new Error("no"); } });
+  const hostile: unknown[] = [throwing("formatVersion"), throwing("id"), throwing("steps"), new Proxy({}, { get: () => { throw new Error("no"); } }), { ...binding, observation: throwing("path") }];
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  hostile.push(revoked.proxy);
+  for (const one of hostile) {
+    const record = await carryOutCheck({ browser, baseUrl: "http://127.0.0.1:9", runId: "00000000-0000-4000-8000-000000000000", binding: one as BindingV2, criteria });
+    unverified(record, "binding-refused");
+    assert.equal(record.bindingSha256, "");
+  }
+  // An id is put into the record of what is refused only if it is one.
+  const named = await carryOutCheck({ browser, baseUrl: "http://127.0.0.1:9", runId: "00000000-0000-4000-8000-000000000000", binding: { formatVersion: 2, id: "x".repeat(150) + " free text" } as unknown as BindingV2, criteria });
+  assert.equal(named.bindingId, "");
+  const kept = await carryOutCheck({ browser, baseUrl: "http://127.0.0.1:9", runId: "00000000-0000-4000-8000-000000000000", binding: { formatVersion: 2, id: "balance-shown" } as unknown as BindingV2, criteria });
+  assert.equal(kept.bindingId, "balance-shown");
+  assert.equal(kept.reason, "binding-refused");
 });

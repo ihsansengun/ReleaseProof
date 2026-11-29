@@ -364,33 +364,26 @@ For every reading (a `see`, a final reading, the held reading):
    engine's fixed moment before it, of which there is at least one, are that
    same number.** Earlier samples that differ are allowed and recorded.
    Something that is not a number never counts as the same.
-   *As built (stage 4, first part).* A sample takes a third of a second or
-   more, because a full reading waits for the page to be at rest, and it
-   can take as long as the page likes. So:
-   - No sample is begun before the end of the drawing time that is not
-     expected to be over by then; the engine waits, and the last sample
-     begins at the end of the time.
-   - **A sample still under way at the end of the time means the page was
-     not at rest then: the reading is not clean.** (The first review of this
-     stage found a page that drew its value two seconds late and was read
-     as clean, through a sample held up by a read of the page's own.)
-   - It is when a sample was **read** that counts for the rest. The
-     reading is clean only if the last sample is a number, the latest
-     sample read a whole moment (300 ms) or more before the last was read
-     is that number, and so is every sample since; there must be such a
-     sample. So the number was there before the end of the time and after
-     it. A page that changes its value shortly before the end and keeps it
-     may be read as that value or as not drawn in time, by where the samples
-     fall; never as the earlier value.
-   - Samples follow one another about a third of a second apart and no
-     closer. **What a page shows for less than that between two samples is
-     not seen**, in a reading and in the hold alike.
+   *As built (stage 4, first part).* The rule above, as written, with
+   these particulars:
+   - The page is brought to rest once, when it is opened. **A sample does
+     not wait for the page**: it reads what is shown, whether or not the
+     page has a request under way. (As first built, a sample waited for
+     rest; two reviews showed that this left to the page how long the
+     engine looked away, and it was taken out.)
+   - Samples begin a tenth of a second apart, or as soon as the one before
+     is over. The moment is three tenths of a second. What a page shows for
+     less than a tenth of a second or so between two samples is not seen,
+     in a reading and in the hold alike.
+   - A page can still keep the browser itself busy. A reading that rests on
+     a sample that took more than a second is not clean; if the engine was
+     held up before the end of the time, the last sample has nothing within
+     the moment before it and the reading is not clean; and a hold in which
+     the engine could not look for more than a second gives no verdict.
+   - A page whose own read is still under way when the engine closes it
+     ends the check as not at rest, as before, whatever was read.
    - The samples themselves are not kept in the record; the record holds
      each reading's value or the reason it was not clean.
-   - With the minimum drawing time of one second a page must be at rest
-     within about four tenths of a second of its load for a sample to be
-     over before the end; a slower page is not drawn in time. The approval
-     screen's warning at the minimum is for this.
 
 What follows, and what does not:
 
@@ -810,7 +803,7 @@ must cover are written.
    defined here, and refuses one that is not whole or whose text is not the
    text this engine renders. Version 1 is carried out as before, except
    that the runner now holds what it is handed to the whole shape of the
-   version it names before reading any of it: what names neither version,
+   version it names before carrying any of it out: what names neither version,
    or is not whole, is refused where it was once carried out as far as it
    went, or made the runner throw. The reason `not-drawn-in-time` is in the
    runner's list of reasons; no result format carries it yet. Nothing

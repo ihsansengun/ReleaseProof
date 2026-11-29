@@ -589,14 +589,15 @@ export const CHECK_LIMITS = {
   restMs: 10_000,
   /** Between two tries of a `see` after a write. */
   retryMs: 500,
-  /**
-   * Format version 2: the moment, ending when the last sample was read, over which the value must have been the
-   * same. A sample waits for its page to be at rest, which takes `quietMs` at the least, so samples follow one
-   * another about this far apart and no closer: what a page shows for less than that between two samples is not seen.
-   */
+  /** Format version 2: between the beginnings of two samples of a value, unless a sample takes longer than this itself. */
+  sampleMs: 100,
+  /** Format version 2: the moment before the last sample of a reading over which every sample must be the same number. */
   stableMs: 300,
-  /** Format version 2: how long a first sample is taken to need, before one has been made on the page. */
-  sampleMs: 600,
+  /**
+   * Format version 2: longer than this, and a sample was held up (a page can keep the browser busy). A reading
+   * that rests on such a sample is not clean, and a hold in which the engine could not look for this long gives no verdict.
+   */
+  slowMs: 1_000,
   /** The fixture call, and the size of its answer. */
   fixtureMs: 15_000,
   fixtureAnswerBytes: 65_536,
@@ -687,13 +688,23 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   const began = now();
   // The shape first, by the version the binding says it is of: nothing reads a field of what is not whole. What
   // says it is of any other version, or of none, is of neither.
-  const handed: unknown = options.binding;
-  const version = typeof handed === "object" && handed !== null ? (handed as { formatVersion?: unknown }).formatVersion : undefined;
-  const shaped = version === 2 ? BindingV2.safeParse(handed) : version === 1 ? Binding.safeParse(handed) : undefined;
+  let shaped: { success: true; data: Binding | BindingV2 } | { success: false } | undefined;
+  let version: unknown;
+  let idOf = "";
+  try {
+    const handed: unknown = options.binding;
+    version = typeof handed === "object" && handed !== null ? (handed as { formatVersion?: unknown }).formatVersion : undefined;
+    shaped = version === 2 ? BindingV2.safeParse(handed) : version === 1 ? Binding.safeParse(handed) : undefined;
+    // An id is put into the record of what is refused only if it is one by the rule for ids: a record holds no free text.
+    const id = shaped?.success ? shaped.data.id : Binding.shape.id.safeParse((handed as { id?: unknown } | null)?.id);
+    idOf = typeof id === "string" ? id : id.success ? id.data : "";
+  } catch {
+    // What cannot even be read (a field that throws on being asked for) is not a binding.
+    shaped = undefined;
+  }
   if (!shaped?.success) {
-    const id = typeof handed === "object" && handed !== null ? (handed as { id?: unknown }).id : undefined;
     return {
-      bindingId: typeof id === "string" ? id.slice(0, 200) : "",
+      bindingId: idOf,
       bindingSha256: "",
       outcome: "unverified",
       reason: "binding-refused",
@@ -1597,7 +1608,7 @@ type Shown = { found: Locator; facts: Facts; bound?: Bound };
  * the node the locator found, and no other the page might put in its place
  * between two questions.
  */
-async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadline: number, wantText = false, keep = false): Promise<Shown> {
+async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadline: number, wantText = false, keep = false, rest = true): Promise<Shown> {
   const found = find(page, locator);
   const single = async () => {
     const count = await found.count();
@@ -1608,7 +1619,9 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
   await found.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => {
     throw new Stop("element-not-displayed");
   });
-  await atRest(page, watch, deadline);
+  // (A sample of a version 2 reading does not wait: its page was brought to rest when it was opened, and how
+  // long a sample takes is not left to the page.)
+  if (rest) await atRest(page, watch, deadline);
   await single();
   const box = await found.boundingBox({ timeout: 2_000 }).catch(() => null);
   if (!box) throw new Stop("element-not-displayed");
@@ -1780,7 +1793,7 @@ async function readShown(page: Page, watch: Watch, origin: string, reading: Read
     if (!(now() <= end)) throw new Stop("not-drawn-in-time");
     return sampledTo(page, watch, origin, reading, deadline, end);
   }
-  const read = () => sampleOf(page, watch, origin, reading, deadline);
+  const read = () => sampleOf(page, watch, origin, reading, deadline, true);
   const value = await read();
   await sleep(CHECK_LIMITS.quietMs);
   if ((await read()) !== value) throw new Stop("page-not-at-rest");
@@ -1790,9 +1803,12 @@ async function readShown(page: Page, watch: Watch, origin: string, reading: Read
 /** When the browser said a page the engine opened had loaded: what a drawing time is counted from. */
 const LOADED = new WeakMap<Page, number>();
 
-/** One full reading under all the rules: one element, displayed, a place a value is shown, a number by the strict grammar. */
-async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number): Promise<string> {
-  const { facts } = await displayed(page, watch, reading.locator, deadline, true);
+/**
+ * One full reading under all the rules: one element, displayed, a place a value is shown, a number by the strict
+ * grammar. With `rest`, the page is waited for to be at rest first, as version 1 reads; without, it is read as it is.
+ */
+async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, rest: boolean): Promise<string> {
+  const { facts } = await displayed(page, watch, reading.locator, deadline, true, false, rest);
   if (!facts.value) throw new Stop("element-not-a-value");
   // Still the page that was opened: nothing has taken it elsewhere while it was read.
   await pageAt(page, origin, reading.path);
@@ -1801,7 +1817,7 @@ async function sampleOf(page: Page, watch: Watch, origin: string, reading: Readi
   return value;
 }
 
-/** In a hold, a sample that was not the number held: another number, or what it found in place of a number. */
+/** In a hold, what ended it: a sample that was another number, or what a sample found in place of a number, or that the engine could not look. */
 class Differs extends Error {
   constructor(readonly found: string | UnverifiedReason) {
     super("differs");
@@ -1809,45 +1825,48 @@ class Differs extends Error {
 }
 
 /**
- * Version 2. Samples a value on an open page, one sample after another, and ends with a sample that begins at
- * `end`: the reading is the number of that last sample, if `stayedNumber` says it stayed. A sample that finds
- * the element missing, not displayed or not a number is a sample without a number, and the sampling goes on; one
- * that stops for another reason ends the reading with that reason.
+ * Version 2. Samples a value on an open page that has been brought to rest, one sample after another at the
+ * engine's interval, the last beginning at `end` or as soon after as the one before allows: the reading is the
+ * number of that last sample, if `stayedNumber` says it stayed. A sample does not wait for the page: it reads
+ * what is shown. One that finds the element missing, not displayed or not a number is a sample without a number,
+ * and the sampling goes on; one that stops for another reason ends the reading with that reason.
  *
- * A sample waits for the page to be at rest, so it can take as long as the page likes. None is begun before
- * `end` that is not expected to be read before `end`, going by the longest sample so far: the engine waits for
- * `end` instead. A sample that was begun before `end` and read after it all the same is a page that was not
- * at rest at the end of its time, and `stayedNumber` gives no number for it.
- *
- * With `held`, the page has been read already and every sample must be that number: the first that is not ends
- * the sampling with `Differs`, and one that runs past `end` is only a sample.
+ * With `held`, the page has been read already and every sample to `end` must be that number: the first that is
+ * not ends the sampling with `Differs`, and so does a stretch in which the engine could not look.
  */
 async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string): Promise<string> {
   if (end > deadline) throw new Stop("time-ran-out");
   const samples: DrawnSample[] = [];
-  let longest = CHECK_LIMITS.sampleMs;
+  let next = now();
+  let looked = now();
   for (;;) {
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
-    // Not begun before the end if it may not be over by then.
-    if (now() < end && now() + longest * 1.5 > end) await sleepUntil(end);
+    await sleepUntil(next);
     const begun = now();
     if (begun >= deadline) throw new Stop("time-ran-out");
     let value: string | undefined;
     let found: UnverifiedReason | undefined;
     try {
-      value = await sampleOf(page, watch, origin, reading, deadline);
+      value = await sampleOf(page, watch, origin, reading, deadline, false);
     } catch (stop) {
       if (!(stop instanceof Stop) || (stop.reason !== "element-missing" && stop.reason !== "element-not-displayed" && stop.reason !== "reading-not-a-number")) throw stop;
       found = stop.reason;
     }
     const read = now();
-    if (held !== undefined && value !== held) throw new Differs(value ?? found!);
-    samples.push(value === undefined ? { begun, read } : { begun, read, value });
-    if (samples.length === 1 || read - begun > longest) longest = read - begun;
+    if (held !== undefined) {
+      if (value !== held) throw new Differs(value ?? found!);
+      if (read - looked > CHECK_LIMITS.slowMs) throw new Differs("page-not-at-rest");
+      looked = read;
+    } else {
+      samples.push(value === undefined ? { begun, read } : { begun, read, value });
+    }
     if (begun >= end) break;
+    // The next at the interval, and the one that would begin just short of the end at the end.
+    next = begun + CHECK_LIMITS.sampleMs;
+    if (next > end - CHECK_LIMITS.sampleMs / 2) next = Math.max(end, read);
   }
   if (held !== undefined) return held;
-  const value = stayedNumber(samples, end, CHECK_LIMITS.stableMs);
+  const value = stayedNumber(samples, end, CHECK_LIMITS.stableMs, CHECK_LIMITS.slowMs);
   if (value === undefined) throw new Stop("not-drawn-in-time");
   return value;
 }
@@ -1856,25 +1875,23 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
 export type DrawnSample = { readonly begun: number; readonly read: number; readonly value?: string };
 
 /**
- * Version 2: the number a run of samples ends on, if the page had drawn it by `end` and it stayed.
+ * Version 2: the number a run of samples ends on, if it stayed. By the design's rule:
  *
  * - The last sample began at `end` or later, and is a number.
- * - Every sample before it had been read by `end`: a sample still under way at the end is a page that was not at
- *   rest then.
- * - The latest sample read a whole moment or more before the last was read, of which there must be one, is that
- *   same number; and so is every sample since. Earlier samples may be anything.
+ * - Every sample begun within the moment before the last began, of which there must be one, is that same number.
+ *   Earlier samples may be anything. Something that is not a number never counts as the same.
  *
- * Something that is not a number never counts as the same. So the number was there before the end of the time
- * and after it, and at every sample between.
+ * And, since a page can hold a sample up: none of those samples, the last included, took longer than `slowMs`.
+ * So every value the reading rests on was read between a moment before the last sample began and `slowMs` after.
+ * If the engine was held up before the end, the last sample begins late and has nothing within the moment
+ * before it: no number.
  */
-export function stayedNumber(samples: readonly DrawnSample[], end: number, momentMs: number): string | undefined {
+export function stayedNumber(samples: readonly DrawnSample[], end: number, momentMs: number, slowMs: number): string | undefined {
   const last = samples[samples.length - 1];
   if (last === undefined || last.value === undefined || !(last.begun >= end)) return undefined;
-  if (samples.some((sample) => sample !== last && !(sample.read <= end))) return undefined;
-  let from = samples.length - 2;
-  while (from >= 0 && samples[from]!.read > last.read - momentMs) from -= 1;
-  if (from < 0) return undefined;
-  return samples.slice(from).every((sample) => sample.value === last.value) ? last.value : undefined;
+  const judged = samples.filter((sample) => sample.begun >= last.begun - momentMs);
+  if (judged.length < 2) return undefined;
+  return judged.every((sample) => sample.value === last.value && sample.read - sample.begun <= slowMs) ? last.value : undefined;
 }
 
 /**
