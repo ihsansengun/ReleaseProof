@@ -224,16 +224,19 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
     return thing;
   };
 
-  const note = (outcome: CheckpointOutcome, method: string, origin: string, target: string) => {
-    if (closed) return;
+  /** Counts a request under an outcome, and keeps a note of it while there is room. Gives back the note it kept, if it kept one. */
+  const note = (outcome: CheckpointOutcome, method: string, origin: string, target: string): CheckpointNote | undefined => {
+    if (closed) return undefined;
     counted[outcome] += 1;
-    if (kept.length >= CHECKPOINT_LIMITS.notes) return;
+    if (kept.length >= CHECKPOINT_LIMITS.notes) return undefined;
     const at = target.indexOf("?");
     const path = at === -1 ? target : target.slice(0, at);
     // The path only, and not all of a long one. An origin that is not on the list is not kept as it was given:
     // it is text of the asker's choosing. A method or a path that is not plain text is not kept as it came.
     // What is kept of the request is copied out of it, so that the rest of it (its query above all) is let go.
-    kept.push(Object.freeze({ outcome, method: /^[A-Z]{1,16}$/.test(method) ? copyOf(method) : "?", origin: origins.has(origin) ? copyOf(origin) : "other", path: /^[\x21-\x7e]*$/.test(path) ? copyOf(path.slice(0, CHECKPOINT_LIMITS.path)) : "?", query: at !== -1 }));
+    const made: CheckpointNote = Object.freeze({ outcome, method: /^[A-Z]{1,16}$/.test(method) ? copyOf(method) : "?", origin: origins.has(origin) ? copyOf(origin) : "other", path: /^[\x21-\x7e]*$/.test(path) ? copyOf(path.slice(0, CHECKPOINT_LIMITS.path)) : "?", query: at !== -1 });
+    kept.push(made);
+    return made;
   };
 
   /** Tickets that have been forwarded on. */
@@ -260,7 +263,8 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
     // A ticket that comes again is counted as refused from the moment it comes, and stays so unless the engine
     // says yes: a browser that gives the request up while the engine is asked, or a checkpoint closed by then,
     // does not make it uncounted.
-    note("refused-reused", method, origin, target);
+    const counting = !closed;
+    const noted = note("refused-reused", method, origin, target);
     let timer: NodeJS.Timeout | undefined;
     let yes = false;
     try {
@@ -272,18 +276,13 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       clearTimeout(timer);
     }
     // Said yes, and still there to be sent on: it is not a refusal after all, and is counted when it is forwarded.
-    if (yes && !closed) unnote("refused-reused", method, origin, target);
-    return yes;
-  };
-  /** Takes back the last note of this kind for this request, and its count. */
-  const unnote = (outcome: CheckpointOutcome, method: string, origin: string, target: string) => {
-    counted[outcome] -= 1;
-    const at = target.indexOf("?");
-    const path = at === -1 ? target : target.slice(0, at);
-    for (let index = kept.length - 1; index >= 0; index--) {
-      const one = kept[index]!;
-      if (one.outcome === outcome && one.method === method && one.path === path.slice(0, CHECKPOINT_LIMITS.path) && one.query === (at !== -1)) return void kept.splice(index, 1);
+    // The count that was made for it is taken back, and the very note that was kept for it, if one was.
+    if (yes && !closed && counting) {
+      counted["refused-reused"] -= 1;
+      const at = noted === undefined ? -1 : kept.indexOf(noted);
+      if (at !== -1) kept.splice(at, 1);
     }
+    return yes;
   };
 
   const refuse = (response: http.ServerResponse, status = 403) => {

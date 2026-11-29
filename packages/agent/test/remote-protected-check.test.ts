@@ -356,6 +356,52 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
+  test("a page that has something registered for being left, and sends nothing then, is left as a person leaves it and is verified", async () => {
+    // As an ordinary framework does: it notes that the page is going, and sends nothing.
+    const listens = `<script>for (const kind of ["pagehide", "unload", "visibilitychange", "freeze"]) { addEventListener(kind, () => { window.leaving = true }); document.addEventListener(kind, () => { window.leaving = true }) }</script>`;
+    const { baseUrl, server } = await app({ account: listens, buy: `${listens}<button onclick="fetch('/${TOKEN}/purchase', { method: 'POST' })">Buy</button>` });
+    try {
+      const record = await carry(baseUrl);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+    } finally {
+      await close(server);
+    }
+  });
+
+  for (const [how, send] of [
+    ["a beacon", `navigator.sendBeacon('/${TOKEN}/left', 'x')`],
+    ["a request that outlives the page", `fetch('/${TOKEN}/left', { method: 'POST', keepalive: true, body: 'x' })`],
+    ["an ordinary request", `fetch('/${TOKEN}/left', { method: 'POST', body: 'x' })`],
+    ["a read that outlives the page, of an address the application acts on", `fetch('/${TOKEN}/left?do=1', { keepalive: true })`],
+  ] as const) {
+    test(`a page that writes as it is left, by ${how}, never has its check verified or failed`, async () => {
+      let left = 0;
+      const sends = `<script>addEventListener("pagehide", () => { ${send} })</script>`;
+      const { baseUrl, server } = await app({
+        account: sends,
+        more: (key, _request, response) => {
+          if (!key.endsWith(`/${TOKEN}/left`)) return false;
+          left += 1;
+          return (response.writeHead(204).end(), true);
+        },
+      });
+      try {
+        const record = await carry(baseUrl);
+        // A read the engine saw and let go is a read like any other. Anything else sent on leaving: the check says nothing.
+        if (how.startsWith("a read")) {
+          if (record.outcome !== "unverified") assert.equal(record.network!.forwarded <= record.requestsSeen, true);
+        } else {
+          assert.equal(record.outcome, "unverified", `${JSON.stringify(record)} (the application heard of it ${left} times)`);
+          assert.ok(["uncounted-write", "request-not-accounted", "request-failed", "page-not-at-rest"].includes(record.reason!), record.reason);
+        }
+        holdsNothingOfARequest(record, baseUrl);
+      } finally {
+        await close(server);
+      }
+    });
+  }
+
   test("a check that says nothing for a reason of its own keeps that reason", async () => {
     const { baseUrl, server } = await app();
     try {
