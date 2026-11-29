@@ -85,7 +85,7 @@ as a gate before trusted verdicts.
 
 ## A limit on reporting failures, for the owner to decide (29 November 2026)
 
-A page that cancels a read of its own during the final readings can be verified but is never reported failed
+A check in which a page cancels a read of its own can be verified but is never reported failed
 (the engine cannot tell a deliberate cancel from the page giving up on a slow answer, and something not
 observed must never become a failure). The synthetic shop's framework cancels its own link pre-loads on every
 page, so on the shop a wrong value is reported as "seen, unverified" and not as failed. To let such a check

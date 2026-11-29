@@ -1062,6 +1062,12 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal(timedOut.record.contradictionSeen, true);
     // The same page with an application that answers in time is verified: it is the giving up, and nothing else.
     assert.equal((await check(slow(0), shown)).record.outcome, "verified");
+    // Given up on the last page only, the one a reading is held on: no failure either. (The first version of this
+    // rule asked before that page was opened.)
+    let opened = 0;
+    const lastOnly: Routes = { "GET /account": (ledger) => ((opened += 1), account(ledger, opened >= 7 ? waits : `<p data-testid="shown">0</p>`)), "GET /api/balance": async (ledger) => (await pause(600), json({ balance: ledger.balance })) };
+    const held = await check(lastOnly, shown);
+    assert.deepEqual([held.record.outcome, held.record.reason, held.record.readsGivenUp], ["unverified", "read-given-up", 1], JSON.stringify(held.record));
     // Without a read given up, the same other value is a failure, as before.
     const wrong = await check({ "POST /purchase": (ledger) => ((ledger.count += 1), json({ ok: true })) });
     assert.deepEqual([wrong.record.outcome, wrong.record.readsGivenUp], ["failed", 0]);
