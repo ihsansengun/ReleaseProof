@@ -37,13 +37,15 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | RPAI-33 c2a | Leave-time by observation on the protected path | merged (#65) |
 | RPAI-33 c2b | A write nobody approved is not sent; a read the page gives up itself stops no check and never makes one failed | merged (#66; made stricter with the demonstration) |
 | Demonstration | The synthetic shop on the protected path, run by hand (`eval/demonstrations/shop-protected`) | merged (#67); fixture text awaits the owner's approval |
-| Binding format V2, stage 2a | The version 2 binding as a type, its field sequence, and the text an approver is shown, rendered by a fixed template | in review |
-| Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | in review |
+| Binding format V2, stage 2a | The version 2 binding as a type, its field sequence, and the text an approver is shown, rendered by a fixed template | merged (#68) |
+| Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | merged (#69) |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
-| Binding format V2, stage 3a | Version 2's hashes; a signed statement may name version 2; refused unless made under this engine's wording and list versions and rendered as this engine renders it | in review |
-| Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | in review |
-| Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | in review |
-| Trusted verification | Binding format V2 stages 3b to 5, approval of bindings, legibility checks, signed results, coverage | not started |
+| Binding format V2, stage 3a | Version 2's hashes; a signed statement may name version 2; refused unless made under this engine's wording and list versions and rendered as this engine renders it | merged (#70) |
+| Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | merged (#74); the statements it checks await the owner's approval |
+| Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
+| Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
+| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
+| Trusted verification, the rest | Binding format V2 stages 4 and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -55,8 +57,11 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    shorter length in about a second and a half (low; classify each line once).
    Also: the CI `test` job takes about fifteen minutes; its limit was raised from 20 to 30 minutes. If it keeps
    growing, split the suite across two jobs.
-3. A test that the browser's sandboxed page processes are gone after it is ended (shown in review only).
-4. A test of the engine's outside check for a browser told to go without its sandbox, on its own.
+3. (Done.) A test that the browser's sandboxed page processes are gone after it is ended: they are counted
+   across the machine before the browser is started, with a page open, and after it is ended.
+4. (Done.) A test of the engine's outside check for a browser told to go without its sandbox, on its own: with
+   the view of the files made as it should be and only the sandbox told off, nothing else refuses it, and the
+   test fails with that check taken out.
 5. The protected path is tested on one machine, over plain http and over https (the three parts together). Not
    yet: an application on another machine; a real authority's certificate; a setup call over https to an
    application whose certificate comes from its owner's own authority.
@@ -103,8 +108,10 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 
 ## Remaining plan, in order
 
-1. The shop demonstration as a repeatable script (done, #67).
-2. The protected path over https (three parts together), and a first run of the shop on it, reported honestly.
+1. The shop demonstration as a repeatable script (done, #67), and the whole chain from a signed approval to a
+   signed result (done, #74).
+2. The protected path over https (done, #72: three parts together against stand-in applications; the shop
+   itself has not been run over https).
 3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
    version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
 4. BINDING-FORMAT-V2 stages 2 to 5 (2a in review; it is taken before items 2 and 3 because the gate on what
@@ -130,7 +137,39 @@ page, so on the shop a wrong value is reported as "seen, unverified" and not as 
 fail, the approver would have to say which reads a page may give up (a field of the binding, format version
 2). Until the owner decides, the conservative rule stands.
 
+## What stands between this and a trusted result (29 November 2026)
+
+Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run uses any of the parts above.
+
+1. **The owner's decision on stage 3b** (first of the decisions below). Stages 4 and 5 of binding format
+   version 2 follow from it: the runner carrying version 2 out with the drawing time, and the approval screens.
+2. **Bindings stored, proposed and approved** in the dashboard and its database (TRUSTED-BINDING stage 5).
+   The database work has not been tried on this machine; the hosted database is not to be touched without
+   the owner's approval.
+3. **A result that carries the approved checks** (a new result format version), the dashboard's ingestion of
+   it, and its rendering, untrusted (stage 6). The engine's counting exists; the format does not.
+4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
+   and a named server component that alone may record that an envelope was verified. Which component is a
+   decision of its own. Until then an envelope shows that a result was not altered, not where it came from.
+5. **An independent review of the whole**, with the exact change that activation would make (stage 8).
+6. **Activation** (stage 9): the owner's, explicitly, first for the synthetic shop on a development database.
+7. **The customer workflow** on the protected path: reading a ticket and planning tests need a paid model,
+   for which no budget is approved; hosting needs the Fly.io token.
+8. **The open items above**, among them two intermittent test failures whose causes are not known (items 1
+   and 9), limits on the browser's memory and processor time, and worker-level outbound network restrictions.
+
 ## Decisions the owner still has to make
+
+- **Binding format V2, stage 3b (blocks its merge and stages 4 and 5):** how the engine finds text that governs
+  a quoted requirement from further up than the block directly above it. Three choices: judge and show a fixed
+  window above the requirement; have the approver mark what governs it (recommended); or leave it as a stated
+  limit. Written out in `docs/design/BINDING-FORMAT-V2.md` on the branch `claude/rpai-33-v2-stage3b` and on
+  RPAI-33.
+- **The demonstration statements:** whether the two statements the demonstrations check are approved as an
+  authoritative example (the second can be read two ways: 49 points for this cart, or 149 with the welcome
+  points; the demonstration checks 49).
+- Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
+  rule), and whether the approver may list reads a page may give up, so that such a page can be reported failed.
 
 - Activation of trusted verdicts (never without explicit approval).
 - A budget for paid model calls, when the workflow needs them.
