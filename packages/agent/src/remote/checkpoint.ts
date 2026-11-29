@@ -378,7 +378,16 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       if (!settled) failed();
     });
     request.on("error", () => out.destroy());
-    response.on("close", () => out.destroy());
+    // The browser gone before any answer began (a page that gave its own request up) is not the application's
+    // failure either, and not counted as one: the request stays counted as forwarded, and the engine, which saw
+    // it given up, judges what that means. What ends here is only the checkpoint's own sending on.
+    response.on("close", () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(silence);
+      }
+      out.destroy();
+    });
     // For as long as this is under way, the browser's connection is not idle, however long it reads or sends nothing.
     const connection = request.socket;
     busy.set(connection, (busy.get(connection) ?? 0) + 1);

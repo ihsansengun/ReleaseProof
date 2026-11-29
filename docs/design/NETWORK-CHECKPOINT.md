@@ -489,6 +489,17 @@ none in the record, and holds that nothing is said aloud.
   a browser of its own, ended with the check, so nothing of it outlives the check.
 - **A start of about a second** is added to every check, for the browser.
 
+### A request the browser gives up before any answer (found in CI, 29 November 2026)
+
+The checkpoint counted its own ending of a request, after the browser had gone away before any answer began,
+as the application failing. A page that gives up a read of its own at the wrong moment therefore made a check
+unverified with the reason "request-failed", now and then: this failed a test in CI once. It erred to the safe
+side, and it was wrong: this note already said that a browser gone first is not the application's failure, and
+the code did so only once an answer had begun. Now it does so from the start. The request stays counted as
+forwarded; the engine, which sees the page give it up, judges it by its own rules (a read given up never lets
+a check end failed; a write given up stops the check). An application that says nothing to a browser that
+stays is counted as before.
+
 ## Stages
 
 | Part | What | State |

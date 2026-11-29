@@ -102,7 +102,7 @@ export const INTERPRETATION_REFUSALS = [
   "a value's place is not on one line inside the quote",
   "a value cannot be written in the unit of its reading",
   "a confirmation's place lies outside the criteria text",
-  "a place cuts a character in two",
+  "a text or a place holds half a character",
 ] as const;
 export type InterpretationRefusal = (typeof INTERPRETATION_REFUSALS)[number];
 export type Interpretation = { ok: true; text: string; sha256: string } | { ok: false; refusal: InterpretationRefusal };
@@ -194,44 +194,57 @@ const AFFIRMATION = (n: string) =>
  * They are shown whole, or nothing is rendered.
  *
  * What is a heading is read simply, and the label in the text says so: a line of one to six "#" and then text;
- * or the lines of a paragraph with a line of "=" or of "-" under it, unless the line above that begins an item,
- * a row or a quotation. Lines between a pair of code fences are not looked at. This is not a reader of Markdown.
+ * or the lines of a paragraph with a line of "=" or of "-" under it, unless a line of it begins an item, a row
+ * or a quotation or is set in. Lines between a pair of code fences are not looked at. This is not a reader of
+ * Markdown, and this is as far as it goes: see the design note for what it leaves.
  */
 function surroundings(criteria: string, start: number, end: number) {
   const lines = criteria.split("\n").map((line) => line.replace(/\r$/, ""));
   const first = criteria.slice(0, start).split("\n").length - 1;
   const last = criteria.slice(0, end).split("\n").length - 1;
-  const empty = (at: number) => lines[at]!.trim() === "";
-  const fenced: boolean[] = [];
-  let inside = false;
-  for (const line of lines) {
-    const fence = /^ {0,3}(?:```|~~~)/.test(line);
-    fenced.push(inside || fence);
-    if (fence) inside = !inside;
+  // Nothing on it but spaces and tabs. Any other blank is text, and is then asked whether it is seen.
+  const empty = (at: number) => /^[ \t]*$/.test(lines[at]!);
+  // Code fences: opened by three or more of one sign (a backtick fence with no backtick after it on its line),
+  // closed by a line of the same sign, at least as many, and nothing else. One that is never closed is no fence.
+  const fenced: boolean[] = lines.map(() => false);
+  for (let at = 0; at < lines.length; at++) {
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[at]!);
+    if (!open || (open[1]!.startsWith("`") && open[2]!.includes("`"))) continue;
+    let close = at + 1;
+    while (close < lines.length) {
+      const found = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[close]!);
+      if (found && found[1]![0] === open[1]![0] && found[1]!.length >= open[1]!.length) break;
+      close++;
+    }
+    if (close >= lines.length) continue;
+    for (let line = at; line <= close; line++) fenced[line] = true;
+    at = close;
   }
-  const marked = (at: number) => (fenced[at] ? null : /^ {0,3}(#{1,6})\s+(?!#*\s*$)\S/.exec(lines[at]!));
+  const marked = (at: number) => (fenced[at] ? null : /^ {0,3}(#{1,6})\s+(?=\S)(?!#+\s*$)/.exec(lines[at]!));
   const underline = (at: number) => (fenced[at] ? null : /^ {0,3}(=+|-+)\s*$/.exec(lines[at]!));
+  const notProse = (at: number) => /^(?: {4}|\t|\s*(?:[-*+>|]|\d+[.)]))/.test(lines[at]!);
   /** The heading whose last line of text is this one: its level and where it begins. */
   const heading = (at: number): { level: number; from: number; to: number } | undefined => {
     const sign = marked(at);
     if (sign) return { level: sign[1]!.length, from: at, to: at };
-    if (empty(at) || fenced[at] || underline(at) || at + 1 >= lines.length) return undefined;
+    // A paragraph with a line of "=" or "-" under it, the underline standing above the quote, and no line of the
+    // paragraph an item, a row, a quotation or set in by four spaces.
+    if (empty(at) || fenced[at] || underline(at) || at + 1 >= first) return undefined;
     const under = underline(at + 1);
-    if (!under || /^\s*(?:[-*+>|]|\d+[.)])/.test(lines[at]!)) return undefined;
+    if (!under) return undefined;
     let from = at;
     while (from > 0 && !empty(from - 1) && !fenced[from - 1] && !marked(from - 1) && !underline(from - 1)) from--;
+    for (let line = from; line <= at; line++) if (notProse(line)) return undefined;
     return { level: under[1]!.startsWith("=") ? 1 : 2, from, to: at + 1 };
   };
   const headings: string[] = [];
   let above = 7;
   for (let at = first - 1; at >= 0 && above > 1; at--) {
     const found = heading(at);
-    if (!found) continue;
-    if (found.level < above) {
+    if (found && found.level < above) {
       headings.unshift(...lines.slice(found.from, found.to + 1));
       above = found.level;
     }
-    at = found.from;
   }
   let top = first;
   while (top > 0 && !empty(top - 1)) top--;
@@ -401,6 +414,6 @@ function render(binding: BindingV2, criteria: string): string {
 
   const text = `${out.join("\n")}\n`;
   // A place that begins or ends inside a pair leaves half of it: text with no one spelling in bytes.
-  if (LONE_HALF.test(text)) throw new Refused("a place cuts a character in two");
+  if (LONE_HALF.test(text)) throw new Refused("a text or a place holds half a character");
   return text;
 }

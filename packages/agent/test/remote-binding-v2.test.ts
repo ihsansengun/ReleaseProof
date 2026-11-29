@@ -304,7 +304,7 @@ test("what stands around a quote is shown with it: its headings, the rest of its
   };
   const said = (headings: string[], before: string[], after: string[], above: string[], below: string[]) => {
     // A line that begins or ends with a space is followed by its escaped form (these lines are plain otherwise).
-    const block = (list: string[]) => (list.length === 0 ? ["(none)"] : list.flatMap((line) => (line === line.trim() ? [`> ${line}`] : [`> ${line}`, `  in escaped form: ${JSON.stringify(line)}`])));
+    const block = (list: string[]) => (list.length === 0 ? ["(none)"] : list.flatMap((line) => (/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(line) ? [`> ${line}`] : [`> ${line}`, `  in escaped form: ${JSON.stringify(line).replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)}`])));
     return [
       "The headings it stands under, as far as the engine tells a heading, the outermost first:",
       ...block(headings),
@@ -326,7 +326,7 @@ test("what stands around a quote is shown with it: its headings, the rest of its
     ["the sentence before, in its paragraph", ["This paragraph lists maximums only.", Q], Q, [], ["This paragraph lists maximums only."], [], [], []],
     ["a line above an item, with no colon", ["Each of these is a ceiling the page must stay under", "- The balance is 100."], "- The balance is 100.", [], ["Each of these is a ceiling the page must stay under"], [], [], []],
     ["an introducing paragraph of two lines, after a line with nothing on it", ["Each value below is an upper limit, never exact,", "for all members:", "", "- The balance is 100."], "- The balance is 100.", [], [], [], ["Each value below is an upper limit, never exact,", "for all members:"], []],
-    ["a line of blanks is a line with nothing on it", ["Above.", " \t ", Q, "\t", "Below."], Q, [], [], [], ["Above."], ["Below."]],
+    ["a line of spaces and tabs is a line with nothing on it", ["Above.", " \t ", Q, "\t", "Below."], Q, [], [], [], ["Above."], ["Below."]],
     ["the item above", ["- Suspended members never see this", "  - The balance is 100."], "  - The balance is 100.", [], ["- Suspended members never see this"], [], [], []],
     ["the head of a table after a line with nothing on it", ["| Tier | Maximum |", "| --- | --- |", "", "| Gold | 100 |"], "| Gold | 100 |", [], [], [], ["| Tier | Maximum |", "| --- | --- |"], []],
     ["a line below that looks like an item", ["The balance is 100", "- or more, for gold members."], "The balance is 100", [], [], ["- or more, for gold members."], [], []],
@@ -340,11 +340,29 @@ test("what stands around a quote is shown with it: its headings, the rest of its
     ["a heading of two lines, underlined", ["Upper limits, never exact values, for", "Gold members", "====", "", Q], Q, ["Upper limits, never exact values, for", "Gold members", "===="], [], [], ["Upper limits, never exact values, for", "Gold members", "===="], []],
     ["a rule under an item is no heading", ["## Usually shown balances", "", "- see below", "---", "", "### Gold", "", "Intro.", "", Q], Q, ["## Usually shown balances", "### Gold"], [], [], ["Intro."], []],
     ["a sign inside a code fence is no heading", ["# Maximum balances (upper limits)", "", "```", "# Not this", "```", "", Q], Q, ["# Maximum balances (upper limits)"], [], [], ["```", "# Not this", "```"], []],
+    ["a fence of the other sign", ["# Upper limits", "", "~~~", "# Not this", "~~~", "", Q], Q, ["# Upper limits"], [], [], ["~~~", "# Not this", "~~~"], []],
+    ["a line that only begins like a fence hides no heading", ["```js``` is code in a line", "", "# Upper limits only", "", Q], Q, ["# Upper limits only"], [], [], ["# Upper limits only"], []],
+    ["a longer fence holds a shorter one", ["````", "```", "# Not this", "````", "", "# Upper limits only", "", Q], Q, ["# Upper limits only"], [], [], ["# Upper limits only"], []],
+    ["a fence never closed is no fence", ["# Top", "", "```", "code", "", "## Upper limits only", "", Q], Q, ["# Top", "## Upper limits only"], [], [], ["## Upper limits only"], []],
+    ["a rule under an item that runs on is no heading", ["## Upper limits only", "", "- item", "continued", "---", "", Q], Q, ["## Upper limits only"], [], [], ["- item", "continued", "---"], []],
+    ["a rule under a row, a quotation, a numbered item or text set in is no heading", ["## Upper limits only", "", "| a |", "---", "", "> said", "---", "", "1. one", "---", "", "    set in", "---", "", Q], Q, ["## Upper limits only"], [], [], ["    set in", "---"], []],
+    ["an underline that is the quote's own first line makes no heading", ["Limits apply", "---", "The balance is 100."], "---\nThe balance is 100.", [], ["Limits apply"], [], [], []],
+    ["a line of a blank that is not a space or a tab is text", ["Holds only for some:", "\u00a0", Q], Q, [], ["Holds only for some:", "\u00a0"], [], [], []],
   ];
   for (const [what, lines, quoted, headings, before, after, above, below] of cases) {
     const criteria = `${lines.join("\n")}\n`;
     assert.equal(around(criteria, quoted), said(headings, before, after, above, below), what);
   }
+  // A line with nothing on it but a character that is not seen is text, and refused as such, not passed over.
+  for (const blank of ["\ufeff", "\u2028", "\u000b", "\u000c", "\u200b"]) {
+    const criteria = `Holds only for some:\n${blank}\nNote.\n${Q}\n`;
+    assert.deepEqual(interpretationOf(base(criteria, Q), criteria), { ok: false, refusal: "the quote or a line shown with it holds characters that are not seen" }, JSON.stringify(blank));
+  }
+  // A long line of blanks after the sign takes no time to tell from a heading.
+  const slow = `# ${" ".repeat(150_000)}#\n\n\n${Q}\n`;
+  const began = Date.now();
+  assert.deepEqual(interpretationOf(base(slow, Q), slow), { ok: false, refusal: "more text stands around the quote than can be shown" });
+  assert.ok(Date.now() - began < 2_000, `${Date.now() - began} ms`);
   // More than can be shown, in any of the five: nothing is rendered. Six hundred code units with their line breaks are shown; one more is not.
   const of = (length: number) => "w".repeat(length);
   const places: ((much: string) => string)[] = [(much) => `${much}\n${Q}\n`, (much) => `${Q}\n${much}\n`, (much) => `${much}\n\n${Q}\n`, (much) => `${Q}\n\n${much}\n`, (much) => `# ${much.slice(2)}\n\nx\n\n${Q}\n\nx\n`];
@@ -405,7 +423,7 @@ test("what cannot be rendered is refused in fixed words that hold nothing of the
   );
   // Characters that are not seen: in the quote, and in each kind of text shown with it, one at a time.
   const Q = "The balance is 100.";
-  for (const unseen of ["​", "‮", "­", "\r", "\u0007", " ", "﻿", "͏", "ᅟ", "ᅠ", "⠀", "ㅤ"]) {
+  for (const unseen of ["\u200b", "\u202e", "\u00ad", "\r", "\u0007", "\u2028", "\ufeff", "\u034f", "\u115f", "\u1160", "\u2800", "\u3164"]) {
     const odd = `No${unseen}te`;
     const texts: [string, string][] = [
       ["the quote", `Fine.\n\nThe bal${unseen}ance is 100.\n`],
@@ -437,14 +455,14 @@ test("what cannot be rendered is refused in fixed words that hold nothing of the
     assert.equal(refusal(marks, far), "the quote or a line shown with it holds characters that are not seen", JSON.stringify(far));
   }
   // A place that begins or ends inside a pair of code units that make one character.
-  const pair = `# Points 😀\n\n${Q}\n`;
+  const pair = `# Points \ud83d\ude00\n\n${Q}\n`;
   const cut = parsed(pair, (binding) => {
     binding.quote = { start: pair.indexOf(Q), end: pair.indexOf(Q) + Q.length };
     binding.expected = { start: 15, end: 18, value: "100" };
     (binding.steps as Raw[])[9]!.expected = { from: "literal", value: "1" };
     binding.confirmations = [{ code: "heading-not-about-value", start: 0, end: 10 }];
   });
-  assert.equal(refusal(cut, pair), "a place cuts a character in two");
+  assert.equal(refusal(cut, pair), "a text or a place holds half a character");
   // A line that ends with a carriage return and a line feed is a line: the carriage return is not shown and not refused.
   const windows = "# Points\r\n\r\nThe balance is 100.\r\n";
   const start = windows.indexOf("The");

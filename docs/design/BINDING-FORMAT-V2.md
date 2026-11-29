@@ -694,23 +694,36 @@ must cover are written.
    - **What a heading is, is read simply, and the text's own label says
      so** ("as far as the engine tells a heading"): up to three spaces, one
      to six "#", space, and text; or the lines of a paragraph with a line
-     of "=" or "-" under it, unless the line above that begins an item, a
-     row or a quotation. Lines between code fences are not looked at. This
-     is not a reader of Markdown, and it is not the runner's rule either
-     (the runner takes the nearest line that begins with "#", however it
-     goes on): a document can be written so that a line a person takes for
-     a heading is not shown as one. It is then still shown if it stands in
-     the quote's block or the nearest block above. Otherwise the approver
-     has the full revision on request. This is a residual risk of the
-     same kind as number 4 below, and the stage that asks the
+     of "=" or "-" under it, above the quote, unless a line of that
+     paragraph begins an item, a row or a quotation or is set in by four
+     spaces. Lines of a code fence are not looked at: a fence opens with
+     three or more backticks or tildes (backticks: with no backtick after
+     them on the line) and closes with a line of the same sign, at least as
+     many, and nothing else; one that is never closed is no fence. A line
+     with nothing on it is one with only spaces and tabs.
+   - **This is not a reader of Markdown, it is not the runner's rule
+     either** (the runner takes the nearest line that begins with "#",
+     however it goes on), **and after three independent reviews it is left
+     here.** A document can be written, and now and then is written, so
+     that a line a person takes for a heading is not shown as one, or a
+     line that is none is shown as one and stands in place of a heading
+     further up. Such a line is still shown if it stands in the quote's
+     block or in the nearest block above; otherwise the approver has the
+     full revision on request. This is a residual risk of the same kind as
+     number 4 below: an approver may affirm an equality under a heading
+     they were not shown, and a correct page can then be reported as
+     failed (never a wrong page as passed). The stage that asks the
      `heading-not-about-value` question (2b, 3) must show the line its
-     question is about, whichever rule found it.
+     question is about, whichever rule found it. If this proves too weak
+     in use, the structural answer is to have the approver mark the
+     headings themselves, not a better guess.
    - A quote that is not whole lines is refused by the renderer too.
    - The renderer refuses, in fixed words, what it cannot show whole.
    - Whoever displays the text must keep its spaces as they are (a fixed
      pitch, no collapsing): two spaces inside a line have no escaped form.
-   - A place (of a value, of a confirmation) that cuts a character in two
-     is refused: the text must have one spelling in bytes.
+   - A place (of a value, of a confirmation) that cuts a character in two,
+     or a text of the binding that holds half of one, is refused: the text
+     must have one spelling in bytes.
    Known and left: the renderer keeps its own copies of four of the
    runner's small rules (which characters are not seen; half a surrogate
    pair; what whole lines are; how a value is spelled in its unit). Only
