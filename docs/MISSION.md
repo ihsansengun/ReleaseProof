@@ -47,6 +47,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 1. **Unresolved:** an intermittent failure of "evidence says what it does not have" in `test/evidence.test.ts`
    (CI, once). Not reproduced in about 80 further runs. The tests now print the cause if it recurs.
 2. Memory and processor limits for the browser, with a size cap on its in-memory writable places.
+   Also: the renderer of the approver's text reads a document of several hundred fence openings of ever
+   shorter length in about a second and a half (low; classify each line once).
    Also: the CI `test` job takes about fifteen minutes; its limit was raised from 20 to 30 minutes. If it keeps
    growing, split the suite across two jobs.
 3. A test that the browser's sandboxed page processes are gone after it is ended (shown in review only).

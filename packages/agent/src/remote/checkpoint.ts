@@ -164,7 +164,7 @@ function originOf(text: string): string {
 
 const REFUSAL = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 /** Says no on a connection that is not a request's, and ends it: the other side keeping its half open keeps nothing. */
-const turnAway = (socket: { write(text: string, done: () => void): unknown; destroy(): unknown }) => void socket.write(REFUSAL, () => socket.destroy());
+const turnAway = (socket: { write(text: string, done: () => void): unknown; destroy(): unknown }, cutOff: (socket: { destroy(): unknown }) => void = (gone) => void gone.destroy()) => void socket.write(REFUSAL, () => cutOff(socket));
 /** What a `Connection` header names besides its own words. */
 const named = (headers: http.IncomingHttpHeaders): string[] =>
   String(headers.connection ?? "")
@@ -403,6 +403,10 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
   const within = new WeakMap<object, object>();
   const cutHere = (socket: object): boolean => cut.has(socket) || (within.has(socket) && cut.has(within.get(socket)!));
   const cutOff = (socket: { destroy(): unknown }) => (cut.add(socket), void socket.destroy());
+  // What the reader of requests could not read. The browser breaking its connection off, or ending it in the
+  // middle of what it was sending, is told here too, and is the browser going away, not the checkpoint's cut.
+  const notARequest = (error: Error & { code?: string }, socket: { destroy(): unknown }) =>
+    ["ECONNRESET", "EPIPE", "HPE_INVALID_EOF_STATE"].includes(error.code ?? "") ? void socket.destroy() : cutOff(socket);
 
   /** A request for `origin`, read from the browser: forwarded if it is released, refused if not. */
   const deal = (origin: string, request: http.IncomingMessage, response: http.ServerResponse, target: string) => {
@@ -454,15 +458,15 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
     socket.on("error", () => socket.destroy());
     const target = request.url ?? "/";
     note("refused-upgrade", request.method ?? "?", tunnelled.get(request.socket) ?? "other", target.startsWith("/") ? target : "/");
-    turnAway(socket);
+    turnAway(socket, cutOff);
   });
   // A tunnel asked for inside a tunnel.
   inner.on("connect", (request, socket) => {
     socket.on("error", () => socket.destroy());
     note("refused-malformed", "CONNECT", tunnelled.get(request.socket) ?? "other", "/");
-    turnAway(socket);
+    turnAway(socket, cutOff);
   });
-  inner.on("clientError", (_error, socket) => cutOff(socket));
+  inner.on("clientError", notARequest);
   // A connection that has been idle for its time. (Asked of here, or the reader of requests would end it whatever
   // was under way on it.)
   inner.on("timeout", (socket) => ((busy.get(socket) ?? 0) === 0 ? void socket.destroy() : void socket.setTimeout(upstreamMs * 2)));
@@ -498,9 +502,9 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
   outer.on("upgrade", (request, socket) => {
     socket.on("error", () => socket.destroy());
     note("refused-upgrade", request.method ?? "?", "other", "/");
-    turnAway(socket);
+    turnAway(socket, cutOff);
   });
-  outer.on("clientError", (_error, socket) => cutOff(socket));
+  outer.on("clientError", notARequest);
   outer.on("connect", (request, socket: net.Socket) => {
     socket.on("error", () => socket.destroy());
     try {
@@ -509,7 +513,7 @@ export async function openCheckpoint(options: CheckpointOptions): Promise<Checkp
       const context = asked ? ending?.get(asked[1]!) : undefined;
       if (closed || !asked || !origins.has(origin) || context === undefined) {
         note(asked ? elsewhere(origin) : "refused-malformed", "CONNECT", origin, "/");
-        return void turnAway(socket);
+        return void turnAway(socket, cutOff);
       }
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       const ended = hold(new tls.TLSSocket(socket, { isServer: true, secureContext: context, ALPNProtocols: ["http/1.1"] }));

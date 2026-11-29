@@ -1181,9 +1181,28 @@ test("a browser that gives its request up before any answer is not counted as th
     // Longer than the application's allowed silence: nothing is counted later either.
     await pause(2_000);
     assert.deepEqual(outcomes(checkpoint), [`forwarded GET ${origin}/hangs`]);
+    // The same when it breaks the connection off, and when it stops in the middle of what it was sending.
+    const once = (text: string, leave: (socket: net.Socket) => void) => {
+      const before = app.seen.length;
+      let sent = 0;
+      return sendRaw(checkpoint, text, (socket) => {
+        const look = setInterval(() => {
+          // A request with a body is not in the application's list until its body ends: a moment after it was sent on will do.
+          if (app.seen.length === before && ++sent < 30) return;
+          clearInterval(look);
+          leave(socket);
+        }, 10);
+      });
+    };
+    const head = `Host: 127.0.0.1:${app.port}\r\n${CHECKPOINT_MARK_HEADER}: ${checkpoint.mark}\r\n`;
+    await once(`GET ${origin}/hangs HTTP/1.1\r\n${head}\r\n`, (socket) => socket.resetAndDestroy());
+    await once(`POST ${origin}/hangs HTTP/1.1\r\n${head}Content-Length: 100\r\n\r\n0123456789`, (socket) => socket.end());
+    await once(`POST ${origin}/hangs HTTP/1.1\r\n${head}Content-Length: 100\r\n\r\n0123456789`, (socket) => socket.destroy());
+    await pause(2_000);
+    assert.deepEqual(outcomes(checkpoint), [`forwarded GET ${origin}/hangs`, `forwarded GET ${origin}/hangs`, `forwarded POST ${origin}/hangs`, `forwarded POST ${origin}/hangs`]);
     // An application that says nothing to a browser that stays is counted, as before.
     assert.equal((await viaProxy(checkpoint, "GET", `${origin}/hangs`, { [CHECKPOINT_MARK_HEADER]: checkpoint.mark })).status, 502);
-    assert.deepEqual(outcomes(checkpoint), [`forwarded GET ${origin}/hangs`, `forwarded GET ${origin}/hangs`, `upstream-failed GET ${origin}/hangs`]);
+    assert.deepEqual(outcomes(checkpoint).slice(4), [`forwarded GET ${origin}/hangs`, `upstream-failed GET ${origin}/hangs`]);
     // And so is a request cut off by the checkpoint itself, when its connection's time is up: the browser gave nothing up.
     await viaProxy(short, "GET", `${origin}/hangs`, { [CHECKPOINT_MARK_HEADER]: short.mark }).catch(() => undefined);
     // (The browser's side hears of the cut a moment before the count is made.)
