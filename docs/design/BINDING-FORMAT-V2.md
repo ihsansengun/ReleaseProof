@@ -1041,7 +1041,7 @@ must cover are written.
    drawing time above ten seconds that limit, not the drawing time, is what
    ends such a reading. Not done: refusing at approval a binding whose worst
    case exceeds what a run allows (stage 5), and the new reason in the
-   result format (stage 6 of RPAI-33). **4b (in review):** a signed set of version 2
+   result format (stage 6 of RPAI-33). **4b (done):** a signed set of version 2
    that stands may be handed to the runner, and **version 1 is no longer
    carried out**: for a binding of the first format the runner asks
    nothing of the application and returns a record that says so
@@ -1068,6 +1068,27 @@ must cover are written.
    that still needs every clean reading.
 5. Dashboard and control plane: the approval experience above (with stage 5
    of RPAI-33), whose renderer passes the engine's vectors.
+
+   *First part (in review): the approval kit.* The rules for what an
+   approver is asked and shown (the plain-text rules, the safeguard, the
+   questions, the template) are some thousand lines, and a second writing of
+   them in the dashboard would differ from the first sooner or later. A
+   difference is safe (the engine renders every binding again and refuses
+   one whose text or confirmations are not its own) but it would make
+   approvals that cannot be used. So the control plane is not asked to write
+   a renderer. It is handed the engine's:
+   `packages/agent/src/remote/approval-kit.ts` names what is handed on and
+   holds no code of its own; `scripts/build-approval-kit.mts` builds it into
+   one file that reaches for nothing but the schema library and a hash; and
+   `test/vectors/approval-v1.json` holds, for a set of drafts, the questions
+   or the refusals, the rendered text, its hash and the binding's hash. The
+   engine's tests hold the vectors to the engine to the byte, the built file
+   to the vectors, and the built file to a hash
+   (`test/vectors/approval-kit-v1.sha256`), so that a change of any rule is
+   seen and the dashboard must take the new file. The kit gives no verdict,
+   signs nothing and reads no key, and no source file of the engine uses it.
+   What remains of this stage is in the dashboard: carrying the file, the
+   screens, and (with stage 5 of RPAI-33) what is stored and signed.
 
 **Format version 2 is not final until stage 4 has been reviewed.** No
 version 2 approval is stored before that, so that no field is fixed before
