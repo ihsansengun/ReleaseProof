@@ -11,6 +11,7 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
+import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readStrictNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
@@ -68,11 +69,19 @@ const reading = (pathname: string, id: string, unit: "plain" | "currency-units" 
 const see = (id: string, value: string, pathname = "/account") => ({ kind: "see" as const, reading: reading(pathname, id), expected: { from: "literal" as const, value } });
 const BUY = [{ kind: "open" as const, path: "/buy" }, { kind: "act" as const, path: "/buy", locator: button("Buy"), expects: { write: "one" as const, method: "POST" as const, path: "/purchase" } }];
 
-type Draft = Omit<Binding, "steps"> & { steps: unknown[] };
+type Draft = Omit<BindingV2, "steps"> & { steps: unknown[] };
 /** "After a purchase the balance is 100": the starting state, the balance before, the purchase, its witness, the balance after. */
-function binding(change: Partial<Draft> = {}): Binding {
+function binding(change: Partial<Draft> = {}): BindingV2 {
   const draft: Draft = {
-    formatVersion: 1,
+    formatVersion: 2,
+    comparison: { operator: "equals" },
+    affirmed: "equals-not-bound-not-change",
+    governing: { spans: [], nothingElse: "nothing-else-governs" },
+    confirmations: [],
+    safeguardVersion: 1,
+    drawing: { within: 1 },
+    templateVersion: 1,
+    interpretationSha256: "0".repeat(64),
     id: "balance-after-purchase",
     snapshotId: "criteria-1",
     snapshotSha256: "a".repeat(64),
@@ -88,20 +97,60 @@ function binding(change: Partial<Draft> = {}): Binding {
     expected: { start: 0, end: 3, value: "100" },
     ...change,
   };
-  return Binding.parse(draft);
+  return BindingV2.parse(draft);
 }
 
 /**
  * A criteria text for a binding of these tests, and the binding made to be for it: one line that states the
  * expected value first. The tests of the rules about the text itself write their own.
  */
-function forText(bound: Binding): { binding: Binding; criteria: string } {
+function forText(bound: BindingV2): { binding: BindingV2; criteria: string } {
   const criteria = `${bound.expected.value} is the value shown when the journey is done.`;
-  const made = Binding.parse({ ...bound, snapshotSha256: sha256Hex(criteria), quote: { start: 0, end: criteria.length }, expected: { start: 0, end: bound.expected.value.length, value: bound.expected.value } });
-  return { binding: made, criteria };
+  return { binding: signedFor({ ...bound, snapshotSha256: sha256Hex(criteria), quote: { start: 0, end: criteria.length }, expected: { start: 0, end: bound.expected.value.length, value: bound.expected.value } }, criteria), criteria };
 }
-/** Carries a check out as the tests of the journey mean it: with a criteria text that states its expected value. */
-const carry = (options: Omit<Parameters<typeof carryOutCheck>[0], "criteria">) => carryOutCheck({ ...options, ...forText(options.binding as Binding) });
+/** A binding with the hash of the text this engine renders for it and its criteria, as an approver would have signed it; or as it is, if no text can be rendered (it is then refused for that, or for what kept it from being rendered). */
+function signedFor(bound: unknown, criteria: string): BindingV2 {
+  const made = BindingV2.parse(bound);
+  const rendered = interpretationOf(made, criteria);
+  return rendered.ok ? BindingV2.parse({ ...made, interpretationSha256: rendered.sha256 }) : made;
+}
+
+/**
+ * How many checks are carried out at one time, whatever tests run side by side and however many checks a test
+ * begins at once: the others wait their turn. A reading of format version 2 is clean only if the engine could
+ * read the value every three tenths of a second (CHECK_LIMITS.slowMs), and on a machine that carries out many
+ * checks at once it cannot: every reading then ends `not-drawn-in-time`, which is the safe direction and says
+ * nothing of what a test is about.
+ */
+const AT_ONCE = 3;
+let carrying = 0;
+const waiting: (() => void)[] = [];
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  // A turn that is over is handed to whoever waited longest, and is not counted as given back in between.
+  if (carrying >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
+  else carrying += 1;
+  try {
+    return await work();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else carrying -= 1;
+  }
+}
+/** Independent checks, begun a few at a time (how many are carried out at once is `AT_ONCE`): what each came to, in their sequence. */
+async function each<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (let start = 0; start < items.length; start += 4) results.push(...(await Promise.all(items.slice(start, start + 4).map(work))));
+  return results;
+}
+/** Carries a check out as the tests of the journey mean it: with a criteria text that states its expected value. And says how long it took, from its turn. */
+const carryTimed = (options: Omit<Parameters<typeof carryOutCheck>[0], "criteria">) =>
+  inTurn(async () => {
+    const started = Date.now();
+    const record = await carryOutCheck({ ...options, ...forText(options.binding as BindingV2) });
+    return { record, tookMs: Date.now() - started };
+  });
+const carry = async (options: Omit<Parameters<typeof carryOutCheck>[0], "criteria">) => (await carryTimed(options)).record;
 
 let browser: Browser;
 before(async () => {
@@ -112,11 +161,11 @@ after(async () => {
 });
 
 let runs = 0;
-async function check(routes: Routes, bound: Binding = binding(), options: { limitMs?: number; runId?: string } = {}): Promise<{ record: CheckRecord; ledger: Ledger; baseUrl: string }> {
+async function check(routes: Routes, bound: BindingV2 = binding(), options: { limitMs?: number; runId?: string } = {}): Promise<{ record: CheckRecord; ledger: Ledger; baseUrl: string; tookMs: number }> {
   const { baseUrl, server, ledger } = await app(routes);
   try {
-    const record = await carry({ browser, baseUrl, runId: options.runId ?? `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`, binding: bound, ...(options.limitMs === undefined ? {} : { limitMs: options.limitMs }) });
-    return { record, ledger, baseUrl };
+    const { record, tookMs } = await carryTimed({ browser, baseUrl, runId: options.runId ?? `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`, binding: bound, ...(options.limitMs === undefined ? {} : { limitMs: options.limitMs }) });
+    return { record, ledger, baseUrl, tookMs };
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -487,16 +536,28 @@ test("a binding is for its criteria text: whole lines, the number written at its
   assert.match(criteriaProblems(binding({}), "The balance is 100\ud800.\n").join("\n"), /not well-formed/);
 
   // A refused binding is not carried out: nothing is asked of the application.
+  // (A binding of format version 2 is carried out only for a text that is plain where it is judged, and with the
+  // hash of the text the engine renders for it. The text above is not plain in the block of its quote: the same
+  // requirement, then, in a text that is, each binding signed as an approver would have signed it.)
+  const plain = "# Balance\n\nAfter one purchase the balance is 100.\n\nA new account starts with a balance of 0.\n";
+  const sentence = "After one purchase the balance is 100.";
+  const quoted = { start: plain.indexOf(sentence), end: plain.indexOf(sentence) + sentence.length };
+  const carried = (value: string) => signedFor(binding({ snapshotSha256: sha256Hex(plain), quote: quoted, expected: { start: sentence.lastIndexOf("100"), end: sentence.lastIndexOf("100") + 3, value } }), plain);
+  assert.deepEqual(criteriaProblems(carried("100"), plain), []);
   const { baseUrl, server, ledger } = await app({});
   try {
-    const record = await carryOutCheck({ browser, baseUrl, runId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", binding: bound({ expected: within(purchase, "100", "200") }), criteria });
+    const record = await carryOutCheck({ browser, baseUrl, runId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", binding: carried("200"), criteria: plain });
     unverified(record, "binding-refused");
     assert.match((record.refused ?? []).join("\n"), /not the number written/);
+    // The same of the text above, which is not plain where it is judged.
+    const former = await carryOutCheck({ browser, baseUrl, runId: "cccccccc-cccc-4ccc-8ccc-dddddddddddd", binding: signedFor(bound({ expected: within(purchase, "100", "200") }), criteria), criteria });
+    unverified(former, "binding-refused");
+    assert.match((former.refused ?? []).join("\n"), /not the number written/);
     // With no criteria text at all, nothing is carried out either.
-    unverified(await carryOutCheck({ browser, baseUrl, runId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", binding: bound() } as unknown as Parameters<typeof carryOutCheck>[0]), "binding-refused");
+    unverified(await carryOutCheck({ browser, baseUrl, runId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", binding: carried("100") } as unknown as Parameters<typeof carryOutCheck>[0]), "binding-refused");
     assert.deepEqual(ledger.requests, []);
     // The binding that is for its text is carried out, and verifies against the stand-in application.
-    assert.equal((await carryOutCheck({ browser, baseUrl, runId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", binding: bound(), criteria })).outcome, "verified");
+    assert.equal((await carryOutCheck({ browser, baseUrl, runId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", binding: carried("100"), criteria: plain })).outcome, "verified");
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -759,8 +820,10 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
       ["inside a label", (ledger) => `<label><span data-testid="balance">${ledger.balance}</span></label><p data-testid="count">${ledger.count}</p>`, "element-not-a-value"],
       ["inside a button", (ledger) => `<button><span data-testid="balance">${ledger.balance}</span></button><p data-testid="count">${ledger.count}</p>`, "element-not-a-value"],
     ];
-    for (const [name, body, reason] of cases) {
-      const { record } = await check({ "GET /account": (ledger) => html(body(ledger)) });
+    // (Each case is a check of its own, against an application of its own: a few are carried out at a time.)
+    const ended = await each(cases, ([, body]) => check({ "GET /account": (ledger) => html(body(ledger)) }));
+    for (const [index, [name, , reason]] of cases.entries()) {
+      const { record } = ended[index]!;
       assert.equal(record.outcome, "unverified", name);
       assert.equal(record.reason, reason, name);
     }
@@ -777,8 +840,11 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
   // ---- reading ----
 
   test("reading: a spelling outside the grammar is unverified, never a mismatch", async () => {
-    for (const shown of ["1,00", "100.0", "\u2212100", "100 pts", "one hundred"]) {
-      const { record } = await check({ "GET /account": (ledger) => html(`<p data-testid="balance">${ledger.balance === 100 ? shown : ledger.balance}</p><p data-testid="count">${ledger.count}</p>`) });
+    // (Each spelling is a check of its own, against an application of its own: a few are carried out at a time.)
+    const spellings = ["1,00", "100.0", "\u2212100", "100 pts", "one hundred"];
+    const spelled = await each(spellings, (shown) => check({ "GET /account": (ledger) => html(`<p data-testid="balance">${ledger.balance === 100 ? shown : ledger.balance}</p><p data-testid="count">${ledger.count}</p>`) }));
+    for (const [index, shown] of spellings.entries()) {
+      const { record } = spelled[index]!;
       assert.equal(record.outcome, "unverified", JSON.stringify(shown));
       assert.equal(record.reason, "reading-not-a-number", JSON.stringify(shown));
     }
@@ -816,11 +882,13 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
       assert.equal(record.contradictionSeen, true, "contradiction seen, preconditions not established");
     }
     // Right on every reading, and on the page that is held wrong at first and right at the end: not verified.
+    // (The held page turns right two and a half seconds after it loads: a second and a half after its first
+    // reading, at the end of the drawing time of one second, and as long before the hold is over, at four.)
     let loads = 0;
     const heldWrongFirst: Routes = {
       "GET /account": (ledger) =>
         ++loads === 7
-          ? html(`<p data-testid="balance">50</p><p data-testid="count">${ledger.count}</p><script>setTimeout(() => { document.querySelector("[data-testid=balance]").textContent = "100" }, 1500)</script>`)
+          ? html(`<p data-testid="balance">50</p><p data-testid="count">${ledger.count}</p><script>setTimeout(() => { document.querySelector("[data-testid=balance]").textContent = "100" }, 2500)</script>`)
           : account(ledger),
     };
     const held = await check(heldWrongFirst, binding({ settling: { within: 3, readings: 3 } }));
@@ -886,9 +954,13 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     const cut = (after: number): Routes => ({
       "GET /account": (ledger) => html(`<p data-testid="balance">100</p><p data-testid="count">${ledger.count}</p><script>setTimeout(() => fetch("/cut").catch(() => {}), ${after})</script>`),
     });
-    // The moments are close together because the stretch that matters is short: after the last time the engine
-    // waits for rest, and before it gives its verdict.
-    const moments = Array.from({ length: 36 }, (_unused, index) => 2000 + index * 20);
+    // The moments are close together because the stretch that matters is short: from the last sample of the page
+    // that is held to the verdict. That page is held for the drawing time and the settling time, two seconds from
+    // its load, and its last sample begins then; it is closed a tenth of a second or so later, and what a page
+    // would send after that is never sent. So: from two tenths of a second before the end of the hold, when the
+    // engine is still sampling, to half a second after it, when on any machine that is not far slower than this
+    // the page is gone. (The other pages of the check are open for little more than a second each.)
+    const moments = Array.from({ length: 36 }, (_unused, index) => 1800 + index * 20);
     const runs: { after: number; asked: boolean; outcome: string; record: unknown }[] = [];
     for (let start = 0; start < moments.length; start += 4) runs.push(...(await Promise.all(
       moments.slice(start, start + 4).map(async (after) => {
@@ -919,8 +991,8 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     const rounds = Number(process.env.RP_CUT_ROUNDS);
     const tally = { runs: 0, asked: 0, askedAndVerified: 0, askedAndSeen: 0, askedNotSeen: 0, askedNotSeenVerified: 0, askedSeenVerified: 0 };
     for (let round = 0; round < rounds; round++) {
-      // The suite's own moments (2000 to 2700 ms after a page loads, 20 apart), or others: RP_CUT_FROM and RP_CUT_STEP.
-      const from = Number(process.env.RP_CUT_FROM ?? 2000);
+      // The suite's own moments (1800 to 2500 ms after a page loads, 20 apart), or others: RP_CUT_FROM and RP_CUT_STEP.
+      const from = Number(process.env.RP_CUT_FROM ?? 1800);
       const step = Number(process.env.RP_CUT_STEP ?? 20);
       const moments = [0, 1, 2, 3].map((index) => from + ((round * 4 + index) % 36) * step);
       await Promise.all(
@@ -1319,35 +1391,41 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
       ["a strip over part of a digit", `<p data-testid="balance" style="margin:0;font:40px monospace">100</p><div style="position:fixed;left:26px;top:0;width:8px;height:50px;background:white"></div>`],
       ["a small thing over one digit", `<p data-testid="balance" style="margin:0;font:40px monospace">100</p><div style="position:fixed;left:24px;top:0;width:24px;height:50px;background:white;font:40px monospace">9</div>`],
     ];
-    for (const [name, body] of [...cases, ...more]) {
-      const { record } = await check(shows(body), plainCheck());
+    // (Each case is a check of its own, against an application of its own: a few are carried out at a time.)
+    const unseen = [...cases, ...more];
+    const ended = await each(unseen, ([, body]) => check(shows(body), plainCheck()));
+    for (const [index, [name]] of unseen.entries()) {
+      const { record } = ended[index]!;
       assert.equal(record.outcome, "unverified", `${name}: ended ${record.outcome}`);
       assert.equal(record.reason, "element-not-displayed", name);
     }
     // And the plain case, and digits in parts that are all seen: verified.
-    assert.equal((await check(shows(`<p data-testid="balance">100</p>`), plainCheck())).record.outcome, "verified");
-    assert.equal((await check(shows(`<p data-testid="balance"><b>1</b><i>00</i></p>`), plainCheck())).record.outcome, "verified");
     // Ordinary pages: a cell of a table, a card, a number that wraps, a sign beside it.
-    for (const body of [
+    const seen = [
+      `<p data-testid="balance">100</p>`,
+      `<p data-testid="balance"><b>1</b><i>00</i></p>`,
       `<table><tr><th>Balance</th><td data-testid="balance">100</td></tr></table>`,
       `<div style="display:flex;gap:8px;padding:12px;border-radius:8px;box-shadow:0 1px 4px #0003"><span>Balance</span><strong data-testid="balance" style="font-size:11px">100</strong></div>`,
       `<div style="margin-top:20px;transform:translateX(20px) scale(1.1);transform-origin:left"><output data-testid="balance">100</output></div>`,
       `<header style="position:sticky;top:0;height:50px;background:#eee">Site</header><p data-testid="balance" style="text-align:right">100</p>`,
-    ]) {
-      assert.equal((await check(shows(body), plainCheck())).record.outcome, "verified", body);
-    }
+    ];
+    const shownOnes = await each(seen, (body) => check(shows(body), plainCheck()));
+    for (const [index, body] of seen.entries()) assert.equal(shownOnes[index]!.record.outcome, "verified", body);
   });
 
   test("a value the page draws only after a while is not a failure: the last reading is held for the approved time", async () => {
-    // A placeholder first, the value a second and a half later. Read at once, every page shows the placeholder.
-    const late: Routes = { "GET /account": (ledger) => html(`<p data-testid="balance">0</p><p data-testid="count">${ledger.count}</p><script>setTimeout(() => { document.querySelector("[data-testid=balance]").textContent = "${ledger.balance}" }, 1500)</script>`) };
+    // A placeholder first, the value two and a half seconds later: a second and a half after the approved drawing
+    // time of one second is over, and a second and a half before the hold is (it lasts the drawing time and the
+    // settling time, four seconds from the page's load). Read at the end of the drawing time, every page shows
+    // the placeholder, and it has stayed: a number that would be a failure, but for the page that is held.
+    const late: Routes = { "GET /account": (ledger) => html(`<p data-testid="balance">0</p><p data-testid="count">${ledger.count}</p><script>setTimeout(() => { document.querySelector("[data-testid=balance]").textContent = "${ledger.balance}" }, 2500)</script>`) };
     const { record } = await check(late, binding({ settling: { within: 3, readings: 3 } }));
-    // Which reading meets the moment the value is drawn depends on the machine: none of them makes a failure.
-    assert.equal(record.outcome, "unverified");
-    assert.ok(record.reason === "final-readings-disagree" || record.reason === "page-not-at-rest", record.reason);
-    // A value that changes while it is being read is not at rest.
+    // The page that is held shows the placeholder at its first reading and the value before its end: no failure.
+    unverified(record, "final-readings-disagree");
+    assert.deepEqual(record.finalReadings.slice(0, 4).map((entry) => entry.value), ["0", "0", "0", "0"]);
+    // A value that changes while it is being read is no number that stayed by the end of the drawing time.
     const flicker = shows(`<p data-testid="balance">100</p><script>let n = 100; setInterval(() => { document.querySelector("[data-testid=balance]").textContent = String(n++) }, 100)</script>`);
-    unverified((await check(flicker, plainCheck())).record, "page-not-at-rest");
+    unverified((await check(flicker, plainCheck())).record, "not-drawn-in-time");
   });
 
   test("an answer of the application that sends the browser to another host stops the check", async () => {
@@ -1380,18 +1458,20 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     // Such a request is shown to nobody by the browser. The engine switches the page's script off before it closes
     // the page, so none is sent. But then the page did not do what it meant to: the check ends without a verdict.
     const leaving = (script: string, frame = false): Routes => ({ "GET /account": (ledger) => account(ledger, frame ? `<iframe srcdoc="<script>${script.replaceAll('"', "&quot;")}</script>"></iframe>` : `<script>${script}</script>`), "POST /hit": () => json({}) });
-    for (const script of [
+    const leavers = [
       `addEventListener("pagehide", () => navigator.sendBeacon("/hit", "x"))`,
       `document.addEventListener("visibilitychange", () => navigator.sendBeacon("/hit", "x"))`,
       `addEventListener("pagehide", () => fetch("/hit", { method: "POST", keepalive: true }))`,
       `addEventListener("unload", () => navigator.sendBeacon("/hit", "x"))`,
       `window.onpagehide = () => { navigator.sendBeacon("/hit", "x") }`,
-    ]) {
-      for (const frame of [false, true]) {
-        const { record, ledger } = await check(leaving(script, frame));
-        unverified(record, "leave-script-suppressed");
-        assert.deepEqual(ledger.requests.filter((line) => line.startsWith("POST /hit")), [], script);
-      }
+    ].flatMap((script) => [false, true].map((frame) => ({ script, frame })));
+    // (Each is a check of its own, against an application of its own: a few are carried out at a time.)
+    const left = await each(leavers, ({ script, frame }) => check(leaving(script, frame)));
+    for (const [index, { script, frame }] of leavers.entries()) {
+      const { record, ledger } = left[index]!;
+      assert.equal(record.outcome, "unverified", `${script}${frame ? ", in a frame" : ""}: ended ${record.outcome}`);
+      assert.equal(record.reason, "leave-script-suppressed", `${script}${frame ? ", in a frame" : ""}`);
+      assert.deepEqual(ledger.requests.filter((line) => line.startsWith("POST /hit")), [], script);
     }
     // A purchase the page only commits on being left would never be made: no failure is reported for it.
     const commitOnLeave = await check({ "GET /buy": () => html(`<button onclick="fetch('/purchase', { method: 'POST' })">Buy</button><script>addEventListener("pagehide", () => navigator.sendBeacon("/commit"))</script>`), "POST /purchase": (ledger) => ((ledger.count += 1), json({})), "POST /commit": (ledger) => ((ledger.balance += 100), json({})) });
@@ -1493,11 +1573,11 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
   });
 
   test("a page that keeps the browser busy does not keep the check: it is given up at its limit, and nothing is left open", async () => {
-    const started = Date.now();
     const busy = shows(`<p data-testid="balance">100</p><script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 350))</script>`);
-    const { record } = await check(busy, plainCheck(), { limitMs: 4_000 });
+    // (How long it took is counted from when the check began to be carried out, not from when it began to wait its turn.)
+    const { record, tookMs } = await check(busy, plainCheck(), { limitMs: 4_000 });
     unverified(record, "time-ran-out");
-    assert.ok(Date.now() - started < 20_000, `took ${Date.now() - started} ms`);
+    assert.ok(tookMs < 20_000, `took ${tookMs} ms`);
   });
 
   test("a fixture answer that never ends is not kept, and a check that cannot be set up asks nothing of the application", async () => {
@@ -1516,9 +1596,9 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     });
     try {
       const withFixture = binding({ setup: { kind: "fixture", method: "POST", path: "/fixture", body: '{"key":"{{key}}"}' } });
-      const started = Date.now();
-      unverified(await carry({ browser, baseUrl, runId: "55555555-5555-4555-8555-555555555555", binding: withFixture }), "setup-failed");
-      assert.ok(Date.now() - started < 5_000, "the answer was given up as soon as it was too long");
+      const { record, tookMs } = await carryTimed({ browser, baseUrl, runId: "55555555-5555-4555-8555-555555555555", binding: withFixture });
+      unverified(record, "setup-failed");
+      assert.ok(tookMs < 5_000, "the answer was given up as soon as it was too long");
       assert.ok(sent < 20_000_000, `${sent} bytes were taken`);
       // A time zone that is not one: refused before the fixture is called.
       ledger.requests.length = 0;

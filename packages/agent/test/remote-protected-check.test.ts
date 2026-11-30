@@ -16,7 +16,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
-import { Binding } from "../src/remote/binding.ts";
+import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, UNVERIFIED_REASONS } from "../src/remote/check.ts";
 import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
@@ -96,11 +96,23 @@ const close = (server: Server) => new Promise<void>((resolve) => (server.closeAl
 const testid = (value: string) => ({ by: "testid" as const, value });
 const reading = (id: string) => ({ path: `/${TOKEN}/account`, locator: testid(id), valueKind: "number" as const, unit: "plain" as const });
 const see = (id: string, value: string) => ({ kind: "see" as const, reading: reading(id), expected: { from: "literal" as const, value } });
-/** "After a purchase the balance is 100": the count and the balance before, the purchase, its witness, the balance after. */
-function bound(change: Record<string, unknown> = {}): { binding: Binding; criteria: string } {
+/**
+ * "After a purchase the balance is 100": the count and the balance before, the purchase, its witness, the balance
+ * after. Of format version 2, with a drawing time of one second, for a criteria text of one plain line, and with
+ * the hash of the text this engine renders for it, as an approver would have signed it.
+ */
+function bound(change: Record<string, unknown> = {}): { binding: BindingV2; criteria: string } {
   const criteria = "100 is the value shown when the journey is done.";
-  const binding = Binding.parse({
-    formatVersion: 1,
+  const made = BindingV2.parse({
+    formatVersion: 2,
+    comparison: { operator: "equals" },
+    affirmed: "equals-not-bound-not-change",
+    governing: { spans: [], nothingElse: "nothing-else-governs" },
+    confirmations: [],
+    safeguardVersion: 1,
+    drawing: { within: 1 },
+    templateVersion: 1,
+    interpretationSha256: "0".repeat(64),
     id: "balance-after-purchase",
     snapshotId: "criteria-1",
     snapshotSha256: sha256Hex(criteria),
@@ -122,7 +134,9 @@ function bound(change: Record<string, unknown> = {}): { binding: Binding; criter
     expected: { start: 0, end: 3, value: "100" },
     ...change,
   });
-  return { binding, criteria };
+  // (A binding no text can be rendered for stays as it is: it is refused for that, or for what kept it from being rendered.)
+  const rendered = interpretationOf(made, criteria);
+  return { binding: rendered.ok ? BindingV2.parse({ ...made, interpretationSha256: rendered.sha256 }) : made, criteria };
 }
 const carry = (baseUrl: string, change: Record<string, unknown> = {}, runId = "run-1") => carryOutProtectedCheck({ baseUrl, runId, ...bound(change) });
 

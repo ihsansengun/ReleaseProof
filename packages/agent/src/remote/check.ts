@@ -211,7 +211,7 @@ const locatorText = (locator: BoundLocator) => (locator.by === "testid" ? locato
  * `bindingProblems`, and the rules about the journey. A binding with any of
  * these is refused, never repaired.
  */
-export function checkProblems(binding: Binding): string[] {
+export function checkProblems(binding: Binding | BindingV2): string[] {
   const problems = bindingProblems(binding);
   const { steps } = binding;
 
@@ -305,7 +305,7 @@ export function checkProblems(binding: Binding): string[] {
  * as a failure. The lists of such words are English, so a quote that is
  * plainly in another language is refused too.
  */
-export function criteriaProblems(binding: Binding, criteria: string): string[] {
+export function criteriaProblems(binding: Binding | BindingV2, criteria: string): string[] {
   if (typeof criteria !== "string" || LONE_HALF.test(criteria)) return ["the criteria text is not well-formed text"];
   if (sha256Hex(criteria) !== binding.snapshotSha256) return ["the criteria text is not the revision the binding is for"];
   const { start, end } = binding.quote;
@@ -1859,6 +1859,7 @@ class Differs extends Error {
  */
 async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string, lastRead?: { begun: number }): Promise<string> {
   if (end > deadline) throw new Stop("time-ran-out");
+  let lastFound: UnverifiedReason | undefined;
   const samples: DrawnSample[] = [];
   let next = now();
   // When the engine last began to read the text. A hold that is not told is one in which the engine was not looking.
@@ -1870,6 +1871,7 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
     if (started >= deadline) throw new Stop("time-ran-out");
     let value: string | undefined;
     let found: UnverifiedReason | undefined;
+    lastFound = undefined;
     // A sample is more than the reading of the text (the element is found, and looked for under what covers it).
     // What counts between two reads is when the text itself was read: from just before it was asked for to just
     // after it was answered. A sample that found no number has no such instants, and counts as a whole.
@@ -1879,6 +1881,7 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
     } catch (stop) {
       if (!(stop instanceof Stop) || (stop.reason !== "element-missing" && stop.reason !== "element-not-displayed" && stop.reason !== "reading-not-a-number")) throw stop;
       found = stop.reason;
+      lastFound = found;
     }
     const over = now();
     const begun = value === undefined ? started : when.asked;
@@ -1897,7 +1900,11 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   }
   if (held !== undefined) return held;
   const value = stayedNumber(samples, end, CHECK_LIMITS.stableMs, CHECK_LIMITS.slowMs);
-  if (value === undefined) throw new Stop("not-drawn-in-time");
+  // Not clean. Where the last sample, at the end of the time, found no number at all, the reading says what it
+  // found instead (no such element, one that is not displayed, text that is not a number): that says more than
+  // that the page did not draw in time, and is treated the same wherever it matters. Where it found a number
+  // that had not stayed, or the engine could not keep reading, the page did not draw in time.
+  if (value === undefined) throw new Stop(lastFound ?? "not-drawn-in-time");
   if (lastRead) lastRead.begun = samples[samples.length - 1]!.begun;
   return value;
 }
