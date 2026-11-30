@@ -30,7 +30,7 @@ const body = (id: string, snapshotId: string) => ({
 });
 const one = (id: string, snapshotId = "rules-r3") => Binding.parse({ formatVersion: 1, ...body(id, snapshotId) });
 const two = (id: string, snapshotId = "terms-r1") =>
-  BindingV2.parse({ formatVersion: 2, ...body(id, snapshotId), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64) });
+  BindingV2.parse({ formatVersion: 2, ...body(id, snapshotId), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", governing: { spans: [], nothingElse: "nothing-else-governs" }, confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64) });
 const AUTHORITY = { keyId: "k", approvedBy: "owner@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z", issuedAt: "2026-11-22T11:00:00Z", expiresAt: "2026-11-22T13:00:00Z" };
 const setOf = (bindings: Binding[]): SignedSetOf<BindingBody> => ({ formatVersion: 1, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsSha256(bindings), bindings, authority: AUTHORITY });
 const setOfTwo = (bindings: BindingV2[]): SignedSetOf<BindingBody> => ({ formatVersion: 2, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsV2Sha256(bindings), bindings, authority: AUTHORITY });

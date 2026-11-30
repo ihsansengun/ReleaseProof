@@ -44,7 +44,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | merged (#74); the statements it checks await the owner's approval |
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
-| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those | written and reviewed twice on `claude/rpai-33-v2-stage3b`; **not merged: waits for the owner's decision below** |
+| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | rebuilt on the owner's rules of 29 and 30 November 2026 (#81); in review |
 | Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | merged (#78), after six reviews: the first three and the fifth each found a high, all fixed; the fourth and sixth found none. Reads at particular instants, at most 0.3 s apart: not proof of what was shown between |
 | Binding format V2, pages that poll | Once a version 2 reading is made, a page that sends reads by itself is given up to a second and a half for one to be answered before it is closed; nothing is read in that time | merged (#80), reviewed with no blocker or high. Lows recorded: nothing pins that the wait is skipped when a reading fails; one test of the drawing suite ("a number that outstays the drawing time...") failed once in five full runs, by timing |
 | Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
@@ -202,23 +202,21 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
   commit. A short, bounded wait for a polling page's own reads is approved, provided it never extends the
   approved drawing deadline or weakens network security.
 - **Decided, 29 November 2026. Binding format V2, stage 3b:** plain text only; and a human approver marks
-  which surrounding text governs a requirement. To be rebuilt on those two rules.
-- **The intermittent runner failure (open item 9): investigated first, as decided on 29 November 2026, and
-  its proximate cause established** (requests the runner is not told of when a page is closed). **Now the owner's to
-  decide: what the test should claim.** (a) Leave it: it fails about once in a few runs of the suite and a
-  job is re-run. (b) Restate it for the plain path: a request the engine is told of is never passed over;
-  one it is not told of is a stated limit of the plain path. (c) Move the claim to the protected path, where
-  it holds (recommended, with (b)'s limit stated for the plain path).
+  which surrounding text governs a requirement. Rebuilt on those two rules; **and on 30 November 2026: a list
+  is a block of its own; a hyphen that touches a digit is not plain; a criteria text that holds a block of
+  markup, a comment or front matter is refused until such things are supported; an approved requirement is
+  never changed by the engine, and one that must be rewritten needs a new approved revision.**
+- **Decided, 30 November 2026. The intermittent runner failure (open item 9):** its proximate cause is
+  established (requests the runner is not told of when a page is closed). The strong test of accounting for
+  every request moves to the protected path; the plain path's limit is stated plainly, and nothing claims
+  the plain path can detect a request it is never told of.
+- **Decided, 30 November 2026. The polling wait:** no extra sample after it; the reviewed implementation and
+  its documented limits stand.
 - **Shown to the owner, awaiting approval: the two demonstration statements** (cart subtotal 49.98; 49
   potential loyalty points), exactly as in `eval/demonstrations/shop-approved`.
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the
   owner's behalf, even when the option seems conservative. (Choice (a) was built before the owner ruled;
   that was wrong, and is not to be repeated.)
-- **Binding format V2, stage 3b (blocks its merge and stages 4b and 5):** how the engine finds text that governs
-  a quoted requirement from further up than the block directly above it. Three choices: judge and show a fixed
-  window above the requirement; have the approver mark what governs it (recommended); or leave it as a stated
-  limit. Written out in `docs/design/BINDING-FORMAT-V2.md` on the branch `claude/rpai-33-v2-stage3b` and on
-  RPAI-33.
 - **The demonstration statements:** whether the two statements the demonstrations check are approved as an
   authoritative example (the second can be read two ways: 49 points for this cart, or 149 with the welcome
   points; the demonstration checks 49).

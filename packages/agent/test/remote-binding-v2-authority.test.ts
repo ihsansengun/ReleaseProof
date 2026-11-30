@@ -75,7 +75,7 @@ const one = (change: (binding: Raw) => void = () => {}) => {
 };
 /** A version 2 binding as the control plane would make it: the hash it carries is that of the text rendered for it. */
 function rawTwo(change: (binding: Raw) => void = () => {}, criteria = TEXT_A): Raw {
-  const binding: Raw = { formatVersion: 2, ...body(), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", confirmations: [], safeguardVersion: SAFEGUARD_VERSION, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64) };
+  const binding: Raw = { formatVersion: 2, ...body(), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", governing: { spans: [], nothingElse: "nothing-else-governs" }, confirmations: [], safeguardVersion: SAFEGUARD_VERSION, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64) };
   change(binding);
   const parsed = BindingV2.safeParse(binding);
   const rendered = parsed.success ? interpretationOf(parsed.data, criteria) : undefined;
@@ -141,11 +141,13 @@ test("a set of version 2 bindings that its statement covers is found to be the s
 
 test("the hashes of version 2 are these, are its own, and cover every new field", () => {
   const binding = two();
-  assert.equal(binding.interpretationSha256, "8eb8b851f377e8c4d0dbcee83b92f808c131f9fe43a205cc7c88d6ffa0fb712f");
-  assert.equal(bindingV2Sha256(binding), "a5fe4903e285e3b244817ca8e2cae416d336ab73dff8fb464052fe663c299240");
-  assert.equal(bindingsV2Sha256([binding, two((raw) => (raw.id = "balance-again"))]), "865e236ee484e58ca0d7ba51b75c23ff2af04d50ef7868dc3deac6229a177145");
+  assert.equal(binding.interpretationSha256, "f7d4f0224e46f3ed9ce782711b3e56b658429817547484b7891eeccd6475187e");
+  assert.equal(bindingV2Sha256(binding), "683d2afd41e76602caf76b4e6ce54cf6e0d723858689217d6e1502358b8edbe8");
+  assert.equal(bindingsV2Sha256([binding, two((raw) => (raw.id = "balance-again"))]), "a73889e834129e5fac21387cf8efff12a155387ffdfa5c69943226bd79561eff");
   // With every new field another value than its neighbour's, so that the sequence they are hashed in is held too.
-  assert.equal(bindingV2Sha256(BindingV2.parse({ ...binding, safeguardVersion: 7, drawing: { within: 5 }, templateVersion: 9, confirmations: [{ code: "not-a-rate", start: 3, end: 11 }] })), "fbca82e58ddc113d9626461baf7e76b442d7a953d54e1b27616248b2f73cbcb5");
+  assert.equal(bindingV2Sha256(BindingV2.parse({ ...binding, safeguardVersion: 7, drawing: { within: 5 }, templateVersion: 9, confirmations: [{ code: "not-a-rate", start: 3, end: 11 }] })), "feb138fb78aabdc5eda5759a049a5e30206ad413b7b9a6ab07304b87e82389c1");
+  // What the approver marked as governing is hashed: a binding that differs only in that is another binding.
+  assert.notEqual(bindingV2Sha256(BindingV2.parse({ ...binding, governing: { spans: [{ start: 0, end: 1 }], nothingElse: "nothing-else-governs" } })), bindingV2Sha256(binding));
   // In whatever sequence a set arrives.
   const set = [two(), two((raw) => (raw.id = "balance-again")), two((raw) => (raw.id = "a-third"))];
   assert.equal(bindingsV2Sha256([set[2]!, set[0]!, set[1]!]), bindingsV2Sha256(set));

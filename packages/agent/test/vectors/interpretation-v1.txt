@@ -16,6 +16,13 @@ The nearest lines with text above those, as far as they run together:
 The nearest lines with text below those, as far as they run together:
 (none)
 
+WHAT GOVERNS THIS REQUIREMENT
+Text you marked as saying something about this value, besides the lines the quoted text stands among:
+Marked text 1 of 1, characters 0 to 8 of the criteria text:
+> # Points
+(nothing-else-governs)
+Nothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.
+
 WHAT IS CHECKED
 Comparison: equals.
 After the steps below,
@@ -110,6 +117,6 @@ The requirement says the value is exactly 100. It does not say at least 100, at 
 
 WHAT YOU CONFIRMED
 Wording list version 1.
-Question 1 of 1 (heading-not-about-value): The marked heading does not make 100 a change or something that holds only sometimes. If it does, a correct page can be reported as failed.
+Question 1 of 1 (not-a-rate): The marked word does not make 100 an amount per something or added to something: 100 is the value that is shown. If this is wrong, a correct page can be reported as failed.
 The marked text, characters 0 to 8 of the criteria text:
 > # Points

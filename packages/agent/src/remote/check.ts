@@ -28,7 +28,7 @@ import { SECRET_FIELDS } from "../execute/capture.ts";
 import { Binding, bindingProblems, bindingSha256, FIXTURE_KEY_PLACEHOLDER } from "./binding.ts";
 import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";
 import { sha256Hex } from "./request.ts";
-import { asRead, NOT_EQUALITY } from "./safeguard.ts";
+import { asRead, beginsItem, endsSentence, NOT_EQUALITY } from "./safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
 
 // ---- outcomes ------------------------------------------------------------------
@@ -330,8 +330,8 @@ export function criteriaProblems(binding: Binding, criteria: string): string[] {
   const first = criteria.slice(0, start).split("\n").length - 1;
   const last = criteria.slice(0, end).split("\n").length - 1;
   // A full stop after an abbreviation does not end a sentence, and neither does a colon or a semicolon.
-  const closes = (line: string) => line.trim() === "" || /^\s*#/.test(line) || (/[.!?]["')\]*_`]*\s*$/.test(line) && !/(?<![a-z])(?:e\.g|i\.e|max|min|approx|ca|etc|vs|no|nr|incl|excl)\.["')\]*_`]*\s*$/i.test(line));
-  const opens = (line: string) => /^\s*(?:[-*+]|\d+[.)]|#+|\|)\s/.test(line);
+  const closes = endsSentence;
+  const opens = beginsItem;
   if (first > 0 && !closes(lines[first - 1]!) && !opens(lines[first]!)) problems.push("its quote begins in the middle of a sentence");
   if (last < lines.length - 1 && !closes(lines[last]!) && !opens(lines[last + 1]!) && lines[last + 1]!.trim() !== "") problems.push("its quote ends in the middle of a sentence");
 

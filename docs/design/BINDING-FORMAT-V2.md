@@ -88,6 +88,10 @@ Binding (version 2): every field of version 1, and
   formatVersion          2
   comparison             what is asserted of the observation   (see Comparison)
   affirmed               the approver's own statement of the comparison (see Affirmation)
+  governing              spans: what the approver marked as saying something about
+                         the value, besides the block the quote stands in; and
+                         nothingElse: the approver's word that nothing else does
+                         (see Stages, 3b)
   confirmations          what the approver was asked and confirmed (see Confirmations)
   safeguardVersion       which list of wordings the questions came from
   drawing                within: how long a page may take to show a value
@@ -305,7 +309,7 @@ The questions, in the fixed words the approver sees:
 
 ```
 Confirmations      a list, sorted by start, end, code; no duplicates
-  code               one of the four above
+  code               one of those above (three since stage 3b: see Stages)
   start, end         where the text that raised the question stands, as
                      offsets into the snapshot's text
 ```
@@ -859,11 +863,152 @@ must cover are written.
    version 2 binding stands only if it was made under this engine's
    template and safeguard versions and the hash it carries is the hash of
    the text this engine renders for it. Called by nothing; nothing carries
-   a version 2 binding out. **3b (not started):** the engine's own list of
-   questions for a binding (the safeguard's hits by place, the table's
-   refusals) and that the confirmations signed are exactly that list.
-   Until 3b a version 2 set that stands is not one whose wording has been
-   looked at.
+   a version 2 binding out. **3b (in review):** the engine's own list of
+   questions for a binding, and that the confirmations signed are exactly
+   that list. Built twice. The first building had the engine look for what
+   governs a quote (the lines beside it, what introduces it, the headings
+   above) and see through markup; three reviews each found bindings that
+   stood although the table refuses them, every one from the engine
+   guessing at the structure of a text or reading as written what a person
+   reads as drawn. It was not merged. The second building is on **two
+   rules the owner decided on 29 November 2026**, and this is what it
+   does, which differs from "Confirmations" above where that section says
+   the engine finds headings and introducing lines by itself:
+
+   - **Plain text only.** A line is judged only if it reads the same
+     written and drawn: letters of the English alphabet, digits, spaces,
+     and `. , ; : ! ? ' " ( ) % $ £ € -`, after at most one sign at its
+     beginning that makes it a heading (`#` to `######`) or an item (`-`,
+     `*`, `+`), which must have text after it. No mark of emphasis or of
+     code, no backslash, no bracket of a link, no table, no markup, nothing
+     that stands for another character, no tab, no letter or sign from
+     outside that list, no character that is not seen. Nor what is drawn,
+     or read, as something else than it is written: a line of `-` alone, a
+     numbered item, a line set in by four spaces, an item within an item;
+     two hyphens or two full stops together, a word broken by a hyphen at
+     the end of its line; and the signs `+`, `=` and `/`, which with the
+     plain characters spell "plus or minus", "not equal", a fraction and a
+     choice in ways the list of wordings does not know. **A text that is not plain is not judged
+     at all: the binding is refused**, and the requirement can be bound
+     once its text is written plainly, which is a new approved revision of
+     the criteria. This refuses much ordinary writing (a curly apostrophe,
+     an accented letter, a bold word); that is the price of knowing that
+     what was judged is what was read.
+   - **The approver marks what governs a requirement.** The engine judges
+     two kinds of place and guesses at neither: the block the quote stands
+     in (every line above and below it up to a line with nothing on it),
+     read as one text; and each text the approver marked as governing
+     (`governing.spans`: by place, at most ten, outside that block, each
+     whole lines with a line with nothing on it or an end of the text on
+     either side, as the quote's block is, so that a wording that runs over
+     the lines of a paragraph is read whole; each no more than 600 code
+     units, and the quote's block no more than 1,800). The approver also affirms (`governing.nothingElse`) that
+     nothing else in the criteria text says anything about the value.
+     **The engine does not look for such text by itself.** A heading that
+     says "Maximum balances" and is not marked is not judged: that it does
+     not govern the requirement is the approver's word, signed, and shown
+     in the text they signed under "WHAT GOVERNS THIS REQUIREMENT". The
+     headings and neighbouring blocks are still shown there, so that the
+     approver can see what there is to mark.
+   - In the quote's block and in what is marked alike: a bound, a
+     negation, a change, a hedge or a condition from another sentence
+     refuses; a word that can make a number a rate is asked about
+     (`not-a-rate`), unless it stands directly beside a value in the
+     quote's block, which refuses; a condition is asked about
+     (`condition-established`). Lines of the quote's block that are not
+     the quote are asked about (`whole-statement`). The code
+     `heading-not-about-value` is gone: a heading is either marked, and
+     judged as any marked text, or it is the approver's word that it says
+     nothing of the value.
+   - **A value must stand between words.** Its block is read as one line
+     (a line's end is space; the sign of an item or a heading at the
+     beginning of a line is left out). Going out from the value on either
+     side over space, quotation marks, a sign of money and the stops of a
+     sentence, the nearest thing must be a letter, or the end of the block.
+     Anything else there refuses: a digit (a group of a longer number
+     written with spaces, or a second number), a bracket (a negative
+     amount, or a number in brackets), a hyphen (a sign), the sign of a
+     share; so does a word after it that
+     multiplies it ("thousand", "million", "dozen" and a few more: a short
+     list, not complete). This says what may stand beside a value, not what
+     may not, and it refuses some plain writing: "100 (after the first
+     one)", "Step 2: 100".
+   - **Two numbers joined are refused**: "to", "or" or a hyphen with no
+     letter on either side of it ("2-item" is a word), with a number within
+     three words of it on either side and nothing else between but space,
+     stops, a sign of money, a bracket or a quotation mark ("$100 to $200",
+     "100 units or 200 units", "100, or 200", "USD 100 - USD 200", "100
+     pts. to 200 pts.", "100. Or 200."). A word here may be joined by
+     hyphens and end in a full stop. This also refuses plain sentences in
+     which "to" stands between two unrelated numbers ("adding 2 items to
+     the cart shows 100"): the safe side, at a cost.
+   - **A list is a block of its own** (owner's decision, 30 November
+     2026). If any line of a judged text is an item, every line of it is.
+     So the sign of an item never stands under a line that is not one,
+     where written it reads as a minus, a plus or a times ("The balance is
+     100" and under it "- twenty units") and drawn it is the mark of an
+     item. A line that introduces a list, or a heading, and the list are
+     two blocks, with a line with nothing on it between them; written
+     without one, the requirement cannot be bound.
+   - **A hyphen that touches a digit is not plain** (owner's decision, 30
+     November 2026): "50-100", "USD 100-USD 200", "100-", and also "2-item
+     cart", since which of a range, a sign and a word it is, is not for the
+     engine to say. But for the sign of a number, a hyphen directly before
+     a digit at the beginning of the text or after a space ("is -100").
+   - **A criteria text that holds markup, a comment or front matter is
+     refused** (owner's decision, 30 November 2026), wherever in it they
+     stand and wherever the requirement stands. Such a thing can make a
+     requirement far below it be drawn struck out, folded away or not at
+     all, and no rule of a line can tell. Refused: a "<" directly followed
+     by a letter, "/", "!" or "?" (how every tag, comment, declaration and
+     instruction begins) anywhere in the text, since a comment opened inside
+     an item or a quotation, and a tag opened in the middle of a line and
+     never closed, reach what follows as one at the beginning of a line
+     does; a first line with anything on it that begins, after any spaces
+     or tabs, with "---", "+++" or "{" (the openers of front matter that
+     the common site builders take); a mark at the very beginning that is not seen (U+FEFF); and a
+     carriage return that is not followed by a line feed, which ends a line
+     for some readers and not for this engine. A "<" that begins nothing
+     ("a < b") is text. Until such things are supported, a text that holds
+     one is not judged. **Not covered:** ways of folding or hiding text
+     that are not Markdown's own and use no "<" (the ":::" containers of
+     some site builders, a block of settings in the middle of a document
+     for some converters); and a requirement inside a block of code
+     (opened by a fence, closed or not), which most renderers draw with the
+     same characters but with the sign of an item as a hyphen, and which
+     some sites draw as a picture when the block is named as a diagram, as
+     mathematics or as a map. Nor, in the requirement's own block, a pair
+     of dollar signs, which some sites draw as mathematics with the spaces
+     gone and the digits kept. A file saved with the mark at its beginning
+     by some editors is refused until the mark is taken out.
+   - **The engine never changes an approved requirement** (owner's
+     decision, 30 November 2026). Every refusal here means the text must
+     be written another way, and that is a new revision of the criteria,
+     approved as any other. Nothing rewrites, normalises or repairs a text.
+   - Both new fields are hashed and are in the text the approver signs.
+     The wording version of that text is still 1: no version 2 approval
+     has been stored or signed outside this engine's tests.
+   - **A limit that remains.** The list of wordings is English and is not
+     complete (residual risk 5): conditions other than "if" ("when",
+     "once", "after", "provided"), many hedges ("should", "normally",
+     "expected"), approximations ("close to", "in excess of"), changes
+     ("rises", "becomes", "credited"), rates ("a month", "monthly", "out
+     of"), words that multiply beyond the short list, and ways of joining
+     two numbers other than "to", "or" and a hyphen ("and", "through", a
+     comma alone) stand with no question. Each is an addition to the list
+     under a new safeguard version; none is added here. The approver's
+     affirmation is what stands against them until then.
+
+   *How this stage came to these rules.* Rebuilt on the two rules of 29
+   November, it had no high finding at its first review; each of the next
+   three found one or two, every one in a rule added to answer the review
+   before, of the kind that lists what may not stand in a plain text. The
+   three rules of 30 November say what a plain text is instead, and took
+   the place of two of those lists (an item under a line; a hyphen against
+   a letter between two numbers).
+
+   Until 3b is merged a version 2 set that stands is not one whose wording
+   has been looked at.
 4. **4a (done, after six reviews: the first three and the fifth each found
    a high-severity way to a reading that should not have been clean, all
    fixed; the fourth and the sixth found none; see "As built" under
