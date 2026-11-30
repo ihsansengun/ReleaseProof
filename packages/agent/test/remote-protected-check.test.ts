@@ -184,6 +184,59 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     assert.equal(leftBehind().length, written, "something written was left behind");
   });
 
+  test("every request is accounted for as a page is left: nothing reaches the application that the engine did not let go, and a check is verified only with nothing unaccounted", async () => {
+    // The account page sends a request, some time after it loads, that the application cuts off. The moments
+    // fall about where the engine leaves the page it has held, which is where a browser sends what the engine
+    // is not told of (eval/investigations/unseen-requests). On this path that cannot reach the application:
+    // what the engine was not shown bears no ticket and is refused at the checkpoint, and the refusal is counted
+    // and ends the check. That refusal is shown, every time, by the test below ("what the browser sends that
+    // the engine was never shown is stopped at the checkpoint"); a browser sends such a request by itself only
+    // a few times in a thousand, so here it is rarely seen. What this test adds is the accounting across the
+    // moments of leaving, whatever the engine was or was not told:
+    //   - the application received no more than the checkpoint forwarded on a ticket of the engine's;
+    //   - a check that ends verified is one in which the checkpoint refused nothing and nothing failed on the way.
+    // It does not say that a request the application cuts off always ends the check: a read the engine let go
+    // just as the page is left, whose failure is not learned before the page is gone, is an accounted request
+    // whose answer was never seen (docs/design/NETWORK-CHECKPOINT.md).
+    const moments = [1800, 2250, 2330, 2400, 2470, 2550];
+    const runs: { after: number; asked: boolean; record: ProtectedCheckRecord; received: number }[] = [];
+    for (const after of moments) {
+      const { baseUrl, server, ledger } = await app({
+        more: (key, request, response) => {
+          if (key === `GET /${TOKEN}/account`) {
+            response.writeHead(200, { "content-type": "text/html" }).end(`<html><body style="margin:0"><p data-testid="balance">100</p><p data-testid="count">0</p><script>setTimeout(() => fetch("/${TOKEN}/cut").catch(() => {}), ${after})</script></body></html>`);
+            return true;
+          }
+          if (key === `GET /${TOKEN}/cut`) {
+            request.socket.destroy();
+            return true;
+          }
+          return false;
+        },
+      });
+      try {
+        const record = await carry(baseUrl, { steps: [see("count", "0")] }, `run-cut-${after}`);
+        runs.push({ after, asked: ledger.requests.includes(`GET /${TOKEN}/cut`), record, received: ledger.requests.length });
+      } finally {
+        await close(server);
+      }
+    }
+    for (const run of runs) {
+      const said = `cut off ${run.after} ms after the page loaded: ${JSON.stringify(run.record)}`;
+      assert.ok(run.record.network, said);
+      // Whatever the application received, the checkpoint forwarded, on a ticket of the engine's. (No more: a
+      // request the browser gives up as it is connected is forwarded and never received.)
+      assert.ok(run.received <= run.record.network.forwarded, said);
+      // A check that is verified is one in which nothing was refused and nothing failed on the way.
+      if (run.record.outcome === "verified") assert.deepEqual(butOrdinary(run.record.network), NONE, said);
+      // And where the engine learned that the request failed, it gave no verdict.
+      if (run.record.network["upstream-failed"] > 0 || run.record.network["refused-unmarked"] > 0) assert.equal(run.record.outcome, "unverified", said);
+    }
+    console.log(`# as a page is left: ${runs.map((run) => `${run.after} ms ${run.asked ? "asked" : "not asked"}, ${run.record.outcome}${run.record.reason ? ` (${run.record.reason})` : ""}, refused without a ticket ${run.record.network?.["refused-unmarked"] ?? "?"}`).join("; ")}`);
+    // The page does send it in time in some run, or this test has not seen what it is for.
+    assert.ok(runs.some((run) => run.asked), `in no run was the request sent before the page was left: ${runs.map((run) => run.record.durationMs).join(", ")} ms`);
+  });
+
   test("an application that does not do what the criteria say is failed, as before", async () => {
     const { baseUrl, server, ledger } = await app({ purchase: (held) => void (held.count += 1) });
     try {

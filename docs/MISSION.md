@@ -44,7 +44,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | merged (#74); the statements it checks await the owner's approval |
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
-| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | rebuilt on the owner's rules of 29 and 30 November 2026 (#81); in review |
+| Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | merged (#81), on the owner's rules of 29 and 30 November 2026; reviewed with no blocker or high open |
 | Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | merged (#78), after six reviews: the first three and the fifth each found a high, all fixed; the fourth and sixth found none. Reads at particular instants, at most 0.3 s apart: not proof of what was shown between |
 | Binding format V2, pages that poll | Once a version 2 reading is made, a page that sends reads by itself is given up to a second and a half for one to be answered before it is closed; nothing is read in that time | merged (#80), reviewed with no blocker or high. Lows recorded: nothing pins that the wait is skipped when a reading fails; one test of the drawing suite ("a number that outstays the drawing time...") failed once in five full runs, by timing |
 | Trusted verification, the rest | Binding format V2 stages 4b and 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
@@ -73,9 +73,12 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
-9. **Proximate cause established (29 November 2026): the runner is never told of the request; why the
-   browser library does not tell it is not known. The test still fails now and then, and what to do with it
-   is the owner's decision.** Run 1,320 times through the runner by a harness (`eval/investigations/unseen-requests`,
+9. **Closed as a failing test; open as a limit of the plain path (owner's decision, 30 November 2026).**
+   The strong test of accounting for every request is on the protected path, where it holds; the plain
+   path's test says only that a request the engine is told of is never passed over, and prints, without
+   failing, any run in which it was not told. The limit is stated in `docs/design/NETWORK-CHECKPOINT.md`.
+   Why the browser library does not report such a request is still not known. The history:
+   **Proximate cause established (29 November 2026): the runner is never told of the request.** Run 1,320 times through the runner by a harness (`eval/investigations/unseen-requests`,
    "In the runner itself"): in the 1,014 runs in which the application was asked, the check ended verified in
    exactly the 3 in which the engine was never told of the request, each arriving 3 to 6 ms after the engine had
    closed its page; in the 1,011 in which it was told, never. An independent reviewer could not refute it and

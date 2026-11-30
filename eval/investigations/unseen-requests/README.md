@@ -135,7 +135,10 @@ or more asked runs, would settle it); and the two earliest sightings, of which n
 reviewer's one case the application received the request twice, 0.4 ms apart, probably the browser trying
 again on a connection that was reset.
 
-**What it means for the test.** On the plain path the runner cannot see such a request, so the test asks for
-something the plain path cannot give every time. On the protected path such a request bears no ticket and is
-refused at the checkpoint before it reaches the application. What to do with the test is the owner's decision
-(docs/MISSION.md): it is left as it is, and will go on failing now and then, until that is made.
+**What was done about the test (owner's decision, 30 November 2026).** On the plain path the runner cannot see
+such a request, so the test there now says what that path can promise: a request the engine is told of is never
+passed over. A run in which the engine was not told is printed as the limit it is, and is not a failure. The
+claim that every request is accounted for is made and tested on the protected path, where such a request bears
+no ticket and is refused at the checkpoint before it reaches the application
+(`packages/agent/test/remote-protected-check.test.ts`, "every request is accounted for as a page is left"). The
+limit is written out in `docs/design/NETWORK-CHECKPOINT.md`, "Limits to know about".
