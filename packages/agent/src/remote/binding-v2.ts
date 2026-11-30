@@ -561,6 +561,7 @@ export const QUESTION_REFUSALS = {
   notPlain: "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones",
   tooMuchAround: "more text stands around its quote, or is marked as governing it, than the approver can be shown",
   notWholeLines: "its quote is not whole lines of the criteria text",
+  markupBlocks: "its criteria text holds a block of markup, a comment or front matter, which can change how a requirement far from it is drawn; such a text is not judged until that is supported",
   governingNotLines: "a text marked as governing it is not whole lines of the criteria text with a line with nothing on it (or an end of the text) on either side, or is nothing but empty lines",
   besideValue: "a value taken from its quote does not stand between words: something other than a letter (a digit, a bracket, a hyphen, a sign of a share) or a word that multiplies it stands beside it in its block, so that it is not plainly that number",
   twoNumbers: "its quote, a line of the block it stands in, or a text marked as governing it joins two numbers as a range or a choice",
@@ -604,20 +605,38 @@ export function plainLine(line: string): boolean {
   if (sign === undefined && body.includes("-") && /^[- ]*$/.test(body)) return false;
   if (sign === undefined && /^\d+[.)](?: |$)/.test(body)) return false;
   if (/--|\.\./.test(body) || /[A-Za-z]-$/.test(body.trimEnd())) return false;
+  // A hyphen that touches a digit: a range, a sign, or a word made of a number ("50-100", "100-", "2-item"), and
+  // which of them is not for the engine to say. But for the sign of a number: a hyphen directly before a digit,
+  // at the beginning of the text or after a space.
+  if (/[0-9]-/.test(body) || /(?<!^)(?<! )-[0-9]/.test(body)) return false;
   return true;
 }
 
 /**
- * Whether a text of one or more lines is plain: every line of it is (`plainLine`), and one thing that is of two
- * lines does not occur: an item that begins with a number, a sign of money, a bracket or a quotation mark,
- * directly under a line that is not an item. Written, its sign reads as a minus or a plus after the line above
- * ("is" and then "- 100"); drawn, it is the mark of an item. Not the same, so not plain.
+ * Whether a text of one or more lines is plain: every line of it is (`plainLine`), and **a list is a block of its
+ * own**: if any line of the text is an item, every line of it is. So the sign of an item never stands under a
+ * line that is not one, where written it reads as a minus, a plus or a times after the line above ("is" and then
+ * "- 100", or "100" and then "- twenty") and drawn it is the mark of an item. A text that introduces a list and
+ * the list are two blocks, with a line with nothing on it between them. (Owner's decision, 30 November 2026.)
  */
 function plainLines(text: string): boolean {
   const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
   if (!lines.every(plainLine)) return false;
   const item = /^ {0,3}[-*+] /;
-  return !lines.some((line, index) => index > 0 && /^ {0,3}[-*+] +[0-9$\u00a3\u20ac("']/.test(line) && lines[index - 1]!.trim() !== "" && !item.test(lines[index - 1]!));
+  const withText = lines.filter((line) => line.trim() !== "");
+  return !withText.some((line) => item.test(line)) || withText.every((line) => item.test(line));
+}
+
+/**
+ * Whether a criteria text holds what can change how lines far from it are drawn, or whether they are drawn at
+ * all: a block of markup or a comment (a line that begins with "<"), or front matter (a first line of "---" or
+ * "+++"). A requirement under such a thing may be drawn struck out, folded away or not at all, and no rule of a
+ * line can tell. A text that holds one is not judged, wherever in it the requirement stands, until such things
+ * are supported. (Owner's decision, 30 November 2026.)
+ */
+export function holdsMarkupBlocks(criteria: string): boolean {
+  const lines = criteria.split("\n").map((line) => line.replace(/\r$/, ""));
+  return /^(?:---|\+\+\+)\s*$/.test(lines[0] ?? "") || lines.some((line) => /^ {0,3}</.test(line));
 }
 
 /**
@@ -647,6 +666,7 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
     return to > from && to <= criteria.length && (from === 0 || criteria[from - 1] === "\n") && endsLine && !/[\r\n]$/.test(criteria.slice(from, to));
   };
   if (!wholeLines(start, end)) return { ok: false, refusals: [QUESTION_REFUSALS.notWholeLines] };
+  if (holdsMarkupBlocks(criteria)) return { ok: false, refusals: [QUESTION_REFUSALS.markupBlocks] };
 
   // Every line, with where it begins in the text.
   const lines: { text: string; at: number }[] = [];

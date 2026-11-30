@@ -383,6 +383,49 @@ test("a value that turns into something that is not a number in the hold gives n
   assert.equal(record.contradictionSeen, false);
 });
 
+// ---- pages that ask their application again by themselves --------------------------
+
+const polling = (everyMs: number) => (shop: Shop) => `${plain(shop)}<script>setInterval(() => fetch("/poll").catch(() => {}), ${everyMs})</script>`;
+
+test("a page that asks its application again every second, with a constant value, can be verified", async () => {
+  const { record, state } = await check({ account: polling(1000), routes: { "GET /poll": () => ({ afterMs: 50 }) } });
+  assert.equal(record.outcome, "verified", said(record));
+  assert.ok(state.asked.filter((key) => key === "GET /poll").length >= 5);
+});
+
+test("and one that asks twice a second, answered after a tenth of a second", async () => {
+  const { record } = await check({ account: polling(500), routes: { "GET /poll": () => ({ afterMs: 100 }) } });
+  assert.equal(record.outcome, "verified", said(record));
+});
+
+test("the time a polling page is given is not time for its value: one that shows another number after its reading, in that time, is read as what it showed at its reading; and in the hold it gives no verdict", async () => {
+  // The fourth page of the account is the last final reading; the fifth is the hold. Each shows 7 from 2150 ms,
+  // after its reading at two seconds. The final reading is 100, as read; the hold sees the 7.
+  let opened = 0;
+  const late = (shop: Shop) => `<p data-testid="count">${shop.count}</p><p data-testid="balance" id="b">${shop.balance}</p><script>setInterval(() => fetch("/poll").catch(() => {}), 1000); setTimeout(() => (document.getElementById("b").textContent = "7"), 2150)</script>`;
+  const { record } = await check({ account: (shop) => (++opened >= 4 ? late(shop) : polling(1000)(shop)), routes: { "GET /poll": () => ({ afterMs: 50 }) } }, second({ settling: 2 }));
+  unverified(record, "final-readings-disagree");
+  assert.deepEqual(record.finalReadings.map((one) => one.value), ["100", "100", "100", "100", "7"]);
+});
+
+test("in the time a polling page is given, what it sends is judged as at any other time: a write nobody approved, or an answer that is an error, ends the check", async () => {
+  // The page asks again every second. Its reading is made at two seconds; it is then kept until its next read
+  // is answered, at about three. At two and a half it sends something else.
+  const then = (script: string) => (shop: Shop) => `${plain(shop)}<script>setInterval(() => fetch("/poll").catch(() => {}), 1000); setTimeout(() => { ${script} }, 2500)</script>`;
+  const wrote = await check({ account: then(`fetch("/purchase", { method: "POST" }).catch(() => {});`), routes: { "GET /poll": () => ({ afterMs: 50 }) } });
+  unverified(wrote.record, "uncounted-write");
+  assert.ok(wrote.state.asked.includes("POST /purchase"));
+  const failed = await check({ account: then(`fetch("/missing").catch(() => {});`), routes: { "GET /poll": () => ({ afterMs: 50 }) } });
+  unverified(failed.record, "error-answer");
+});
+
+test("a page that does not send anything by itself is not kept before it is closed", async () => {
+  const { record } = await check({});
+  assert.equal(record.outcome, "verified", said(record));
+  // Five pages of two seconds each and a hold of one more: well under what five waits would add.
+  assert.ok(record.durationMs < 5 * 2_000 + 1_000 + 5 * 1_000, `${record.durationMs} ms`);
+});
+
 test("the limit: a check that cannot have its drawing times within its limit runs out of time", async () => {
   const { record } = await check({}, second({ drawing: 3 }), { limitMs: 5_000 });
   unverified(record, "time-ran-out");

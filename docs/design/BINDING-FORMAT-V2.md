@@ -425,11 +425,29 @@ For every reading (a `see`, a final reading, the held reading):
      safe direction, and the page is not at fault. Measured: a sample takes
      40 to 170 ms on an idle machine (72 at the middle), and with sixteen
      busy processes on four cores up to 290.
-   - A page that polls its application (a read every second, say) is not
-     verifiable as built: version 2 closes a page just after a whole-second
-     drawing time, when such a read is often under way, and a read under way
-     at closing ends the check as not at rest. The safe direction, and a
-     loss against version 1.
+   - **A page that asks its application again by itself** (every second,
+     say) has a read under way much of the time, and a page closed with a
+     read under way ends the check as not at rest. So, once a reading has
+     been made, a page that has sent anything since it came to rest, or has
+     something under way, is given a short time (a second and a half at
+     the most) for what is under way, or the next thing it sends, to be
+     answered; then it is closed. **Nothing is read in that time: the
+     reading was made at its time and is not later for it**, and what the
+     page sends is seen and counted as at any other time. A page that sends
+     nothing by itself is not kept. (Approved by the owner, 29 November
+     2026, on condition that it never extends the drawing time or weakens
+     the rules of the network.) **What this changes besides:** a read of the
+     page's own that is under way at its last sample and is answered within
+     that time no longer ends the check, whatever its answer then does to
+     the page; before, such a page ended as not at rest. Nothing is claimed
+     of a page after its last read, as of any reading. And the page's script
+     runs for that much longer: a write it sends then reaches the
+     application and ends the check, as a write nobody approved does at any
+     other time. A page that sent one thing after it came to rest and
+     nothing more is kept the whole time, on every page. What remains: a page that asks again more
+     often than it can be at rest for three tenths of a second is never at
+     rest when opened, and cannot be read; and a read that takes longer
+     than the time given still ends the check as not at rest.
    - A page whose own read is still under way when the engine closes it
      ends the check as not at rest, as before, whatever was read.
    - The samples themselves are not kept in the record; the record holds
