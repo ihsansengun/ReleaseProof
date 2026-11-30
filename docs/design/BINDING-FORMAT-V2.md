@@ -942,60 +942,51 @@ must cover are written.
      hyphens and end in a full stop. This also refuses plain sentences in
      which "to" stands between two unrelated numbers ("adding 2 items to
      the cart shows 100"): the safe side, at a cost.
-   - **An item that begins with a number under a line that is not an item
-     is not plain.** "The adjustment shown is" and under it "- 100 units":
-     written, the sign reads as a minus; drawn, it is the mark of an item.
-     So is one that begins with a sign of money, a bracket or a quotation
-     mark. A list of such items stands if a line with nothing on it is
-     above it, or if every line above it in its block is an item. Other ways of
-     joining two numbers ("and", "through", a comma alone) are gaps of the
-     kind in (b) below.
-   - The sign of an item or a heading at the beginning of a line is left
-     out when wordings are looked for, so that "at" on one line and
-     "- least" on the next are found together. A numbered heading
-     ("## 2. Scope") is plain.
+   - **A list is a block of its own** (owner's decision, 30 November
+     2026). If any line of a judged text is an item, every line of it is.
+     So the sign of an item never stands under a line that is not one,
+     where written it reads as a minus, a plus or a times ("The balance is
+     100" and under it "- twenty units") and drawn it is the mark of an
+     item. A line that introduces a list, or a heading, and the list are
+     two blocks, with a line with nothing on it between them; written
+     without one, the requirement cannot be bound.
+   - **A hyphen that touches a digit is not plain** (owner's decision, 30
+     November 2026): "50-100", "USD 100-USD 200", "100-", and also "2-item
+     cart", since which of a range, a sign and a word it is, is not for the
+     engine to say. But for the sign of a number, a hyphen directly before
+     a digit at the beginning of the text or after a space ("is -100").
+   - **A criteria text that holds a block of markup, a comment or front
+     matter is refused** (owner's decision, 30 November 2026), wherever in
+     it the requirement stands: any line that begins with "<" (set in by
+     up to three spaces), or a first line of "---" or "+++". Such a thing
+     can make a requirement far below it be drawn struck out, folded away
+     or not at all, and no rule of a line can tell. Until such things are
+     supported, a text that holds one is not judged.
+   - **The engine never changes an approved requirement** (owner's
+     decision, 30 November 2026). Every refusal here means the text must
+     be written another way, and that is a new revision of the criteria,
+     approved as any other. Nothing rewrites, normalises or repairs a text.
    - Both new fields are hashed and are in the text the approver signs.
      The wording version of that text is still 1: no version 2 approval
      has been stored or signed outside this engine's tests.
-   - **Limits that remain, found by the review of this stage and not
-     closed.** (a) The plain rule is of a line. What stands far above a
-     line can still change how it is drawn: a requirement between the
-     marks of an HTML block or a comment, or under front matter, is drawn
-     struck out or not at all, and is judged as it is written. That it does
-     not govern the requirement is, like any unmarked text, the approver's
-     word; the opening mark need not be among the lines they are shown.
-     Refusing any criteria text that holds such a block is a possible
-     further rule, for the owner. (b) The list of wordings is English and
-     is not complete (residual risk 5): conditions other than "if" ("when",
+   - **A limit that remains.** The list of wordings is English and is not
+     complete (residual risk 5): conditions other than "if" ("when",
      "once", "after", "provided"), many hedges ("should", "normally",
      "expected"), approximations ("close to", "in excess of"), changes
      ("rises", "becomes", "credited"), rates ("a month", "monthly", "out
-     of") and others stand with no question. Each is an addition to the
-     list under a new safeguard version; none is added here. The approver's
+     of"), words that multiply beyond the short list, and ways of joining
+     two numbers other than "to", "or" and a hyphen ("and", "through", a
+     comma alone) stand with no question. Each is an addition to the list
+     under a new safeguard version; none is added here. The approver's
      affirmation is what stands against them until then.
 
-   **Not merged: stopped after its fourth review (29 November 2026), for
-   the owner.** The first review of this rebuilding found no high; each of
-   the next three found one or two, every one in a rule added to answer
-   the review before: rules that list what may NOT stand in a plain text
-   (two numbers joined, what stands beside a value, an item under a line),
-   and such a list is never whole. As the branch stands, these still pass:
-   - *The sign of an item read as an operator.* "The balance is 100" and
-     under it "- twenty units" (or "* two", "+ twenty"): written, 100
-     minus twenty; drawn, a paragraph and an item. Also with an item that
-     begins with a word between ("is" / "- net" / "- 100 units"). The rule
-     as built looks only at an item that begins with a number, and only at
-     the line directly above it.
-   - *A range of money written with a hyphen against a letter.* "USD
-     100-USD 200" with the value 200: the hyphen is taken for part of a
-     word, as in "2-item".
-   Two rules that say what a plain text IS would close both, and each
-   refuses writing that is bound today, so they are the owner's to decide
-   (docs/MISSION.md): (1) a list is a block of its own: a block that holds
-   an item holds nothing but items, so that the sign of an item is never
-   under a sentence; (2) a hyphen that touches a digit is not plain, but
-   for the sign of a number after a space. Nothing more is patched until
-   then.
+   *How this stage came to these rules.* Rebuilt on the two rules of 29
+   November, it had no high finding at its first review; each of the next
+   three found one or two, every one in a rule added to answer the review
+   before, of the kind that lists what may not stand in a plain text. The
+   three rules of 30 November say what a plain text is instead, and took
+   the place of two of those lists (an item under a line; a hyphen against
+   a letter between two numbers).
 
    Until 3b is merged a version 2 set that stands is not one whose wording
    has been looked at.

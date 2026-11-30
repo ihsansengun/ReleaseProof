@@ -470,7 +470,7 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting));
   // By the literal spellings of its name and of what it hands out: a guard against using it by accident, not
   // against a name put together from parts.
-  const second = /binding-v2|BindingV2|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|NOTHING_ELSE_GOVERNS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;
+  const second = /binding-v2|BindingV2|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|holdsMarkupBlocks|NOTHING_ELSE_GOVERNS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;
   // The check runner may carry out a version 2 binding handed to it directly (stage 4a), and for that takes three
   // things from the second version's module and no more. It takes nothing that authorises a signed set: nothing
   // hands it one.
@@ -480,7 +480,7 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   assert.deepEqual(runnerText.match(/^import .* from "\.\/binding-v2\.ts";$/gm), ['import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";']);
   // And in no other way: the module is named once in the runner, and none of its other names is there at all.
   assert.equal((runnerText.match(/binding-v2/g) ?? []).length, 2, "the module is named in the runner's one import and in one note, and nowhere else");
-  assert.deepEqual(runnerText.match(/encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingsV2Sha256|FORMAT_1|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|bindingV2Problems|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|NOTHING_ELSE_GOVERNS/g), null);
+  assert.deepEqual(runnerText.match(/encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingsV2Sha256|FORMAT_1|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|bindingV2Problems|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|holdsMarkupBlocks|NOTHING_ELSE_GOVERNS/g), null);
   assert.ok(!/authorise|SignedSetOf|BindingFormat\b|trusted/i.test(runnerText.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")), "the runner refers to what authorises a signed set, or to trust");
   // By any spelling of its name (with or without an ending, in any kind of quote, or put together from parts),
   // and by the names of what it exports.
