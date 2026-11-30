@@ -1027,9 +1027,24 @@ must cover are written.
    drawing time above ten seconds that limit, not the drawing time, is what
    ends such a reading. Not done: refusing at approval a binding whose worst
    case exceeds what a run allows (stage 5), and the new reason in the
-   result format (stage 6 of RPAI-33). **4b (not started, after 3b):** the
-   runner's whole suite moved to version 2 and version 1 no longer carried
-   out. The whole of stage 4 as designed:
+   result format (stage 6 of RPAI-33). **4b (in review):** a signed set of version 2
+   that stands may be handed to the runner, and **version 1 is no longer
+   carried out**: for a binding of the first format the runner asks
+   nothing of the application and returns a record that says so
+   (`version-1-not-carried-out`), and the count of a run's approved checks
+   takes of such a binding only that record, so a run that holds one
+   cannot come to "every check verified". The runner's own suite, the
+   suite of the protected path and both demonstrations carry out bindings
+   of the second format. Two things were learned in moving them:
+   a reading that is not clean because its last sample found no number at
+   all now says what it found (no such element, one not displayed, text
+   that is not a number), where it said only that the page had not drawn
+   in time; and **on a worker that carries out many checks at once,
+   readings stop being clean** (measured on four cores with a drawing time
+   of one second: none of 77 at six checks at once, 2 of 77 at eight, 10
+   of 63 at twelve), which ends checks as not drawn in time: the safe
+   direction, and a limit on how many checks a worker may run side by
+   side that whoever builds the worker must respect. The whole of stage 4 as designed:
    Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for

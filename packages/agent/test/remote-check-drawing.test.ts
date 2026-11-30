@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
-import { Binding } from "../src/remote/binding.ts";
+import { Binding, bindingSha256 } from "../src/remote/binding.ts";
 import { BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, fixtureKey, lookedAway, stayedNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -168,6 +168,20 @@ test("a version 2 binding is refused, and nothing is asked of the application, i
   }
 });
 
+test("a binding of the first format is known and is not carried out: nothing is asked of the application, and its record says so", async () => {
+  const { binding, criteria } = second();
+  const first = Binding.parse({ ...Object.fromEntries(Object.entries(binding).filter(([name]) => name in Binding.shape)), formatVersion: 1 });
+  const { record, state } = await check({}, { binding: first as unknown as BindingV2, criteria });
+  unverified(record, "version-1-not-carried-out");
+  assert.deepEqual(state.asked, []);
+  assert.equal(record.bindingId, first.id);
+  assert.equal(record.bindingSha256, bindingSha256(first));
+  assert.deepEqual([record.stepsDone, record.requestsSeen, record.writesCounted, record.finalReadings.length, record.refused], [0, 0, 0, 0, undefined]);
+  // Whatever its criteria text is, or with none: it is not looked at further.
+  const none = await carryOutCheck({ browser, baseUrl: "http://127.0.0.1:9", runId: "00000000-0000-4000-8000-000000000000", binding: first } as unknown as Parameters<typeof carryOutCheck>[0]);
+  unverified(none, "version-1-not-carried-out");
+});
+
 test("a version 2 binding has its own hash in its record and in the key of its fixture, and more time by default", () => {
   const { binding } = second();
   const first = Binding.parse({ ...Object.fromEntries(Object.entries(binding).filter(([name]) => name in Binding.shape)), formatVersion: 1 });
@@ -205,9 +219,10 @@ test("the minimum drawing time of one second can be read", async () => {
   assert.equal(record.outcome, "verified", said(record));
 });
 
-test("a placeholder still there at the end of the drawing time: not drawn in time, never a failure", async () => {
+test("a placeholder that is not a number, still there at the end of the drawing time: no reading, never a failure", async () => {
   const { record } = await check({ account: drawn("…", `setTimeout(() => (b.textContent = value), 4000)`) });
-  unverified(record, "not-drawn-in-time");
+  // What stands there at the end of the time is not a number at all: the reading says so, which says more than that the page was late.
+  unverified(record, "reading-not-a-number");
 });
 
 test("a value drawn after the drawing time, by a read of the page's own that begins within it and is answered after it, is not drawn in time", async () => {
@@ -340,14 +355,16 @@ test("what counts as a number that stayed", () => {
   assert.equal(at([380, 300, "7"], ...usual), undefined, "read before it began");
 });
 
-test("something that is not a number at the end of the drawing time is not drawn in time", async () => {
+test("something that is not a number at the end of the drawing time is no reading, and is said to be that", async () => {
   const { record } = await check({ account: drawn("100", `setTimeout(() => (b.textContent = "about 100"), 400)`) });
-  unverified(record, "not-drawn-in-time");
+  // The last sample found text that is not a number: the reading says that.
+  unverified(record, "reading-not-a-number");
 });
 
-test("an element that is not there until after the drawing time is not drawn in time", async () => {
+test("an element that is not there until after the drawing time is no reading, and is said to be missing", async () => {
   const { record } = await check({ account: (shop) => `<p data-testid="count">${shop.count}</p><script>setTimeout(() => { const p = document.createElement("p"); p.dataset.testid = "balance"; p.textContent = "${shop.balance}"; document.body.append(p); }, 4000)</script>` });
-  unverified(record, "not-drawn-in-time");
+  // The last sample found no such element: the reading says that.
+  unverified(record, "element-missing");
 });
 
 test("a page that is not at rest by the end of the drawing time is not read, though it comes to rest within the engine's own limit", async () => {
@@ -442,7 +459,8 @@ test("another value with one reading that is not clean is not a failure", async 
   // The third page of the account (the second final reading) draws too late; every other shows the other value.
   let opened = 0;
   const { record } = await check({ account: (shop) => (++opened === 3 ? drawn("…", `setTimeout(() => (b.textContent = value), 4000)`)(shop) : plain(shop)) }, second({ expected: "150" }));
-  unverified(record, "not-drawn-in-time");
+  // (The reading that was not clean ended on a placeholder that is not a number.)
+  unverified(record, "reading-not-a-number");
 });
 
 test("a condition after a write is tried again while the settling time lasts, each try with its drawing time", async () => {
