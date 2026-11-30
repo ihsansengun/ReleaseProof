@@ -41,7 +41,11 @@ test("the file stands by itself: each vector, read back from it, gives the engin
         assert.ok(again.ok, vector.name);
         const problems = FORMAT_2.problems(BindingV2.parse({ ...blanket, interpretationSha256: again.sha256 }), vector.criteria);
         for (const refusal of vector.questions.refusals) assert.ok(problems.includes(refusal), `${vector.name}: ${refusal}`);
-      } else assert.ok(FORMAT_2.problems(draft, vector.criteria).length > 0, vector.name);
+      } else {
+        // No text can be rendered for it at all, for that same reason, and that is the whole of what is wrong.
+        assert.equal(vector.questions.refusals.length, 1, vector.name);
+        assert.deepEqual(FORMAT_2.problems(draft, vector.criteria), [`the text its approver was shown cannot be rendered: ${rendered.refusal}`], vector.name);
+      }
       continue;
     }
     assert.ok(vector.interpretation && vector.bindingSha256, vector.name);

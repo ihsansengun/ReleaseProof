@@ -19,8 +19,6 @@ type Case = {
   unit?: "plain" | "currency-units" | "currency-hundredths";
   /** The fuller journey: an element found by its role, a fixture, every kind of step, and what is not counted or is tolerated. */
   full?: true;
-  /** Where the value is taken to begin within the quote, if not where it first stands. */
-  valueAt?: number;
 };
 const FILLER = Array.from({ length: 45 }, () => "Another line of plain text that says little.");
 
@@ -74,7 +72,7 @@ export function approvalVectors(): { templateVersion: number; safeguardVersion: 
   const vectors = CASES.map((given): ApprovalVector => {
     const criteria = `${given.lines.join("\n")}\n`;
     const start = criteria.indexOf(given.quoted);
-    const at = given.valueAt ?? given.quoted.indexOf(given.value);
+    const at = given.quoted.indexOf(given.value);
     if (start < 0 || at < 0) throw new Error(given.name);
     const draft = BindingV2.parse({
       formatVersion: 2,
