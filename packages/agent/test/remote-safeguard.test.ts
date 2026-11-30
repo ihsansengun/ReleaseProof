@@ -275,7 +275,10 @@ test("the safeguard is used by the runner, for its three questions, and by the s
   const mine = path.join(src, "remote", "safeguard.ts");
   const uses = files.filter((file) => file !== mine && /safeguard(\.[cm]?[jt]s)?["'`]|wordingHits|WORDING_KINDS|WORDINGS\b|SAFEGUARD_VERSION/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file));
   // And the second binding format, which works out the questions an approver must have been asked. No run uses it.
-  assert.deepEqual(uses, [path.join("remote", "binding-v2.ts"), path.join("remote", "check.ts")]);
+  // And the approval kit, which hands on the safeguard's version number to a control plane and takes nothing else
+  // from it: remote-binding.test.ts holds the kit's lines exactly. No run uses the kit.
+  assert.deepEqual(uses, [path.join("remote", "approval-kit.ts"), path.join("remote", "binding-v2.ts"), path.join("remote", "check.ts")]);
+  assert.deepEqual(readFileSync(path.join(src, "remote", "approval-kit.ts"), "utf8").match(/^.*safeguard.*$/gim), ['export { SAFEGUARD_VERSION } from "./safeguard.ts";']);
   const second = readFileSync(path.join(src, "remote", "binding-v2.ts"), "utf8");
   assert.equal((second.match(/safeguard\.ts/g) ?? []).length, 1);
   assert.match(second, /import \{ asRead, SAFEGUARD_VERSION, wordingHits, type WordingKind \} from "\.\/safeguard\.ts";/);

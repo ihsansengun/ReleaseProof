@@ -1,0 +1,17 @@
+/**
+ * The approval kit (binding format version 2, stage 5): what a control plane needs to show an approver
+ * exactly what this engine will hold a binding to, and nothing that carries a check out. Design:
+ * docs/design/BINDING-FORMAT-V2.md, "The approval experience".
+ *
+ * A control plane does not write these rules a second time. It is handed this module, built into one file by
+ * `scripts/build-approval-kit.mts` (which writes where it is told: the file is kept in the control plane's own
+ * repository, with the hash this package pins for it), and the engine's vectors to hold its copy to. The
+ * engine still renders every binding again and refuses one whose text differs, so a control plane that used
+ * anything else would make bindings that are refused, never ones that are wrongly accepted.
+ *
+ * Nothing here gives a verdict, signs anything or reads a key.
+ */
+export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION } from "./binding-v2.ts";
+export type { ConfirmationCode, Interpretation, Questions } from "./binding-v2.ts";
+export { SAFEGUARD_VERSION } from "./safeguard.ts";
+export { sha256Hex } from "./request.ts";
