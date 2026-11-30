@@ -75,6 +75,7 @@ function second(change: { drawing?: number; settling?: number; steps?: unknown[]
     expected: { start: 0, end: expected.length, value: expected },
     comparison: { operator: "equals" },
     affirmed: "equals-not-bound-not-change",
+    governing: { spans: [], nothingElse: "nothing-else-governs" },
     confirmations: [],
     safeguardVersion: 1,
     drawing: { within: change.drawing ?? 2 },

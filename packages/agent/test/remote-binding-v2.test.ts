@@ -44,7 +44,8 @@ function raw(criteria = CRITERIA, change: (binding: Raw) => void = () => {}): Ra
     expected: { start: QUOTE.indexOf("100"), end: QUOTE.indexOf("100") + 3, value: "100" },
     comparison: { operator: "equals" },
     affirmed: "equals-not-bound-not-change",
-    confirmations: [{ code: "heading-not-about-value", start: 0, end: 8 }],
+    governing: { spans: [{ start: 0, end: 8 }], nothingElse: "nothing-else-governs" },
+    confirmations: [{ code: "not-a-rate", start: 0, end: 8 }],
     safeguardVersion: 1,
     drawing: { within: 2 },
     templateVersion: 1,
@@ -94,7 +95,7 @@ test("any operator but equals is malformed, and so is any other affirmation, dra
   not((binding) => (binding.interpretationSha256 = "0".repeat(63)), "a short hash");
   not((binding) => (binding.interpretationSha256 = "A".repeat(64)), "a hash in capitals");
   assert.equal(AFFIRMED, "equals-not-bound-not-change");
-  assert.deepEqual([...CONFIRMATION_CODES], ["not-a-rate", "condition-established", "heading-not-about-value", "whole-statement"]);
+  assert.deepEqual([...CONFIRMATION_CODES], ["not-a-rate", "condition-established", "whole-statement"]);
 });
 
 test("confirmations are one list in one sequence: sorted by start, end and code, none twice, each with a place", () => {
@@ -120,7 +121,7 @@ test("the interpretation of a binding is this exact text, with this hash", () =>
   const expected = readFileSync(new URL("./vectors/interpretation-v1.txt", import.meta.url), "utf8");
   assert.equal(rendered.text, expected);
   assert.equal(rendered.sha256, sha256Hex(expected));
-  assert.equal(rendered.sha256, "796f29e8e49d6b879cdc0eaa8baf30fde50322676d8c8b41ab22f725b09ad519");
+  assert.equal(rendered.sha256, "2906fac2c26908b0daab04210e6717d0af734c43664a19ba630a5f1923538454");
   assert.equal(TEMPLATE_VERSION, 1, "a change of the wording is a new template version, with new vectors");
   // Rendered twice, it is the same text.
   assert.equal(textOf(parsed()), rendered.text);
@@ -162,7 +163,7 @@ test("every field that is hashed changes the text the approver is shown", () => 
     const key = way[way.length - 1]!;
     const name = way.join(".");
     if (typeof key === "string" && skipped.has(key)) continue;
-    if (name === "formatVersion" || name === "comparison.operator" || name === "affirmed") continue;
+    if (name === "formatVersion" || name === "comparison.operator" || name === "affirmed" || name === "governing.nothingElse") continue;
     const copy = structuredClone(whole);
     let holder = copy as Record<string | number, unknown>;
     for (const part of way.slice(0, -1)) holder = holder[part] as Record<string | number, unknown>;
@@ -184,7 +185,7 @@ test("every field that is hashed changes the text the approver is shown", () => 
     assert.ok(!after.ok || after.text !== before.text, `a binding that differs in ${name} is shown as the same text`);
     changed++;
   }
-  assert.equal(changed, 69, "every value of the binding but the fixed ones and its own hash");
+  assert.equal(changed, 71, "every value of the binding but the fixed ones and its own hash");
   // The fields whose kind is fixed are stated in the text as they are.
   assert.match(before.text, /binding format version 2\./);
   assert.match(before.text, /\nComparison: equals\.\n/);
@@ -215,14 +216,14 @@ test("every field that is hashed changes the text the approver is shown", () => 
 
 test("what is hashed for version 2 is version 1's fields in their sequence, then the new ones", () => {
   const two = parsed();
-  const { comparison: _c, affirmed: _a, confirmations: _f, safeguardVersion: _s, drawing: _d, templateVersion: _t, interpretationSha256: _i, ...rest } = raw();
+  const { comparison: _c, affirmed: _a, governing: _g, confirmations: _f, safeguardVersion: _s, drawing: _d, templateVersion: _t, interpretationSha256: _i, ...rest } = raw();
   const one = Binding.parse({ ...rest, formatVersion: 1 });
   const encoded = encodedV2(two) as unknown[];
   assert.equal(encoded[0], 2);
-  assert.deepEqual(encoded.slice(-7), [["equals"], "equals-not-bound-not-change", [[0, 8, "heading-not-about-value"]], 1, [2], 1, "0".repeat(64)]);
+  assert.deepEqual(encoded.slice(-8), [["equals"], "equals-not-bound-not-change", [[[0, 8]], "nothing-else-governs"], [[0, 8, "not-a-rate"]], 1, [2], 1, "0".repeat(64)]);
   // Version 1 hashes as it did: this is its hash from before version 2 existed.
-  assert.equal(bindingSha256(one), sha256Hex(JSON.stringify(["releaseproof-binding-v1", [1, ...encoded.slice(1, -7)]])));
-  assert.equal(encoded.length, 14 + 7);
+  assert.equal(bindingSha256(one), sha256Hex(JSON.stringify(["releaseproof-binding-v1", [1, ...encoded.slice(1, -8)]])));
+  assert.equal(encoded.length, 14 + 8);
 });
 
 test("text that is not the template's own stands in blocks of its own and cannot pass for the template's", () => {
@@ -300,7 +301,7 @@ test("what stands around a quote is shown with it: its headings, the rest of its
   };
   const around = (criteria: string, quoted: string) => {
     const text = textOf(base(criteria, quoted), criteria);
-    return text.slice(text.indexOf("The headings it stands under"), text.indexOf("\n\nWHAT IS CHECKED"));
+    return text.slice(text.indexOf("The headings it stands under"), text.indexOf("\n\nWHAT GOVERNS THIS REQUIREMENT"));
   };
   const said = (headings: string[], before: string[], after: string[], above: string[], below: string[]) => {
     // A line that begins or ends with a space is followed by its escaped form (these lines are plain otherwise).
@@ -468,7 +469,7 @@ test("what cannot be rendered is refused in fixed words that hold nothing of the
     binding.quote = { start: pair.indexOf(Q), end: pair.indexOf(Q) + Q.length };
     binding.expected = { start: 15, end: 18, value: "100" };
     (binding.steps as Raw[])[9]!.expected = { from: "literal", value: "1" };
-    binding.confirmations = [{ code: "heading-not-about-value", start: 0, end: 10 }];
+    binding.confirmations = [{ code: "not-a-rate", start: 0, end: 10 }];
   });
   assert.equal(refusal(cut, pair), "a text or a place holds half a character");
   // A line that ends with a carriage return and a line feed is a line: the carriage return is not shown and not refused.
