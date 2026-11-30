@@ -56,7 +56,8 @@ export const UNVERIFIED_REASONS = [
   "reading-not-a-number",
   /**
    * Format version 2 only. By the end of the approved drawing time the page did not show one number that
-   * stayed: it was not at rest, or showed no number, or showed one that had only just changed.
+   * stayed: it was not at rest, or showed one that had only just changed. (A reading whose last sample found no
+   * number at all says what that sample found instead.)
    */
   "not-drawn-in-time",
   "secret-field-literal",
@@ -1927,9 +1928,9 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   // Not clean. Where the last sample, at the end of the time, found no number at all, the reading says what it
   // found instead (no such element, one that is not displayed, text that is not a number): that says more than
   // that the page did not draw in time, and is treated the same wherever it matters. Where it found a number
-  // that had not stayed, the page did not draw in time. (A sample that is not answered in its own time is itself
-  // reported as an element that is not displayed: under load that reason can stand for an engine that could not
-  // keep reading. It is unverified either way.)
+  // that had not stayed, the page did not draw in time. (A sample in which the browser gave an error, or did not
+  // place the element within two seconds, is itself reported as an element that is not displayed: under load that
+  // reason can stand for an engine that could not keep reading. It is unverified either way.)
   if (value === undefined) throw new Stop(lastFound ?? "not-drawn-in-time");
   if (lastRead) lastRead.begun = samples[samples.length - 1]!.begun;
   return value;

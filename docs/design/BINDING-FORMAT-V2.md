@@ -459,11 +459,12 @@ What follows, and what does not:
   Its reason is `not-drawn-in-time`, except where the last sample, at the
   end of the time, found no number at all: then it says what that sample
   found (`element-missing`, `element-not-displayed`,
-  `reading-not-a-number`). A sample that could not be answered in its own
-  time is also reported as an element that is not displayed, so on a
-  machine under load that reason can stand for a page the engine could not
-  keep reading. All four are treated alike. Such a reading never counts towards
-  `verified` or `failed`. A `see` after a write treats it as it treats a
+  `reading-not-a-number`). A sample in which the browser gave an error, or
+  did not place the element within two seconds, is also reported as an
+  element that is not displayed, so on a machine under load that reason
+  can stand for a page the engine could not keep reading. (A browser that
+  does not answer at all ends the check at its limit, as `time-ran-out`.)
+  All four are treated alike. A `see` after a write treats it as it treats a
   value that has not arrived: tried again until the settling time has
   passed. A try that has begun is finished, and at least one is made, so
   with a settling time shorter than the drawing time there is exactly one.
@@ -688,8 +689,9 @@ questions to the customer in groups. For bindings that means:
 - **The request format and the criteria approval are not touched.** A run
   with no binding statement runs as today.
 - **The result format** gains the new reasons below only with the result
-  format version that stage 6 of RPAI-33 introduces. Until then nothing
-  writes them.
+  format version that stage 6 of RPAI-33 introduces. Until then no result
+  of a run carries them. (The runner's own record of a check, which no run
+  uses, does.)
 - An engine that knows only version 1 refuses a version 2 statement as
   malformed (it takes the versions it is given, and is given version 1
   alone), which is the right failure. Since stage 3a the words of that
@@ -703,7 +705,7 @@ verdict:
 
 | Reason | When |
 | --- | --- |
-| `not-drawn-in-time` | A reading's last sample found a number, and no number had stayed to the end of the drawing time (or the engine could not keep reading) |
+| `not-drawn-in-time` | No number had stayed to the end of the drawing time: the last sample found a number that had not stayed, or the engine could not keep reading, or the page was already past its drawing time when the reading began |
 | `version-1-not-carried-out` | The binding is of format version 1: nothing is asked of the application |
 
 (An earlier draft of this document called the second

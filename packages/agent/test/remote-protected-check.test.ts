@@ -249,6 +249,8 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       const record = await carryOutProtectedCheck({ baseUrl, runId: "run-first-format", binding: first as never, criteria });
       assert.equal(record.outcome, "unverified");
       assert.equal(record.reason, "version-1-not-carried-out");
+      // The proof that no browser was started: a record carries no network counts only where nothing was opened
+      // for one. (The count of processes before and after would miss one that came and went.)
       assert.equal(record.network, undefined);
       assert.deepEqual(ledger.requests, []);
       assert.equal(started(), processes, "a process was started");

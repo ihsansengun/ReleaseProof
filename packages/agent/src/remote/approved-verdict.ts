@@ -110,7 +110,8 @@ export function approvedChecksOf(given: readonly SignedSetOf<BindingBody>[], rec
 function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly CheckRecord[]): ApprovedChecks {
   // Each set as it is now: what is hashed below is what is counted below.
   const sets = given.map((set) => ({ formatVersion: set.formatVersion, snapshotId: set.snapshotId, snapshotSha256: set.snapshotSha256, bindingsSha256: set.bindingsSha256, bindings: [...set.bindings] }));
-  // (A binding's format is read once, here, and that reading is what is judged from then on.)
+  // (Whether a binding is of the first format is decided once, from the one reading of its set's format, and that
+  // is what is judged and reported from then on. A binding was held to its set's format above.)
   const known = new Map<string, { snapshotId: string; binding: BindingBody; first: boolean }>();
   if (new Set(sets.map((set) => set.snapshotId)).size !== sets.length) throw new ApprovedChecksRefused("there are two sets for one snapshot");
   for (const set of sets) {
