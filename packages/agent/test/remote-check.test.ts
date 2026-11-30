@@ -584,6 +584,9 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal(ledger.requests.filter((line) => line.startsWith("POST")).length, 1, "the engine made the one approved write, once");
     // The last reading is not before the approved time has passed since the write.
     assert.ok(record.finalReadings[2]!.afterMs - record.finalReadings[0]!.afterMs >= 500);
+    // And one more is held on its page: for its drawing time and then the settling time, a second each.
+    assert.equal(record.finalReadings.length, 5);
+    assert.ok(record.finalReadings[4]!.afterMs - record.finalReadings[3]!.afterMs >= 1900, `${record.finalReadings[4]!.afterMs - record.finalReadings[3]!.afterMs} ms`);
   });
 
   test("verifies a value that arrives late but within the approved time, and stays", async () => {
@@ -617,7 +620,8 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     // Three readings over the approved time, and one more held on its page for the whole of it: read at its start and its end.
     assert.deepEqual(record.finalReadings.map((entry) => entry.value), ["50", "50", "50", "50", "50"]);
     assert.ok(record.finalReadings[2]!.afterMs - record.finalReadings[0]!.afterMs >= 500);
-    assert.ok(record.finalReadings[4]!.afterMs - record.finalReadings[3]!.afterMs >= 900);
+    // (The hold: the page's drawing time and then the settling time, a second each.)
+    assert.ok(record.finalReadings[4]!.afterMs - record.finalReadings[3]!.afterMs >= 1900, `${record.finalReadings[4]!.afterMs - record.finalReadings[3]!.afterMs} ms`);
   });
 
   test("a fixture, a fill and an act on one path: the engine's own key, a value of the answer, a sign-in before the starting state", async () => {

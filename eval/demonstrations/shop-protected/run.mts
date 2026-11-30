@@ -70,6 +70,8 @@ for (const statement of statements) {
     confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64),
   });
   const asked = questionsOf(draft, statement.text);
+  // This script stands in for nobody: a question the engine would put to an approver is not answered here.
+  if (asked.ok && asked.questions.length > 0) throw new Error(`the wording of "${statement.id}" raises questions only an approver can answer`);
   const confirmed = asked.ok ? BindingV2.parse({ ...draft, confirmations: asked.questions }) : draft;
   const rendered = interpretationOf(confirmed, statement.text);
   const binding = rendered.ok ? BindingV2.parse({ ...confirmed, interpretationSha256: rendered.sha256 }) : confirmed;

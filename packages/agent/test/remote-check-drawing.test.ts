@@ -298,8 +298,10 @@ test("a hold in which the page keeps the browser busy, so that the engine cannot
 });
 
 test("a value that never settles is not drawn in time", async () => {
-  // A number that is never the same twice.
-  const { record } = await check({ account: drawn("100", `let n = 100; setInterval(() => (b.textContent = String(n++)), 60)`) });
+  // A number that is never the same twice, after a placeholder that is not a number: at the end of the time the
+  // last sample finds a number, which has not stayed. That is a page that did not draw in time, and not what an
+  // earlier sample found.
+  const { record } = await check({ account: drawn("\u2026", `let n = 100; setTimeout(() => setInterval(() => (b.textContent = String(n++)), 60), 500)`) });
   unverified(record, "not-drawn-in-time");
 });
 

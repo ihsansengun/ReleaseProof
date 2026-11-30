@@ -107,6 +107,8 @@ test("a check of the first binding format is not carried out by this engine: it 
   // A record that says a check of the first format was verified, failed, or unverified for a reason only a
   // check that was carried out can have: not the runner's, and the whole is refused.
   for (const made of [record(a, "verified"), record(a, "failed"), record(a, "unverified")]) assert.throws(() => approvedChecksOf(sets, [record(a, "verified"), { ...made, ...of }]), ApprovedChecksRefused);
+  // Nor does the runner's record of one say that a contradiction was seen: nothing was looked at.
+  assert.throws(() => approvedChecksOf(sets, [record(a, "verified"), { ...record(a, "unverified", { reason: "version-1-not-carried-out", stepsDone: 0, requestsSeen: 0 }), ...of, contradictionSeen: true }]), ApprovedChecksRefused);
   // And a check of the second format is never recorded as one of the first that was not carried out.
   assert.throws(() => approvedChecksOf(sets, [record(a, "unverified", { reason: "version-1-not-carried-out" })]), ApprovedChecksRefused);
   // A run of nothing but checks of the first format comes to nothing.

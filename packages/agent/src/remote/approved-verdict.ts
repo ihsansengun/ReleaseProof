@@ -71,14 +71,6 @@ export type ApprovedChecks = {
  */
 export class ApprovedChecksRefused extends Error {}
 
-/** The formats there are, and no other: a format nobody has written rules for is not counted by default. */
-const isOne = (binding: BindingBody): binding is Binding => binding.formatVersion === BINDING_FORMAT_VERSION;
-const isTwo = (binding: BindingBody): boolean => binding.formatVersion === BINDING_FORMAT_VERSION_2;
-const hashOf = (binding: BindingBody): string => {
-  if (isOne(binding)) return bindingSha256(binding);
-  if (isTwo(binding)) return bindingV2Sha256(binding as BindingV2);
-  throw new ApprovedChecksRefused("a binding is of a format this engine does not know");
-};
 const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
 /** The SHA-256 of bytes as they are. */
 const sha256OfBytes = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -118,7 +110,8 @@ export function approvedChecksOf(given: readonly SignedSetOf<BindingBody>[], rec
 function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly CheckRecord[]): ApprovedChecks {
   // Each set as it is now: what is hashed below is what is counted below.
   const sets = given.map((set) => ({ formatVersion: set.formatVersion, snapshotId: set.snapshotId, snapshotSha256: set.snapshotSha256, bindingsSha256: set.bindingsSha256, bindings: [...set.bindings] }));
-  const known = new Map<string, { snapshotId: string; binding: BindingBody }>();
+  // (A binding's format is read once, here, and that reading is what is judged from then on.)
+  const known = new Map<string, { snapshotId: string; binding: BindingBody; first: boolean }>();
   if (new Set(sets.map((set) => set.snapshotId)).size !== sets.length) throw new ApprovedChecksRefused("there are two sets for one snapshot");
   for (const set of sets) {
     if (set.bindings.some((binding) => binding.formatVersion !== set.formatVersion || binding.snapshotId !== set.snapshotId || binding.snapshotSha256 !== set.snapshotSha256)) throw new ApprovedChecksRefused("a binding is not of the set it stands in");
@@ -126,9 +119,11 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
     const whole = set.formatVersion === BINDING_FORMAT_VERSION ? bindingsSha256(set.bindings as unknown as readonly Binding[]) : bindingsV2Sha256(set.bindings as unknown as readonly BindingV2[]);
     if (whole !== set.bindingsSha256) throw new ApprovedChecksRefused("a set is not the set its hash says it is");
     for (const binding of set.bindings) {
-      const hash = hashOf(binding);
+      // By the set's own format, which every binding of it was held to above.
+      const first = set.formatVersion === BINDING_FORMAT_VERSION;
+      const hash = first ? bindingSha256(binding as unknown as Binding) : bindingV2Sha256(binding as unknown as BindingV2);
       if (known.has(hash)) throw new ApprovedChecksRefused("one binding stands in two places");
-      known.set(hash, { snapshotId: set.snapshotId, binding });
+      known.set(hash, { snapshotId: set.snapshotId, binding, first });
     }
   }
   type Read = { outcome: ApprovedCheck["outcome"]; reason?: UnverifiedReason; contradictionSeen: boolean };
@@ -141,8 +136,8 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
     if (recorded.has(hash)) throw new ApprovedChecksRefused("there are two records for one check");
     // Version 1 is not carried out: the only record there is of such a check says so. One that says it was
     // verified or failed, or was unverified for a reason a check carried out could have, is not the runner's.
-    if (isOne(of.binding) && (outcome !== "unverified" || reason !== "version-1-not-carried-out")) throw new ApprovedChecksRefused("a record is for a check this engine does not carry out");
-    if (!isOne(of.binding) && reason === "version-1-not-carried-out") throw new ApprovedChecksRefused("a record does not say what its check came to");
+    if (of.first && (outcome !== "unverified" || reason !== "version-1-not-carried-out" || contradictionSeen !== false)) throw new ApprovedChecksRefused("a record is for a check this engine does not carry out");
+    if (!of.first && reason === "version-1-not-carried-out") throw new ApprovedChecksRefused("a record does not say what its check came to");
     const fits = outcome === "unverified" ? typeof reason === "string" && (UNVERIFIED_REASONS as readonly string[]).includes(reason) : (outcome === "verified" || outcome === "failed") && reason === undefined;
     if (!fits || typeof contradictionSeen !== "boolean") throw new ApprovedChecksRefused("a record does not say what its check came to");
     // A check that failed saw a contradiction: a record of a failure that saw none is not one the runner wrote.
@@ -151,9 +146,9 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
     recorded.set(hash, { outcome, ...(reason === undefined ? {} : { reason }), contradictionSeen });
   }
   const checks: ApprovedCheck[] = [...known.entries()]
-    .map(([hash, { snapshotId, binding }]): ApprovedCheck => {
+    .map(([hash, { snapshotId, binding, first }]): ApprovedCheck => {
       const record = recorded.get(hash);
-      const base = { snapshotId, bindingId: binding.id, bindingSha256: hash, bindingFormatVersion: binding.formatVersion };
+      const base = { snapshotId, bindingId: binding.id, bindingSha256: hash, bindingFormatVersion: first ? BINDING_FORMAT_VERSION : BINDING_FORMAT_VERSION_2 };
       if (!record) return { ...base, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false };
       return { ...base, outcome: record.outcome, ...(record.reason === undefined ? {} : { reason: record.reason }), contradictionSeen: record.contradictionSeen };
     })

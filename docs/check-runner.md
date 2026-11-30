@@ -10,6 +10,20 @@ carried out or is reported. A remote run reports `verdictsTrusted: false`
 exactly as before, and two tests hold that: no other source file refers to
 the runner, and no source file writes a trusted result.
 
+## Which bindings it carries out (since stage 4b of binding format 2)
+
+Only a binding of **format version 2**
+([design/BINDING-FORMAT-V2.md](design/BINDING-FORMAT-V2.md)). A whole,
+well-formed binding of version 1 gets a record that says `unverified`,
+reason `version-1-not-carried-out`: no browser is started and nothing is
+asked of the application. Where this page describes a reading below, a
+version 2 reading is also held to its approved **drawing time**: the text is
+sampled, and a reading is clean only if one number stayed to the end of that
+time. Sampling shows what was read at particular moments; it does not show
+that the number was displayed without interruption between them. A reading
+that is not clean is `not-drawn-in-time`, or, where its last sample found no
+number, what that sample found.
+
 ## What it does
 
 Given a browser, the target's address, a run id, a binding and the text of

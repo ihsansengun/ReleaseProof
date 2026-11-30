@@ -455,7 +455,14 @@ For every reading (a `see`, a final reading, the held reading):
 
 What follows, and what does not:
 
-- A reading that is not clean (`not-drawn-in-time`) never counts towards
+- A reading that is not clean never counts towards `verified` or `failed`.
+  Its reason is `not-drawn-in-time`, except where the last sample, at the
+  end of the time, found no number at all: then it says what that sample
+  found (`element-missing`, `element-not-displayed`,
+  `reading-not-a-number`). A sample that could not be answered in its own
+  time is also reported as an element that is not displayed, so on a
+  machine under load that reason can stand for a page the engine could not
+  keep reading. All four are treated alike. Such a reading never counts towards
   `verified` or `failed`. A `see` after a write treats it as it treats a
   value that has not arrived: tried again until the settling time has
   passed. A try that has begun is finished, and at least one is made, so
@@ -696,8 +703,13 @@ verdict:
 
 | Reason | When |
 | --- | --- |
-| `not-drawn-in-time` | A reading had no stable number at the end of the drawing time |
-| `binding-version-untrusted` | The binding is of format version 1 |
+| `not-drawn-in-time` | A reading's last sample found a number, and no number had stayed to the end of the drawing time (or the engine could not keep reading) |
+| `version-1-not-carried-out` | The binding is of format version 1: nothing is asked of the application |
+
+(An earlier draft of this document called the second
+`binding-version-untrusted`. The name in the code is the one above.) A
+reading whose last sample found no number keeps the reason it already had:
+`element-missing`, `element-not-displayed` or `reading-not-a-number`.
 
 A binding that is refused (a missing or surplus confirmation, another
 safeguard or template version, an interpretation hash that does not match,

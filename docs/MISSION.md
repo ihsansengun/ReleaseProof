@@ -58,7 +58,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 2. Memory and processor limits for the browser, with a size cap on its in-memory writable places.
    Also: the renderer of the approver's text reads a document of several hundred fence openings of ever
    shorter length in about a second and a half (low; classify each line once).
-   Also: the CI `test` job takes about fifteen minutes; its limit was raised from 20 to 30 minutes. If it keeps
+   Also: the CI `test` job takes about twenty-five minutes (30 November 2026); its limit is 45 minutes. If it keeps
    growing, split the suite across two jobs.
 3. (Done.) A test that the browser's sandboxed page processes are gone after it is ended: they are counted
    across the machine before the browser is started, with a page open, and after it is ended.

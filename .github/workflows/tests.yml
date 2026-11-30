@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The whole suite takes about fifteen minutes (29 November 2026) and grows with every part. The limit is
+    # The whole suite takes about twenty-five minutes (30 November 2026) and grows with every part. The limit is
     # there to end a job that hangs, not to fail one that is slow: it is kept at about twice what a run takes.
     timeout-minutes: 45
     steps:

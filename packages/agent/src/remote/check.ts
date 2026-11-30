@@ -1927,7 +1927,9 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   // Not clean. Where the last sample, at the end of the time, found no number at all, the reading says what it
   // found instead (no such element, one that is not displayed, text that is not a number): that says more than
   // that the page did not draw in time, and is treated the same wherever it matters. Where it found a number
-  // that had not stayed, or the engine could not keep reading, the page did not draw in time.
+  // that had not stayed, the page did not draw in time. (A sample that is not answered in its own time is itself
+  // reported as an element that is not displayed: under load that reason can stand for an engine that could not
+  // keep reading. It is unverified either way.)
   if (value === undefined) throw new Stop(lastFound ?? "not-drawn-in-time");
   if (lastRead) lastRead.begun = samples[samples.length - 1]!.begun;
   return value;

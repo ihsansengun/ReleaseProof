@@ -74,6 +74,8 @@ const bound = (id: string, text: string, value: string, steps: unknown[], observ
   });
   const asked = questionsOf(draft, criteria);
   if (!asked.ok) throw new Error(`the engine refuses the wording of "${id}": ${asked.refusals.join("; ")}`);
+  // This script stands in for nobody: a question the engine would put to an approver is not answered here.
+  if (asked.questions.length > 0) throw new Error(`the wording of "${id}" raises questions only an approver can answer: ${asked.questions.map((question) => question.code).join(", ")}`);
   const confirmed = BindingV2.parse({ ...draft, confirmations: asked.questions });
   const rendered = interpretationOf(confirmed, criteria);
   if (!rendered.ok) throw new Error(`no text can be rendered for "${id}": ${rendered.refusal}`);

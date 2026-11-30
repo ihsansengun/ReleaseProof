@@ -16,6 +16,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
+import { Binding } from "../src/remote/binding.ts";
 import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, UNVERIFIED_REASONS } from "../src/remote/check.ts";
 import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
@@ -198,7 +199,9 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     // It does not say that a request the application cuts off always ends the check: a read the engine let go
     // just as the page is left, whose failure is not learned before the page is gone, is an accounted request
     // whose answer was never seen (docs/design/NETWORK-CHECKPOINT.md).
-    const moments = [1800, 2250, 2330, 2400, 2470, 2550];
+    // (With a binding of the second format the held page is left a little over two seconds after it loads: its
+    // drawing time and its settling time, a second each. The moments stand on both sides of that.)
+    const moments = [1800, 1950, 2000, 2030, 2060, 2090, 2150, 2300];
     const runs: { after: number; asked: boolean; record: ProtectedCheckRecord; received: number }[] = [];
     for (const after of moments) {
       const { baseUrl, server, ledger } = await app({
@@ -235,6 +238,24 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     console.log(`# as a page is left: ${runs.map((run) => `${run.after} ms ${run.asked ? "asked" : "not asked"}, ${run.record.outcome}${run.record.reason ? ` (${run.record.reason})` : ""}, refused without a ticket ${run.record.network?.["refused-unmarked"] ?? "?"}`).join("; ")}`);
     // The page does send it in time in some run, or this test has not seen what it is for.
     assert.ok(runs.some((run) => run.asked), `in no run was the request sent before the page was left: ${runs.map((run) => run.record.durationMs).join(", ")} ms`);
+  });
+
+  test("a binding of the first format is not carried out here either: no browser is started, and nothing is asked", async () => {
+    const { baseUrl, server, ledger } = await app();
+    const [processes, written] = [started(), leftBehind().length];
+    try {
+      const { binding, criteria } = bound();
+      const first = Binding.parse({ ...Object.fromEntries(Object.entries(binding).filter(([name]) => name in Binding.shape)), formatVersion: 1 });
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-first-format", binding: first as never, criteria });
+      assert.equal(record.outcome, "unverified");
+      assert.equal(record.reason, "version-1-not-carried-out");
+      assert.equal(record.network, undefined);
+      assert.deepEqual(ledger.requests, []);
+      assert.equal(started(), processes, "a process was started");
+      assert.equal(leftBehind().length, written, "something was written");
+    } finally {
+      await close(server);
+    }
   });
 
   test("an application that does not do what the criteria say is failed, as before", async () => {
