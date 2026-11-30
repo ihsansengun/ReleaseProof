@@ -28,15 +28,16 @@ const body = (id: string, snapshotId: string) => ({
   observation: READING,
   expected: { start: 37, end: 40, value: "124" },
 });
-const one = (id: string, snapshotId = "rules-r3") => Binding.parse({ formatVersion: 1, ...body(id, snapshotId) });
-const two = (id: string, snapshotId = "terms-r1") =>
-  BindingV2.parse({ formatVersion: 2, ...body(id, snapshotId), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", governing: { spans: [], nothingElse: "nothing-else-governs" }, confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64) });
+/** A check as this engine carries one out: of the second format. */
+const one = (id: string, snapshotId = "rules-r3") => BindingV2.parse({ formatVersion: 2, ...body(id, snapshotId), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", governing: { spans: [], nothingElse: "nothing-else-governs" }, confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64) });
+/** A check of the first format, which this engine knows and does not carry out. */
+const old = (id: string, snapshotId = "terms-r1") => Binding.parse({ formatVersion: 1, ...body(id, snapshotId) });
 const AUTHORITY = { keyId: "k", approvedBy: "owner@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z", issuedAt: "2026-11-22T11:00:00Z", expiresAt: "2026-11-22T13:00:00Z" };
-const setOf = (bindings: Binding[]): SignedSetOf<BindingBody> => ({ formatVersion: 1, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsSha256(bindings), bindings, authority: AUTHORITY });
-const setOfTwo = (bindings: BindingV2[]): SignedSetOf<BindingBody> => ({ formatVersion: 2, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsV2Sha256(bindings), bindings, authority: AUTHORITY });
-const record = (binding: Binding, outcome: CheckRecord["outcome"], more: Partial<CheckRecord> = {}): CheckRecord => ({
+const setOf = (bindings: BindingV2[]): SignedSetOf<BindingBody> => ({ formatVersion: 2, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsV2Sha256(bindings), bindings, authority: AUTHORITY });
+const setOfOld = (bindings: Binding[]): SignedSetOf<BindingBody> => ({ formatVersion: 1, snapshotId: bindings[0]!.snapshotId, snapshotSha256: sha256Hex(TEXT), bindingsSha256: bindingsSha256(bindings), bindings, authority: AUTHORITY });
+const record = (binding: BindingV2, outcome: CheckRecord["outcome"], more: Partial<CheckRecord> = {}): CheckRecord => ({
   bindingId: binding.id,
-  bindingSha256: bindingSha256(binding),
+  bindingSha256: bindingV2Sha256(binding),
   outcome,
   ...(outcome === "unverified" ? { reason: "condition-not-met" as const } : {}),
   contradictionSeen: outcome === "failed",
@@ -55,8 +56,8 @@ test("the denominator is the signed sets: every approved check has a standing, a
   const all = approvedChecksOf(sets, [record(a, "verified"), record(b, "verified"), record(c, "verified")]);
   assert.equal(all.standing, "all-verified");
   assert.deepEqual(all.counts, { total: 3, verified: 3, failed: 0, unverified: 0 });
-  assert.deepEqual(all.checks.map((check) => [check.snapshotId, check.bindingId, check.outcome, check.bindingSha256 === bindingSha256(check.bindingId === "a" ? a : check.bindingId === "b" ? b : c)]), [["limits-r1", "c", "verified", true], ["rules-r3", "a", "verified", true], ["rules-r3", "b", "verified", true]]);
-  assert.deepEqual(all.sets.map((set) => [set.snapshotId, set.bindingCount, set.bindingFormatVersion]), [["limits-r1", 1, 1], ["rules-r3", 2, 1]]);
+  assert.deepEqual(all.checks.map((check) => [check.snapshotId, check.bindingId, check.outcome, check.bindingSha256 === bindingV2Sha256(check.bindingId === "a" ? a : check.bindingId === "b" ? b : c)]), [["limits-r1", "c", "verified", true], ["rules-r3", "a", "verified", true], ["rules-r3", "b", "verified", true]]);
+  assert.deepEqual(all.sets.map((set) => [set.snapshotId, set.bindingCount, set.bindingFormatVersion]), [["limits-r1", 1, 2], ["rules-r3", 2, 2]]);
   // In whatever sequence the records come.
   assert.deepEqual(approvedChecksOf(sets, [record(c, "verified"), record(a, "verified"), record(b, "verified")]), all);
   // One failed: the run's checks have failed, and one that says nothing does not erase it.
@@ -68,7 +69,7 @@ test("the denominator is the signed sets: every approved check has a standing, a
   // A check with no record was not carried out: it says nothing, and so does the run.
   const partial = approvedChecksOf(sets, [record(a, "verified"), record(b, "verified")]);
   assert.equal(partial.standing, "unverified");
-  assert.deepEqual(partial.checks.find((check) => check.bindingId === "c"), { snapshotId: "limits-r1", bindingId: "c", bindingSha256: bindingSha256(c), bindingFormatVersion: 1, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false });
+  assert.deepEqual(partial.checks.find((check) => check.bindingId === "c"), { snapshotId: "limits-r1", bindingId: "c", bindingSha256: bindingV2Sha256(c), bindingFormatVersion: 2, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false });
   // Nothing approved, nothing verified: an empty run is not a pass.
   assert.equal(approvedChecksOf([], []).standing, "unverified");
   assert.deepEqual(approvedChecksOf([], []).counts, { total: 0, verified: 0, failed: 0, unverified: 0 });
@@ -90,13 +91,26 @@ test("what it says of itself is that it is not trusted, whatever it was handed",
   assert.equal(approvedChecksOf([setOf([a])], [record(a, "verified")]).version, 1);
 });
 
-test("a check of the second binding format is not carried out by this engine: it says nothing, and a record for it is refused", () => {
-  const [a, v] = [one("a"), two("v")];
-  const sets = [setOf([a]), setOfTwo([v])];
-  const result = approvedChecksOf(sets, [record(a, "verified")]);
-  assert.equal(result.standing, "unverified");
-  assert.deepEqual(result.checks.find((check) => check.bindingId === "v"), { snapshotId: "terms-r1", bindingId: "v", bindingSha256: bindingV2Sha256(v), bindingFormatVersion: 2, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false });
-  assert.throws(() => approvedChecksOf(sets, [record(a, "verified"), { ...record(a, "verified"), bindingId: "v", bindingSha256: bindingV2Sha256(v) }]), ApprovedChecksRefused);
+test("a check of the first binding format is not carried out by this engine: it says nothing, and a record that says it was carried out is refused", () => {
+  const [a, v] = [one("a"), old("v")];
+  const sets = [setOf([a]), setOfOld([v])];
+  const of = { bindingId: "v", bindingSha256: bindingSha256(v) };
+  const expected = { snapshotId: "terms-r1", bindingId: "v", bindingSha256: bindingSha256(v), bindingFormatVersion: 1, contradictionSeen: false };
+  // With no record of it, and with the one record the runner writes of it: unverified, and so is the run.
+  const without = approvedChecksOf(sets, [record(a, "verified")]);
+  assert.equal(without.standing, "unverified");
+  assert.deepEqual(without.checks.find((check) => check.bindingId === "v"), { ...expected, outcome: "unverified", reason: NOT_CARRIED_OUT });
+  const said = approvedChecksOf(sets, [record(a, "verified"), { ...record(a, "unverified", { reason: "version-1-not-carried-out", stepsDone: 0, requestsSeen: 0 }), ...of }]);
+  assert.equal(said.standing, "unverified");
+  assert.deepEqual(said.checks.find((check) => check.bindingId === "v"), { ...expected, outcome: "unverified", reason: "version-1-not-carried-out" });
+  assert.deepEqual(said.counts, { total: 2, verified: 1, failed: 0, unverified: 1 });
+  // A record that says a check of the first format was verified, failed, or unverified for a reason only a
+  // check that was carried out can have: not the runner's, and the whole is refused.
+  for (const made of [record(a, "verified"), record(a, "failed"), record(a, "unverified")]) assert.throws(() => approvedChecksOf(sets, [record(a, "verified"), { ...made, ...of }]), ApprovedChecksRefused);
+  // And a check of the second format is never recorded as one of the first that was not carried out.
+  assert.throws(() => approvedChecksOf(sets, [record(a, "unverified", { reason: "version-1-not-carried-out" })]), ApprovedChecksRefused);
+  // A run of nothing but checks of the first format comes to nothing.
+  assert.equal(approvedChecksOf([setOfOld([v])], []).standing, "unverified");
 });
 
 test("a pile that holds something that should not be there is not counted at all", () => {
@@ -105,7 +119,7 @@ test("a pile that holds something that should not be there is not counted at all
   const refused = (records: CheckRecord[], given = sets) => assert.throws(() => approvedChecksOf(given, records), ApprovedChecksRefused);
   // A record for a check nobody approved; one under an approved name with another binding's hash; two for one check.
   refused([record(a, "verified"), record(stranger, "verified")]);
-  refused([{ ...record(a, "verified"), bindingSha256: bindingSha256(stranger) }]);
+  refused([{ ...record(a, "verified"), bindingSha256: bindingV2Sha256(stranger) }]);
   refused([{ ...record(a, "verified"), bindingId: "b" }]);
   refused([record(a, "verified"), record(a, "verified")]);
   refused([record(a, "verified"), record(a, "unverified")]);
@@ -123,23 +137,23 @@ test("a pile that holds something that should not be there is not counted at all
   refused([], [setOf([a]), setOf([b])]);
   refused([], [{ ...setOf([a]), snapshotId: "other" }]);
   refused([], [{ ...setOf([a]), snapshotSha256: "e".repeat(64) }]);
-  refused([], [{ ...setOf([a]), formatVersion: 2 }]);
+  refused([], [{ ...setOf([a]), formatVersion: 1 }]);
   refused([], [{ ...setOf([a]), bindingsSha256: "f".repeat(64) }]);
-  refused([record(a, "verified")], [{ ...setOf([a]), bindingsSha256: bindingsSha256([a, b]) }]);
+  refused([record(a, "verified")], [{ ...setOf([a]), bindingsSha256: bindingsV2Sha256([a, b]) }]);
   for (const version of [3, 0, undefined, "1"]) {
     const unknown = { ...a, formatVersion: version } as never;
     // With the hash of those very bindings, so that it is the format that refuses it and nothing else.
-    assert.throws(() => approvedChecksOf([{ ...setOf([a]), formatVersion: version as never, bindings: [unknown], bindingsSha256: bindingsSha256([unknown]) }], [{ ...record(a, "verified"), bindingSha256: bindingSha256(unknown) }]), /format this engine does not know/, String(version));
+    assert.throws(() => approvedChecksOf([{ ...setOf([a]), formatVersion: version as never, bindings: [unknown], bindingsSha256: bindingsV2Sha256([unknown]) }], [{ ...record(a, "verified"), bindingSha256: bindingV2Sha256(unknown) }]), /format this engine does not know/, String(version));
   }
   // An empty set is held to its hash and its format as any other.
   refused([], [{ ...setOf([a]), bindings: [] }]);
-  refused([], [{ ...setOf([a]), bindings: [], bindingsSha256: bindingsSha256([]), formatVersion: 99 }]);
-  assert.equal(approvedChecksOf([{ ...setOf([a]), bindings: [], bindingsSha256: bindingsSha256([]) }], []).standing, "unverified");
+  refused([], [{ ...setOf([a]), bindings: [], bindingsSha256: bindingsV2Sha256([]), formatVersion: 99 }]);
+  assert.equal(approvedChecksOf([{ ...setOf([a]), bindings: [], bindingsSha256: bindingsV2Sha256([]) }], []).standing, "unverified");
   // What is not sets and records at all is refused as that.
   refused([null as never]);
   refused([], [null as never]);
   refused([], [{ ...setOf([a]), bindings: [a, a] }]);
-  refused([], [{ ...setOf([a]), bindings: [{ formatVersion: 1, id: "a", snapshotId: a.snapshotId, snapshotSha256: a.snapshotSha256 } as never] }]);
+  refused([], [{ ...setOf([a]), bindings: [{ formatVersion: 2, id: "a", snapshotId: a.snapshotId, snapshotSha256: a.snapshotSha256 } as never] }]);
   // A set that gives other bindings the second time it is asked is counted as it was hashed.
   let asked = 0;
   const shifty = { ...setOf([a, b]) };
@@ -152,11 +166,11 @@ test("a pile that holds something that should not be there is not counted at all
   let [reasons, seens, hashes, names] = [0, 0, 0, 0];
   Object.defineProperty(shifting, "reason", { get: () => (reasons++ === 0 ? "condition-not-met" : undefined), enumerable: true });
   Object.defineProperty(shifting, "contradictionSeen", { get: () => seens++ > 0, enumerable: true });
-  Object.defineProperty(shifting, "bindingSha256", { get: () => (hashes++ === 0 ? bindingSha256(a) : bindingSha256(b)), enumerable: true });
+  Object.defineProperty(shifting, "bindingSha256", { get: () => (hashes++ === 0 ? bindingV2Sha256(a) : bindingV2Sha256(b)), enumerable: true });
   Object.defineProperty(shifting, "bindingId", { get: () => (names++ === 0 ? "a" : "b"), enumerable: true });
   const read = approvedChecksOf([setOf([a])], [shifting as CheckRecord]);
   assert.equal(read.standing, "unverified");
-  assert.deepEqual(read.checks[0], { snapshotId: a.snapshotId, bindingId: "a", bindingSha256: bindingSha256(a), bindingFormatVersion: 1, outcome: "unverified", reason: "condition-not-met", contradictionSeen: false });
+  assert.deepEqual(read.checks[0], { snapshotId: a.snapshotId, bindingId: "a", bindingSha256: bindingV2Sha256(a), bindingFormatVersion: 2, outcome: "unverified", reason: "condition-not-met", contradictionSeen: false });
   assert.deepEqual([reads, reasons, seens, hashes, names], [1, 1, 1, 1, 1]);
 });
 

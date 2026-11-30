@@ -3,7 +3,7 @@
 // result anywhere, and nothing it prints is a trusted verdict (trusted verdicts are disabled). See README.md.
 //
 //   BASE=http://127.0.0.1:3900 npx tsx eval/demonstrations/shop-protected/run.mts
-import { Binding } from "../../../packages/agent/src/remote/binding.ts";
+import { BindingV2, interpretationOf, questionsOf } from "../../../packages/agent/src/remote/binding-v2.ts";
 import { carryOutProtectedCheck } from "../../../packages/agent/src/remote/protected-check.ts";
 import { sha256Hex } from "../../../packages/agent/src/remote/request.ts";
 
@@ -57,12 +57,22 @@ const verified = { fixture: 0, original: 0 };
 const lines: string[] = [];
 for (const statement of statements) {
   const at = statement.text.lastIndexOf(statement.value);
-  const binding = Binding.parse({
-    formatVersion: 1, id: `shop-demonstration-${statement.id.toLowerCase()}`, snapshotId: "shop-demonstration-fixture-1", snapshotSha256: sha256Hex(statement.text),
+  // A binding of the second format, made as an approver's would be: a time for a page to show its value, nothing
+  // marked as governing the statement besides itself, the questions the engine asks of its wording confirmed, and
+  // the hash of the text the engine renders for it. Where the engine refuses the wording or can render no text,
+  // the binding is handed over as it is, and the engine says so itself.
+  const draft = BindingV2.parse({
+    formatVersion: 2, id: `shop-demonstration-${statement.id.toLowerCase()}`, snapshotId: "shop-demonstration-fixture-1", snapshotSha256: sha256Hex(statement.text),
     quote: { start: 0, end: statement.text.length }, locale: "en-US", timezone: "UTC", background: [], tolerated: [], settling: { within: 2, readings: 3 },
     setup: { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}"}' },
     steps: statement.steps, observation: statement.observation, expected: { start: at, end: at + statement.value.length, value: statement.value },
+    comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", governing: { spans: [], nothingElse: "nothing-else-governs" },
+    confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64),
   });
+  const asked = questionsOf(draft, statement.text);
+  const confirmed = asked.ok ? BindingV2.parse({ ...draft, confirmations: asked.questions }) : draft;
+  const rendered = interpretationOf(confirmed, statement.text);
+  const binding = rendered.ok ? BindingV2.parse({ ...confirmed, interpretationSha256: rendered.sha256 }) : confirmed;
   const record = await carryOutProtectedCheck({ baseUrl: base, runId: `shop-demonstration-${statement.id}-${Date.now()}`, binding, criteria: statement.text });
   if (record.outcome === "verified") verified[statement.kind] += 1;
   const read = record.finalReadings.map((reading) => reading.value ?? `not read (${reading.problem ?? "no reason given"})`);
