@@ -472,10 +472,17 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   const kit = path.join("remote", "approval-kit.ts");
   const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(kit));
   assert.deepEqual(files.filter((file) => !file.endsWith(kit) && /approval-kit/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the approval kit");
-  // The kit is statements that hand on and nothing else: no function, no value of its own, and nothing taken from
-  // the check runner or from what counts and signs.
+  // The kit is statements that hand on and nothing else: no function, no value of its own, from three modules.
+  // Which names it hands on is held exactly below: nothing that authorises a signed set, verifies a signature or
+  // reads a key is among them. (remote-approval-kit.test.ts holds the same of the file that is built from it.)
   const handed = readFileSync(path.join(src, kit), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => line.trim() !== "");
   for (const line of handed) assert.match(line, /^export (type )?\{[^}]*\} from "\.\/(binding-v2|safeguard|request)\.ts";$/, line);
+  assert.deepEqual(handed, [
+    'export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION } from "./binding-v2.ts";',
+    'export type { ConfirmationCode, Interpretation, Questions } from "./binding-v2.ts";',
+    'export { SAFEGUARD_VERSION } from "./safeguard.ts";',
+    'export { sha256Hex } from "./request.ts";',
+  ]);
   // By the literal spellings of its name and of what it hands out: a guard against using it by accident, not
   // against a name put together from parts.
   const second = /binding-v2|BindingV2|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|holdsMarkupBlocks|NOTHING_ELSE_GOVERNS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;

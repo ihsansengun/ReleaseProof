@@ -1080,13 +1080,24 @@ must cover are written.
    `packages/agent/src/remote/approval-kit.ts` names what is handed on and
    holds no code of its own; `scripts/build-approval-kit.mts` builds it into
    one file that reaches for nothing but the schema library and a hash; and
-   `test/vectors/approval-v1.json` holds, for a set of drafts, the questions
-   or the refusals, the rendered text, its hash and the binding's hash. The
-   engine's tests hold the vectors to the engine to the byte, the built file
-   to the vectors, and the built file to a hash
-   (`test/vectors/approval-kit-v1.sha256`), so that a change of any rule is
-   seen and the dashboard must take the new file. The kit gives no verdict,
-   signs nothing and reads no key, and no source file of the engine uses it.
+   `test/vectors/approval-t1-s1.json` (named by template and safeguard
+   version, and not written again once it is there) holds, for a set of
+   drafts, the questions or the refusals, the rendered text, its hash and
+   the binding's hash. The engine's tests hold the vectors to the engine to
+   the byte, the built file to the vectors, and the built file to a hash
+   (`test/vectors/approval-kit-v1.sha256`). The hash changes when a rule
+   changes, and also when the builder does (esbuild, held to one exact
+   version for that reason): whoever sees it change finds out which, and
+   the dashboard takes the new file. The tests hold exactly which names the
+   kit hands on, and that the built file reaches for nothing but the schema
+   library and a function that hashes: so the kit gives no verdict, signs
+   and verifies nothing and reads no key, and no source file of the engine
+   uses it. The dashboard, for its part, is to check its copy against the
+   pinned hash and run the vectors against it with its own copy of the
+   schema library, which is how "the control plane's renderer must pass the
+   engine's vectors" (above) is now met. What neither the kit nor a second
+   renderer covers is how the dashboard draws the text on a screen (white
+   space, fonts): that is for the screens' own stage.
    What remains of this stage is in the dashboard: carrying the file, the
    screens, and (with stage 5 of RPAI-33) what is stored and signed.
 
