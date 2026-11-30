@@ -1,0 +1,1522 @@
+{
+  "templateVersion": 1,
+  "safeguardVersion": 1,
+  "vectors": [
+    {
+      "name": "an equality and nothing else: no question",
+      "criteria": "The balance is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "343bcda3889926b0b6b0e68bcf22180e687f7064c810311611ca9391c2c54628",
+        "quote": {
+          "start": 0,
+          "end": 19
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision 343bcda3889926b0b6b0e68bcf22180e687f7064c810311611ca9391c2c54628.\n\nREQUIREMENT\nThe quoted text, characters 0 to 19 of the criteria text:\n> The balance is 100.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n(none)\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 15 to 18 of the quoted text. On its line, what stands before it:\n> The balance is \n  in escaped form: \"The balance is \"\nthe number itself:\n> 100\nand what stands after it:\n> .\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "e86043eaa8b153949371f8f162f7567247dab5223df9e1b23c3e9d6fa817bfd8"
+      },
+      "bindingSha256": "6f34edc2d6334fefdc5befb83476a8c974e8be90c7f06e54165716873bb2903c"
+    },
+    {
+      "name": "a negative whole number, after other text",
+      "criteria": "Terms.\n\nThe adjustment shown is -12 exactly.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "17cc3a07ca245982ef46d2fc1bac161345623b923662fbb430711c88aeadd0cc",
+        "quote": {
+          "start": 8,
+          "end": 44
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 24,
+          "end": 27,
+          "value": "-12"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision 17cc3a07ca245982ef46d2fc1bac161345623b923662fbb430711c88aeadd0cc.\n\nREQUIREMENT\nThe quoted text, characters 8 to 44 of the criteria text:\n> The adjustment shown is -12 exactly.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> Terms.\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what minus 12 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly minus 12 (a plain number with no unit, written without decimals; on the page it reads minus 12, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 24 to 27 of the quoted text. On its line, what stands before it:\n> The adjustment shown is \n  in escaped form: \"The adjustment shown is \"\nthe number itself:\n> -12\nand what stands after it:\n>  exactly.\n  in escaped form: \" exactly.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly minus 12. It does not say at least minus 12, at most minus 12, about minus 12, or that something changes by minus 12, or that it is minus 12 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "347f4b3e1d8eef3f54a99defaf2de7669f610a0809b13853157e68094f5dbb46"
+      },
+      "bindingSha256": "1fdbe9082d80820d581d324b686ed565fdc2d49ae2398f155404c174574a149c"
+    },
+    {
+      "name": "money in whole units, written with two decimals",
+      "criteria": "The subtotal shown is 49.98.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "aedea9afb0f0a0ef22d296a0c3fab4e162b3ec9a88a658d9a27686a0ccfa5ec8",
+        "quote": {
+          "start": 0,
+          "end": 28
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "currency-units"
+        },
+        "expected": {
+          "start": 22,
+          "end": 27,
+          "value": "49.98"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision aedea9afb0f0a0ef22d296a0c3fab4e162b3ec9a88a658d9a27686a0ccfa5ec8.\n\nREQUIREMENT\nThe quoted text, characters 0 to 28 of the criteria text:\n> The subtotal shown is 49.98.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n(none)\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 49.98 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 49.98 (an amount in whole currency units, written with two decimals; on the page it reads 49.98, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 22 to 27 of the quoted text. On its line, what stands before it:\n> The subtotal shown is \n  in escaped form: \"The subtotal shown is \"\nthe number itself:\n> 49.98\nand what stands after it:\n> .\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 49.98. It does not say at least 49.98, at most 49.98, about 49.98, or that something changes by 49.98, or that it is 49.98 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "22c6213dda52790306b2382150b743ddeda34b8be89e77ab094100011bbb5e1f"
+      },
+      "bindingSha256": "855283434d902313b9b917db3322e8e356362fbf114bd4cce61f58ad65d3fb06"
+    },
+    {
+      "name": "money in hundredths of the unit",
+      "criteria": "The amount charged is 4998.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "a279a8a51a114d3f4649862f4f9d98510947ec3fe0c496e277e3624ba465524b",
+        "quote": {
+          "start": 0,
+          "end": 27
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "currency-hundredths"
+        },
+        "expected": {
+          "start": 22,
+          "end": 26,
+          "value": "4998"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision a279a8a51a114d3f4649862f4f9d98510947ec3fe0c496e277e3624ba465524b.\n\nREQUIREMENT\nThe quoted text, characters 0 to 27 of the criteria text:\n> The amount charged is 4998.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n(none)\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 4998 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 4998 (an amount in hundredths of the currency unit, written without decimals; on the page it reads 4998, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 22 to 26 of the quoted text. On its line, what stands before it:\n> The amount charged is \n  in escaped form: \"The amount charged is \"\nthe number itself:\n> 4998\nand what stands after it:\n> .\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 4998. It does not say at least 4998, at most 4998, about 4998, or that something changes by 4998, or that it is 4998 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "cac599fdf8a6038054e3c709abb1263d0b382a824c4650f67e75b739dd0dc428"
+      },
+      "bindingSha256": "621ddb315be07356fa01b938e8d5622c05e01a23f829f7f5cf3bbfd172830c83"
+    },
+    {
+      "name": "an item of a list under a heading, the heading marked",
+      "criteria": "# Summary\n\n- After one purchase the balance is 100.\n- Other.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "1df212308938e4c3f4dc08f54a681f0b60b89e451573239278d08154086172f9",
+        "quote": {
+          "start": 11,
+          "end": 51
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 36,
+          "end": 39,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [
+            {
+              "start": 0,
+              "end": 9
+            }
+          ],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": [
+          {
+            "code": "whole-statement",
+            "start": 52,
+            "end": 60
+          }
+        ]
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision 1df212308938e4c3f4dc08f54a681f0b60b89e451573239278d08154086172f9.\n\nREQUIREMENT\nThe quoted text, characters 11 to 51 of the criteria text:\n> - After one purchase the balance is 100.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n> # Summary\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n> - Other.\nThe nearest lines with text above those, as far as they run together:\n> # Summary\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\nMarked text 1 of 1, characters 0 to 9 of the criteria text:\n> # Summary\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 36 to 39 of the quoted text. On its line, what stands before it:\n> - After one purchase the balance is \n  in escaped form: \"- After one purchase the balance is \"\nthe number itself:\n> 100\nand what stands after it:\n> .\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nQuestion 1 of 1 (whole-statement): The marked lines are the whole statement about 100; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed.\nThe marked text, characters 52 to 60 of the criteria text:\n> - Other.\n",
+        "sha256": "fc30d26fdc399c26201395adf9422ab5799e260daffddf949ddd2188f4f54fe0"
+      },
+      "bindingSha256": "8dfb9149b7ab63c0c4e69dc8bc7ff8d99ae0af9094ed2d91671c2b584b056682"
+    },
+    {
+      "name": "a condition in the quote and a marked heading: two questions",
+      "criteria": "# Balance per tier\n\nIf the member is gold the balance is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "90f4b7b1550ed24854193370972faa3ce2a4073a60945de689fab3440b448f79",
+        "quote": {
+          "start": 20,
+          "end": 61
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 37,
+          "end": 40,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [
+            {
+              "start": 0,
+              "end": 18
+            }
+          ],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": [
+          {
+            "code": "not-a-rate",
+            "start": 10,
+            "end": 13
+          },
+          {
+            "code": "condition-established",
+            "start": 20,
+            "end": 22
+          }
+        ]
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision 90f4b7b1550ed24854193370972faa3ce2a4073a60945de689fab3440b448f79.\n\nREQUIREMENT\nThe quoted text, characters 20 to 61 of the criteria text:\n> If the member is gold the balance is 100.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n> # Balance per tier\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> # Balance per tier\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\nMarked text 1 of 1, characters 0 to 18 of the criteria text:\n> # Balance per tier\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 37 to 40 of the quoted text. On its line, what stands before it:\n> If the member is gold the balance is \n  in escaped form: \"If the member is gold the balance is \"\nthe number itself:\n> 100\nand what stands after it:\n> .\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nQuestion 1 of 2 (not-a-rate): The marked word does not make 100 an amount per something or added to something: 100 is the value that is shown. If this is wrong, a correct page can be reported as failed.\nThe marked text, characters 10 to 13 of the criteria text:\n> per\nQuestion 2 of 2 (condition-established): The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.\nThe marked text, characters 20 to 22 of the criteria text:\n> If\n",
+        "sha256": "5ef91b6f1c3e20e1c362b04a8119af7e7557843d01059652c2ff36b00b5ec0b8"
+      },
+      "bindingSha256": "dadf0ff45167b5195b207e27f4834b117a7b0ccc85041958193c9e7815a12ba5"
+    },
+    {
+      "name": "conditions in the quote and in two marked blocks: six questions",
+      "criteria": "# Balance per tier\n\nIf gold, by tier:\n\nGold.\nFor every member, if active, the balance is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "4a93379328e4a1757637cb871e0c62ee8d6a2bc2fd0679dfd94ccda7faa46219",
+        "quote": {
+          "start": 45,
+          "end": 93
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [
+            {
+              "start": 0,
+              "end": 18
+            },
+            {
+              "start": 20,
+              "end": 37
+            }
+          ],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": [
+          {
+            "code": "not-a-rate",
+            "start": 10,
+            "end": 13
+          },
+          {
+            "code": "condition-established",
+            "start": 20,
+            "end": 22
+          },
+          {
+            "code": "not-a-rate",
+            "start": 29,
+            "end": 31
+          },
+          {
+            "code": "whole-statement",
+            "start": 39,
+            "end": 44
+          },
+          {
+            "code": "not-a-rate",
+            "start": 49,
+            "end": 54
+          },
+          {
+            "code": "condition-established",
+            "start": 63,
+            "end": 65
+          }
+        ]
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision 4a93379328e4a1757637cb871e0c62ee8d6a2bc2fd0679dfd94ccda7faa46219.\n\nREQUIREMENT\nThe quoted text, characters 45 to 93 of the criteria text:\n> For every member, if active, the balance is 100.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n> # Balance per tier\nThe lines directly above it, up to the nearest line with nothing on it:\n> Gold.\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> If gold, by tier:\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\nMarked text 1 of 2, characters 0 to 18 of the criteria text:\n> # Balance per tier\nMarked text 2 of 2, characters 20 to 37 of the criteria text:\n> If gold, by tier:\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 44 to 47 of the quoted text. On its line, what stands before it:\n> For every member, if active, the balance is \n  in escaped form: \"For every member, if active, the balance is \"\nthe number itself:\n> 100\nand what stands after it:\n> .\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nQuestion 1 of 6 (not-a-rate): The marked word does not make 100 an amount per something or added to something: 100 is the value that is shown. If this is wrong, a correct page can be reported as failed.\nThe marked text, characters 10 to 13 of the criteria text:\n> per\nQuestion 2 of 6 (condition-established): The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.\nThe marked text, characters 20 to 22 of the criteria text:\n> If\nQuestion 3 of 6 (not-a-rate): The marked word does not make 100 an amount per something or added to something: 100 is the value that is shown. If this is wrong, a correct page can be reported as failed.\nThe marked text, characters 29 to 31 of the criteria text:\n> by\nQuestion 4 of 6 (whole-statement): The marked lines are the whole statement about 100; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed.\nThe marked text, characters 39 to 44 of the criteria text:\n> Gold.\nQuestion 5 of 6 (not-a-rate): The marked word does not make 100 an amount per something or added to something: 100 is the value that is shown. If this is wrong, a correct page can be reported as failed.\nThe marked text, characters 49 to 54 of the criteria text:\n> every\nQuestion 6 of 6 (condition-established): The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.\nThe marked text, characters 63 to 65 of the criteria text:\n> if\n",
+        "sha256": "a3b7e7cbf5358c6aa71c46959b8496a025fba1313f64672202a20d132f30864b"
+      },
+      "bindingSha256": "508cd066e5ad5dfdce12d51445c362bfdbf32cb0cd37d5cd67020683457c7bbf"
+    },
+    {
+      "name": "a word that may make the value a rate, not beside the value: one question",
+      "criteria": "The balance is 100 per month.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "fdcc60a5014ee93a8f2eb129531daa89fe3fe890a9f01589d2d8dffa632f13dd",
+        "quote": {
+          "start": 0,
+          "end": 29
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": [
+          {
+            "code": "not-a-rate",
+            "start": 19,
+            "end": 22
+          }
+        ]
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision fdcc60a5014ee93a8f2eb129531daa89fe3fe890a9f01589d2d8dffa632f13dd.\n\nREQUIREMENT\nThe quoted text, characters 0 to 29 of the criteria text:\n> The balance is 100 per month.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n(none)\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 15 to 18 of the quoted text. On its line, what stands before it:\n> The balance is \n  in escaped form: \"The balance is \"\nthe number itself:\n> 100\nand what stands after it:\n>  per month.\n  in escaped form: \" per month.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 2 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nQuestion 1 of 1 (not-a-rate): The marked word does not make 100 an amount per something or added to something: 100 is the value that is shown. If this is wrong, a correct page can be reported as failed.\nThe marked text, characters 19 to 22 of the criteria text:\n> per\n",
+        "sha256": "bd9403ad44b9ca289ae7e679fc2db47bd19ec792e5b5ae87b15e0fe04edc4cb4"
+      },
+      "bindingSha256": "c8d88bcb823d4d927e2eddcad459d5df076d85e9626d8314bc2719231875774f"
+    },
+    {
+      "name": "the longest drawing time",
+      "criteria": "The balance is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "343bcda3889926b0b6b0e68bcf22180e687f7064c810311611ca9391c2c54628",
+        "quote": {
+          "start": 0,
+          "end": 19
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 60
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck the-balance, binding format version 2.\nCriteria T-1, revision 343bcda3889926b0b6b0e68bcf22180e687f7064c810311611ca9391c2c54628.\n\nREQUIREMENT\nThe quoted text, characters 0 to 19 of the criteria text:\n> The balance is 100.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n(none)\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 15 to 18 of the quoted text. On its line, what stands before it:\n> The balance is \n  in escaped form: \"The balance is \"\nthe number itself:\n> 100\nand what stands after it:\n> .\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /start, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 60 seconds after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 5 seconds to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "c944ee8807490478bf22684904cb45c33935ef988bab7cf290dc65df960baee3"
+      },
+      "bindingSha256": "02b5328b6e7973d593c5aa19584d532e0db7ed3c360adf1e23db1fb5f7628862"
+    },
+    {
+      "name": "refused: a bound",
+      "criteria": "The balance is at least 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "49d1031365088b7a635efc6db7ce6f16ad606b5dcf5479f9c4eb17acc3723e7a",
+        "quote": {
+          "start": 0,
+          "end": 28
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 24,
+          "end": 27,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "its quote, or a line of the block it stands in, words a bound, a comparison, a range or an approximation"
+        ]
+      }
+    },
+    {
+      "name": "refused: a bound in the line above, in the quote's block",
+      "criteria": "No more than this:\nThe balance is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "bd56e4f71b6220031a0c153bcde3966adb432880c1676012afcdb986d8fe86b9",
+        "quote": {
+          "start": 19,
+          "end": 38
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "its quote, or a line of the block it stands in, words a bound, a comparison, a range or an approximation",
+          "its quote, or a line of the block it stands in, words a negation, or a sign as a word"
+        ]
+      }
+    },
+    {
+      "name": "refused: a negation in what is marked",
+      "criteria": "# Never shown\n\nThe balance is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "5ba856a022d7517aa33e1c92fa4b01b425c82c52a7946719fdcd61b6ef48ed28",
+        "quote": {
+          "start": 15,
+          "end": 34
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [
+            {
+              "start": 0,
+              "end": 13
+            }
+          ],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "a text marked as governing its quote words a negation, or a sign as a word"
+        ]
+      }
+    },
+    {
+      "name": "refused: emphasis is not plain text",
+      "criteria": "The balance is **100**.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "845b4c7d03d82545a5a957d8598e9e21999474ef3a519032446526bfa2b3e8b9",
+        "quote": {
+          "start": 0,
+          "end": 23
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 17,
+          "end": 20,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones"
+        ]
+      }
+    },
+    {
+      "name": "refused: a list with a line that is no item",
+      "criteria": "- The balance is 100.\nunless told otherwise\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "ee3e77a5a0c7d8d95ec0fdf2114b6c0b485f31a826b301fa1589f8e03a17063b",
+        "quote": {
+          "start": 0,
+          "end": 21
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 17,
+          "end": 20,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones"
+        ]
+      }
+    },
+    {
+      "name": "refused: markup anywhere in the criteria text",
+      "criteria": "The balance is 100.\n\n<details>\n\nOther.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "683a7feeecbea1beed233d599676851a96a8e0559098afebba6f885992ae35fc",
+        "quote": {
+          "start": 0,
+          "end": 19
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "its criteria text holds markup, a comment or front matter (or a mark or a line end that can hide one), which can change how a requirement far from it is drawn; such a text is not judged until that is supported"
+        ]
+      }
+    },
+    {
+      "name": "refused: a hyphen touching a digit",
+      "criteria": "The balance for tier-2 is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "01053ee88cffbc32c29ebbf02c8df36ff8e5d9e5cd3596ae653e47109e42864d",
+        "quote": {
+          "start": 0,
+          "end": 30
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 26,
+          "end": 29,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones"
+        ]
+      }
+    },
+    {
+      "name": "refused: two numbers as a range",
+      "criteria": "The balance is 100 to 200.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "7197ac7838553af50870640200cc1338bc0c9871dba3d8d5091b7325e5215b9e",
+        "quote": {
+          "start": 0,
+          "end": 26
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "its quote, a line of the block it stands in, or a text marked as governing it joins two numbers as a range or a choice",
+          "its quote, or a line of the block it stands in, words a bound, a comparison, a range or an approximation"
+        ]
+      }
+    },
+    {
+      "name": "refused: what is marked stands in the quote's block",
+      "criteria": "Above.\nThe balance is 100.\n",
+      "draft": {
+        "formatVersion": 2,
+        "id": "the-balance",
+        "snapshotId": "T-1",
+        "snapshotSha256": "dc34c62d559b258becabef64dde43a9ed29d366c395eef4babf532e2c5f8c1b5",
+        "quote": {
+          "start": 7,
+          "end": 26
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 5,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/start",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 15,
+          "end": 18,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [
+            {
+              "start": 0,
+              "end": 6
+            }
+          ],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "questions": {
+        "ok": false,
+        "refusals": [
+          "a text marked as governing it lies in the block its quote stands in, which is judged already"
+        ]
+      }
+    }
+  ]
+}
