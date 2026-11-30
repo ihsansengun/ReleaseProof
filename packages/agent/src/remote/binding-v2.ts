@@ -637,7 +637,8 @@ function plainLines(text: string): boolean {
  *   and instruction begins, anywhere in the text. Not only at the beginning of a line: a comment opened inside
  *   an item or a quotation runs on over what follows, and a tag opened in the middle of a line and never closed
  *   ("withdrawn: <s>") is carried by a browser into the paragraphs below it.
- * - Front matter: the first line with anything on it begins with "---" or "+++".
+ * - Front matter: the first line with anything on it begins, after any spaces or tabs, with "---", "+++" or
+ *   "{" (the three openers the common site builders take, one of which takes them set in by any amount).
  * - A mark at the very beginning that is not seen (U+FEFF), which hides either from a reader that
  *   does not drop it; and a line that ends in a carriage return alone, which is the end of a line to some
  *   readers and not to this one.
@@ -646,7 +647,7 @@ export function holdsMarkupBlocks(criteria: string): boolean {
   if (criteria.startsWith("\ufeff") || /\r(?!\n)/.test(criteria)) return true;
   if (/<[A-Za-z\/!?]/.test(criteria)) return true;
   const first = criteria.split("\n").map((line) => line.replace(/\r$/, "")).find((line) => line.trim() !== "");
-  return first !== undefined && /^ {0,3}(?:---|\+\+\+)/.test(first);
+  return first !== undefined && /^[ \t]*(?:---|\+\+\+|\{)/.test(first);
 }
 
 /**

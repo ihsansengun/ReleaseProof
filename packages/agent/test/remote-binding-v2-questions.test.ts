@@ -368,6 +368,8 @@ test("a criteria text that holds markup, a comment or front matter is refused, w
   // Front matter after empty lines, or with a word on its first line.
   assert.deepEqual(asked(["", "", "---", "max: 1", "---", "", Q], Q), refused);
   assert.deepEqual(asked(["---yaml", "max: 1", "---", "", Q], Q), refused);
+  // Set in by any amount, by spaces or a tab; and the opener of the third kind.
+  for (const opener of ["   ---", "    ---", "\t---", "        +++", "{", '  { "a": 1,']) assert.deepEqual(asked([opener, "note: Old", "", Q, "", "---"], Q), refused, JSON.stringify(opener));
   // What can hide either from this engine and not from another reader: a mark at the very beginning that is not
   // seen, and a line that ends in a carriage return alone.
   const marked = "\ufeff<!--\n\nfiller\n\nThe balance is 100.\n";

@@ -964,17 +964,23 @@ must cover are written.
      instruction begins) anywhere in the text, since a comment opened inside
      an item or a quotation, and a tag opened in the middle of a line and
      never closed, reach what follows as one at the beginning of a line
-     does; a first line with anything on it that begins with "---" or
-     "+++"; a mark at the very beginning that is not seen (U+FEFF); and a
+     does; a first line with anything on it that begins, after any spaces
+     or tabs, with "---", "+++" or "{" (the openers of front matter that
+     the common site builders take); a mark at the very beginning that is not seen (U+FEFF); and a
      carriage return that is not followed by a line feed, which ends a line
      for some readers and not for this engine. A "<" that begins nothing
      ("a < b") is text. Until such things are supported, a text that holds
      one is not judged. **Not covered:** ways of folding or hiding text
      that are not Markdown's own and use no "<" (the ":::" containers of
      some site builders, a block of settings in the middle of a document
-     for some converters); and a requirement inside a block of code that
-     was opened and never closed, which is drawn with the same characters
-     but with the sign of an item as a hyphen.
+     for some converters); and a requirement inside a block of code
+     (opened by a fence, closed or not), which most renderers draw with the
+     same characters but with the sign of an item as a hyphen, and which
+     some sites draw as a picture when the block is named as a diagram, as
+     mathematics or as a map. Nor, in the requirement's own block, a pair
+     of dollar signs, which some sites draw as mathematics with the spaces
+     gone and the digits kept. A file saved with the mark at its beginning
+     by some editors is refused until the mark is taken out.
    - **The engine never changes an approved requirement** (owner's
      decision, 30 November 2026). Every refusal here means the text must
      be written another way, and that is a new revision of the criteria,
