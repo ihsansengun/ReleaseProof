@@ -889,9 +889,9 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     // runs, each arriving a few milliseconds after the engine had closed its page). On this path, with a browser
     // that can reach the application directly, the engine cannot account for a request it is never told of, and
     // such a check can end verified. Nothing claims otherwise. The claim that EVERY request is accounted for is
-    // made, and tested, where it holds: behind the checkpoint, where a request the engine did not let go bears no
-    // ticket and never reaches the application (remote-protected-check.test.ts, "every request is accounted for
-    // as a page is left").
+    // made, and tested, where it holds: in the browser that can reach nothing but the target, where a request the
+    // engine did not let go bears no ticket and never reaches the application (remote-protected-check.test.ts,
+    // "every request is accounted for as a page is left").
     const cut = (after: number): Routes => ({
       "GET /account": (ledger) => html(`<p data-testid="balance">100</p><p data-testid="count">${ledger.count}</p><script>setTimeout(() => fetch("/cut").catch(() => {}), ${after})</script>`),
     });
@@ -920,11 +920,14 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     )));
     for (const run of runs) if (run.asked && run.told) assert.equal(run.outcome, "unverified", `cut off ${run.after} ms after the page loaded: ${JSON.stringify(run.record)}`);
     assert.ok(runs.some((run) => run.asked && run.told), "the server was asked, and the engine told, in at least one run");
-    // The limit of this path, said aloud when it shows: not a failure of this test.
-    for (const run of runs) if (run.asked && !run.told) console.log(`# not told of a request the application received, cut off ${run.after} ms after the page loaded: ${run.outcome}. A limit of the plain path: see the note above.`);
+    // The limit of this path, said aloud when it shows: a check that ended with a verdict although the application
+    // was asked, which can only be one the engine was never told of. Not a failure of this test. (A check that
+    // gave no verdict and saw few requests is one that stopped early, for the request or for another reason.)
+    const passedOver = runs.filter((run) => run.asked && run.outcome !== "unverified");
+    for (const run of passedOver) console.log(`# not told of a request the application received, cut off ${run.after} ms after the page loaded: ${run.outcome}. A limit of the plain path: see the note above.`);
     // But it is a few in a thousand. Many of them in thirty-six runs is the engine gone deaf at a closing, which
     // is a failure of the runner and not the limit.
-    assert.ok(runs.filter((run) => run.asked && !run.told).length <= 2, "the engine was not told of more than two requests the application received");
+    assert.ok(passedOver.length <= 2, `the engine gave a verdict in ${passedOver.length} runs in which the application was asked`);
   });
 
   // The same journey many times over, by hand, to find out what the engine was told in a run that ends verified
