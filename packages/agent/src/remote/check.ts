@@ -37,6 +37,12 @@ import { quotedNumbers } from "../validate.ts";
 export const UNVERIFIED_REASONS = [
   /** The binding breaks a rule. It was not carried out. */
   "binding-refused",
+  /**
+   * The binding is of format version 1, which this engine no longer carries out: nothing was asked of the
+   * application. A version 1 approval has no drawing time, no confirmed wording and no text its approver was
+   * shown, and can never take part in a trusted verdict.
+   */
+  "version-1-not-carried-out",
   "setup-failed",
   "fixture-value-unusable",
   "step-not-done",
@@ -717,6 +723,24 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       outcome: "unverified",
       reason: "binding-refused",
       refused: [version === 2 ? "it is not a binding of format version 2" : version === 1 ? "it is not a binding of format version 1" : "it is not a binding of a format version this engine carries out"],
+      contradictionSeen: false,
+      finalReadings: [],
+      stepsDone: 0,
+      writesCounted: 0,
+      requestsSeen: 0,
+      readsGivenUp: 0,
+      durationMs: Math.round(now() - began),
+    };
+  }
+  // Version 1 is known, and is not carried out: nothing of it is sent to the application. It is a binding of
+  // the run all the same, with this record, so that a run that holds one cannot come to "every check verified".
+  if (version === 1) {
+    const one = shaped.data as Binding;
+    return {
+      bindingId: one.id,
+      bindingSha256: bindingSha256(one),
+      outcome: "unverified",
+      reason: "version-1-not-carried-out",
       contradictionSeen: false,
       finalReadings: [],
       stepsDone: 0,

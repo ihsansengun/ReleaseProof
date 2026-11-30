@@ -92,8 +92,9 @@ const sha256OfBytes = (bytes: Buffer) => createHash("sha256").update(bytes).dige
  * set's snapshot, revision and format, and there is one set a snapshot.
  *
  * The denominator is the signed sets. A binding with no record was not
- * carried out and is unverified; a binding of version 2 is unverified whatever
- * is handed over for it, since no signed set of version 2 is carried out yet. A record
+ * carried out and is unverified; a binding of version 1 is not carried out
+ * by this engine and is unverified, and a record that says otherwise of one
+ * refuses the whole. A record
  * for a binding that is in no signed set, a second record for one binding, or
  * a record whose outcome and reason do not fit, refuses the whole: nothing is
  * counted from a pile that holds something that should not be there.
@@ -138,7 +139,10 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
     const of = typeof hash === "string" ? known.get(hash) : undefined;
     if (!of || of.binding.id !== bindingId) throw new ApprovedChecksRefused("a record is for a check that is in no signed set");
     if (recorded.has(hash)) throw new ApprovedChecksRefused("there are two records for one check");
-    if (!isOne(of.binding)) throw new ApprovedChecksRefused("a record is for a check this engine does not carry out");
+    // Version 1 is not carried out: the only record there is of such a check says so. One that says it was
+    // verified or failed, or was unverified for a reason a check carried out could have, is not the runner's.
+    if (isOne(of.binding) && (outcome !== "unverified" || reason !== "version-1-not-carried-out")) throw new ApprovedChecksRefused("a record is for a check this engine does not carry out");
+    if (!isOne(of.binding) && reason === "version-1-not-carried-out") throw new ApprovedChecksRefused("a record does not say what its check came to");
     const fits = outcome === "unverified" ? typeof reason === "string" && (UNVERIFIED_REASONS as readonly string[]).includes(reason) : (outcome === "verified" || outcome === "failed") && reason === undefined;
     if (!fits || typeof contradictionSeen !== "boolean") throw new ApprovedChecksRefused("a record does not say what its check came to");
     // A check that failed saw a contradiction: a record of a failure that saw none is not one the runner wrote.
