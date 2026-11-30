@@ -140,11 +140,25 @@ request the engine is told of is never passed over.
 browser can reach nothing but the checkpoint; the checkpoint forwards only
 what bears a ticket the engine issued; what the engine was never shown
 bears none and is refused before the application sees it, and the refusal
-is counted and ends the check. So whatever the library does or does not
-report, the application receives nothing the engine did not let go, and a
-request cut off as a page is left gives no verdict
-(`remote-protected-check.test.ts`, "every request is accounted for as a
-page is left"). A trusted verdict will only ever come from this path.
+is counted and ends the check (`remote-protected-check.test.ts`, "what the
+browser sends that the engine was never shown is stopped at the
+checkpoint", which shows it every time). So whatever the library does or
+does not report, the application receives nothing the engine did not let
+go, and a check is verified only if the checkpoint refused nothing and
+nothing failed on the way (the same file, "every request is accounted for
+as a page is left", across the moments of leaving).
+
+What that does not say: that a request the application cuts off always
+ends the check. A read the engine let go just as its page is left, whose
+failure is not learned before the page is gone, is an accounted request
+whose answer was never seen: the engine does not count a read cancelled by
+its own leaving of a page, and the checkpoint does not count as failed a
+request whose browser went away before any answer. Where the failure is
+learned (the usual case: the checkpoint answers for the application, and
+the engine sees an error), there is no verdict.
+
+No trusted verdict is to come from the plain path. Whether and when any
+verdict is trusted is the owner's to activate (docs/MISSION.md).
 
 (Owner's decision, 30 November 2026: the strong test of accounting moves
 to the protected path, and the plain path's limit is stated.)
@@ -476,10 +490,11 @@ reported as seen and not as a failure. Letting such a check fail needs the appro
 page may give up, which is a field of the binding (format version 2) and the owner's decision.
 
 A write that is given up, a page or a part of a page (script, style, picture, a stream, a frame's page) that
-is given up, and a request that fails in any other way, stop the check as before. Behind the checkpoint there
-is one more case: a read given up after the checkpoint has sent it on and before its answer has begun is
-counted there as failed on the way, and the check says nothing (`request-failed`); so behind the checkpoint a
-given-up read is passed over only if it was given up before it was sent or while its answer was arriving.
+is given up, and a request that fails in any other way, stop the check as before. (An earlier version of this
+note said that behind the checkpoint a read given up after it was sent on and before its answer had begun was
+counted there as failed on the way. That is no longer so: the checkpoint does not count as failed a request
+whose browser went away before any answer, as "A request the browser gives up before any answer" above sets
+out, so such a read is passed over as any other given-up read is.)
 
 **Which request is the pressed element's own: not built here.** An act that is to cause a write is told, as
 before, by method and address, by there being exactly one write while the act is under way, and by the

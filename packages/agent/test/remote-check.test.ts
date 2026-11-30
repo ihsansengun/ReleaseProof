@@ -922,6 +922,9 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.ok(runs.some((run) => run.asked && run.told), "the server was asked, and the engine told, in at least one run");
     // The limit of this path, said aloud when it shows: not a failure of this test.
     for (const run of runs) if (run.asked && !run.told) console.log(`# not told of a request the application received, cut off ${run.after} ms after the page loaded: ${run.outcome}. A limit of the plain path: see the note above.`);
+    // But it is a few in a thousand. Many of them in thirty-six runs is the engine gone deaf at a closing, which
+    // is a failure of the runner and not the limit.
+    assert.ok(runs.filter((run) => run.asked && !run.told).length <= 2, "the engine was not told of more than two requests the application received");
   });
 
   // The same journey many times over, by hand, to find out what the engine was told in a run that ends verified
