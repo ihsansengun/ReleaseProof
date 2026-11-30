@@ -18,7 +18,8 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { approvedChecksOf, envelopeProblems, signResultEnvelope } from "../../../packages/agent/src/remote/approved-verdict.ts";
 import { authoriseRemoteRun, scopeSha256, signedStatement, type TrustedKeys } from "../../../packages/agent/src/remote/authority.ts";
-import { authoriseBindings, Binding, bindingsSha256, signedBindingStatement } from "../../../packages/agent/src/remote/binding.ts";
+import { signedBindingStatement } from "../../../packages/agent/src/remote/binding.ts";
+import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, interpretationOf, questionsOf } from "../../../packages/agent/src/remote/binding-v2.ts";
 import type { CheckRecord } from "../../../packages/agent/src/remote/check.ts";
 import { carryOutProtectedCheck } from "../../../packages/agent/src/remote/protected-check.ts";
 import { admitRemoteRun, sha256Hex } from "../../../packages/agent/src/remote/request.ts";
@@ -58,12 +59,27 @@ const points = { path: "/cart", locator: shown("potential-points"), valueKind: "
 const bound = (id: string, text: string, value: string, steps: unknown[], observation: unknown) => {
   const start = criteria.indexOf(text);
   const place = text.lastIndexOf(value);
-  return Binding.parse({
-    formatVersion: 1, id, snapshotId: snapshot.id, snapshotSha256: snapshot.sha256, quote: { start, end: start + text.length },
+  // A binding of the second format, as an approver would have signed it: with a time for a page to show its
+  // value, with nothing marked as governing the statement besides the statement itself (each stands in a block
+  // of its own) and the approver's word that nothing else does, with exactly the questions the engine asks of
+  // its wording confirmed, and with the hash of the text the engine renders for it. A stand-in does the
+  // approver's part here: nobody has read these and approved them.
+  const draft = BindingV2.parse({
+    formatVersion: 2, id, snapshotId: snapshot.id, snapshotSha256: snapshot.sha256, quote: { start, end: start + text.length },
     locale: "en-US", timezone: "UTC", background: [], tolerated: [], settling: { within: 2, readings: 3 },
     setup: { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}"}' },
     steps, observation, expected: { start: place, end: place + value.length, value },
+    comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", governing: { spans: [], nothingElse: "nothing-else-governs" },
+    confirmations: [], safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1, interpretationSha256: "0".repeat(64),
   });
+  const asked = questionsOf(draft, criteria);
+  if (!asked.ok) throw new Error(`the engine refuses the wording of "${id}": ${asked.refusals.join("; ")}`);
+  // This script stands in for nobody: a question the engine would put to an approver is not answered here.
+  if (asked.questions.length > 0) throw new Error(`the wording of "${id}" raises questions only an approver can answer: ${asked.questions.map((question) => question.code).join(", ")}`);
+  const confirmed = BindingV2.parse({ ...draft, confirmations: asked.questions });
+  const rendered = interpretationOf(confirmed, criteria);
+  if (!rendered.ok) throw new Error(`no text can be rendered for "${id}": ${rendered.refusal}`);
+  return BindingV2.parse({ ...confirmed, interpretationSha256: rendered.sha256 });
 };
 const bindings = [
   bound("cart-subtotal-two-totes", F1, "49.98", [...signIn, ...addTote, see(subtotal, "24.99"), see(points, "24"), ...twoTotes, see(points, "49")], subtotal),
@@ -87,13 +103,13 @@ const common = { keyId: KEY_ID, workspaceId: request.workspaceId, projectId: req
 const signedBy = (text: string) => sign(null, Buffer.from(text, "utf8"), controlPlane.privateKey).toString("base64url");
 const criteriaStatement = { approvalVersion: 1 as const, ...common, approvedBy: snapshot.approvedBy, approvedAt: snapshot.approvedAt };
 const criteriaApproval = { ...criteriaStatement, signature: signedBy(signedStatement(criteriaStatement)) };
-const bindingStatement = { bindingApprovalVersion: 1 as const, ...common, bindingFormatVersion: 1, bindingCount: bindings.length, bindingsSha256: bindingsSha256(bindings), approvedBy: snapshot.approvedBy, approvedAt: at(-30) };
+const bindingStatement = { bindingApprovalVersion: 1 as const, ...common, bindingFormatVersion: 2, bindingCount: bindings.length, bindingsSha256: bindingsV2Sha256(bindings), approvedBy: snapshot.approvedBy, approvedAt: at(-30) };
 const bindingApproval = { ...bindingStatement, signature: signedBy(signedBindingStatement(bindingStatement)) };
 
 // ---- the engine checks the signatures, and carries out what was approved ---------
 // Both of these throw on any refusal: a signature that does not verify ends the script here, with the reasons.
 const authorised = authoriseRemoteRun(admitRemoteRun(request, now, { allowLocalTarget: true }), [criteriaApproval], trusted, now);
-const sets = authoriseBindings(authorised, { statements: [bindingApproval], bindings }, trusted, now);
+const sets = authoriseBindingsOfEitherVersion(authorised, { statements: [bindingApproval], bindings }, trusted, now);
 const records: CheckRecord[] = [];
 const network: string[] = [];
 for (const set of sets) {

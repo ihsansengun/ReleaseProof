@@ -8,7 +8,10 @@ It puts every merged part of the trusted-verification work end to end, once, aga
 1. A criteria text of three statements.
 2. A stand-in for the control plane signs an approval of that text, and a statement for the set of approved
    checks ("bindings"). The key is made in the script and is gone with it.
-3. The engine checks both signatures (`authoriseRemoteRun`, `authoriseBindings`).
+3. The engine checks both signatures (`authoriseRemoteRun`, `authoriseBindingsOfEitherVersion`). The checks
+   are of binding format version 2: each carries a time for a page to show its value, the questions the engine
+   asks of its wording (none, for these statements), and the hash of the text the engine renders for an
+   approver. The stand-in does the approver's part: nobody has read these and approved them.
 4. Each approved check is carried out on the protected path: an isolated browser whose only way out is the
    engine's checkpoint, every request let go one by one (`carryOutProtectedCheck`).
 5. The standing of the approved checks is counted over the signed set (`approvedChecksOf`).

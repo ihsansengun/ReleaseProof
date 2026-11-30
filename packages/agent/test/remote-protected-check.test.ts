@@ -17,6 +17,7 @@ import { after, describe, test } from "node:test";
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import { Binding } from "../src/remote/binding.ts";
+import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, UNVERIFIED_REASONS } from "../src/remote/check.ts";
 import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
@@ -96,11 +97,23 @@ const close = (server: Server) => new Promise<void>((resolve) => (server.closeAl
 const testid = (value: string) => ({ by: "testid" as const, value });
 const reading = (id: string) => ({ path: `/${TOKEN}/account`, locator: testid(id), valueKind: "number" as const, unit: "plain" as const });
 const see = (id: string, value: string) => ({ kind: "see" as const, reading: reading(id), expected: { from: "literal" as const, value } });
-/** "After a purchase the balance is 100": the count and the balance before, the purchase, its witness, the balance after. */
-function bound(change: Record<string, unknown> = {}): { binding: Binding; criteria: string } {
+/**
+ * "After a purchase the balance is 100": the count and the balance before, the purchase, its witness, the balance
+ * after. Of format version 2, with a drawing time of one second, for a criteria text of one plain line, and with
+ * the hash of the text this engine renders for it, as an approver would have signed it.
+ */
+function bound(change: Record<string, unknown> = {}): { binding: BindingV2; criteria: string } {
   const criteria = "100 is the value shown when the journey is done.";
-  const binding = Binding.parse({
-    formatVersion: 1,
+  const made = BindingV2.parse({
+    formatVersion: 2,
+    comparison: { operator: "equals" },
+    affirmed: "equals-not-bound-not-change",
+    governing: { spans: [], nothingElse: "nothing-else-governs" },
+    confirmations: [],
+    safeguardVersion: 1,
+    drawing: { within: 1 },
+    templateVersion: 1,
+    interpretationSha256: "0".repeat(64),
     id: "balance-after-purchase",
     snapshotId: "criteria-1",
     snapshotSha256: sha256Hex(criteria),
@@ -122,7 +135,9 @@ function bound(change: Record<string, unknown> = {}): { binding: Binding; criter
     expected: { start: 0, end: 3, value: "100" },
     ...change,
   });
-  return { binding, criteria };
+  // (A binding no text can be rendered for stays as it is: it is refused for that, or for what kept it from being rendered.)
+  const rendered = interpretationOf(made, criteria);
+  return { binding: rendered.ok ? BindingV2.parse({ ...made, interpretationSha256: rendered.sha256 }) : made, criteria };
 }
 const carry = (baseUrl: string, change: Record<string, unknown> = {}, runId = "run-1") => carryOutProtectedCheck({ baseUrl, runId, ...bound(change) });
 
@@ -184,7 +199,9 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     // It does not say that a request the application cuts off always ends the check: a read the engine let go
     // just as the page is left, whose failure is not learned before the page is gone, is an accounted request
     // whose answer was never seen (docs/design/NETWORK-CHECKPOINT.md).
-    const moments = [1800, 2250, 2330, 2400, 2470, 2550];
+    // (With a binding of the second format the held page is left a little over two seconds after it loads: its
+    // drawing time and its settling time, a second each. The moments stand on both sides of that.)
+    const moments = [1800, 1950, 2000, 2030, 2060, 2090, 2150, 2300];
     const runs: { after: number; asked: boolean; record: ProtectedCheckRecord; received: number }[] = [];
     for (const after of moments) {
       const { baseUrl, server, ledger } = await app({
@@ -221,6 +238,26 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     console.log(`# as a page is left: ${runs.map((run) => `${run.after} ms ${run.asked ? "asked" : "not asked"}, ${run.record.outcome}${run.record.reason ? ` (${run.record.reason})` : ""}, refused without a ticket ${run.record.network?.["refused-unmarked"] ?? "?"}`).join("; ")}`);
     // The page does send it in time in some run, or this test has not seen what it is for.
     assert.ok(runs.some((run) => run.asked), `in no run was the request sent before the page was left: ${runs.map((run) => run.record.durationMs).join(", ")} ms`);
+  });
+
+  test("a binding of the first format is not carried out here either: no browser is started, and nothing is asked", async () => {
+    const { baseUrl, server, ledger } = await app();
+    const [processes, written] = [started(), leftBehind().length];
+    try {
+      const { binding, criteria } = bound();
+      const first = Binding.parse({ ...Object.fromEntries(Object.entries(binding).filter(([name]) => name in Binding.shape)), formatVersion: 1 });
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-first-format", binding: first as never, criteria });
+      assert.equal(record.outcome, "unverified");
+      assert.equal(record.reason, "version-1-not-carried-out");
+      // The proof that no browser was started: a record carries no network counts only where nothing was opened
+      // for one. (The count of processes before and after would miss one that came and went.)
+      assert.equal(record.network, undefined);
+      assert.deepEqual(ledger.requests, []);
+      assert.equal(started(), processes, "a process was started");
+      assert.equal(leftBehind().length, written, "something was written");
+    } finally {
+      await close(server);
+    }
   });
 
   test("an application that does not do what the criteria say is failed, as before", async () => {

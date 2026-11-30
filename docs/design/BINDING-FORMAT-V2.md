@@ -455,8 +455,16 @@ For every reading (a `see`, a final reading, the held reading):
 
 What follows, and what does not:
 
-- A reading that is not clean (`not-drawn-in-time`) never counts towards
-  `verified` or `failed`. A `see` after a write treats it as it treats a
+- A reading that is not clean never counts towards `verified` or `failed`.
+  Its reason is `not-drawn-in-time`, except where the last sample, at the
+  end of the time, found no number at all: then it says what that sample
+  found (`element-missing`, `element-not-displayed`,
+  `reading-not-a-number`). A sample in which the browser gave an error, or
+  did not place the element within two seconds, is also reported as an
+  element that is not displayed, so on a machine under load that reason
+  can stand for a page the engine could not keep reading. (A browser that
+  does not answer at all ends the check at its limit, as `time-ran-out`.)
+  All four are treated alike. A `see` after a write treats it as it treats a
   value that has not arrived: tried again until the settling time has
   passed. A try that has begun is finished, and at least one is made, so
   with a settling time shorter than the drawing time there is exactly one.
@@ -681,8 +689,9 @@ questions to the customer in groups. For bindings that means:
 - **The request format and the criteria approval are not touched.** A run
   with no binding statement runs as today.
 - **The result format** gains the new reasons below only with the result
-  format version that stage 6 of RPAI-33 introduces. Until then nothing
-  writes them.
+  format version that stage 6 of RPAI-33 introduces. Until then no result
+  of a run carries them. (The runner's own record of a check, which no run
+  uses, does.)
 - An engine that knows only version 1 refuses a version 2 statement as
   malformed (it takes the versions it is given, and is given version 1
   alone), which is the right failure. Since stage 3a the words of that
@@ -696,8 +705,13 @@ verdict:
 
 | Reason | When |
 | --- | --- |
-| `not-drawn-in-time` | A reading had no stable number at the end of the drawing time |
-| `binding-version-untrusted` | The binding is of format version 1 |
+| `not-drawn-in-time` | No number had stayed to the end of the drawing time: the last sample found a number that had not stayed, or the engine could not keep reading, or the page was already past its drawing time when the reading began |
+| `version-1-not-carried-out` | The binding is of format version 1: nothing is asked of the application |
+
+(An earlier draft of this document called the second
+`binding-version-untrusted`. The name in the code is the one above.) A
+reading whose last sample found no number keeps the reason it already had:
+`element-missing`, `element-not-displayed` or `reading-not-a-number`.
 
 A binding that is refused (a missing or surplus confirmation, another
 safeguard or template version, an interpretation hash that does not match,
@@ -1027,9 +1041,24 @@ must cover are written.
    drawing time above ten seconds that limit, not the drawing time, is what
    ends such a reading. Not done: refusing at approval a binding whose worst
    case exceeds what a run allows (stage 5), and the new reason in the
-   result format (stage 6 of RPAI-33). **4b (not started, after 3b):** the
-   runner's whole suite moved to version 2 and version 1 no longer carried
-   out. The whole of stage 4 as designed:
+   result format (stage 6 of RPAI-33). **4b (in review):** a signed set of version 2
+   that stands may be handed to the runner, and **version 1 is no longer
+   carried out**: for a binding of the first format the runner asks
+   nothing of the application and returns a record that says so
+   (`version-1-not-carried-out`), and the count of a run's approved checks
+   takes of such a binding only that record, so a run that holds one
+   cannot come to "every check verified". The runner's own suite, the
+   suite of the protected path and both demonstrations carry out bindings
+   of the second format. Two things were learned in moving them:
+   a reading that is not clean because its last sample found no number at
+   all now says what it found (no such element, one not displayed, text
+   that is not a number), where it said only that the page had not drawn
+   in time; and **on a worker that carries out many checks at once,
+   readings stop being clean** (measured on four cores with a drawing time
+   of one second: none of 77 at six checks at once, 2 of 77 at eight, 10
+   of 63 at twelve), which ends checks as not drawn in time: the safe
+   direction, and a limit on how many checks a worker may run side by
+   side that whoever builds the worker must respect. The whole of stage 4 as designed:
    Engine: version 2 carried out, with the drawing time in every reading
    and the held reading as defined here; the runner's whole suite moved to
    version 2 bindings; version 1 no longer carried out. Negative suite for

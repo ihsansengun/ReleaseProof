@@ -179,10 +179,12 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
  * `authoriseBindings` for a run that may be handed sets of either version. A
  * set is of one version, the one its statement names. Called by nothing.
  *
- * NOTHING MAY CARRY OUT A VERSION 2 SET THIS RETURNS, YET. A version 2 set
- * that stands here was signed, its text is the text this engine renders, and
- * its confirmations are the engine's own questions. The rules of carrying a
- * check out (stage 4) have not been applied to it.
+ * A version 2 set that stands here was signed, its text is the text this
+ * engine renders, and its confirmations are the engine's own questions: it
+ * may be handed to the check runner, which holds each binding to all of that
+ * again and carries it out with its drawing time (stage 4). A version 1 set
+ * that stands here is a signed set and no more: the runner carries out none
+ * of it. Nothing here makes a verdict trusted.
  */
 export function authoriseBindingsOfEitherVersion(authorised: AuthorisedRun, evidence: unknown, trusted: TrustedKeys, now: Date = new Date()): SignedSetOf<Binding | BindingV2>[] {
   return authoriseBindingSets(authorised, evidence, trusted, now, [FORMAT_1, FORMAT_2] as readonly BindingFormat[]) as SignedSetOf<Binding | BindingV2>[];

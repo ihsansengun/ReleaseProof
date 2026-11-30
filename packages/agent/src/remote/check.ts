@@ -37,6 +37,12 @@ import { quotedNumbers } from "../validate.ts";
 export const UNVERIFIED_REASONS = [
   /** The binding breaks a rule. It was not carried out. */
   "binding-refused",
+  /**
+   * The binding is of format version 1, which this engine no longer carries out: nothing was asked of the
+   * application. A version 1 approval has no drawing time, no confirmed wording and no text its approver was
+   * shown, and can never take part in a trusted verdict.
+   */
+  "version-1-not-carried-out",
   "setup-failed",
   "fixture-value-unusable",
   "step-not-done",
@@ -50,7 +56,8 @@ export const UNVERIFIED_REASONS = [
   "reading-not-a-number",
   /**
    * Format version 2 only. By the end of the approved drawing time the page did not show one number that
-   * stayed: it was not at rest, or showed no number, or showed one that had only just changed.
+   * stayed: it was not at rest, or showed one that had only just changed. (A reading whose last sample found no
+   * number at all says what that sample found instead.)
    */
   "not-drawn-in-time",
   "secret-field-literal",
@@ -211,7 +218,7 @@ const locatorText = (locator: BoundLocator) => (locator.by === "testid" ? locato
  * `bindingProblems`, and the rules about the journey. A binding with any of
  * these is refused, never repaired.
  */
-export function checkProblems(binding: Binding): string[] {
+export function checkProblems(binding: Binding | BindingV2): string[] {
   const problems = bindingProblems(binding);
   const { steps } = binding;
 
@@ -305,7 +312,7 @@ export function checkProblems(binding: Binding): string[] {
  * as a failure. The lists of such words are English, so a quote that is
  * plainly in another language is refused too.
  */
-export function criteriaProblems(binding: Binding, criteria: string): string[] {
+export function criteriaProblems(binding: Binding | BindingV2, criteria: string): string[] {
   if (typeof criteria !== "string" || LONE_HALF.test(criteria)) return ["the criteria text is not well-formed text"];
   if (sha256Hex(criteria) !== binding.snapshotSha256) return ["the criteria text is not the revision the binding is for"];
   const { start, end } = binding.quote;
@@ -717,6 +724,24 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       outcome: "unverified",
       reason: "binding-refused",
       refused: [version === 2 ? "it is not a binding of format version 2" : version === 1 ? "it is not a binding of format version 1" : "it is not a binding of a format version this engine carries out"],
+      contradictionSeen: false,
+      finalReadings: [],
+      stepsDone: 0,
+      writesCounted: 0,
+      requestsSeen: 0,
+      readsGivenUp: 0,
+      durationMs: Math.round(now() - began),
+    };
+  }
+  // Version 1 is known, and is not carried out: nothing of it is sent to the application. It is a binding of
+  // the run all the same, with this record, so that a run that holds one cannot come to "every check verified".
+  if (version === 1) {
+    const one = shaped.data as Binding;
+    return {
+      bindingId: one.id,
+      bindingSha256: bindingSha256(one),
+      outcome: "unverified",
+      reason: "version-1-not-carried-out",
       contradictionSeen: false,
       finalReadings: [],
       stepsDone: 0,
@@ -1859,6 +1884,7 @@ class Differs extends Error {
  */
 async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string, lastRead?: { begun: number }): Promise<string> {
   if (end > deadline) throw new Stop("time-ran-out");
+  let lastFound: UnverifiedReason | undefined;
   const samples: DrawnSample[] = [];
   let next = now();
   // When the engine last began to read the text. A hold that is not told is one in which the engine was not looking.
@@ -1870,6 +1896,7 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
     if (started >= deadline) throw new Stop("time-ran-out");
     let value: string | undefined;
     let found: UnverifiedReason | undefined;
+    lastFound = undefined;
     // A sample is more than the reading of the text (the element is found, and looked for under what covers it).
     // What counts between two reads is when the text itself was read: from just before it was asked for to just
     // after it was answered. A sample that found no number has no such instants, and counts as a whole.
@@ -1879,6 +1906,7 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
     } catch (stop) {
       if (!(stop instanceof Stop) || (stop.reason !== "element-missing" && stop.reason !== "element-not-displayed" && stop.reason !== "reading-not-a-number")) throw stop;
       found = stop.reason;
+      lastFound = found;
     }
     const over = now();
     const begun = value === undefined ? started : when.asked;
@@ -1897,7 +1925,13 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   }
   if (held !== undefined) return held;
   const value = stayedNumber(samples, end, CHECK_LIMITS.stableMs, CHECK_LIMITS.slowMs);
-  if (value === undefined) throw new Stop("not-drawn-in-time");
+  // Not clean. Where the last sample, at the end of the time, found no number at all, the reading says what it
+  // found instead (no such element, one that is not displayed, text that is not a number): that says more than
+  // that the page did not draw in time, and is treated the same wherever it matters. Where it found a number
+  // that had not stayed, the page did not draw in time. (A sample in which the browser gave an error, or did not
+  // place the element within two seconds, is itself reported as an element that is not displayed: under load that
+  // reason can stand for an engine that could not keep reading. It is unverified either way.)
+  if (value === undefined) throw new Stop(lastFound ?? "not-drawn-in-time");
   if (lastRead) lastRead.begun = samples[samples.length - 1]!.begun;
   return value;
 }
