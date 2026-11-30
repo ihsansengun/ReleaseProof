@@ -7,3 +7,4 @@ next-env.d.ts
 *.tsbuildinfo
 .next-*/
 .claude/worktrees/
+packages/agent/test/.kit-*/
