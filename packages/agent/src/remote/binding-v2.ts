@@ -561,7 +561,7 @@ export const QUESTION_REFUSALS = {
   notPlain: "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones",
   tooMuchAround: "more text stands around its quote, or is marked as governing it, than the approver can be shown",
   notWholeLines: "its quote is not whole lines of the criteria text",
-  markupBlocks: "its criteria text holds a block of markup, a comment or front matter, which can change how a requirement far from it is drawn; such a text is not judged until that is supported",
+  markupBlocks: "its criteria text holds markup, a comment or front matter (or a mark or a line end that can hide one), which can change how a requirement far from it is drawn; such a text is not judged until that is supported",
   governingNotLines: "a text marked as governing it is not whole lines of the criteria text with a line with nothing on it (or an end of the text) on either side, or is nothing but empty lines",
   besideValue: "a value taken from its quote does not stand between words: something other than a letter (a digit, a bracket, a hyphen, a sign of a share) or a word that multiplies it stands beside it in its block, so that it is not plainly that number",
   twoNumbers: "its quote, a line of the block it stands in, or a text marked as governing it joins two numbers as a range or a choice",
@@ -629,14 +629,24 @@ function plainLines(text: string): boolean {
 
 /**
  * Whether a criteria text holds what can change how lines far from it are drawn, or whether they are drawn at
- * all: a block of markup or a comment (a line that begins with "<"), or front matter (a first line of "---" or
- * "+++"). A requirement under such a thing may be drawn struck out, folded away or not at all, and no rule of a
+ * all. A requirement under such a thing may be drawn struck out, folded away or not at all, and no rule of a
  * line can tell. A text that holds one is not judged, wherever in it the requirement stands, until such things
  * are supported. (Owner's decision, 30 November 2026.)
+ *
+ * - Markup: a "<" directly followed by a letter, "/", "!" or "?", which is how every tag, comment, declaration
+ *   and instruction begins, anywhere in the text. Not only at the beginning of a line: a comment opened inside
+ *   an item or a quotation runs on over what follows, and a tag opened in the middle of a line and never closed
+ *   ("withdrawn: <s>") is carried by a browser into the paragraphs below it.
+ * - Front matter: the first line with anything on it begins with "---" or "+++".
+ * - A mark at the very beginning that is not seen (U+FEFF), which hides either from a reader that
+ *   does not drop it; and a line that ends in a carriage return alone, which is the end of a line to some
+ *   readers and not to this one.
  */
 export function holdsMarkupBlocks(criteria: string): boolean {
-  const lines = criteria.split("\n").map((line) => line.replace(/\r$/, ""));
-  return /^(?:---|\+\+\+)\s*$/.test(lines[0] ?? "") || lines.some((line) => /^ {0,3}</.test(line));
+  if (criteria.startsWith("\ufeff") || /\r(?!\n)/.test(criteria)) return true;
+  if (/<[A-Za-z\/!?]/.test(criteria)) return true;
+  const first = criteria.split("\n").map((line) => line.replace(/\r$/, "")).find((line) => line.trim() !== "");
+  return first !== undefined && /^ {0,3}(?:---|\+\+\+)/.test(first);
 }
 
 /**

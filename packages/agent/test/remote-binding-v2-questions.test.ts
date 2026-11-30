@@ -350,23 +350,42 @@ test("a hyphen that touches a digit is not plain, but for the sign of a number a
   assert.deepEqual(questionsOf(bound(other, other.trim()), other), { ok: false, refusals: [QUESTION_REFUSALS.notPlain] });
 });
 
-test("a criteria text that holds a block of markup, a comment or front matter is refused, wherever the requirement stands in it", () => {
+test("a criteria text that holds markup, a comment or front matter is refused, wherever in it they stand and wherever the requirement stands", () => {
   const refused = { refused: [QUESTION_REFUSALS.markupBlocks] };
   assert.deepEqual(asked(["<del>", "", Q, "", "</del>", "", "The balance is 250."], Q), refused);
   assert.deepEqual(asked(["<!-- superseded", "", "Old rules", "", Q, "", "-->", "", "The balance is 250."], Q), refused);
   assert.deepEqual(asked(["<details>", "<summary>Old</summary>", "", Q, "", "</details>"], Q), refused);
   assert.deepEqual(asked(["---", "max: 1", "---", "", Q], Q), refused);
   assert.deepEqual(asked(["+++", "max = 1", "+++", "", Q], Q), refused);
-  // Below the requirement as above it, set in by up to three spaces, and whatever the markup is.
+  // Below the requirement as above it, set in, and whatever the markup is.
   assert.deepEqual(asked([Q, "", "   <aside>note</aside>"], Q), refused);
   assert.deepEqual(asked([Q, "", "<br>"], Q), refused);
-  // A sign of less-than inside a line, far from the requirement, is not a block of markup: it is text of a line
-  // that is not judged. A line of hyphens that is not the first line is a rule, not front matter.
-  assert.deepEqual(asked(["Notes: a < b in what follows.", "", Q], Q), []);
+  // Not at the beginning of a line: opened inside an item or a quotation, it runs on over what follows.
+  assert.deepEqual(asked(["- <!--", "", "  The balance is 100.", "", "  -->"], "  The balance is 100."), refused);
+  for (const opener of ["1. <!--", "- <details>", "- <del>", "- <pre>", "- <script>", "- <style>", "- <?", "> <!--", " > <!--"]) assert.deepEqual(asked([opener, "", Q], Q), refused, opener);
+  // In the middle of a line and never closed: a browser carries it into the paragraphs below.
+  for (const line of ["Old rules, withdrawn: <s>", 'Note <font color="white">', "Note <style>", "Note <title>", "Note <textarea>", "see </div>", "a <!DOCTYPE x>"]) assert.deepEqual(asked([line, "", Q], Q), refused, line);
+  // Front matter after empty lines, or with a word on its first line.
+  assert.deepEqual(asked(["", "", "---", "max: 1", "---", "", Q], Q), refused);
+  assert.deepEqual(asked(["---yaml", "max: 1", "---", "", Q], Q), refused);
+  // What can hide either from this engine and not from another reader: a mark at the very beginning that is not
+  // seen, and a line that ends in a carriage return alone.
+  const marked = "\ufeff<!--\n\nfiller\n\nThe balance is 100.\n";
+  assert.deepEqual(questionsOf(bound(marked, Q), marked), { ok: false, refusals: [QUESTION_REFUSALS.markupBlocks] });
+  const plainMarked = "\ufeffNotes.\n\nThe balance is 100.\n";
+  assert.deepEqual(questionsOf(bound(plainMarked, Q), plainMarked), { ok: false, refusals: [QUESTION_REFUSALS.markupBlocks] });
+  for (const text of ["intro\r<!--\n\nfiller\n\nThe balance is 100.\n\n-->\n", "intro\rmore\n\nfiller\n\nThe balance is 100.\n", "---\rnote: 1\n\nfiller\n\nThe balance is 100.\n"])
+    assert.deepEqual(questionsOf(bound(text, Q), text), { ok: false, refusals: [QUESTION_REFUSALS.markupBlocks] }, JSON.stringify(text));
+  // A sign of less-than that begins nothing (a space or a digit after it) is text of a line that is not judged.
+  // A line of hyphens that is not the first line with anything on it is a rule. Line ends of two characters are line ends.
+  assert.deepEqual(asked(["Notes: a < b and 3 <5 in what follows.", "", Q], Q), []);
   assert.deepEqual(asked(["Notes.", "", "---", "", Q], Q), []);
+  const crlf = "Notes.\r\n\r\nThe balance is 100.\r\n";
+  assert.deepEqual(questionsOf(bound(crlf, Q), crlf), { ok: true, questions: [] });
   assert.equal(holdsMarkupBlocks("---\na: 1\n---\n"), true);
-  assert.equal(holdsMarkupBlocks("Text.\n\n    <set in by four>\n"), false);
+  assert.equal(holdsMarkupBlocks("Text.\n\n    <set in by four>\n"), true);
   assert.equal(holdsMarkupBlocks("Text.\r\n<div>\r\n"), true);
+  assert.equal(holdsMarkupBlocks("Text < more.\n"), false);
   assert.equal(holdsMarkupBlocks(""), false);
 });
 

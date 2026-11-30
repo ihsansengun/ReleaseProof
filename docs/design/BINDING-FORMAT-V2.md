@@ -955,13 +955,26 @@ must cover are written.
      cart", since which of a range, a sign and a word it is, is not for the
      engine to say. But for the sign of a number, a hyphen directly before
      a digit at the beginning of the text or after a space ("is -100").
-   - **A criteria text that holds a block of markup, a comment or front
-     matter is refused** (owner's decision, 30 November 2026), wherever in
-     it the requirement stands: any line that begins with "<" (set in by
-     up to three spaces), or a first line of "---" or "+++". Such a thing
-     can make a requirement far below it be drawn struck out, folded away
-     or not at all, and no rule of a line can tell. Until such things are
-     supported, a text that holds one is not judged.
+   - **A criteria text that holds markup, a comment or front matter is
+     refused** (owner's decision, 30 November 2026), wherever in it they
+     stand and wherever the requirement stands. Such a thing can make a
+     requirement far below it be drawn struck out, folded away or not at
+     all, and no rule of a line can tell. Refused: a "<" directly followed
+     by a letter, "/", "!" or "?" (how every tag, comment, declaration and
+     instruction begins) anywhere in the text, since a comment opened inside
+     an item or a quotation, and a tag opened in the middle of a line and
+     never closed, reach what follows as one at the beginning of a line
+     does; a first line with anything on it that begins with "---" or
+     "+++"; a mark at the very beginning that is not seen (U+FEFF); and a
+     carriage return that is not followed by a line feed, which ends a line
+     for some readers and not for this engine. A "<" that begins nothing
+     ("a < b") is text. Until such things are supported, a text that holds
+     one is not judged. **Not covered:** ways of folding or hiding text
+     that are not Markdown's own and use no "<" (the ":::" containers of
+     some site builders, a block of settings in the middle of a document
+     for some converters); and a requirement inside a block of code that
+     was opened and never closed, which is drawn with the same characters
+     but with the sign of an item as a hyphen.
    - **The engine never changes an approved requirement** (owner's
      decision, 30 November 2026). Every refusal here means the text must
      be written another way, and that is a new revision of the criteria,
