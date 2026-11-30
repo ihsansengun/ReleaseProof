@@ -73,9 +73,12 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 8. Reading tickets and planning tests use a paid model. No paid model calls are approved yet: the owner's
    approval is needed before that part of the workflow can be exercised for real.
 
-9. **Proximate cause established (29 November 2026): the runner is never told of the request; why the
-   browser library does not tell it is not known. The test still fails now and then, and what to do with it
-   is the owner's decision.** Run 1,320 times through the runner by a harness (`eval/investigations/unseen-requests`,
+9. **Closed as a failing test; open as a limit of the plain path (owner's decision, 30 November 2026).**
+   The strong test of accounting for every request is on the protected path, where it holds; the plain
+   path's test says only that a request the engine is told of is never passed over, and prints, without
+   failing, any run in which it was not told. The limit is stated in `docs/design/NETWORK-CHECKPOINT.md`.
+   Why the browser library does not report such a request is still not known. The history:
+   **Proximate cause established (29 November 2026): the runner is never told of the request.** Run 1,320 times through the runner by a harness (`eval/investigations/unseen-requests`,
    "In the runner itself"): in the 1,014 runs in which the application was asked, the check ended verified in
    exactly the 3 in which the engine was never told of the request, each arriving 3 to 6 ms after the engine had
    closed its page; in the 1,011 in which it was told, never. An independent reviewer could not refute it and
@@ -203,12 +206,9 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
   approved drawing deadline or weakens network security.
 - **Decided, 29 November 2026. Binding format V2, stage 3b:** plain text only; and a human approver marks
   which surrounding text governs a requirement. To be rebuilt on those two rules.
-- **The intermittent runner failure (open item 9): investigated first, as decided on 29 November 2026, and
-  its proximate cause established** (requests the runner is not told of when a page is closed). **Now the owner's to
-  decide: what the test should claim.** (a) Leave it: it fails about once in a few runs of the suite and a
-  job is re-run. (b) Restate it for the plain path: a request the engine is told of is never passed over;
-  one it is not told of is a stated limit of the plain path. (c) Move the claim to the protected path, where
-  it holds (recommended, with (b)'s limit stated for the plain path).
+- **Decided, 30 November 2026. The intermittent runner failure (open item 9):** the strong test of
+  accounting for every request moves to the protected path; the plain path's limit is stated plainly, and
+  nothing claims the plain path can detect a request it is never told of.
 - **Shown to the owner, awaiting approval: the two demonstration statements** (cart subtotal 49.98; 49
   potential loyalty points), exactly as in `eval/demonstrations/shop-approved`.
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the

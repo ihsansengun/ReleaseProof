@@ -117,6 +117,40 @@ not to pass through it at this stage.
 
 ## Limits to know about
 
+### The plain browser path cannot account for a request it is never told of
+
+The check runner can be handed an ordinary browser (the "plain path": the
+runner's own tests use it) or the isolated browser behind this checkpoint
+(the "protected path"). They differ in what "every request is accounted
+for" can mean.
+
+**On the plain path the engine knows of a request only if the browser
+library tells it.** As a page is closed, a browser sends some requests the
+library never reports (`eval/investigations/unseen-requests`: in 1,478
+runs in which an application was asked for such a request, the runner was
+never told in 6, each arriving 3 to 6 ms after the engine had closed its
+page; all 6 ended verified, and none of the 1,472 it was told of did). A
+plain-path check can therefore end verified although the application
+received a request, as a page was closed, that failed or was never
+counted. **Nothing in this engine claims that the plain path detects a
+request it receives no information about**, and its test says only: a
+request the engine is told of is never passed over.
+
+**On the protected path the claim holds, and is tested there.** The
+browser can reach nothing but the checkpoint; the checkpoint forwards only
+what bears a ticket the engine issued; what the engine was never shown
+bears none and is refused before the application sees it, and the refusal
+is counted and ends the check. So whatever the library does or does not
+report, the application receives nothing the engine did not let go, and a
+request cut off as a page is left gives no verdict
+(`remote-protected-check.test.ts`, "every request is accounted for as a
+page is left"). A trusted verdict will only ever come from this path.
+
+(Owner's decision, 30 November 2026: the strong test of accounting moves
+to the protected path, and the plain path's limit is stated.)
+
+### Other limits
+
 - **Where a name is** is asked of the system's resolver by the checkpoint. A name on the list that resolves to
   an address inside the worker's own network would be reached. The worker's network rules stand against that,
   not the checkpoint.

@@ -170,6 +170,51 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     assert.equal(leftBehind().length, written, "something written was left behind");
   });
 
+  test("every request is accounted for as a page is left: one the application cuts off then ends the check, and nothing reaches the application that the engine did not let go", async () => {
+    // The account page sends a request, some time after it loads, that the application cuts off. The moments
+    // fall about where the engine leaves the page it has held, which is where a browser sends what it is not
+    // seen to send (eval/investigations/unseen-requests). Here that does not matter: what the engine was not
+    // shown bears no ticket, and is refused at the checkpoint before the application sees it. So this holds for
+    // every run, whatever the engine was told: if the application was asked, the check gives no verdict; and the
+    // application was asked for nothing but what the checkpoint forwarded.
+    const moments = [1800, 2250, 2330, 2400, 2470, 2550];
+    const runs: { after: number; asked: boolean; record: ProtectedCheckRecord; received: number }[] = [];
+    for (const after of moments) {
+      const { baseUrl, server, ledger } = await app({
+        more: (key, request, response) => {
+          if (key === `GET /${TOKEN}/account`) {
+            response.writeHead(200, { "content-type": "text/html" }).end(`<html><body style="margin:0"><p data-testid="balance">100</p><p data-testid="count">0</p><script>setTimeout(() => fetch("/${TOKEN}/cut").catch(() => {}), ${after})</script></body></html>`);
+            return true;
+          }
+          if (key === `GET /${TOKEN}/cut`) {
+            request.socket.destroy();
+            return true;
+          }
+          return false;
+        },
+      });
+      try {
+        const record = await carry(baseUrl, { steps: [see("count", "0")] }, `run-cut-${after}`);
+        runs.push({ after, asked: ledger.requests.includes(`GET /${TOKEN}/cut`), record, received: ledger.requests.length });
+      } finally {
+        await close(server);
+      }
+    }
+    for (const run of runs) {
+      const said = `cut off ${run.after} ms after the page loaded: ${JSON.stringify(run.record)}`;
+      // Asked, and so no verdict: by the engine's own count, or by the checkpoint's.
+      if (run.asked) assert.equal(run.record.outcome, "unverified", said);
+      // Whatever the application received, the checkpoint forwarded, on a ticket of the engine's.
+      assert.ok(run.record.network, said);
+      assert.equal(run.record.network.forwarded, run.received, said);
+      // And a check that is verified is one in which nothing at all went unaccounted.
+      if (run.record.outcome === "verified") assert.deepEqual(butOrdinary(run.record.network), NONE, said);
+    }
+    console.log(`# as a page is left: ${runs.map((run) => `${run.after} ms ${run.asked ? "asked" : "not asked"}, ${run.record.outcome}${run.record.reason ? ` (${run.record.reason})` : ""}, refused without a ticket ${run.record.network?.["refused-unmarked"] ?? "?"}`).join("; ")}`);
+    // The page does send it in time in some run, or this test has not seen what it is for.
+    assert.ok(runs.some((run) => run.asked || run.record.outcome === "unverified"), `in no run was the request sent before the page was left: ${runs.map((run) => run.record.durationMs).join(", ")} ms`);
+  });
+
   test("an application that does not do what the criteria say is failed, as before", async () => {
     const { baseUrl, server, ledger } = await app({ purchase: (held) => void (held.count += 1) });
     try {
