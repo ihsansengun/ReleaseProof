@@ -179,8 +179,9 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
 /**
  * `authoriseBindings` for a run that may be handed sets of either version. A
  * set is of one version, the one its statement names. Called by the
- * `run-remote` command when it is handed binding statements, and by nothing
- * else.
+ * `run-remote` command when it is handed binding statements, and by the
+ * demonstration against the synthetic shop, which a person runs by hand with
+ * a stand-in key of its own. By nothing else.
  *
  * A version 2 set that stands here was signed, its text is the text this
  * engine renders, and its confirmations are the engine's own questions: it
