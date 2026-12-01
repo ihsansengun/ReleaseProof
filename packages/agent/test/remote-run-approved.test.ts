@@ -345,7 +345,8 @@ const erroredAsNotCarriedOut = (dir: string, ids: string[], observed = "unverifi
   assert.equal(result.erroredBecause, "approved-checks-not-carried-out");
   assert.deepEqual(record.approvedChecks, result.approvedChecks);
   assert.equal(result.verdictsTrusted, false);
-  for (const part of ["SECRET", "7c1f", "run.pem", "/home/worker", "page said", "149"]) assert.equal(text.includes(part), false, `"${part}" is in what the run wrote`);
+  // Each part is long enough that a hash or a time in the files cannot hold it by chance.
+  for (const part of ["SECRET", "SECRET-7c1f", "run.pem", "/home/worker", "page said", "total 149"]) assert.equal(text.includes(part), false, `"${part}" is in what the run wrote`);
   return { result, record };
 };
 
