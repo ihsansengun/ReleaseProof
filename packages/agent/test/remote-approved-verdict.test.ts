@@ -85,6 +85,14 @@ test("the denominator is the signed sets: every approved check has a standing, a
   assert.equal(seen.checks[0]!.contradictionSeen, true);
 });
 
+test("one name, one check, across every set: a pile with two bindings of one name is not counted", () => {
+  const [a, b, far] = [one("a"), one("b"), one("a", "limits-r1")];
+  assert.notEqual(bindingV2Sha256(a), bindingV2Sha256(far));
+  // (Within one set the set's own hash already refuses it: there is no such set to hand over.)
+  assert.throws(() => approvedChecksOf([setOf([a, b]), setOf([far])], [record(a, "verified")]), (error: unknown) => error instanceof ApprovedChecksRefused && /two bindings have one name/.test((error as Error).message));
+  assert.doesNotThrow(() => approvedChecksOf([setOf([a, b]), setOf([one("c", "limits-r1")])], []));
+});
+
 test("what it says of itself is that it is not trusted, whatever it was handed", () => {
   const a = one("a");
   for (const records of [[record(a, "verified")], [record(a, "failed")], []]) assert.equal(approvedChecksOf([setOf([a])], records).trusted, false);
@@ -355,6 +363,53 @@ test("a result carries nothing that is not what the counting gives: the whole is
     ["a list", []],
   ];
   for (const [name, value] of refused) assert.throws(() => approvedChecksForResult(value), ApprovedChecksRefused, name);
+  // Each of these for its own reason, by the words of the refusal.
+  const because = (words: RegExp, value: unknown) => assert.throws(() => approvedChecksForResult(value), (error: unknown) => error instanceof ApprovedChecksRefused && words.test((error as Error).message), String(words));
+  const extra = (snapshotId: string, bindingFormatVersion: number, over: Record<string, unknown> = {}) => ({ snapshotId, bindingId: "z", bindingSha256: "f".repeat(64), bindingFormatVersion, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false, ...over });
+  const more = (check: Record<string, unknown>, at: "first" | "last") =>
+    changed((v) => {
+      if (at === "first") v.checks.unshift(check);
+      else v.checks.push(check);
+      v.counts.total += 1;
+      v.counts.unverified += 1;
+    });
+  // A check of a snapshot with no set, counts adjusted so that nothing else is wrong.
+  because(/of no set listed/, more(extra("aaa-r1", 2), "first"));
+  // A check of the first format in a set of the second.
+  because(/of no set listed/, changed((v) => (v.checks[0] = { ...v.checks[0], bindingFormatVersion: 1, reason: NOT_CARRIED_OUT, contradictionSeen: false })));
+  // Two checks of one name, with different hashes: in one snapshot, and across two.
+  because(/two checks have one name/, changed((v) => ((v.checks[2].bindingId = "a"), (v.checks[1].bindingId = "a"))));
+  because(/two checks have one name/, changed((v) => (v.checks[0].bindingId = "a")));
+  // An id that is not a plain one: nothing of a path or a sentence gets into a result this way.
+  for (const id of ["/etc/passwd", "a b", "", "x".repeat(65)]) {
+    because(/not what the engine counts/, changed((v) => (v.sets[0].snapshotId = id)));
+    because(/not what the engine counts/, changed((v) => (v.checks[0].snapshotId = id)));
+  }
+  // A check of the first format that saw a contradiction.
+  const seen = JSON.parse(JSON.stringify(approvedChecksOf([setOfOld([old("d")])], []))) as Record<string, any>;
+  seen.checks[0].contradictionSeen = true;
+  because(/first format/, seen);
+  // Each count by itself.
+  for (const name of ["verified", "failed", "unverified"]) because(/counts are not those of its checks/, changed((v) => (v.counts[name] += 1)));
+  // Two sets of one hash; an empty set whose hash is not the hash of nothing.
+  because(/two sets have one hash/, changed((v) => (v.sets[1].bindingsSha256 = v.sets[0].bindingsSha256)));
+  const empty = JSON.parse(JSON.stringify(approvedChecksOf([{ ...setOf([a]), bindings: [], bindingsSha256: bindingsV2Sha256([]) }], []))) as Record<string, any>;
+  assert.doesNotThrow(() => approvedChecksForResult(empty));
+  empty.sets[0].bindingsSha256 = "1".repeat(64);
+  because(/hash of nothing/, empty);
+  // More checks than a result carries, spread over two sets so that no one set is too large.
+  const spread = good();
+  const filler = (snapshotId: string, from: number, n: number) => Array.from({ length: n }, (_, index) => extra(snapshotId, 2, { bindingId: `m${String(from + index).padStart(4, "0")}`, bindingSha256: `9${(from + index).toString(16).padStart(63, "0")}` }));
+  spread.checks = [...filler("limits-r1", 0, 250), ...filler("rules-r3", 250, 251)];
+  spread.sets[0].bindingCount = 250;
+  spread.sets[1].bindingCount = 251;
+  spread.counts = { total: 501, verified: 0, failed: 0, unverified: 501 };
+  spread.standing = "unverified";
+  because(/not what the engine counts/, spread);
+  spread.checks.pop();
+  spread.sets[1].bindingCount = 250;
+  spread.counts = { total: 500, verified: 0, failed: 0, unverified: 500 };
+  assert.doesNotThrow(() => approvedChecksForResult(spread));
   // A check of the first format says only that it was not carried out.
   const first = old("d");
   const withFirst = () => JSON.parse(JSON.stringify(approvedChecksOf([setOfOld([first])], []))) as Record<string, any>;

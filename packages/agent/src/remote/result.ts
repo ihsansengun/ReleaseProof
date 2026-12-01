@@ -8,6 +8,11 @@
  * is additional. Fields can be added without a new version. A reader that
  * does not know a field leaves it alone.
  *
+ * One field is not added so: the approved checks of a run. A result that
+ * carries them is format version 2 (version 1 with that field beside the
+ * rest), because a reader that left that field alone would show the run as
+ * one that had no approved checks. No run writes version 2 yet.
+ *
  * Two things are kept apart throughout, because they are different facts:
  *
  *   OBSERVED  what the comparisons that were made showed. A comparison that

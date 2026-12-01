@@ -259,7 +259,8 @@ const approved = (outcomes: ("verified" | "failed" | "unverified")[]): ApprovedC
     version: 1,
     trusted: false,
     standing: count("failed") > 0 ? "some-failed" : outcomes.length > 0 && count("verified") === outcomes.length ? "all-verified" : "unverified",
-    sets: [{ snapshotId: "rules-r3", snapshotSha256: "ab".repeat(32), bindingsSha256: "cd".repeat(32), bindingFormatVersion: 2, bindingCount: outcomes.length }],
+    // (A run that was given no set at all, where there are no checks.)
+    sets: outcomes.length === 0 ? [] : [{ snapshotId: "rules-r3", snapshotSha256: "ab".repeat(32), bindingsSha256: "cd".repeat(32), bindingFormatVersion: 2, bindingCount: outcomes.length }],
     checks,
     counts: { total: outcomes.length, verified: count("verified"), failed: count("failed"), unverified: count("unverified") },
   };

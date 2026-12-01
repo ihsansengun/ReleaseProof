@@ -34,12 +34,12 @@ import { validatePlan } from "../validate.ts";
 import { isStartable, type AuthoritativeSnapshot, type StartableRun } from "./authority.ts";
 import { RemoteRequestRefused, type AdmittedRun } from "./request.ts";
 import { remoteResult, REMOTE_VIEWPORT } from "./result.ts";
+import type { ApprovedChecks } from "./approved-verdict.ts";
 
 /** The longest quote of approved text a requirement may carry. */
 const MAX_QUOTE = 600;
 
 /** The version of the recording format this engine reads. */
-import type { ApprovedChecks } from "./approved-verdict.ts";
 export const REMOTE_RECORDING_VERSION = 1;
 /** The most steps a recording may hold for one scenario: the same count a live model is allowed. */
 export const MAX_RECORDED_STEPS = 60;

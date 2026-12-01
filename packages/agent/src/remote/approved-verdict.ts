@@ -128,6 +128,9 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
       const first = set.formatVersion === BINDING_FORMAT_VERSION;
       const hash = first ? bindingSha256(binding as unknown as Binding) : bindingV2Sha256(binding as unknown as BindingV2);
       if (known.has(hash)) throw new ApprovedChecksRefused("one binding stands in two places");
+      // One name, one binding, across every set of the run: a result names a check by it. (What authorises the
+      // sets refuses this too; it is held here again, for whatever is handed over.)
+      if ([...known.values()].some((other) => other.binding.id === binding.id)) throw new ApprovedChecksRefused("two bindings have one name");
       known.set(hash, { snapshotId: set.snapshotId, binding, first });
     }
   }
@@ -213,14 +216,19 @@ const ApprovedChecksShape = z.strictObject({
 });
 
 /**
- * What a result may carry as the approved checks of its run: the very thing `approvedChecksOf` gives, held to
- * everything that function promises, whoever built the record it stands in. A copy is given back, made from
- * what was read, so that what was judged here is what is written.
+ * What a result may carry as the approved checks of its run: something of the shape `approvedChecksOf` gives,
+ * that is consistent with itself, whoever built the record it stands in. A copy is given back, made from what
+ * was read, so that what was judged here is what is written.
+ *
+ * What this cannot hold: that a hash is the hash of a binding or of a set. The bindings are not here, so a
+ * block with hashes of nothing real passes. And `approvedChecksOf`, handed sets that were never authorised
+ * (an id or a hash that is not one), can give something this refuses: that fails closed.
  *
  * Refused (the whole, never a part): anything that is not that shape; anything that says it is trusted; counts
  * or a standing that are not what the checks listed come to; a check of a snapshot with no set, of another
  * format than its set, listed twice, or out of sequence; a set whose count is not the number of its checks; an
- * outcome and a reason that do not fit; a failure that saw no contradiction.
+ * outcome and a reason that do not fit; a failure that saw no contradiction; two checks of one name; two
+ * sets of one hash; an empty set whose hash is not the hash of nothing.
  */
 export function approvedChecksForResult(given: unknown): ApprovedChecks {
   const refuse = (why: string): never => {
@@ -233,6 +241,12 @@ export function approvedChecksForResult(given: unknown): ApprovedChecks {
   if (sets.size !== read.sets.length) refuse("there are two sets for one snapshot");
   if (read.sets.some((set, index) => index > 0 && byCodeUnit(read.sets[index - 1].snapshotId, set.snapshotId) >= 0)) refuse("its sets are not in sequence");
   if (new Set(read.checks.map((check) => check.bindingSha256)).size !== read.checks.length) refuse("one check is listed twice");
+  if (new Set(read.checks.map((check) => check.bindingId)).size !== read.checks.length) refuse("two checks have one name");
+  // A set that holds nothing has the hash of nothing, and no two sets that hold something have one hash: a
+  // binding names its snapshot, so the same bindings cannot stand in two sets.
+  const held = read.sets.filter((set) => set.bindingCount > 0).map((set) => set.bindingsSha256);
+  if (new Set(held).size !== held.length) refuse("two sets have one hash");
+  for (const set of read.sets) if (set.bindingCount === 0 && set.bindingsSha256 !== (set.bindingFormatVersion === BINDING_FORMAT_VERSION ? bindingsSha256([]) : bindingsV2Sha256([]))) refuse("a set that holds nothing does not have the hash of nothing");
   read.checks.forEach((check, index) => {
     const set = sets.get(check.snapshotId);
     if (!set || set.bindingFormatVersion !== check.bindingFormatVersion) refuse("a check is of no set listed");

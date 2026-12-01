@@ -77,10 +77,13 @@ What a reader must hold to:
   whatever now has the same name.
 - `contradictionSeen` in a check that is `unverified` is "a contradiction
   was seen, preconditions not established". It is not a failure.
-- The engine writes this block only as its own counting gives it. A record
-  whose block is anything else (it says it is trusted, its counts or standing
-  are not those of its checks, a check is listed twice or belongs to no set)
-  writes no result at all.
+- The engine writes this block only in the shape its own counting gives, and
+  consistent with itself. A record whose block is anything else (it says it
+  is trusted, its counts or standing are not those of its checks, a check or
+  a name is listed twice or belongs to no set) writes no result at all. The
+  block does not carry the bindings, so nothing in it shows that a hash is
+  the hash of a real binding or set: that is what the signed envelope and
+  the sets stored at dispatch are for, and neither exists yet.
 
 ## Whose words are in it
 
