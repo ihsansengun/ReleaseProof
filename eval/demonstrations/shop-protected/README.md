@@ -1,8 +1,14 @@
 # The synthetic shop on the protected path: a demonstration
 
-**Status: an engineering trial. The fixture below has not yet been approved by the owner as an authoritative
-example, and nothing here is a trusted result.** Trusted verdicts are disabled. This is run by hand; no run of
+**Status: an engineering trial. The fixture below (its checks, and F2's wording) is not approved by the
+owner; F1's text is one of the two statements approved on 1 December 2026. Nothing here is a trusted result.** Trusted verdicts are disabled. This is run by hand; no run of
 the product uses it.
+
+**Since 1 December 2026** the owner has approved two statements for the synthetic demonstration, and ruled on
+the two questions this page left open. The approved statements are carried by `../shop-approved`. F1 below is
+the first of them, word for word. F2 below is the earlier wording, which is **not** the approved statement
+(that one reads "the cart shows 49 purchase points for this purchase"). This script and its results of
+29 November are left as they were.
 
 ## What it shows
 
@@ -31,9 +37,11 @@ same ticket gives a new customer 100 welcome points on a first qualifying order 
 below counts them: 124 = 100 + 24). The demonstration's customer is new. F2 reads "points that could be
 earned from the purchase" as the points for the amount alone (49), which is also what the shop shows; a
 reader could hold that the cart should show 149 for this customer. The earn-rate comment F2 cites speaks of a
-paid order's total, not of the cart. So F2 is not established by the requirements alone, and is put to the
-owner with the fixture's text. The shop is not changed either way. The original requirement is not rewritten
-to fit.
+paid order's total, not of the cart. So F2 is not established by the requirements alone, and was put to the
+owner with the fixture's text. **Decided, 1 December 2026**, in the owner's words: "Statement 2 means 49 points
+earned from this purchase, not 149 total points. Keep the original $24.99 → 124-point requirement separate
+and uncovered until actually tested." The shop is not changed either way. The original requirement is not
+rewritten to fit.
 
 ## Results (29 November 2026, locally; the script's output, condensed)
 
@@ -66,8 +74,9 @@ on every page. The engine cannot tell such a cancelled load from a page that sto
 numbers, and something not observed must never be reported as a failure; so a check in which any page
 cancelled a read of its own can be verified but not failed. For an application whose pages
 cancel nothing, the same wrong value is reported Failed (the engine's tests hold that against a stand-in
-application). Letting it be Failed for the shop needs the approver to say which loads a page may cancel: a
-field of the binding, and the owner's decision.
+application). Letting it be Failed for the shop would have needed the approver to say which loads a page may
+cancel. **Decided, 1 December 2026:** no such field is added. In the owner's words: "Never allow an approver
+to turn missing network evidence or abandoned reads into a Failed verdict. Uncertainty remains Unverified."
 
 F2 says nothing there, and rightly, for its own reason: its precondition (the subtotal reading $49.98 after
 the change) was not met, and an unmet precondition is never reported as a failure of the statement.

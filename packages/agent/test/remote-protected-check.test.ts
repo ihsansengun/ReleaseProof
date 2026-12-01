@@ -909,7 +909,7 @@ test("the protected check is called in one place, for the approved checks of a r
     const full = path.join(root, file);
     const body = await readFile(full, "utf8");
     // Named by its own tests, by the job that runs them, and by the tripwires of the three parts it puts together, which name it to let it be.
-    // And by the demonstration against the synthetic shop, which a person runs by hand and which writes no result.
+    // And by the demonstration against the synthetic shop, which a person runs by hand and which writes no file itself (the whole-chain one starts a remote run, which writes its own result).
     // Two of them: the checks alone, and the whole chain from a signed approval to a signed result.
     const demonstrations = [path.join("eval", "demonstrations", "shop-protected", "run.mts"), path.join("eval", "demonstrations", "shop-approved", "run.mts")];
     const isDemonstration = demonstrations.includes(file);
@@ -932,8 +932,10 @@ test("the protected check is called in one place, for the approved checks of a r
     // The tests of the run do not call it themselves: the run does.
     if (ofTheRun.slice(1).includes(file)) assert.doesNotMatch(body, /carryOutProtectedCheck\(|\bimport\b[^;]*protected-check/, `${file} uses the protected check`);
     // Nothing refers to the demonstration in its turn: no code, no workflow, no script of a package runs it.
-    if (!isDemonstration && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|shop-approved|demonstrations[\\/]/, `${file} refers to the demonstration`);
-    // And the demonstration only prints: it writes nothing, and says nothing of a trusted result.
+    // (The test of a run that carries approved checks out names the whole-chain one, to hold how it calls the run. It does not run it.)
+    if (!isDemonstration && file !== ofTheRun[1] && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|shop-approved|demonstrations[\\/]/, `${file} refers to the demonstration`);
+    // And the demonstration only prints: it writes nothing itself, and says nothing of a trusted result. (The
+    // whole-chain one starts a remote run, and that run writes its own result, as any remote run does.)
     // (A tripwire on how it is spelled, not proof of what is printed: the review of each demonstration is that.)
     if (isDemonstration) assert.doesNotMatch(body, /writeFile|appendFile|createWriteStream|verdictsTrusted|trusted["']?\s*[:=]\s*["']?true/i, "the demonstration writes something or speaks of trust");
     // And those name it; they do not call it.
