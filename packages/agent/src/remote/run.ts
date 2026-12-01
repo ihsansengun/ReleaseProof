@@ -39,6 +39,7 @@ import { remoteResult, REMOTE_VIEWPORT } from "./result.ts";
 const MAX_QUOTE = 600;
 
 /** The version of the recording format this engine reads. */
+import type { ApprovedChecks } from "./approved-verdict.ts";
 export const REMOTE_RECORDING_VERSION = 1;
 /** The most steps a recording may hold for one scenario: the same count a live model is allowed. */
 export const MAX_RECORDED_STEPS = 60;
@@ -167,6 +168,12 @@ export type RemoteRun = {
   results: ScenarioResult[];
   /** Why the run stopped before running everything planned. Absent when it did not. */
   endedEarly?: { reason: string };
+  /**
+   * What the approved checks of the run came to, as `approvedChecksOf` counted them over the signed sets.
+   * Present only for a run that was given signed sets of approved checks. NO RUN SETS THIS YET: a remote run
+   * is not given such sets and carries out no approved check. It says of itself that it is not trusted.
+   */
+  approvedChecks?: ApprovedChecks;
   startedAt: string;
   durationMs: number;
 };

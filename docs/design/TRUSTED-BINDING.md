@@ -663,8 +663,11 @@ run reports until the last.
    approved check and of the run, counted over the signed sets, which says
    of itself that it is not trusted; the exact text a worker signs; and the
    checks a server makes of an envelope, as a function with no server
-   around it. Not done: the result that carries them (a new format
-   version), the dashboard's ingestion and rendering, the worker's own
+   around it. *The result that carries them is written too* (format
+   version 2, `docs/remote-result-format.md`): a run record has a place
+   for what was counted, and the result writer carries it, held to the
+   counting's own shape. No run puts anything there yet. Not done: the
+   dashboard's ingestion and rendering, the worker's own
    credential, the registration of the run's key, and the named server
    component that alone may record that an envelope was verified. Until a
    worker credential exists an envelope shows that a result was not

@@ -3,7 +3,8 @@
 // not trusted. Built from hand-made run records: no browser, no model.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evidenceIdOf, filesThatMayLeave, remoteResult, REMOTE_RESULT_FORMAT_VERSION } from "../src/remote/result.ts";
+import { ApprovedChecksRefused, type ApprovedChecks } from "../src/remote/approved-verdict.ts";
+import { evidenceIdOf, filesThatMayLeave, remoteResult, REMOTE_RESULT_FORMAT_VERSION, REMOTE_RESULT_FORMAT_VERSION_2 } from "../src/remote/result.ts";
 import { LEAKED_BEFORE, LEAKED_PATHS, SECRETS_BEFORE } from "./leaked-before.ts";
 
 const RUN_ID = "a0000000-0000-4000-8000-000000000410";
@@ -240,6 +241,74 @@ test("the values compared are given as values, not as a page of text", () => {
   assert.equal(result.requirements[0]!.observed, "not shown");
   assert.ok(!JSON.stringify(result).includes("and more"));
   assert.ok(JSON.stringify(result).length < 6000);
+});
+
+/** What the counting gives for one set of two checks, as a record would hold it. */
+const approved = (outcomes: ("verified" | "failed" | "unverified")[]): ApprovedChecks => {
+  const checks = outcomes.map((outcome, index) => ({
+    snapshotId: "rules-r3",
+    bindingId: `check-${index + 1}`,
+    bindingSha256: String(index + 1).repeat(64),
+    bindingFormatVersion: 2,
+    outcome,
+    ...(outcome === "unverified" ? { reason: "condition-not-met" as const } : {}),
+    contradictionSeen: outcome === "failed",
+  }));
+  const count = (outcome: string) => outcomes.filter((one) => one === outcome).length;
+  return {
+    version: 1,
+    trusted: false,
+    standing: count("failed") > 0 ? "some-failed" : outcomes.length > 0 && count("verified") === outcomes.length ? "all-verified" : "unverified",
+    sets: [{ snapshotId: "rules-r3", snapshotSha256: "ab".repeat(32), bindingsSha256: "cd".repeat(32), bindingFormatVersion: 2, bindingCount: outcomes.length }],
+    checks,
+    counts: { total: outcomes.length, verified: count("verified"), failed: count("failed"), unverified: count("unverified") },
+  };
+};
+
+test("a run that was given approved checks writes format version 2, which is version 1 and the approved checks beside it", () => {
+  const run = record([scenario("S1", "passed", 160)]);
+  const plain = remoteResult(run);
+  const given = approved(["verified", "unverified"]);
+  const result = remoteResult({ ...run, approvedChecks: given });
+  assert.equal(result.formatVersion, REMOTE_RESULT_FORMAT_VERSION_2);
+  assert.equal(result.formatVersion, 2);
+  assert.deepEqual(result.approvedChecks, given);
+  // Everything else is what the same run says without them.
+  const { approvedChecks: _carried, formatVersion: _version, ...rest } = result;
+  const { formatVersion: _one, ...before } = plain;
+  assert.deepEqual(rest, before);
+  // And a run that was given none says nothing of them, under the first version, as before.
+  assert.equal(plain.formatVersion, 1);
+  assert.equal("approvedChecks" in plain, false);
+});
+
+test("approved checks never raise or lower the verdict, and all of them verified is not a pass", () => {
+  for (const [results, verdict] of [[[scenario("S1", "passed", 160)], "unverified"], [[scenario("S1", "failed", 150)], "failed"], [[notExecuted("S1")], "unverified"]] as const) {
+    const run = record([...results]);
+    for (const outcomes of [["verified", "verified"], ["verified", "failed"], ["unverified", "unverified"], []] as const) {
+      const result = remoteResult({ ...run, approvedChecks: approved([...outcomes]) });
+      assert.equal(result.verdict, verdict, `${verdict} with ${outcomes.join(",")}`);
+      assert.equal(result.verdictsTrusted, false);
+      assert.equal(result.approvedChecks!.trusted, false);
+      assert.deepEqual(result.verdictBasis, remoteResult(run).verdictBasis);
+      assert.deepEqual(result.coverage, remoteResult(run).coverage);
+      assert.deepEqual(result.requirements, remoteResult(run).requirements);
+    }
+  }
+  const all = remoteResult({ ...record([scenario("S1", "passed", 160)]), approvedChecks: approved(["verified", "verified"]) });
+  assert.equal(all.approvedChecks!.standing, "all-verified");
+  assert.notEqual(all.verdict, "passed");
+  assert.equal(all.coverage.requirements.verified, 0);
+});
+
+test("a record whose approved checks are not what the engine counts writes no result at all", () => {
+  const run = record([scenario("S1", "passed", 160)]);
+  const trusted = { ...approved(["verified"]), trusted: true } as unknown as ApprovedChecks;
+  const inflated = { ...approved(["verified", "unverified"]), standing: "all-verified" } as ApprovedChecks;
+  const extra = { ...approved(["verified"]), note: "<script>" } as unknown as ApprovedChecks;
+  for (const approvedChecks of [trusted, inflated, extra, null as unknown as ApprovedChecks, "all-verified" as unknown as ApprovedChecks]) {
+    assert.throws(() => remoteResult({ ...run, approvedChecks }), ApprovedChecksRefused);
+  }
 });
 
 test("only the value true makes a result trusted", () => {

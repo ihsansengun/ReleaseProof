@@ -1,11 +1,12 @@
 // What the approved checks of a run come to, and the envelope a result is signed in: the engine's side of stages
-// 6 and 7 of docs/design/TRUSTED-BINDING.md. Used by no run; a test below holds that, and that trust stays off.
+// 6 and 7 of docs/design/TRUSTED-BINDING.md. No run counts anything with it yet: only the result writer refers to
+// it, to carry what a run record holds. A test below holds that, and that trust stays off.
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { ApprovedChecksRefused, approvedChecksOf, ENVELOPE_REFUSALS, envelopeProblems, NOT_CARRIED_OUT, signedEnvelopeText, signResultEnvelope, type ResultEnvelope } from "../src/remote/approved-verdict.ts";
+import { ApprovedChecksRefused, approvedChecksForResult, approvedChecksOf, MAX_CHECKS_IN_A_RESULT, ENVELOPE_REFUSALS, envelopeProblems, NOT_CARRIED_OUT, signedEnvelopeText, signResultEnvelope, type ResultEnvelope } from "../src/remote/approved-verdict.ts";
 import { Binding, bindingSha256, bindingsSha256, type BindingBody, type SignedSetOf } from "../src/remote/binding.ts";
 import { BindingV2, bindingsV2Sha256, bindingV2Sha256 } from "../src/remote/binding-v2.ts";
 import type { CheckRecord } from "../src/remote/check.ts";
@@ -298,7 +299,90 @@ test("nothing signed for another purpose verifies as an envelope, and no field c
   for (const id of ["a b", "a\nb", ""]) assert.throws(() => signed({ snapshots: [{ id, sha256: "1".repeat(64) }] }));
 });
 
-test("none of this is used by a run, and nothing here or anywhere in the engine says a result is trusted", () => {
+test("what a result may carry is exactly what the counting gives, made again from what was read", () => {
+  const [a, b, c, d] = [one("a"), one("b"), one("c", "limits-r1"), old("d")];
+  const counted = approvedChecksOf([setOf([a, b]), setOf([c]), setOfOld([d])], [record(a, "verified", { contradictionSeen: true }), record(b, "failed"), record(c, "unverified", { contradictionSeen: true })]);
+  const carried = approvedChecksForResult(counted);
+  assert.deepEqual(carried, counted);
+  assert.notEqual(carried, counted);
+  assert.notEqual(carried.checks, counted.checks);
+  assert.equal(carried.trusted, false);
+  // Whatever counting gives can be carried: an empty run, and one in which nothing was carried out.
+  for (const given of [approvedChecksOf([], []), approvedChecksOf([setOf([a, b])], []), approvedChecksOf([setOf([a])], [record(a, "verified")])]) assert.deepEqual(approvedChecksForResult(given), given);
+  // And it survives being written and read, which is how a record reaches the result writer.
+  assert.deepEqual(approvedChecksForResult(JSON.parse(JSON.stringify(counted))), counted);
+});
+
+test("a result carries nothing that is not what the counting gives: the whole is refused, never a part", () => {
+  const [a, b, c] = [one("a"), one("b"), one("c", "limits-r1")];
+  const good = () => JSON.parse(JSON.stringify(approvedChecksOf([setOf([a, b]), setOf([c])], [record(a, "verified"), record(b, "failed"), record(c, "unverified", { contradictionSeen: true })]))) as Record<string, any>;
+  assert.doesNotThrow(() => approvedChecksForResult(good()));
+  const changed = (change: (value: Record<string, any>) => void) => {
+    const value = good();
+    change(value);
+    return value;
+  };
+  const refused: [string, Record<string, any> | unknown][] = [
+    ["says it is trusted", changed((v) => (v.trusted = true))],
+    ["says nothing of trust", changed((v) => delete v.trusted)],
+    ["another version", changed((v) => (v.version = 2))],
+    ["a field more", changed((v) => (v.note = "all good"))],
+    ["a field more in a check", changed((v) => (v.checks[0].quote = "The balance is 124."))],
+    ["a standing that is not what the checks come to", changed((v) => (v.standing = "all-verified"))],
+    ["a standing nobody knows", changed((v) => (v.standing = "passed"))],
+    ["counts that are not those of the checks", changed((v) => (v.counts.verified = 3))],
+    ["a total that is not the number of checks", changed((v) => (v.counts.total = 2))],
+    ["a failure turned into a verification, counts and standing left", changed((v) => (v.checks[2].outcome = "verified"))],
+    ["a failure that saw no contradiction", changed((v) => (v.checks[2].contradictionSeen = false))],
+    ["an unverified check without a reason", changed((v) => delete v.checks[0].reason)],
+    ["a reason nobody knows", changed((v) => (v.checks[0].reason = "looked fine"))],
+    ["a verified check with a reason", changed((v) => (v.checks[1].reason = "condition-not-met"))],
+    ["a check not carried out that saw a contradiction", changed((v) => Object.assign(v.checks[0], { reason: NOT_CARRIED_OUT, contradictionSeen: true }))],
+    ["a check of a snapshot with no set", changed((v) => (v.checks[0].snapshotId = "other-r1"))],
+    ["a check of another format than its set", changed((v) => (v.checks[1].bindingFormatVersion = 1))],
+    ["a check of the second format that says it is of the first", changed((v) => (v.checks[0].reason = "version-1-not-carried-out"))],
+    ["one check twice", changed((v) => (v.checks[2].bindingSha256 = v.checks[1].bindingSha256))],
+    ["checks out of sequence", changed((v) => v.checks.reverse())],
+    ["sets out of sequence", changed((v) => v.sets.reverse())],
+    ["two sets for one snapshot", changed((v) => (v.sets[0].snapshotId = v.sets[1].snapshotId))],
+    ["a set that holds more than is listed", changed((v) => (v.sets[1].bindingCount = 3))],
+    ["a check dropped, counts adjusted", changed((v) => (v.checks.pop(), (v.counts = { total: 2, verified: 1, failed: 0, unverified: 1 }), (v.standing = "unverified")))],
+    ["a hash that is not one", changed((v) => (v.checks[0].bindingSha256 = "ABC"))],
+    ["a name that is not plain", changed((v) => (v.checks[0].bindingId = "a b\n"))],
+    ["a format nobody knows", changed((v) => ((v.sets[0].bindingFormatVersion = 3), (v.checks[0].bindingFormatVersion = 3)))],
+    ["not an object", "all-verified"],
+    ["nothing", null],
+    ["a list", []],
+  ];
+  for (const [name, value] of refused) assert.throws(() => approvedChecksForResult(value), ApprovedChecksRefused, name);
+  // A check of the first format says only that it was not carried out.
+  const first = old("d");
+  const withFirst = () => JSON.parse(JSON.stringify(approvedChecksOf([setOfOld([first])], []))) as Record<string, any>;
+  assert.doesNotThrow(() => approvedChecksForResult(withFirst()));
+  for (const outcome of ["verified", "failed"]) {
+    const value = withFirst();
+    Object.assign(value.checks[0], { outcome, contradictionSeen: outcome === "failed" });
+    delete value.checks[0].reason;
+    Object.assign(value, { counts: { total: 1, verified: outcome === "verified" ? 1 : 0, failed: outcome === "failed" ? 1 : 0, unverified: 0 }, standing: outcome === "verified" ? "all-verified" : "some-failed" });
+    assert.throws(() => approvedChecksForResult(value), ApprovedChecksRefused, outcome);
+  }
+  const otherReason = withFirst();
+  otherReason.checks[0].reason = "condition-not-met";
+  assert.throws(() => approvedChecksForResult(otherReason), ApprovedChecksRefused);
+  // More checks than a result carries are refused, not cut.
+  const many = withFirst();
+  many.checks = Array.from({ length: MAX_CHECKS_IN_A_RESULT + 1 }, (_, index) => ({ ...many.checks[0], bindingId: `d${String(index).padStart(4, "0")}`, bindingSha256: index.toString(16).padStart(64, "0") }));
+  many.sets[0].bindingCount = many.checks.length;
+  many.counts = { total: many.checks.length, verified: 0, failed: 0, unverified: many.checks.length };
+  assert.throws(() => approvedChecksForResult(many), ApprovedChecksRefused);
+  // A getter that answers differently each time is read once: what was judged is what is given back.
+  let asked = 0;
+  const shifting = good();
+  Object.defineProperty(shifting, "standing", { enumerable: true, get: () => (asked++ === 0 ? "some-failed" : "all-verified") });
+  assert.equal(approvedChecksForResult(shifting).standing, "some-failed");
+});
+
+test("no run counts anything here, only the result writer carries it, and nothing in the engine says a result is trusted", () => {
   const src = path.join(import.meta.dirname, "../src");
   const files: string[] = [];
   const walk = (dir: string) => {
@@ -310,10 +394,25 @@ test("none of this is used by a run, and nothing here or anywhere in the engine 
   };
   walk(src);
   const mine = path.join(src, "remote", "approved-verdict.ts");
-  const refers = /approved-verdict|approvedChecksOf|ApprovedChecks|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|NOT_CARRIED_OUT/;
-  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
-  const code = readFileSync(mine, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const refers = /approved-verdict|approvedChecks|ApprovedChecks|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|NOT_CARRIED_OUT/;
+  const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  // Two files refer to it: the record of a run, which has a place for what was counted, and the result writer,
+  // which carries what the record holds. Every line of theirs that does is held here, exactly.
+  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), [path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
+  const lines = (name: string) => without(path.join(src, "remote", name)).split("\n").map((line) => line.trim()).filter((line) => refers.test(line));
+  // The record names the type and has the place. Nothing in it, or anywhere, puts anything there.
+  assert.deepEqual(lines("run.ts"), ['import type { ApprovedChecks } from "./approved-verdict.ts";', "approvedChecks?: ApprovedChecks;"]);
+  // The writer holds what the record has to the counting's own shape, and carries it under the second format version.
+  assert.deepEqual(lines("result.ts"), [
+    'import { approvedChecksForResult, type ApprovedChecks } from "./approved-verdict.ts";',
+    "approvedChecks?: ApprovedChecks;",
+    "const approvedChecks = run.approvedChecks === undefined ? undefined : approvedChecksForResult(run.approvedChecks);",
+    "formatVersion: approvedChecks === undefined ? REMOTE_RESULT_FORMAT_VERSION : REMOTE_RESULT_FORMAT_VERSION_2,",
+    "...(approvedChecks === undefined ? {} : { approvedChecks }),",
+  ]);
+  const code = without(mine);
   assert.equal((code.match(/trusted: false,/g) ?? []).length, 1, "trust is written once, as the constant false");
   assert.doesNotMatch(code, /trusted\s*[:=]\s*true|verdictsTrusted/);
   assert.match(code, /readonly trusted: false;/);
+  assert.match(code, /trusted: z\.literal\(false\),/);
 });

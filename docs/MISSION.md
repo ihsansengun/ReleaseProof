@@ -52,7 +52,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 5, in the dashboard | The dashboard carries the kit (held to the engine's pinned hash and its 29 vectors) and lays out, for one proposed check, the engine's reasons for refusing it or the exact text to approve with the engine's questions. What governs a requirement, the affirmations and the answers are the approver's and are never taken from a draft. No page, nothing stored, nothing signed | merged (dashboard #21) |
 | Binding format V2, stage 5: the words asked | The kit hands on the fixed words of the two affirmations and of each question (the very sentences of the text that is approved), so that a screen asks in the engine's words. A text that raises more questions than a binding can carry (40) is refused in words of its own, where before it could be asked about and then never stand | merged (#85; the dashboard takes it: dashboard #23) |
 | Trusted checks, stage 5: what is stored | In the dashboard's database: the criteria text as written, numbered and hashed by the database, with an owner's approval and its withdrawal; and proposed checks, an owner's approval of one (the check as approved, the text shown, what was affirmed and confirmed) and its withdrawal. The database holds what it can; the engine's rules are not in it, and what issues a statement for a run must check again. No run reads any of it, nothing is signed, and none of it is applied to a hosted database | merged (dashboard #22, #24) |
-| Trusted verification, the rest | The server-side step that proposes and approves a check with the engine's rules, and the screens (the rest of stage 5); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
+| Trusted checks, stage 5: the pages | In the dashboard: a criteria document's page (its text by revision, an owner's approval and its withdrawal, proposed checks and a new proposal) and a proposed check's page. On the latter an owner marks which other text governs the requirement (nothing is marked for them: not by the proposal, not by a link), reads the engine's own text of what would be approved for exactly those marks, and ticks each affirmation and each question by itself; a changed mark takes the text and the form away until the check is shown again. The server works out everything that is stored. No run reads any of it | merged (dashboard #25, #26, #27) |
+| Trusted checks, stage 6: the result format | Result format version 2: version 1 with the approved checks of the run beside it (each by the hash of its exact binding, with its outcome and fixed reason; the sets by their hashes; what they come to), saying of itself that it is not trusted, never raising or lowering the verdict, and written only as the engine's own counting gives it. A run record has a place for it; no run puts anything there yet | this change |
+| Trusted verification, the rest | The dashboard's ingestion of format version 2 (still refusing trust) and its rendering, untrusted (the rest of stage 6); a run that is given signed sets and carries the checks out; the signed result envelope's other half (stage 7); independent review of the whole (stage 8); activation (stage 9, the owner's) | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -186,15 +188,17 @@ fail, the approver would have to say which reads a page may give up (a field of 
 
 Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run uses any of the parts above.
 
-1. **The approval screens** (binding format version 2, stage 5). The engine's part up to there is done: 3b,
-   4a, 4b (version 2 is what the runner carries out; version 1 is not carried out) and the approval kit.
-2. **Bindings stored, proposed and approved** in the dashboard and its database (TRUSTED-BINDING stage 5).
-   The tables exist (dashboard #22, #24) and are tested on a local database; the hosted database is not to
-   be touched without the owner's approval. Still to do: the server-side step that proposes and approves a
-   check with the engine's rules, and the screens. Whatever issues a signed statement for a run must check
-   what is stored with the engine's rules again: an owner can write a row without the dashboard.
-3. **A result that carries the approved checks** (a new result format version), the dashboard's ingestion of
-   it, and its rendering, untrusted (stage 6). The engine's counting exists; the format does not.
+1. **Done: the approval screens** (binding format version 2, stage 5; dashboard #25, #26, #27), with the
+   engine's part before them (3b, 4a, 4b and the approval kit). Open with the owner: whether marks a model
+   proposed may be shown (none are), and whether approving and withdrawing need a second confirming step.
+2. **Done on a local database: bindings stored, proposed and approved** (TRUSTED-BINDING stage 5; dashboard
+   #22, #24, #26). The hosted database is not to be touched without the owner's approval. Whatever issues a
+   signed statement for a run must check what is stored with the engine's rules again: an owner can write a
+   row without the dashboard.
+3. **A result that carries the approved checks** (stage 6). The format exists (version 2) and the writer
+   carries what a run record holds. Still to do: the dashboard's ingestion of it, refusing trust, and its
+   rendering, untrusted; and a run that is given signed sets and carries the checks out, so that a record
+   holds anything to carry.
 4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
    and a named server component that alone may record that an envelope was verified. Which component is a
    decision of its own. Until then an envelope shows that a result was not altered, not where it came from.
@@ -240,6 +244,13 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
   The dashboard's review module therefore takes no mark from a draft. Whether a screen may show marks a model
   proposed, for the person to accept or change one by one, or must start from none, is for the owner. No
   screen exists yet, and none that shows marks is built before the owner has decided.
+  **As built (dashboard #27), the page starts from no marks, reads none from a proposal or an address, and
+  shows none that the person did not make.** The question stays open for a later screen.
+- **Whether approving a check, or withdrawing an approval, needs a second confirming step** (new, 1 December
+  2026). Today each is one press of its own button, after every statement and question has been ticked singly.
+- **Characters that cannot be seen, or that change the direction of text, in a criteria text** (new, 1
+  December 2026): whether such a text is refused, or shown with those characters marked. Today it is stored
+  and shown as it is.
 - Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
   rule), and whether the approver may list reads a page may give up, so that such a page can be reported failed.
 - **How a person's data is erased** (new, 1 December 2026). A user who wrote a criteria revision, proposed a
