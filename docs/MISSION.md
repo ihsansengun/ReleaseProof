@@ -53,8 +53,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 5: the words asked | The kit hands on the fixed words of the two affirmations and of each question (the very sentences of the text that is approved), so that a screen asks in the engine's words. A text that raises more questions than a binding can carry (40) is refused in words of its own, where before it could be asked about and then never stand | merged (#85; the dashboard takes it: dashboard #23) |
 | Trusted checks, stage 5: what is stored | In the dashboard's database: the criteria text as written, numbered and hashed by the database, with an owner's approval and its withdrawal; and proposed checks, an owner's approval of one (the check as approved, the text shown, what was affirmed and confirmed) and its withdrawal. The database holds what it can; the engine's rules are not in it, and what issues a statement for a run must check again. No run reads any of it, nothing is signed, and none of it is applied to a hosted database | merged (dashboard #22, #24) |
 | Trusted checks, stage 5: the pages | In the dashboard: a criteria document's page (its text by revision, an owner's approval and its withdrawal, proposed checks and a new proposal) and a proposed check's page. On the latter an owner marks which other text governs the requirement (nothing is marked for them: not by the proposal, not by a link), reads the engine's own text of what would be approved for exactly those marks, and ticks each affirmation and each question by itself; a changed mark takes the text and the form away until the check is shown again. The server works out everything that is stored. No run reads any of it | merged (dashboard #25, #26, #27) |
-| Trusted checks, stage 6: the result format | Result format version 2: version 1 with the approved checks of the run beside it (each by the hash of its exact binding, with its outcome and fixed reason; the sets by their hashes; what they come to), saying of itself that it is not trusted, never raising or lowering the verdict, and written only in the shape the engine's own counting gives, consistent with itself (the bindings are not in it, so it does not show that a hash is real: that is the envelope's work). A run record has a place for it; no run puts anything there yet | this change |
-| Trusted verification, the rest | The dashboard's ingestion of format version 2 (still refusing trust) and its rendering, untrusted (the rest of stage 6); a run that is given signed sets and carries the checks out; the signed result envelope's other half (stage 7); independent review of the whole (stage 8); activation (stage 9, the owner's) | not started |
+| Trusted checks, stage 6: the result format | Result format version 2: version 1 with the approved checks of the run beside it (each by the hash of its exact binding, with its outcome and fixed reason; the sets by their hashes; what they come to), saying of itself that it is not trusted, never raising or lowering the verdict, and written only in the shape the engine's own counting gives, consistent with itself (the bindings are not in it, so it does not show that a hash is real: that is the envelope's work). A run record has a place for it | merged (#87) |
+| Trusted checks: a run carries its approved checks out | A remote run that is given the signed sets of its approved checks carries each check out after its scenarios, in the browser that can reach nothing but the target (no other browser is tried: without it a check is Unverified), counts them over the signed sets and reports them in format version 2, untrusted, beside a verdict they neither raise nor lower. It carries out only sets that came out of the engine's own check of the signed statements for that run, under a key that run was authorised with, from one frozen copy of the list it was handed (that those keys are the control plane's is for whoever names them: for the command, its file of keys). Checks not started within the run's time limit are Unverified, not carried out. A run whose checks cannot all be carried out or counted writes an explicit errored result with a fixed, safe reason (the owner's decision of 1 December 2026): checks whose records stand keep what they came to, a real failure too; a check that was not carried out, or whose record could not be counted, is Unverified, not carried out. The result also carries a fixed code for such a run (`erroredBecause`). A run that is given no sets writes what it wrote before, byte for byte. Nothing gives a run signed sets but the `run-remote` command, when it is handed binding statements signed by a trusted key (`--approved-checks`): no worker and no control plane does | this change; not yet reviewed independently |
+| Trusted verification, the rest | The dashboard's ingestion of format version 2 (still refusing trust) and its rendering, untrusted (the rest of stage 6); the signed result envelope's other half (stage 7); independent review of the whole (stage 8); activation (stage 9, the owner's) | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -175,33 +176,44 @@ request must carry, as part of binding format version 2, and the runner holds th
 Until then an act's write is identified by method, address and there being exactly one, and this is listed
 as a gate before trusted verdicts.
 
-## A limit on reporting failures, for the owner to decide (29 November 2026)
+## A limit on reporting failures (29 November 2026; decided 1 December 2026)
 
 A check in which a page cancels a read of its own can be verified but is never reported failed
 (the engine cannot tell a deliberate cancel from the page giving up on a slow answer, and something not
 observed must never become a failure). The synthetic shop's framework cancels its own link pre-loads on every
 page, so on the shop a wrong value is reported as "seen, unverified" and not as failed. To let such a check
 fail, the approver would have to say which reads a page may give up (a field of the binding, format version
-2). Until the owner decides, the conservative rule stands.
+2). **Decided, 1 December 2026:** the conservative rule stands, and no such field is added. In the owner's
+words: "Never allow an approver to turn missing network evidence or abandoned reads into a Failed verdict.
+Uncertainty remains Unverified."
 
 ## What stands between this and a trusted result (29 November 2026; gate 2 as of 1 December)
 
-Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run uses any of the parts above.
+Each is a gate, and none is passed until everything in it is done. Trusted verdicts are disabled. One kind of
+run uses the parts above: a remote run started by the `run-remote` command with binding statements signed by a
+trusted key carries the approved checks out and reports them, untrusted (1 December 2026). No worker, no control
+plane and no customer's run does.
 
 1. **Done: the approval screens** (binding format version 2, stage 5; dashboard #25, #26, #27), with the
-   engine's part before them (3b, 4a, 4b and the approval kit). Open with the owner: whether marks a model
-   proposed may be shown (none are), and whether approving and withdrawing need a second confirming step.
+   engine's part before them (3b, 4a, 4b and the approval kit). The owner decided on 1 December 2026 what was
+   open here (below): a model may suggest marks, which a person must review and approve one by one; no second
+   confirmation where the approving action is already explicit; withdrawing needs a confirmation and an audit
+   record. This change does not touch the dashboard: whether its pages already do all of that is to be checked
+   there.
 2. **Done on a local database: bindings stored, proposed and approved** (TRUSTED-BINDING stage 5; dashboard
    #22, #24, #26). The hosted database is not to be touched without the owner's approval. Whatever issues a
    signed statement for a run must check what is stored with the engine's rules again: an owner can write a
    row without the dashboard.
-3. **A result that carries the approved checks** (stage 6). The format exists (version 2) and the writer
-   carries what a run record holds. Still to do: the dashboard's ingestion of it, refusing trust, and its
-   rendering, untrusted; and a run that is given signed sets and carries the checks out, so that a record
-   holds anything to carry.
+3. **A result that carries the approved checks** (stage 6). The format exists (version 2), the writer carries
+   what a run record holds, and a remote run that is given signed sets carries the checks out and puts what
+   they came to there (this change). Such a run is started only by the `run-remote` command, by hand, with
+   binding statements signed by a trusted key. Still to do: the dashboard's ingestion of version 2, refusing
+   trust, and its rendering, untrusted; an errored result of such a run shown as errored; and an independent
+   review of this change.
 4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
-   and a named server component that alone may record that an envelope was verified. Which component is a
-   decision of its own. Until then an envelope shows that a result was not altered, not where it came from.
+   and a named server component that alone may record that an envelope was verified. The owner decided the
+   component on 1 December 2026 (below): the dashboard's backend. Not built. Until then an envelope shows that
+   a result was not altered, not where it came from.
 5. **An independent review of the whole**, with the exact change that activation would make (stage 8).
 6. **Activation** (stage 9): the owner's, explicitly, first for the synthetic shop on a development database.
 7. **The customer workflow** on the protected path: reading a ticket and planning tests need a paid model,
@@ -231,35 +243,57 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the
   owner's behalf, even when the option seems conservative. (Choice (a) was built before the owner ruled;
   that was wrong, and is not to be repeated.)
-- **The demonstration statements.** The owner's instruction of 30 November 2026, in the owner's words: "For
+- **Decided, 1 December 2026. The demonstration statements.** Approved by the owner exactly as: (1) "With
+  two Canvas Tote Bags in the cart, the cart subtotal is $49.98." (2) "With two Canvas Tote Bags in the cart,
+  the cart shows 49 purchase points for this purchase." In the owner's words: "Statement 2 means 49 points
+  earned from this purchase, not 149 total points. Keep the original $24.99 → 124-point requirement separate
+  and uncovered until actually tested." (The owner's instruction of 30 November 2026 led to this wording: "For
   statement 2, distinguish purchase points from the total balance. If the intended total includes 100 welcome
   points and 49 purchase points, the total is 149. Keep the original 124-point requirement separate and
-  uncovered until it is actually tested." This entry replaces the earlier one (which showed the first
-  wording, "49 potential loyalty points"). Proposed, shown to the owner, awaiting approval, and not used as authorised until then:
-  (1) "With two Canvas Tote Bags in the cart, the cart subtotal is $49.98." (2) "With two Canvas Tote Bags in
-  the cart, the cart shows 49 purchase points for this purchase." The demonstration still checks the earlier
-  wording ("49 potential loyalty points"), labelled as not approved.
-- **Whether a draft's marks may be shown to an approver as a proposal** (new, 1 December 2026). Which other
-  text governs a requirement is the approver's to mark, and the marks decide what the engine asks and refuses.
-  The dashboard's review module therefore takes no mark from a draft. Whether a screen may show marks a model
-  proposed, for the person to accept or change one by one, or must start from none, is for the owner. No
-  screen exists yet, and none that shows marks is built before the owner has decided.
-  **As built (dashboard #27), the page starts from no marks, reads none from a proposal or an address, and
-  shows none that the person did not make.** The question stays open for a later screen.
-- **Whether approving a check, or withdrawing an approval, needs a second confirming step** (new, 1 December
-  2026). Today each is one press of its own button, after every statement and question has been ticked singly.
-- **Characters that cannot be seen, or that change the direction of text, in a criteria text** (new, 1
-  December 2026): whether such a text is refused, or shown with those characters marked. Today it is stored
-  and shown as it is.
-- **What a run writes when its approved checks cannot be carried** (new, 1 December 2026). Today the result
-  writer refuses and writes no result at all, which also withholds what the run's scenarios found; the
-  other choice is an explicit errored result. No run can reach this yet. To be decided with the stage in which
-  a run is first given approved checks.
+  uncovered until it is actually tested.") Not done yet: the demonstration script
+  (`eval/demonstrations/shop-approved`) still checks the earlier wording ("49 potential loyalty points") and
+  still says its statements are not approved. It is to be changed to the approved statements, word for word.
+- **Decided, 1 December 2026. Whether a draft's marks may be shown to an approver as a proposal.** In the
+  owner's words: "AI may suggest governing-text selections, but a human must explicitly review and approve
+  them." As built (dashboard #27), the page starts from no marks, reads none from a proposal or an address,
+  and shows none that the person did not make. A screen that shows suggested marks is not built.
+- **Decided, 1 December 2026. Whether approving a check, or withdrawing an approval, needs a second
+  confirming step.** In the owner's words: "Do not add a redundant second confirmation if the final approval
+  action is already explicit." And: "Withdrawing an approval requires confirmation and an audit record." As
+  built before the decision, each was one press of its own button, after every statement and question had
+  been ticked singly.
+- **Decided, 1 December 2026. Characters that cannot be seen, or that change the direction of text, in a
+  criteria text.** In the owner's words: "Refuse invisible or direction-changing characters in criteria used
+  for trusted verification, with clear feedback." As built before the decision, such a text was stored and
+  shown as it is; the engine already refuses a binding whose quote, or a line shown with it, holds such
+  characters.
+- **Decided, 1 December 2026. What a run writes when its approved checks cannot be carried.** In the owner's
+  words: "When approved checks cannot be carried out, write an explicit errored run result with a safe
+  reason. Do not omit the result silently. Do not mark an unexecuted check Passed or Failed. Preserve accurate
+  coverage information and mark unexecuted checks Unverified. If the engine cannot safely produce its result,
+  the control plane should still record that the run ended in error." Built in the engine with the change
+  that first gives a run approved checks (`docs/remote-result-format.md`, "A run whose approved checks could
+  not be carried out or counted"). Not built: the control plane's own record that a run ended in error when
+  the engine wrote no result at all.
+- **Decided, 1 December 2026. The server component for result authenticity.** In the owner's words: "Use the
+  dashboard backend/control plane as the authoritative server component. I approve implementing worker
+  authentication and run-bound signing-key registration." Local first. No production credentials, no
+  deployment and no hosting cost without separate approval. Not built.
+- **Decided, 1 December 2026. Missing evidence never becomes a failure.** In the owner's words: "Never allow
+  an approver to turn missing network evidence or abandoned reads into a Failed verdict. Uncertainty remains
+  Unverified." So the approver is given no way to list reads a page may give up so that such a page can be
+  reported failed: the conservative rule under "A limit on reporting failures" above stands.
 - Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
-  rule), and whether the approver may list reads a page may give up, so that such a page can be reported failed.
-- **How a person's data is erased** (new, 1 December 2026). A user who wrote a criteria revision, proposed a
-  check, approved or withdrew cannot be removed while the record stands, because the records are kept for
-  good. To be settled before real people use it; today every account is synthetic.
+  rule). Still open.
+- **Decided in principle, 1 December 2026. How a person's data is erased.** In the owner's words: "Design
+  personal-data deletion around data minimisation, deletion or anonymisation of identifying data, and
+  preservation of only legitimately necessary non-identifying audit records." Not designed in detail and not
+  built. As it stands, a user who wrote a criteria revision, proposed a check, approved or withdrew cannot be
+  removed while the record stands, because the records are kept for good. To be settled before real people
+  use it; today every account is synthetic.
+- **Still needing the owner's separate approval, each time** (confirmed 1 December 2026): activation of
+  trusted verdicts (stage 9), applying migrations to a hosted database, paid model calls, Fly.io, and any
+  production execution.
 - **Applying the new tables to a hosted database** (dashboard migrations of 1 December 2026): done only with
   the owner's approval, given each time, whoever carries it out, as before. Not asked for yet: nothing uses
   them.

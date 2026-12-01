@@ -11,7 +11,16 @@
  * One field is not added so: the approved checks of a run. A result that
  * carries them is format version 2 (version 1 with that field beside the
  * rest), because a reader that left that field alone would show the run as
- * one that had no approved checks. No run writes version 2 yet.
+ * one that had no approved checks. A run that was given signed sets of
+ * approved checks writes version 2; a run that was given none writes
+ * version 1, as before.
+ *
+ * A run whose approved checks could not be carried out or counted still
+ * writes a result: its verdict is `errored`, for a reason in the engine's own
+ * fixed words, with every approved check that was not carried out reported
+ * unverified, as not carried out (so is one whose record could not be
+ * counted), and every other check as it was counted; or, if nothing could be
+ * counted, without the approved checks, as version 1, saying so. What the comparisons alone showed stays beside it.
  *
  * Two things are kept apart throughout, because they are different facts:
  *
@@ -63,7 +72,10 @@ export type RemoteResult = {
   /** 2 exactly when `approvedChecks` is present. */
   formatVersion: 1 | 2;
   runId: string;
-  /** The engine's verdict on the run. Never "passed" while `verdictsTrusted` is false. */
+  /**
+   * The engine's verdict on the run. Never "passed" while `verdictsTrusted` is false. "errored", whatever the
+   * comparisons showed, for a run whose approved checks could not be carried out or counted.
+   */
   verdict: Verdict;
   /**
    * Whether "passed" and "verified" in this file may be taken as statements
@@ -75,11 +87,18 @@ export type RemoteResult = {
     /** What the comparisons made would give by the same rule, trusted or not. An observation, not a verdict. */
     observed: Verdict;
     reason: string;
-    /** Set when `verdict` differs from `observed`: why an observation was not taken as a verdict. */
+    /** Set when `verdict` differs from `observed`: why an observation was not taken as a verdict. In a run that ended in error, that it did. */
     notTrustedBecause?: string;
   };
   executionStatus: ExecutionStatus;
   endedEarly?: { reason: string };
+  /**
+   * Present exactly when the run ended in error over its approved checks, and then one of two fixed codes, so
+   * that a reader need not match a sentence: `approved-checks-not-carried-out` (the result is format version 2
+   * and lists every check) or `approved-checks-not-reported` (the result is format version 1 and lists none,
+   * although the run had approved checks). Absent from every other result.
+   */
+  erroredBecause?: "approved-checks-not-carried-out" | "approved-checks-not-reported";
   /**
    * Format version 2 only. What the approved checks of the run came to, counted over the signed sets: each
    * check by the hash of its exact binding, with its outcome and, where it says nothing, one fixed reason; the
@@ -155,6 +174,19 @@ export type RemoteResult = {
 
 /** First match wins: the worst outcome decides. */
 const WORST_FIRST: Verdict[] = ["failed", "errored", "blocked", "unverified", "passed"];
+
+/**
+ * What a result says of a run that ended in error over its approved checks. The engine's own fixed words:
+ * nothing of what went wrong, of a page, of a path or of a binding is in them.
+ */
+export const ERRORED_REASONS = {
+  /** The result carries the approved checks: those carried out before the error as counted, every other unverified as not carried out. */
+  notCarriedOut: "The run ended in error: not all of its approved checks could be carried out or counted. A check that was not carried out, or whose record could not be counted, is reported as unverified, not carried out.",
+  /** Not even that could be counted: the result is format version 1 and lists no approved check. */
+  notReported: "The run ended in error: its approved checks could not be carried out or counted, and could not be reported. This result does not list them.",
+  /** Why what the comparisons showed is not the verdict of such a run. */
+  observedNotTaken: "The run ended in error, so what the comparisons alone showed is not taken as its verdict.",
+} as const;
 
 const NOT_TRUSTED =
   "Which element a comparison reads is still chosen by the recording, and is not yet tied to the approved text. A match shows what the application displayed there, not that the requirement holds.";
@@ -258,7 +290,27 @@ export function remoteResult(run: RemoteRun): RemoteResult {
     assessment.requirements.some((requirement) => requirement.status !== "verified");
   const worst = WORST_FIRST.find((verdict) => run.results.some((result) => result.verdict === verdict)) ?? "unverified";
   const observed: Verdict = worst === "passed" && incomplete ? "unverified" : worst;
-  const verdict: Verdict = observed === "passed" && !trusted ? "unverified" : observed;
+
+  // The approved checks, if the run was given any: held to what the engine's own counting gives. They stand
+  // beside what the comparisons gave, which is worked out above without them. A record whose block cannot be
+  // carried, or which says the checks could not be carried out or counted, is a run that ended in error: a
+  // result is written all the same, and says so. The block of such a run is carried as it was counted, held to
+  // the same shape as any other: what a check came to before the error is reported and never changed.
+  let approvedChecks: ApprovedChecks | undefined;
+  let errored = (run as { erroredBecause?: unknown }).erroredBecause !== undefined;
+  if (run.approvedChecks !== undefined) {
+    try {
+      approvedChecks = approvedChecksForResult(run.approvedChecks);
+    } catch {
+      errored = true;
+    }
+  }
+  const erroredReason = !errored ? undefined : approvedChecks === undefined ? ERRORED_REASONS.notReported : ERRORED_REASONS.notCarriedOut;
+
+  // A run that ended in error is errored, whatever its comparisons showed: those stay in `observed`.
+  const verdict: Verdict = errored ? "errored" : observed === "passed" && !trusted ? "unverified" : observed;
+  // Such a run did not do everything it was to do, and says so where a run that stopped early says it.
+  const endedEarly = run.endedEarly ?? (erroredReason === undefined ? undefined : { reason: erroredReason });
 
   const snapshotOf = new Map(run.snapshots.map((snapshot) => [snapshot.id, snapshot]));
   const documented = new Map(run.analysis.requirements.map((requirement) => [requirement.id, requirement]));
@@ -394,7 +446,7 @@ export function remoteResult(run: RemoteRun): RemoteResult {
     observed === "passed"
       ? "Every planned scenario ran and every comparison matched."
       : run.endedEarly
-        ? `${run.endedEarly.reason} Not everything planned was run.`
+        ? `${run.endedEarly.reason} ${run.approvedChecks === undefined ? "Not everything planned was run." : "Not everything planned or approved was carried out."}`
         : // In the engine's own words. What a scenario said about itself can repeat a step's input, and stays in the run's record.
           worst === "failed"
           ? "At least one comparison did not match."
@@ -404,18 +456,21 @@ export function remoteResult(run: RemoteRun): RemoteResult {
               ? "At least one scenario could not go on."
               : "Not everything planned was run and compared, or not every approved requirement was compared and matched.";
 
-  // The approved checks, if the run was given any: held to what the engine's own counting gives, or the result
-  // is not written at all. They stand beside the verdict, which is worked out above without them.
-  const approvedChecks = run.approvedChecks === undefined ? undefined : approvedChecksForResult(run.approvedChecks);
-
   return {
     formatVersion: approvedChecks === undefined ? REMOTE_RESULT_FORMAT_VERSION : REMOTE_RESULT_FORMAT_VERSION_2,
     runId: run.runId,
     verdict,
     verdictsTrusted: trusted,
-    verdictBasis: { observed, reason: clip(reason, 600), ...(verdict !== observed ? { notTrustedBecause: NOT_TRUSTED } : {}) },
-    executionStatus: executed.length === 0 ? "nothing executed" : run.endedEarly ? "ended early" : "completed",
-    ...(run.endedEarly ? { endedEarly: run.endedEarly } : {}),
+    verdictBasis: {
+      observed,
+      // In a run that ended in error: that, first, and then what the comparisons alone gave, in the same fixed words as ever.
+      reason: clip(erroredReason === undefined ? reason : `${erroredReason} The comparisons alone: ${reason}`, 600),
+      ...(verdict !== observed ? { notTrustedBecause: errored ? ERRORED_REASONS.observedNotTaken : NOT_TRUSTED } : {}),
+    },
+    executionStatus: executed.length === 0 ? "nothing executed" : endedEarly ? "ended early" : "completed",
+    ...(endedEarly ? { endedEarly } : {}),
+    // Said from what this result carries, not copied from the record.
+    ...(errored ? { erroredBecause: approvedChecks === undefined ? ("approved-checks-not-reported" as const) : ("approved-checks-not-carried-out" as const) } : {}),
     ...(approvedChecks === undefined ? {} : { approvedChecks }),
     producer: { name: "releaseproof-engine", resultSchema: REMOTE_RESULT_SCHEMA, kind: "remote-run", executionMode: run.executionMode },
     workspaceId: run.workspaceId,

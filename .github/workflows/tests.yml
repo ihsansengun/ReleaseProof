@@ -121,4 +121,5 @@ jobs:
           if docker info >/dev/null 2>&1; then echo "the container service is still there to be asked" >&2; exit 1; fi
           npx tsx --test test/remote-isolated.test.ts
           npx tsx --test test/remote-protected-check.test.ts
+          npx tsx --test test/remote-protected-check-run.test.ts
 

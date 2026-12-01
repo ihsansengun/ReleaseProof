@@ -2,8 +2,14 @@
 
 Status: **design only. Nothing here is implemented.** It is reviewed
 independently for security before any of it is built (the first review's
-findings are in the last section). Trusted verdicts stay disabled, and the
-check runner stays used by no run.
+findings are in the last section). Trusted verdicts stay disabled.
+
+(That status line is the one this note was first reviewed under. Stages 2 to
+4 below have been built since, each marked where it is done. Since 1
+December 2026 a remote run that is given signed sets of version 2 carries
+their bindings out through the check runner and reports them, untrusted;
+before that the runner was used by no run, and the stage notes below say
+what was so when each stage was done.)
 
 This note extends [TRUSTED-BINDING.md](TRUSTED-BINDING.md). It changes what a
 binding holds and, with that, the first member and field sequence of the set
@@ -690,8 +696,8 @@ questions to the customer in groups. For bindings that means:
   with no binding statement runs as today.
 - **The result format** gains the new reasons below only with the result
   format version that stage 6 of RPAI-33 introduces. Until then no result
-  of a run carries them. (The runner's own record of a check, which no run
-  uses, does.)
+  of a run carries them. (The runner's own record of a check does. Since
+  that result format exists, a run that is given signed sets reports them.)
 - An engine that knows only version 1 refuses a version 2 statement as
   malformed (it takes the versions it is given, and is given version 1
   alone), which is the right failure. Since stage 3a the words of that

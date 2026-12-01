@@ -1,6 +1,6 @@
 // Binding format version 2, stage 3 (second part): the questions the engine itself raises about the text a binding
 // rests on, and that the confirmations a binding carries are exactly those. Design: docs/design/BINDING-FORMAT-V2.md,
-// "Confirmations". Used by no run.
+// "Confirmations". Used by a run only when it is handed binding statements.
 //
 // By the owner's two decisions of 29 November 2026: a text is judged only if it is plain text (it reads the same
 // written and drawn), and the engine does not look for what governs a requirement beyond the block its quote

@@ -3,13 +3,14 @@
  * and the text an approver is shown before signing ("the interpretation").
  * Design: docs/design/BINDING-FORMAT-V2.md, stage 2.
  *
- * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported. A statement can name this version and a set of version
- * 2 bindings can be found to be the set that was signed (stage 3), by a
- * function nothing calls; no version 2 binding of a signed set is carried
- * out (the check runner can carry out one handed to it directly, and is
- * itself used by no run), and what is returned is a signed set, never a
- * verified check. The format is not final
+ * USED BY A RUN ONLY WHEN IT IS HANDED BINDING STATEMENTS. A statement can
+ * name this version, and a set of version 2 bindings can be found to be the
+ * set that was signed (stage 3). The `run-remote` command, given a file of
+ * statements, has that done before the run is claimed, and the run then
+ * carries each binding of such a set out (approved-run.ts, through the check
+ * runner) and reports what it came to, untrusted. A run that is handed none
+ * uses nothing here. What is returned is a signed set, never a verified
+ * check. The format is not final
  * until stage 4 of the design has been reviewed.
  *
  * The interpretation is written by nobody. It is rendered from the binding's
@@ -177,7 +178,9 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
 
 /**
  * `authoriseBindings` for a run that may be handed sets of either version. A
- * set is of one version, the one its statement names. Called by nothing.
+ * set is of one version, the one its statement names. Called by the
+ * `run-remote` command when it is handed binding statements, and by nothing
+ * else.
  *
  * A version 2 set that stands here was signed, its text is the text this
  * engine renders, and its confirmations are the engine's own questions: it

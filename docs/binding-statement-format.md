@@ -1,9 +1,14 @@
 # The binding-approval statement and the hash of a set
 
-Status: **implemented, and used by no run.** Stage 3 of RPAI-33; the design
+Status: **implemented. Used by a run only when it is handed binding
+statements.** Stage 3 of RPAI-33; the design
 is `docs/design/TRUSTED-BINDING.md`. Code: `packages/agent/src/remote/binding.ts`.
-A remote run reports `verdictsTrusted: false` exactly as before, and nothing
-in this document changes what a run does or reports.
+Since 1 December 2026 the `run-remote` command, given a file of statements
+(`--approved-checks`), has them checked as below before the run is claimed,
+and the run carries out the sets that stood and reports them, untrusted
+(`docs/remote-result-format.md`). A remote run reports
+`verdictsTrusted: false` exactly as before, and a run that is handed no
+statements does and reports what it did before.
 
 This is the exact form two implementations must agree on: the engine, which
 verifies, and whatever signs.
@@ -81,7 +86,10 @@ Beside the criteria approvals, never among them:
   "bindings":   [ binding, ... ] }    at most 200
 ```
 
-- A run handed none has no signed set, and is what it is today.
+- A run handed none has no signed set, and is what it was before runs could
+  be handed any.
+- The `run-remote` command takes them as a file of this shape, named with
+  `--approved-checks`. The criteria approvals stay in their own file.
 - Evidence that is present and wrong in any respect is refused whole, with
   every reason. A statement that does not fit is never passed over in favour
   of one that does.

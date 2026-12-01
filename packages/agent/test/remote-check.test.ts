@@ -1639,7 +1639,7 @@ test("no check leaves a browser context open", () => {
   assert.equal(browser.contexts().length, 0);
 });
 
-test("the runner is used by no run, and no source writes a trusted result", async () => {
+test("the runner is called by one part of the engine and by no run directly, and no source writes a trusted result", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const src = path.join(root, "packages", "agent", "src");
   const runner = path.join(src, "remote", "check.ts");
@@ -1659,9 +1659,23 @@ test("the runner is used by no run, and no source writes a trusted result", asyn
   for (const file of files) {
     const text = await readFile(file, "utf8");
     // (The test of the second binding format holds its own spelling of a value against the runner's.)
-    // But for the part that gives it a browser that can reach nothing but the target, which a tripwire of its own holds to being used by no run.
-    // (And what counts the approved checks of a run, which reads the runner's records and is used by nothing: a tripwire of its own holds that.)
-    if (file !== runner && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    // But for the part that gives it a browser that can reach nothing but the target: a tripwire of its own holds
+    // that part to being called in one place, for the approved checks of a run that was given signed sets.
+    // (And what counts the approved checks of a run, which reads the runner's records: a tripwire of its own holds who uses that.)
+    // (And what carries the approved checks of a run out, which names the runner's record and asks it how long a
+    // check may take, and calls nothing else of it: held below. Its tests name the record too.)
+    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
+  // What carries the approved checks of a run out takes two things of the runner's and no more: the type of its
+  // record, and how long a check may take. It does not call the runner: it has no browser to hand it.
+  const carrying = (await readFile(path.join(src, "remote", "approved-run.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(carrying.split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
+    'import { defaultLimitMs, type CheckRecord } from "./check.ts";',
+    "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;",
+    "function countable(sets: ApprovedSets, records: readonly CheckRecord[]): ApprovedChecks | undefined {",
+    "const records: CheckRecord[] = [];",
+    "limitMs: Math.max(1, Math.min(defaultLimitMs(binding), left)),",
+    "const kept: CheckRecord[] = [];",
+  ]);
 });

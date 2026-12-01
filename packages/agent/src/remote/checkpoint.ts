@@ -4,10 +4,12 @@
  * docs/design/NETWORK-CHECKPOINT.md. Research behind it:
  * docs/research/rpai-33-network-boundary/.
  *
- * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported, and no verdict depends on it. One part of the engine
- * uses it: the one that carries a check out behind it, which no run calls. A
- * test would notice any other use; it is a tripwire, not a lock.
+ * USED ONLY WHERE AN APPROVED CHECK IS CARRIED OUT. One part of the engine
+ * uses it: the one that carries a check out behind it, which a remote run
+ * calls for the signed sets of approved checks it is given, and no other run
+ * calls at all. No verdict depends on it: what such a check comes to is
+ * reported untrusted, beside the run's verdict. A test would notice any other
+ * use; it is a tripwire, not a lock.
  *
  * One rule: **nothing reaches the application unless the engine released
  * it.** The engine holds every request of the page before it is sent, and

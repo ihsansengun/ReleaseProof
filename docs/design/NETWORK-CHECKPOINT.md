@@ -1,7 +1,9 @@
 # Design: the network checkpoint
 
-Status: **built (`packages/agent/src/remote/checkpoint.ts`) and used by no run.** One part of the engine uses
-it: the one that carries a check out behind it ("The three parts together", below), which no run calls. (A
+Status: **built (`packages/agent/src/remote/checkpoint.ts`) and used only where an approved check is carried
+out.** One part of the engine uses it: the one that carries a check out behind it ("The three parts together",
+below). Since 1 December 2026 a remote run that is given signed sets of approved checks calls that part for
+each check and reports what the checks came to, untrusted; a run that is given none calls none of it. (A
 test would notice any other use of it. That test is a tripwire against wiring it in by accident, not a lock
 against doing so on purpose.) Trusted verdicts stay disabled. The research behind it is in
 `docs/research/rpai-33-network-boundary/`.
@@ -213,8 +215,8 @@ to the protected path, and the plain path's limit is stated.)
 ## The browser's side
 
 Built as a part by itself (`packages/agent/src/remote/isolated.ts`, `isolated-inside.mjs` and
-`isolated-confined.mjs`) and **used by no run** (only by the part that carries a check out in it; see "The three
-parts together").
+`isolated-confined.mjs`) and **used only by the part that carries a check out in it** (see "The three
+parts together"), which a remote run calls for the signed sets it is given.
 
 A browser is not asked to stay behind the checkpoint: it is put where there is nothing else. The engine starts
 it in a **network namespace of its own**, which the operating system makes with one interface, the loopback.
@@ -390,8 +392,9 @@ list of processes of its own but the engine's files are still there for it.
 ## The three parts together (part c1)
 
 `packages/agent/src/remote/protected-check.ts` carries out one approved check with the checkpoint, the
-browser above and the check runner. It is **used by no run**, and a remote run reports `verdictsTrusted: false`
-exactly as before.
+browser above and the check runner. It is **called in one place**: for each approved check of a remote run
+that was given signed sets (`approved-run.ts`, since 1 December 2026). What the checks come to is reported
+beside the run's verdict, untrusted, and a remote run reports `verdictsTrusted: false` exactly as before.
 
 1. The binding is looked at first, as before. One that is refused starts nothing.
 2. The checkpoint is opened for the target's origin alone, on a socket in a directory made for this check.
@@ -584,9 +587,9 @@ up after its answer had begun.
 |---|---|---|
 | a | This checkpoint, by itself | built |
 | b | A browser that cannot go round it, kept from the engine's files and processes; a check refuses to run otherwise | built |
-| c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built, used by no run |
-| c2a | Leave-time by what is observed | built, used by no run |
-| c2b | A write nobody approved is not sent; a read the page gives up itself stops no check | built, used by no run |
+| c1 | The check runner uses a and b, and a check with anything unaccounted says nothing | built; used by a remote run for the signed sets it is given, untrusted |
+| c2a | Leave-time by what is observed | built; used as c1 is |
+| c2b | A write nobody approved is not sent; a read the page gives up itself stops no check | built; used as c1 is |
 | later | What the act's request must carry, signed by the approver (format version 2) | not started; a gate |
 
 Each part is merged only after independent security review, passing tests and the owner's approval. The

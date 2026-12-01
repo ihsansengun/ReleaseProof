@@ -16,9 +16,11 @@
  * what it has no word for: a bound said in words it does not list, a
  * condition in another sentence, anything a person would infer.
  *
- * NOT USED BY ANY RUN beyond what the runner did before: the runner asks only
- * whether there is a hit of the three kinds it always asked for. The single
- * hits are read by the second binding format, which no run uses.
+ * Used where an approved check is authorised or carried out, and by no run
+ * that is given no signed sets: the runner asks only whether there is a hit
+ * of the three kinds it always asked for, and the single hits are read by
+ * the second binding format, when a set of it is checked and when a binding
+ * of it is carried out.
  */
 import { WORDING } from "../validate.ts";
 

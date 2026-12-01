@@ -2,12 +2,13 @@
  * Carrying out one approved check ("binding"). Design: docs/design/TRUSTED-BINDING.md,
  * "How the engine carries out a check" and "What a check's outcome is".
  *
- * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported, and no verdict depends on it. (One other part of the engine calls
- * it: the one that gives it a browser that can reach nothing but the target,
- * which is itself used by no run.) A remote run reports
- * `verdictsTrusted: false` exactly as before. What this file returns is a
- * record for the engine's own working notes.
+ * CALLED BY ONE OTHER PART OF THE ENGINE: the one that gives it a browser
+ * that can reach nothing but the target. That part is called for the approved
+ * checks of a remote run that was given signed sets, and by no other run. No
+ * run calls this file directly, and none hands it a browser of its own. A
+ * remote run reports `verdictsTrusted: false` exactly as before. What this
+ * file returns is a record: the run counts what it came to over the signed
+ * sets and reports that, untrusted, beside its verdict.
  *
  * The engine does everything itself: it opens a browser context with nothing
  * stored, applies the setup, carries out the approved steps and nothing else,
@@ -647,7 +648,7 @@ export type CheckOptions = {
   readonly runId: string;
   /**
    * A binding of format version 1 or 2. One of version 2 is carried out with its approved drawing time in
-   * every reading. Nothing hands this a version 2 binding from a signed set: the note in binding-v2.ts says why.
+   * every reading. A remote run hands this the bindings of its signed sets, one by one (binding-v2.ts says what such a set has stood).
    */
   readonly binding: Binding | BindingV2;
   /** The text of the criteria snapshot the binding is for, whole and exactly as approved. */
