@@ -220,22 +220,22 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
   the plain path can detect a request it is never told of.
 - **Decided, 30 November 2026. The polling wait:** no extra sample after it; the reviewed implementation and
   its documented limits stand.
-- **Shown to the owner, awaiting approval: the two demonstration statements** (cart subtotal 49.98; 49
-  potential loyalty points), exactly as in `eval/demonstrations/shop-approved`.
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the
   owner's behalf, even when the option seems conservative. (Choice (a) was built before the owner ruled;
   that was wrong, and is not to be repeated.)
-- **The demonstration statements** (the owner's instruction of 30 November 2026: statement 2 must tell
-  purchase points from the total balance; the original 124-point requirement stays apart and uncovered until
-  it is tested). Proposed, shown to the owner, awaiting approval, and not used as authorised until then:
+- **The demonstration statements.** The owner's instruction of 30 November 2026, in the owner's words: "For
+  statement 2, distinguish purchase points from the total balance. If the intended total includes 100 welcome
+  points and 49 purchase points, the total is 149. Keep the original 124-point requirement separate and
+  uncovered until it is actually tested." This entry replaces the earlier one (which showed the first
+  wording, "49 potential loyalty points"). Proposed, shown to the owner, awaiting approval, and not used as authorised until then:
   (1) "With two Canvas Tote Bags in the cart, the cart subtotal is $49.98." (2) "With two Canvas Tote Bags in
   the cart, the cart shows 49 purchase points for this purchase." The demonstration still checks the earlier
   wording ("49 potential loyalty points"), labelled as not approved.
 - **Whether a draft's marks may be shown to an approver as a proposal** (new, 1 December 2026). Which other
   text governs a requirement is the approver's to mark, and the marks decide what the engine asks and refuses.
   The dashboard's review module therefore takes no mark from a draft. Whether a screen may show marks a model
-  proposed, for the person to accept or change one by one, or must start from none, is for the owner. Until
-  decided: none are shown.
+  proposed, for the person to accept or change one by one, or must start from none, is for the owner. No
+  screen exists yet, and none that shows marks is built before the owner has decided.
 - Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
   rule), and whether the approver may list reads a page may give up, so that such a page can be reported failed.
 

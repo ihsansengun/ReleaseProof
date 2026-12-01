@@ -121,4 +121,12 @@ test("a text that raises more questions than a binding can carry is refused in w
   assert.deepEqual(over.asked, { ok: false, refusals: [QUESTION_REFUSALS.tooManyQuestions] });
   // And it stands as no binding, whatever it carries.
   assert.ok(FORMAT_2.problems(over.draft, over.criteria).length > 0);
+  // What refuses a wording outright is said first: a text with too many questions and a bound is refused for the
+  // bound, and not for how many questions it would raise.
+  const quoted = `${"If a ".repeat(45)}If the balance is at least 100.`;
+  const criteria = `${quoted}\n`;
+  const at = quoted.indexOf("100");
+  const both = questionsOf(BindingV2.parse({ ...(vectors[0]!.draft as object), snapshotSha256: sha256Hex(criteria), quote: { start: 0, end: quoted.length }, expected: { start: at, end: at + 3, value: "100" } }), criteria);
+  assert.ok(!both.ok);
+  assert.ok(both.refusals.length > 0 && !both.refusals.includes(QUESTION_REFUSALS.tooManyQuestions), both.refusals.join("; "));
 });

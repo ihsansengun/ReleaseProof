@@ -1105,7 +1105,8 @@ must cover are written.
    *The words asked (in review).* `wordsAsked` hands out the fixed words of
    the two affirmations and of each question for a binding's value. They are
    the sentences the template writes into the text that is approved, and a
-   test holds that, for every vector, each stands in that text in its place;
+   test holds that, for every vector that is asked and not refused, each
+   stands in that text in its place;
    so a screen asks in the engine's words without reading them back out of
    the text. And `questionsOf` refuses, in words of its own, a text that
    raises more questions than a binding can carry confirmations of (40).

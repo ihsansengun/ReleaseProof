@@ -485,7 +485,7 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   ]);
   // By the literal spellings of its name and of what it hands out: a guard against using it by accident, not
   // against a name put together from parts.
-  const second = /binding-v2|BindingV2|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|holdsMarkupBlocks|NOTHING_ELSE_GOVERNS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;
+  const second = /binding-v2|BindingV2|wordsAsked|WordsAsked|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|holdsMarkupBlocks|NOTHING_ELSE_GOVERNS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;
   // The check runner may carry out a version 2 binding handed to it directly (stage 4a), and for that takes three
   // things from the second version's module and no more. It takes nothing that authorises a signed set: nothing
   // hands it one.
