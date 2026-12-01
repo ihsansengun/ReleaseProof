@@ -29,10 +29,12 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { envelopeProblems, signResultEnvelope, type ApprovedCheckReason, type ApprovedChecks } from "../../../packages/agent/src/remote/approved-verdict.ts";
+import type { ApprovedCheckReason, ApprovedChecks } from "../../../packages/agent/src/remote/approved-verdict.ts";
 import { authoriseForExecution, authoriseRemoteRun, memoryLedger, scopeSha256, signedStatement, type TrustedKeys } from "../../../packages/agent/src/remote/authority.ts";
 import { signedBindingStatement } from "../../../packages/agent/src/remote/binding.ts";
 import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, bindingV2Sha256, interpretationOf, questionsOf } from "../../../packages/agent/src/remote/binding-v2.ts";
+import { envelopeProblems } from "../../../packages/agent/src/remote/envelope.ts";
+import { signResultEnvelope } from "../../../packages/agent/src/remote/envelope-signing.ts";
 import { admitRemoteRun, sha256Hex } from "../../../packages/agent/src/remote/request.ts";
 import { checkedRecording, runRemote } from "../../../packages/agent/src/remote/run.ts";
 

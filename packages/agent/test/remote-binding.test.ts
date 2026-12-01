@@ -464,7 +464,7 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   walk(src);
   // One file may: the check runner, which carries a binding out. remote-check.test.ts holds who uses the runner.
   // And the second format version of a binding, which is built on the first.
-  // And what counts the approved checks of a run and signs a result, which reads bindings:
+  // And what counts the approved checks of a run, which reads bindings:
   // remote-approved-verdict.test.ts holds who uses that.
   // And, since a remote run can be handed the signed sets of its approved checks, three more, each held to the
   // exact lines below: the command, which has the signed statements checked; what carries the approved checks
@@ -472,11 +472,16 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // names neither a binding nor a set in its code (only in its notes).
   // And the approval kit, which hands a control plane the rules for what an approver is asked and shown, and
   // nothing else: it only names what it hands on, holds no code of its own, and is itself used by nothing.
+  // And the envelope a result is signed in, and what signs one: each names the signed sets of a run by their
+  // hashes, in a field called `bindingsSha256`, and takes nothing from the binding modules. That the field's name
+  // is the only thing of a binding in them is held below. (remote-envelope.test.ts holds who uses them: no run.)
   const counting = path.join("remote", "approved-verdict.ts");
+  const envelopes = [path.join("remote", "envelope.ts"), path.join("remote", "envelope-signing.ts")];
+  const envelope = (file: string) => envelopes.some((name) => file.endsWith(name));
   const kit = path.join("remote", "approval-kit.ts");
   const handedSets = ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "run.ts")];
   const handsSets = (file: string) => handedSets.includes(path.relative(src, file));
-  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(kit) && !handsSets(file));
+  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !envelope(file) && !file.endsWith(kit) && !handsSets(file));
   assert.deepEqual(files.filter((file) => !file.endsWith(kit) && /approval-kit/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the approval kit");
   // The kit is statements that hand on and nothing else: no function, no value of its own, from three modules.
   // Which names it hands on is held exactly below: nothing that authorises a signed set, verifies a signature or
@@ -507,6 +512,13 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // and by the names of what it exports.
   const refers = /binding(\.[cm]?[jt]s)?["'`]|["'`]bind["'`]|authoriseBindings|bindingsSha256|bindingSha256|bindingProblems|BindingApproval|BindingEvidence|SignedBindingSet|signedBindingStatement|FIXTURE_KEY_PLACEHOLDER|BINDING_(APPROVAL|FORMAT)_VERSION/;
   assert.deepEqual(others.filter((file) => refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
+  // The envelope's two files: the one field's name, as a field (a key, or read from an entry), and nothing else of a binding.
+  for (const name of envelopes) {
+    const text = readFileSync(path.join(src, name), "utf8");
+    assert.deepEqual([...new Set(text.match(new RegExp(refers.source, "g")))], ["bindingsSha256"], name);
+    for (const match of text.matchAll(/.?bindingsSha256.?/g)) assert.match(match[0], /^[ .]bindingsSha256[ :}]$/, `${name}: ${match[0]}`);
+    assert.doesNotMatch(text, /binding(-v2)?\.[cm]?[jt]s/, name);
+  }
   const code = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // The three files that hand signed sets on, by every line of their code that names a binding, a set, or what
   // authorises one. The command builds no set: it hands the file's contents to the check and what stood to the run.

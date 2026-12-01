@@ -1,13 +1,12 @@
-// What the approved checks of a run come to, and the envelope a result is signed in: the engine's side of stages
-// 6 and 7 of docs/design/TRUSTED-BINDING.md. A remote run that is given signed sets counts its approved checks
-// with it, and the result writer carries what was counted; nothing uses the envelope. A test below holds every
-// line of the source that refers to any of it, and that trust stays off.
+// What the approved checks of a run come to: the engine's side of stage 6 of docs/design/TRUSTED-BINDING.md. A
+// remote run that is given signed sets counts its approved checks with it, and the result writer carries what
+// was counted. A test below holds every line of the source that refers to any of it, that nothing of it refers
+// to the envelope a result is signed in (remote-envelope.test.ts), and that trust stays off.
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { ApprovedChecksRefused, approvedChecksForResult, approvedChecksOf, MAX_CHECKS_IN_A_RESULT, ENVELOPE_REFUSALS, envelopeProblems, NOT_CARRIED_OUT, signedEnvelopeText, signResultEnvelope, type ResultEnvelope } from "../src/remote/approved-verdict.ts";
+import { ApprovedChecksRefused, approvedChecksForResult, approvedChecksOf, MAX_CHECKS_IN_A_RESULT, NOT_CARRIED_OUT } from "../src/remote/approved-verdict.ts";
 import { Binding, bindingSha256, bindingsSha256, type BindingBody, type SignedSetOf } from "../src/remote/binding.ts";
 import { BindingV2, bindingsV2Sha256, bindingV2Sha256 } from "../src/remote/binding-v2.ts";
 import type { CheckRecord } from "../src/remote/check.ts";
@@ -186,128 +185,6 @@ test("a pile that holds something that should not be there is not counted at all
   assert.deepEqual([reads, reasons, seens, hashes, names], [1, 1, 1, 1, 1]);
 });
 
-// ---- the envelope ----------------------------------------------------------------
-
-const RUN = { runId: "a0000000-0000-4000-8000-000000000401", workspaceId: "a0000000-0000-4000-8000-00000000000a", projectId: "a0000000-0000-4000-8000-000000000101" };
-const SNAPSHOTS = [{ id: "rules-r3", sha256: "1".repeat(64) }, { id: "limits-r1", sha256: "2".repeat(64) }];
-const SETS = [{ snapshotId: "rules-r3", bindingsSha256: "3".repeat(64) }];
-const RESULT = Buffer.from('{"formatVersion":1,"verdict":"unverified"}\n', "utf8");
-const PICTURE = { reference: "0a1b2c3d-0000-4000-8000-000000000001", bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255]) };
-const TRACE = { reference: "0a1b2c3d-0000-4000-8000-000000000002", bytes: Buffer.from("trace") };
-const worker = generateKeyPairSync("ed25519");
-const signed = (change: Partial<Parameters<typeof signResultEnvelope>[0]> = {}, key = worker.privateKey) => signResultEnvelope({ ...RUN, snapshots: SNAPSHOTS, bindingSets: SETS, result: RESULT, evidence: [TRACE, PICTURE], ...change }, key);
-const stored = (change: Record<string, unknown> = {}) => ({ ...RUN, snapshots: SNAPSHOTS, bindingSets: SETS, runKey: worker.publicKey, ...change });
-const kept = new Map([[PICTURE.reference, PICTURE.bytes], [TRACE.reference, TRACE.bytes]]);
-
-test("what a worker signs is this exact text, and an envelope signed with the run's key stands", () => {
-  const envelope = signed();
-  const { signature: _signature, ...statement } = envelope;
-  assert.equal(
-    signedEnvelopeText(statement),
-    [
-      "releaseproof-result-envelope-v1",
-      "1",
-      RUN.runId,
-      RUN.workspaceId,
-      RUN.projectId,
-      "2",
-      `limits-r1 ${"2".repeat(64)}`,
-      `rules-r3 ${"1".repeat(64)}`,
-      "1",
-      `rules-r3 ${"3".repeat(64)}`,
-      // The hash of the result's bytes (here they are text, and the hash of that text is the same).
-      sha256Hex(RESULT.toString("utf8")),
-      "2",
-      // The hash of the six bytes of the picture as they are: 89 50 4e 47 00 ff.
-      `${PICTURE.reference} ffdb519b788f33bddc8647611c3a24cc5e1a9ef5780c1f6f828a637c309ad8f1`,
-      `${TRACE.reference} ${sha256Hex("trace")}`,
-    ].join("\n"),
-  );
-  assert.deepEqual(envelopeProblems(envelope, stored(), RESULT, kept), []);
-  // In whatever sequence the worker listed things, and whatever sequence the server kept them in.
-  assert.deepEqual(signed({ snapshots: [...SNAPSHOTS].reverse(), evidence: [PICTURE, TRACE] }), envelope);
-  assert.deepEqual(envelopeProblems(envelope, stored({ snapshots: [...SNAPSHOTS].reverse() }), RESULT, new Map([...kept].reverse())), []);
-  assert.throws(() => signed({ result: RESULT.toString("utf8") as never }), /signed as bytes/);
-  // A run with no evidence and no set signs that too.
-  const bare = signed({ bindingSets: [], evidence: [] });
-  assert.deepEqual(envelopeProblems(bare, stored({ bindingSets: [] }), RESULT, new Map()), []);
-  assert.throws(() => signResultEnvelope({ ...RUN, snapshots: SNAPSHOTS, bindingSets: SETS, result: RESULT, evidence: [] }, worker.publicKey));
-});
-
-test("an envelope that is not for this run, these sets, this result and this evidence does not stand", () => {
-  const envelope = signed();
-  const problems = (given: unknown, store = stored(), text = RESULT, evidence: ReadonlyMap<string, Buffer> = kept) => envelopeProblems(given, store, text, evidence);
-  // Signed by another key; altered after signing in any field; not an envelope at all.
-  assert.deepEqual(problems(signed({}, generateKeyPairSync("ed25519").privateKey)), [ENVELOPE_REFUSALS.signature]);
-  const altered: Partial<ResultEnvelope>[] = [
-    { runId: "b0000000-0000-4000-8000-000000000401" },
-    { workspaceId: RUN.projectId },
-    { projectId: RUN.workspaceId },
-    { resultSha256: "4".repeat(64) },
-    { snapshots: [envelope.snapshots[0]!] },
-    { bindingSets: [] },
-    { bindingSets: [{ snapshotId: "rules-r3", bindingsSha256: "5".repeat(64) }] },
-    { evidence: [envelope.evidence[0]!] },
-    { evidence: [{ ...envelope.evidence[0]!, sha256: "6".repeat(64) }, envelope.evidence[1]!] },
-  ];
-  for (const change of altered) assert.deepEqual(problems({ ...envelope, ...change }), [ENVELOPE_REFUSALS.signature], JSON.stringify(change).slice(0, 60));
-  for (const wrong of [undefined, null, "envelope", {}, { ...envelope, more: 1 }, { ...envelope, envelopeVersion: 2 }, { ...envelope, signature: `${envelope.signature}A` }, { ...envelope, snapshots: [...envelope.snapshots].reverse() }, { ...envelope, evidence: [envelope.evidence[0], envelope.evidence[0]] }]) {
-    assert.deepEqual(problems(wrong), [ENVELOPE_REFUSALS.malformed], JSON.stringify(wrong)?.slice(0, 60));
-  }
-  assert.deepEqual(problems(envelope, stored({ runKey: worker.privateKey })), [ENVELOPE_REFUSALS.key]);
-  assert.deepEqual(problems(envelope, stored({ runKey: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey })), [ENVELOPE_REFUSALS.key]);
-  // Genuinely signed, and for something else than the server stored for this run.
-  assert.deepEqual(problems(envelope, stored({ runId: "b0000000-0000-4000-8000-000000000401" })), [ENVELOPE_REFUSALS.run]);
-  assert.deepEqual(problems(envelope, stored({ projectId: RUN.workspaceId })), [ENVELOPE_REFUSALS.run]);
-  assert.deepEqual(problems(envelope, stored({ snapshots: [SNAPSHOTS[0]] })), [ENVELOPE_REFUSALS.snapshots]);
-  assert.deepEqual(problems(envelope, stored({ snapshots: [SNAPSHOTS[0], { ...SNAPSHOTS[1]!, sha256: "7".repeat(64) }] })), [ENVELOPE_REFUSALS.snapshots]);
-  assert.deepEqual(problems(envelope, stored({ bindingSets: [] })), [ENVELOPE_REFUSALS.sets]);
-  assert.deepEqual(problems(envelope, stored({ bindingSets: [{ snapshotId: "rules-r3", bindingsSha256: "8".repeat(64) }] })), [ENVELOPE_REFUSALS.sets]);
-  assert.deepEqual(problems(signed({ bindingSets: [] }), stored()), [ENVELOPE_REFUSALS.sets]);
-  // The result submitted is not, byte for byte, the one signed.
-  const text = RESULT.toString("utf8");
-  for (const other of [`${text} `, text.trimEnd(), text.replace("unverified", "passed"), ""]) assert.deepEqual(problems(envelope, stored(), Buffer.from(other, "utf8")), [ENVELOPE_REFUSALS.result], JSON.stringify(other));
-  assert.deepEqual(problems(envelope, stored(), text as never), [ENVELOPE_REFUSALS.result], "a result that is not bytes");
-  // Bytes that are no text are told apart all the same: two results that would read as one text are two results.
-  const [odd, other] = [Buffer.from([0x7b, 0xff, 0x7d]), Buffer.from([0x7b, 0xfe, 0x7d])];
-  assert.equal(odd.toString("utf8"), other.toString("utf8"));
-  assert.deepEqual(problems(signed({ result: odd }), stored(), odd), []);
-  assert.deepEqual(problems(signed({ result: odd }), stored(), other), [ENVELOPE_REFUSALS.result]);
-  // Another workspace, as another run or project.
-  assert.deepEqual(problems(envelope, stored({ workspaceId: RUN.projectId })), [ENVELOPE_REFUSALS.run]);
-  // A signature spelled another way than its one spelling is not that signature.
-  const last = envelope.signature.slice(-1);
-  const spelledOtherwise = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"].map((char) => `${envelope.signature.slice(0, -1)}${char}`).filter((candidate) => candidate !== envelope.signature && Buffer.from(candidate, "base64url").equals(Buffer.from(envelope.signature, "base64url")));
-  assert.ok(spelledOtherwise.length > 0, `no other spelling of a signature ending in ${last}`);
-  for (const candidate of spelledOtherwise) assert.deepEqual(problems({ ...envelope, signature: candidate }), [ENVELOPE_REFUSALS.signature]);
-  // What is handed over oddly is refused, not thrown on.
-  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, undefined as never], [TRACE.reference, TRACE.bytes]])), [ENVELOPE_REFUSALS.evidenceMissing]);
-  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, "bytes" as never], [TRACE.reference, TRACE.bytes]])), [ENVELOPE_REFUSALS.evidenceMissing]);
-  assert.deepEqual(problems(new Proxy({}, { get: () => { throw new Error("no"); }, ownKeys: () => { throw new Error("no"); } })), [ENVELOPE_REFUSALS.malformed]);
-  // Evidence: one missing, one more, one altered, one under another's reference.
-  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, PICTURE.bytes]])), [ENVELOPE_REFUSALS.evidenceMissing]);
-  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([...kept, ["0a1b2c3d-0000-4000-8000-000000000003", Buffer.from("x")]])), [ENVELOPE_REFUSALS.evidenceMissing]);
-  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 254])], [TRACE.reference, TRACE.bytes]])), [ENVELOPE_REFUSALS.evidenceAltered]);
-  assert.deepEqual(problems(envelope, stored(), RESULT, new Map([[PICTURE.reference, TRACE.bytes], [TRACE.reference, PICTURE.bytes]])), [ENVELOPE_REFUSALS.evidenceAltered]);
-  // Every reason is one of the fixed ones and holds nothing of what was handed over.
-  for (const reason of Object.values(ENVELOPE_REFUSALS)) assert.ok(!/[0-9a-f]{8}/.test(reason));
-});
-
-test("nothing signed for another purpose verifies as an envelope, and no field can run into the next", () => {
-  const envelope = signed();
-  const { signature: _signature, ...statement } = envelope;
-  assert.ok(signedEnvelopeText(statement).startsWith("releaseproof-result-envelope-v1\n"));
-  // The lengths of the lists are in the text: a snapshot cannot be read as a set, nor a set as evidence.
-  const moved = signedEnvelopeText({ ...statement, snapshots: [statement.snapshots[1]!], bindingSets: [{ snapshotId: statement.snapshots[0]!.id, bindingsSha256: statement.snapshots[0]!.sha256 }, ...statement.bindingSets] });
-  assert.notEqual(moved, signedEnvelopeText(statement));
-  // What has no one sequence has no text to sign.
-  assert.throws(() => signedEnvelopeText({ ...statement, evidence: [...statement.evidence].reverse() }));
-  assert.throws(() => signedEnvelopeText({ ...statement, snapshots: [statement.snapshots[0]!, statement.snapshots[0]!] }));
-  // A reference or an id that could hold a space or a line break is no envelope.
-  for (const reference of ["a b", "a\nb", "", "0A1B2C3D-0000-4000-8000-000000000001"]) assert.throws(() => signed({ evidence: [{ reference, bytes: Buffer.from("x") }] }));
-  for (const id of ["a b", "a\nb", ""]) assert.throws(() => signed({ snapshots: [{ id, sha256: "1".repeat(64) }] }));
-});
-
 test("what a result may carry is exactly what the counting gives, made again from what was read", () => {
   const [a, b, c, d] = [one("a"), one("b"), one("c", "limits-r1"), old("d")];
   const counted = approvedChecksOf([setOf([a, b]), setOf([c]), setOfOld([d])], [record(a, "verified", { contradictionSeen: true }), record(b, "failed"), record(c, "unverified", { contradictionSeen: true })]);
@@ -438,7 +315,7 @@ test("a result carries nothing that is not what the counting gives: the whole is
   assert.equal(approvedChecksForResult(shifting).standing, "some-failed");
 });
 
-test("what counts the approved checks is used by the run that carries them out, the record, the result writer and the command's printed counts; the envelope by nothing; and nothing in the engine says a result is trusted", () => {
+test("what counts the approved checks is used by the run that carries them out, the record, the result writer and the command's printed counts; none of them refers to the envelope, and nor does the counting; and nothing in the engine says a result is trusted", () => {
   const src = path.join(import.meta.dirname, "../src");
   const files: string[] = [];
   const walk = (dir: string) => {
@@ -450,12 +327,17 @@ test("what counts the approved checks is used by the run that carries them out, 
   };
   walk(src);
   const mine = path.join(src, "remote", "approved-verdict.ts");
+  // (The names of the envelope are still among these, as they were when it stood in this module: a file that
+  // took to naming one would be seen here too.)
   const refers = /approved-verdict|approvedChecks|ApprovedChecks|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|NOT_CARRIED_OUT/;
+  // The envelope's own three modules, which are not this test's: remote-envelope.test.ts holds who uses them
+  // (no run), every line of the kit, and what each reaches for.
+  const envelopes = ["envelope.ts", "envelope-signing.ts", "envelope-kit.ts"].map((name) => path.join(src, "remote", name));
   const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // Four files refer to it: what carries the approved checks of a run out and has them counted, the record of a
   // run, which has a place for what was counted, the result writer, which carries what the record holds, and the
   // command, which prints the counts of the result. Every line of theirs that does is held here, exactly.
-  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
+  assert.deepEqual(files.filter((file) => file !== mine && !envelopes.includes(file) && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
   const lines = (name: string) => without(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => refers.test(line));
   // What carries the checks out counts them over the signed sets, with the records of the checks that were
   // carried out to their end (or, if that pile is refused, with those of them that stand one by one), and hands
@@ -498,10 +380,13 @@ test("what counts the approved checks is used by the run that carries them out, 
   ]);
   // The command prints the counts the result states, and nothing else of the block.
   assert.deepEqual(lines("cli.ts"), ["if (stated.approvedChecks !== undefined) {", "const { counts } = stated.approvedChecks;"]);
-  // Nothing in the source signs a result or checks an envelope: no run, and no command.
-  const envelope = /signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS/;
-  assert.deepEqual(files.filter((file) => file !== mine && envelope.test(readFileSync(file, "utf8"))), []);
+  // Nothing in the source signs a result or checks an envelope: no run, and no command. Outside the envelope's
+  // own three modules no file names any of it, by a name it hands out or by the name of a module, and that now
+  // goes for the counting too, where the envelope stood until stage E1 of docs/design/RESULT-ENVELOPE.md.
+  const envelope = /signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|EnvelopeStatement|EnvelopeSignatureFinding|checkEnvelopeSignature|runPublicKeyOf|envelope(-signing|-kit)?(\.[cm]?[jt]s)?["'`]/;
+  assert.deepEqual(files.filter((file) => !envelopes.includes(file) && envelope.test(readFileSync(file, "utf8"))), []);
   const code = without(mine);
+  assert.doesNotMatch(code, /envelope|node:crypto/i, "the counting names the envelope, or reaches for what signs and verifies");
   assert.equal((code.match(/trusted: false,/g) ?? []).length, 1, "trust is written once, as the constant false");
   assert.doesNotMatch(code, /trusted\s*[:=]\s*true|verdictsTrusted/);
   assert.match(code, /readonly trusted: false;/);
