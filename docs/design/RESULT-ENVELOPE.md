@@ -606,10 +606,11 @@ What this note left open, and how it was settled, each time the more
 cautious way:
 
 - *The hand-over.* The engine writes `run-key.pub` before it carries anything
-  out and waits for nothing. This note does not say how the control process
-  learns that the file is there, nor what the engine does if registration is
-  refused (`key_refused`): it carries on and its work is lost. `claim_by` is
-  five minutes from dispatch, which must cover starting the machine.
+  out and waits for nothing: it cannot know whether its key was registered.
+  **If registration is refused, the run's work is lost**, and the control
+  process reports the run as ended in error (`key_refused`). This note does
+  not say how the control process learns that the file is there. `claim_by`
+  is five minutes from dispatch, which must cover starting the machine.
 - *A picture that cannot be sent* (missing, a link, outside the directory,
   over a limit) is left out of the envelope and the result is signed all the
   same: "an entry of the result whose bytes do not travel is stored without a
@@ -618,10 +619,11 @@ cautious way:
 - *The sets named* are those the run was authorised with, as "What is signed"
   says. They are the sets `approvedChecks.sets` states in every result but
   one: a run whose approved checks could not be reported at all writes format
-  1 with no sets, while its envelope names them. Step 11 of the database's
-  checks refuses that result ("format 1 for a run dispatched with sets"), so
-  such a run is recorded only if the control process reports it as ended in
-  error. No test reaches that case through a run.
+  1 with no sets, while its envelope names them. **Such an errored result
+  cannot be submitted with an envelope**: step 11 of the database's checks
+  refuses it ("format 1 for a run dispatched with sets"). The run is recorded
+  only through the control process's error report. No test reaches that case
+  through a run.
 - *A run that cannot write its key or sign* leaves no result and the command
   exits 2 in fixed words. Reporting that to the server is the control
   process's, and is not built.

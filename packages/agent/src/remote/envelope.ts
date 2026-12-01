@@ -4,7 +4,9 @@
  * engine's side), and docs/design/RESULT-ENVELOPE.md, "Engine changes"
  * (stage E1).
  *
- * NO RUN USES THIS. No run makes a key, signs a result or writes an envelope.
+ * USED BY A RUN ONLY WHERE IT IS TOLD TO SIGN ITS RESULT (stage E2): run-key.ts
+ * then makes the run's key and has an envelope signed and checked. No other
+ * run makes a key, signs a result or writes an envelope.
  * Nothing here gives a verdict or makes anything trusted. No worker credential
  * and no server component exist yet: until they do, an envelope shows that a
  * result was not altered, not where it came from.

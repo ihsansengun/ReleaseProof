@@ -3,7 +3,7 @@
  * Design: docs/design/TRUSTED-BINDING.md, "Result authenticity", and
  * docs/design/RESULT-ENVELOPE.md, "Engine changes".
  *
- * USED BY ONE MODULE: run-key.ts, which makes the key of a remote run that is
+ * USED BY ONE MODULE OF THE ENGINE: run-key.ts, which makes the key of a remote run that is
  * told to sign its result and holds its private half (stage E2 of
  * RESULT-ENVELOPE.md). A run that is not told to signs nothing. It stands
  * apart from envelope.ts so that what a server is handed (envelope-kit.ts)
