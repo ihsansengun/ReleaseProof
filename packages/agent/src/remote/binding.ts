@@ -5,7 +5,7 @@
  * USED BY A RUN ONLY WHEN IT IS HANDED BINDING STATEMENTS. The `run-remote`
  * command, given a file of them, has them checked here before the run is
  * claimed, and the run carries out only sets that came out of that check for
- * it (`isSignedSetFor`). A run that is handed none uses nothing here. No
+ * it, under a key it was itself authorised with (`isSignedSetFor`). A run that is handed none uses nothing here. No
  * verdict depends on it: a remote run reports `verdictsTrusted: false`
  * exactly as before.
  *
@@ -23,10 +23,10 @@
  * approval. It has its own first line, its own version and its own list. The
  * criteria approval, the request format and their checks are not changed.
  */
-import { verify } from "node:crypto";
+import { verify, type KeyObject } from "node:crypto";
 import { z } from "zod";
 import { Unit } from "../units.ts";
-import { scopeSha256, type AuthorisedRun, type TrustedKeys } from "./authority.ts";
+import { scopeSha256, startedWithKey, type AuthorisedRun, type TrustedKeys } from "./authority.ts";
 import { RemoteRequestRefused, sha256Hex } from "./request.ts";
 
 /** How the signed statement is laid out. Its own number: not the criteria approval's. */
@@ -362,6 +362,28 @@ export type BindingFormat<B extends BindingBody = BindingBody> = {
 };
 
 const said = (error: z.ZodError) => error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ");
+/**
+ * What is wrong with the shape of a statement, for a refusal that may be printed. The words are the engine's
+ * own, but for one kind: a key nobody knows is named by whoever wrote the file. Such a name is reduced to plain
+ * characters and clipped, so that it can hold no line break and nothing long; so is each part of a place.
+ */
+const named = (text: unknown) => String(text).replace(/[^A-Za-z0-9._-]/g, "?").slice(0, 40);
+const saidPlainly = (error: z.ZodError) =>
+  error.issues
+    .slice(0, 5)
+    .map((issue) => `${issue.path.map(named).join(".")} ${issue.code === "unrecognized_keys" ? `holds a key that is not known (${issue.keys.slice(0, 3).map(named).join(", ")})` : issue.message}`)
+    .join("; ");
+/**
+ * The same for a binding, whose format says what is wrong with it in one text (a format's own way of saying it
+ * is part of what a control plane carries, and is left as it is). Here that text is made fit to print: from the
+ * first mention of a key nobody knows it is cut, since everything after that can be the file's own words, and
+ * what is left is held to plain characters, on one line, and clipped.
+ */
+const printable = (problem: string) => {
+  const at = problem.search(/Unrecognized keys?\b/);
+  const kept = (at < 0 ? problem : `${problem.slice(0, at)}holds a key that is not known`).replace(/[^A-Za-z0-9 .,;:()_-]/g, "?");
+  return kept.length > 300 ? `${kept.slice(0, 300)} (and more)` : kept;
+};
 /** Version 1, as it always was: its rules beyond the shape ask nothing of the criteria text here. */
 export const FORMAT_1: BindingFormat<Binding> = {
   version: BINDING_FORMAT_VERSION,
@@ -424,7 +446,7 @@ export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknow
     const label = `binding statement ${index + 1}`;
     const parsed = BindingApproval.safeParse(entry);
     if (!parsed.success) {
-      reasons.push(`${label} is malformed: ${parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`);
+      reasons.push(`${label} is malformed: ${saidPlainly(parsed.error)}`);
       return;
     }
     const approval = parsed.data;
@@ -488,7 +510,7 @@ export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknow
     const format = formatOf(version) ?? formats[0]!;
     const parsed = format.parse(entry);
     if (!parsed.ok) {
-      reasons.push(`${label} is malformed: ${parsed.problem}`);
+      reasons.push(`${label} is malformed: ${printable(parsed.problem)}`);
       return;
     }
     const carried = authorised.snapshots.find((candidate) => candidate.id === parsed.binding.snapshotId);
@@ -539,7 +561,7 @@ export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknow
   const forRun = runKeyOf(request);
   for (const set of sets) {
     frozen(set);
-    authorisedSets.set(set, forRun);
+    authorisedSets.set(set, { forRun, keyId: set.authority.keyId, key: trusted.get(set.authority.keyId)! });
   }
   return sets.sort((x, y) => byCodeUnit(x.snapshotId, y.snapshotId));
 }
@@ -548,8 +570,8 @@ export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknow
 type RunNamed = Pick<AuthorisedRun["request"], "runId" | "workspaceId" | "projectId" | "target" | "limits" | "criteria">;
 const runKeyOf = (request: RunNamed) => [request.runId, request.workspaceId, request.projectId, scopeSha256(request)].join("\n");
 
-/** Every set that came out of `authoriseBindingSets` in this process, with the run it was authorised for. */
-const authorisedSets = new WeakMap<object, string>();
+/** Every set that came out of `authoriseBindingSets` in this process, with the run it was authorised for and the key its statement verified with. */
+const authorisedSets = new WeakMap<object, { forRun: string; keyId: string; key: KeyObject }>();
 
 /** Plain data, frozen all the way down. A set holds nothing else: its bindings were read by their format's own shape. */
 function frozen(value: unknown): void {
@@ -560,19 +582,21 @@ function frozen(value: unknown): void {
 
 /**
  * Whether this exact object is a signed set that came out of `authoriseBindingSets` (or what is built on it) in
- * this process, for the run this request names. A type can be cast, so whatever carries a set out asks this
- * first: no cast or copy makes it say yes, and a set authorised for one run does not stand for another.
+ * this process, for this run, under a key the run itself was authorised with. A type can be cast, so whatever
+ * carries a set out asks this first: no cast or copy makes it say yes, a set authorised for one run does not
+ * stand for another, and a set whose statement verified with a key the caller brought for the purpose does not
+ * stand at all. `run` is the very object `authoriseForExecution` returned: the keys are the ones it was handed
+ * then, whatever the caller's map holds now.
  *
- * What it cannot hold: that the keys the caller named as trusted were the control plane's, or that the run the
- * set was checked against was itself authorised. The first is the caller's to see to; the second is asked of the
- * run where it starts.
+ * What it cannot hold: that the keys the run was authorised with were the control plane's. That is for whoever
+ * names the trusted keys when the run is authorised, which for the command is its file of keys.
  */
-export function isSignedSetFor(set: unknown, request: RunNamed): boolean {
+export function isSignedSetFor(set: unknown, run: { readonly request: RunNamed }): boolean {
   if (typeof set !== "object" || set === null) return false;
-  const forRun = authorisedSets.get(set);
-  if (forRun === undefined) return false;
+  const noted = authorisedSets.get(set);
+  if (noted === undefined) return false;
   try {
-    return forRun === runKeyOf(request);
+    return noted.forRun === runKeyOf(run.request) && startedWithKey(run, noted.keyId, noted.key);
   } catch {
     return false;
   }

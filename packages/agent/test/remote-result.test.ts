@@ -320,9 +320,11 @@ test("a record whose approved checks are not what the engine counts still gives 
     assert.deepEqual(result.verdictBasis, { observed: "passed", reason: `${ERRORED_REASONS.notReported} The comparisons alone: Every planned scenario ran and every comparison matched.`, notTrustedBecause: ERRORED_REASONS.observedNotTaken });
     assert.equal(result.executionStatus, "ended early");
     assert.deepEqual(result.endedEarly, { reason: ERRORED_REASONS.notReported });
+    // A reader need not match a sentence: a fixed code says that the run had approved checks and none is listed.
+    assert.equal(result.erroredBecause, "approved-checks-not-reported");
     assert.doesNotMatch(JSON.stringify(result), /<script>|all-verified|"trusted"/);
     // Everything else is what the run without the block says.
-    const { verdict: _v, verdictBasis: _b, executionStatus: _s, endedEarly: _e, ...rest } = result;
+    const { verdict: _v, verdictBasis: _b, executionStatus: _s, endedEarly: _e, erroredBecause: _c, ...rest } = result;
     const { verdict: _pv, verdictBasis: _pb, executionStatus: _ps, ...before } = plain;
     assert.deepEqual(rest, before);
   }
@@ -345,6 +347,9 @@ test("a record that says its approved checks could not all be carried out gives 
     assert.deepEqual(carried.verdictBasis, { observed, reason: `${ERRORED_REASONS.notCarriedOut} The comparisons alone: ${alone}`, notTrustedBecause: ERRORED_REASONS.observedNotTaken });
     assert.deepEqual(carried.approvedChecks, notCarriedOut(2));
     assert.deepEqual(carried.endedEarly, { reason: ERRORED_REASONS.notCarriedOut });
+    assert.equal(carried.erroredBecause, "approved-checks-not-carried-out");
+    // No other result has the field: not a plain one, and not one with approved checks that came to something.
+    assert.equal("erroredBecause" in remoteResult(run) || "erroredBecause" in remoteResult({ ...run, approvedChecks: approved(["failed", "verified"]) }), false);
     // The requirements and the coverage are those of the scenarios that ran, as they are without the error.
     assert.deepEqual([carried.requirements, carried.coverage, carried.steps], [remoteResult(run).requirements, remoteResult(run).coverage, remoteResult(run).steps]);
 
@@ -371,6 +376,7 @@ test("a record that says its approved checks could not all be carried out gives 
     assert.equal(worded.verdict, "errored");
     assert.doesNotMatch(JSON.stringify(worded), /149|<b>/);
     assert.ok(worded.verdictBasis.reason.startsWith(ERRORED_REASONS.notReported));
+    assert.equal(worded.erroredBecause, "approved-checks-not-reported");
   }
   // A run that had already reached its time limit keeps that as why it ended early; the error is its verdict.
   const late = remoteResult({ ...record([scenario("S1", "passed", 160)]), endedEarly: { reason: "The run reached its limit of 1 minute." }, approvedChecks: notCarriedOut(1), erroredBecause: "approved-checks-not-carried-out" });

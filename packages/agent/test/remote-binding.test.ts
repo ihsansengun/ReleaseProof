@@ -510,7 +510,7 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   const code = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // The three files that hand signed sets on, by every line of their code that names a binding, a set, or what
   // authorises one. The command builds no set: it hands the file's contents to the check and what stood to the run.
-  const either = new RegExp(`${second.source}|${refers.source}|isSignedSetFor|setsRefused`);
+  const either = new RegExp(`${second.source}|${refers.source}|isSignedSetFor|heldSets`);
   const named = (name: string) => code(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => either.test(line));
   assert.deepEqual(named("cli.ts"), [
     'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
@@ -521,19 +521,29 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     'import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";',
     'import type { BindingV2 } from "./binding-v2.ts";',
     "export type ApprovedSets = readonly SignedSetOf<Binding | BindingV2>[];",
-    "export function setsRefused(sets: unknown, request: Parameters<typeof isSignedSetFor>[1]): string[] {",
-    'return sets.every((set) => isSignedSetFor(set, request)) ? [] : ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"];',
+    "type OwnRun = Parameters<typeof isSignedSetFor>[1];",
+    "export function heldSets(given: unknown, run: OwnRun): { readonly sets: ApprovedSets } | { readonly refused: string[] } {",
+    'if (!sets.every((set) => isSignedSetFor(set, run))) return { refused: ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"] };',
+    // Asked a second time, of each set, at the moment it is carried out.
+    'if (!isSignedSetFor(set, of.run)) return { erroredBecause: "approved-checks-not-reported", reachedLimit };',
   ]);
   // The run asks, before anything starts, whether what it was handed are such sets, and refuses if not.
   assert.deepEqual(named(path.join("remote", "run.ts")), [
-    'import { carryOutApprovedChecks, setsRefused, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
-    "const refused = setsRefused(approvedSets, options.run.request);",
+    'import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
+    "const held = heldSets(options.approvedSets, options.run);",
   ]);
   // What says a set came out of the check is written where the check is, and said yes to nowhere else.
   const binding = code(path.join(src, "remote", "binding.ts"));
   assert.equal((binding.match(/authorisedSets\.set\(/g) ?? []).length, 1, "a set is noted as authorised in one place");
   assert.match(binding, /if \(reasons\.length > 0\) throw new RemoteRequestRefused\(reasons\);\n\s*\n?[^\n]*const forRun = runKeyOf\(request\);/, "a set is noted as authorised only after every refusal has had its turn");
   assert.doesNotMatch(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts"))).map(code).join("\n"), /authorisedSets/);
+  // And it says yes only for the run itself, under a key that run was authorised with: the keys are remembered
+  // where a run is made startable, in one place, and asked for here and nowhere else.
+  assert.match(binding, /return noted\.forRun === runKeyOf\(run\.request\) && startedWithKey\(run, noted\.keyId, noted\.key\);/);
+  const authority = code(path.join(src, "remote", "authority.ts"));
+  assert.equal((authority.match(/startedWith\.set\(/g) ?? []).length, 1, "the keys of a run are remembered in one place");
+  assert.match(authority, /started\.add\(authorised\);\n\s*startedWith\.set\(authorised, new Map\(trusted\)\);/);
+  assert.deepEqual(files.filter((file) => /startedWithKey/.test(code(file))).map((file) => path.relative(src, file)).sort(), [path.join("remote", "authority.ts"), path.join("remote", "binding.ts")]);
   // Trust is written in one place, as the constant false, and true nowhere: comments are left out before looking.
   const all = files.map(code).join("\n");
   assert.equal((all.match(/verdictsTrusted\s*:\s*true/g) ?? []).length, 0);

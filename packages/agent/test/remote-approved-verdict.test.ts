@@ -458,24 +458,30 @@ test("what counts the approved checks is used by the run that carries them out, 
   assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
   const lines = (name: string) => without(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => refers.test(line));
   // What carries the checks out counts them over the signed sets, with the records of the checks that were
-  // carried out to their end (or, if that pile is refused, with none), and hands on only what a result may carry. It builds no block of its own and reads none of the envelope.
+  // carried out to their end (or, if that pile is refused, with those of them that stand one by one), and hands
+  // on only what a result may carry. It builds no block of its own and reads none of the envelope.
   assert.deepEqual(lines("remote/approved-run.ts"), [
     'import { approvedChecksForResult, approvedChecksOf, type ApprovedChecks } from "./approved-verdict.ts";',
     'export type ApprovedChecksError = "approved-checks-not-carried-out" | "approved-checks-not-reported";',
     "readonly approvedChecks?: ApprovedChecks;",
     "readonly erroredBecause?: ApprovedChecksError;",
+    // Before a run starts: the sets alone must be something that can be counted.
+    "approvedChecksOf(sets, []);",
+    // The one place anything is counted: over the signed sets, and held to what a result may carry.
+    "function countable(sets: ApprovedSets, records: readonly CheckRecord[]): ApprovedChecks | undefined {",
+    "return approvedChecksForResult(approvedChecksOf(sets, records));",
     "export async function carryOutApprovedChecks(of: {",
-    "const approvedChecks = approvedChecksForResult(approvedChecksOf(of.sets, records));",
-    'return threw ? { approvedChecks, erroredBecause: "approved-checks-not-carried-out", reachedLimit } : { approvedChecks, reachedLimit };',
-    'return { approvedChecks: approvedChecksForResult(approvedChecksOf(of.sets, [])), erroredBecause: "approved-checks-not-carried-out", reachedLimit };',
+    'if (whole !== undefined) return threw ? { approvedChecks: whole, erroredBecause: "approved-checks-not-carried-out", reachedLimit } : { approvedChecks: whole, reachedLimit };',
+    "const approvedChecks = countable(of.sets, kept);",
+    'return approvedChecks === undefined ? { erroredBecause: "approved-checks-not-reported", reachedLimit } : { approvedChecks, erroredBecause: "approved-checks-not-carried-out", reachedLimit };',
   ]);
   // The record names the type and has the place, and the run puts there what was handed back, as it is.
   assert.deepEqual(lines("remote/run.ts"), [
     'import type { ApprovedChecks } from "./approved-verdict.ts";',
-    'import { carryOutApprovedChecks, setsRefused, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
+    'import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
     "approvedChecks?: ApprovedChecks;",
     "erroredBecause?: ApprovedChecksError;",
-    ": await carryOutApprovedChecks({ sets: approvedSets, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });",
+    ": await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });",
     "...(approved?.approvedChecks ? { approvedChecks: approved.approvedChecks } : {}),",
   ]);
   // The writer holds what the record has to the counting's own shape, and carries it under the second format
@@ -489,6 +495,7 @@ test("what counts the approved checks is used by the run that carries them out, 
     "const erroredReason = !errored ? undefined : approvedChecks === undefined ? ERRORED_REASONS.notReported : ERRORED_REASONS.notCarriedOut;",
     '? `${run.endedEarly.reason} ${run.approvedChecks === undefined ? "Not everything planned was run." : "Not everything planned or approved was carried out."}`',
     "formatVersion: approvedChecks === undefined ? REMOTE_RESULT_FORMAT_VERSION : REMOTE_RESULT_FORMAT_VERSION_2,",
+    '...(errored ? { erroredBecause: approvedChecks === undefined ? ("approved-checks-not-reported" as const) : ("approved-checks-not-carried-out" as const) } : {}),',
     "...(approvedChecks === undefined ? {} : { approvedChecks }),",
   ]);
   // The command prints the counts the result states, and nothing else of the block.

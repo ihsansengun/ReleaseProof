@@ -1673,7 +1673,9 @@ test("the runner is called by one part of the engine and by no run directly, and
   assert.deepEqual(carrying.split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
     'import { defaultLimitMs, type CheckRecord } from "./check.ts";',
     "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;",
+    "function countable(sets: ApprovedSets, records: readonly CheckRecord[]): ApprovedChecks | undefined {",
     "const records: CheckRecord[] = [];",
     "limitMs: Math.max(1, Math.min(defaultLimitMs(binding), left)),",
+    "const kept: CheckRecord[] = [];",
   ]);
 });

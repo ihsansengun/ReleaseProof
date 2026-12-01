@@ -25,12 +25,18 @@
  * A run that is also given the signed sets of approved checks for it carries
  * those checks out after its scenarios (approved-run.ts) and reports what they
  * came to beside the rest, in result format version 2. That is an observation
- * too: it says of itself that it is not trusted, and it never raises or lowers
- * what the comparisons gave. A run that is given none does none of this and
- * writes what it wrote before.
+ * too: it says of itself that it is not trusted, and what a check came to
+ * never raises or lowers what the comparisons gave. Two things about the
+ * checks do reach the verdict, and neither can make it better. A run whose
+ * approved checks could not all be carried out or counted ends in error: its
+ * verdict is `errored`, whatever the comparisons showed, which stay beside
+ * it. And a run that reaches its time limit while carrying its checks out
+ * ended early, so what its comparisons showed is not given as `passed`. A
+ * run that is given no signed sets does none of this and writes what it
+ * wrote before.
  */
 import { trustedRoutes, type EvidenceRoute } from "../execute/kept.ts";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { attribute } from "../analyse.ts";
@@ -42,7 +48,7 @@ import { isStartable, type AuthoritativeSnapshot, type StartableRun } from "./au
 import { RemoteRequestRefused, type AdmittedRun } from "./request.ts";
 import { remoteResult, REMOTE_VIEWPORT } from "./result.ts";
 import type { ApprovedChecks } from "./approved-verdict.ts";
-import { carryOutApprovedChecks, setsRefused, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
+import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
 
 /** The longest quote of approved text a requirement may carry. */
 const MAX_QUOTE = 600;
@@ -202,8 +208,11 @@ export type RemoteRunOptions = {
   now?: () => number;
   /**
    * The signed sets of approved checks for this run: exactly what `authoriseBindingsOfEitherVersion` returned
-   * for it, the very objects. Anything else (a set built by hand, a copy, a set authorised for another run) is
-   * refused before the run starts. Given, even as an empty list, the run carries the checks out after its
+   * for it, the very objects. Anything else (a set built by hand, a copy, a set authorised for another run, a
+   * set whose statement verified with a key this run was not authorised with, one set twice) is refused before
+   * the run starts. The run takes one frozen copy of the list and carries out only what is in that copy. What
+   * this shows of a set: it passed the signature check for this run under a key the run was authorised with.
+   * That those keys are the control plane's is for whoever names them when the run is authorised. Given, even as an empty list, the run carries the checks out after its
    * scenarios and writes result format version 2. Absent, the run is what it was before.
    */
   approvedSets?: ApprovedSets;
@@ -224,6 +233,14 @@ export type RemoteRunOptions = {
  * returns is still counted by the engine's own rules, and cannot make a result trusted.
  */
 export type RemoteRunTestHooks = { standInForCheck?: CarryOutOne };
+
+/** The run was carried out and what it found could not be written. Fixed words: no place on this machine is in them. */
+export class RemoteRunNotWritten extends Error {
+  constructor() {
+    super("The run's record and result could not be written to the output directory. Neither file was left there.");
+    this.name = "RemoteRunNotWritten";
+  }
+}
 
 const notExecuted = (scenario: Plan["scenarios"][number]["scenario"], baseUrl: string, reason: string, at: number): ScenarioResult => ({
   scenarioId: scenario.id,
@@ -250,10 +267,12 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
     throw new RemoteRequestRefused(["this run was not authorised to start"]);
   }
   // And whether each set of approved checks really came out of the check of the signed statements, for this run.
-  const approvedSets = options.approvedSets;
-  if (approvedSets !== undefined) {
-    const refused = setsRefused(approvedSets, options.run.request);
-    if (refused.length > 0) throw new RemoteRequestRefused(refused);
+  // The run keeps a frozen copy of its own of the list: what is checked here is what is carried out later.
+  let approvedSets: ApprovedSets | undefined;
+  if (options.approvedSets !== undefined) {
+    const held = heldSets(options.approvedSets, options.run);
+    if ("refused" in held) throw new RemoteRequestRefused(held.refused);
+    approvedSets = held.sets;
   }
   // Checked here as well as by the command, so that no caller can skip either.
   const cannot = unsupported(options.run);
@@ -341,7 +360,7 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   const approved =
     approvedSets === undefined
       ? undefined
-      : await carryOutApprovedChecks({ sets: approvedSets, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });
+      : await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });
   if (approved?.reachedLimit) endedEarly ??= { reason: limitReached };
 
   const run: RemoteRun = {
@@ -374,17 +393,22 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   };
   // Both files are made whole before either is written: nothing that can be found wrong with the record or the
   // result is found between the two. The result is what the run found, in the format a control plane reads; the
-  // record is the working behind it.
+  // record is the working behind it. Each is written under another name first and then given its own, so that
+  // neither is ever there half written, and a failure leaves neither behind.
   const files = [
     ["remote-run.json", `${JSON.stringify(run, null, 2)}\n`],
     ["result.json", `${JSON.stringify(remoteResult(run), null, 2)}\n`],
   ] as const;
+  const at = (name: string) => path.join(options.outDir, name);
+  const unfinished = (name: string) => at(`.${name}.unfinished`);
   try {
-    for (const [name, text] of files) await writeFile(path.join(options.outDir, name), text);
-  } catch (error) {
-    // Only writing itself failed. One file without the other says less than neither: both are taken away.
-    for (const [name] of files) await rm(path.join(options.outDir, name), { force: true }).catch(() => {});
-    throw error;
+    for (const [name, text] of files) await writeFile(unfinished(name), text);
+    for (const [name] of files) await rename(unfinished(name), at(name));
+  } catch {
+    // Only writing itself failed. One file without the other says less than neither: both are taken away. What
+    // is said of it is fixed: the failure's own words name places on this machine.
+    for (const [name] of files) for (const file of [unfinished(name), at(name)]) await rm(file, { force: true }).catch(() => {});
+    throw new RemoteRunNotWritten();
   }
   return run;
 }

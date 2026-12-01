@@ -384,6 +384,18 @@ declare const startable: unique symbol;
 export type StartableRun = AuthorisedRun & { readonly [startable]: true };
 
 const started = new WeakSet<object>();
+/** The keys each startable run was authorised with: a copy made when it was, so that a key added to the caller's map afterwards is not among them. */
+const startedWith = new WeakMap<object, ReadonlyMap<string, KeyObject>>();
+
+/**
+ * Whether this key, under this id, is one of the trusted keys this exact run was authorised with by
+ * `authoriseForExecution` in this process. False for anything that did not come out of it.
+ */
+export function startedWithKey(run: unknown, keyId: string, key: KeyObject): boolean {
+  if (typeof run !== "object" || run === null) return false;
+  const held = startedWith.get(run)?.get(keyId);
+  return held !== undefined && held.equals(key);
+}
 
 /** Whether this exact object was returned by `authoriseForExecution` in this process. */
 export function isStartable(run: unknown): run is StartableRun {
@@ -441,5 +453,6 @@ export function authoriseForExecution(
     throw new RemoteRequestRefused(["this run has already been started once, and a run starts once"]);
   }
   started.add(authorised);
+  startedWith.set(authorised, new Map(trusted));
   return authorised as StartableRun;
 }

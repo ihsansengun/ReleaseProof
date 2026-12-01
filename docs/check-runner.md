@@ -292,8 +292,12 @@ Set by the owner on 23 November 2026. None is met by this code.
 
 ## What it does not do yet
 
-- **Being part of a run.** Checks are not yet carried out before a plan's
-  steps, and nothing is written to a run's working record.
+- **Being part of a run, in full.** Since 1 December 2026 a remote run that
+  is given signed sets carries their checks out, after its scenarios and not
+  before a plan's steps, through the part that gives the runner its browser
+  (`docs/remote-result-format.md`). The run's working record holds what the
+  checks came to as counted; the runner's own record of each check (its
+  readings, its counts of requests) is not written there.
 - **Pictures.** The runner keeps none.
 
 ## Limits to know about

@@ -22,7 +22,7 @@ import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
 import { remoteResult } from "./remote/result.ts";
-import { loadRemoteRecording, runRemote, unsupported } from "./remote/run.ts";
+import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";
 import { loadRemoteRequest, RemoteRequestRefused } from "./remote/request.ts";
 import { Scenario, Step, type RunReport, type ScenarioResult } from "./schema.ts";
 
@@ -55,6 +55,9 @@ const USAGE = `Usage:
         before it starts. The checks are carried out after the scenarios, in
         a browser that can reach nothing but the target, and reported beside
         them, not trusted as a verdict. Without it the run has none
+        Exit status: 0 when a result was written, whatever its verdict
+        (failed and errored included: read the verdict from result.json);
+        2 when the run was refused or nothing could be written
   releaseproof check-remote-request <request.json> --integrity-only
         format, target and hashes only. Authority is NOT checked
 
@@ -300,8 +303,14 @@ async function main(): Promise<number> {
           : `Verdict: ${stated.verdict}${stated.verdict !== stated.verdictBasis.observed ? ` (the comparisons alone: ${stated.verdictBasis.observed}; not trusted as a verdict yet)` : ""}. ${stated.verdictBasis.reason}`,
       );
       console.log(`Written to ${path.join(values.out!, "result.json")}, with the working behind it in remote-run.json.`);
+      // A result was written: that is what this status says, whatever the verdict in it, an errored one included.
       return 0;
     } catch (error) {
+      // The run was carried out and nothing could be written: said in the engine's fixed words, with no place in them.
+      if (error instanceof RemoteRunNotWritten) {
+        console.error(error.message);
+        return 2;
+      }
       if (!(error instanceof RemoteRequestRefused)) throw error;
       console.error(error.message);
       return 2;

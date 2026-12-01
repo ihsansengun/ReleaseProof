@@ -18,8 +18,8 @@
  * A run whose approved checks could not be carried out or counted still
  * writes a result: its verdict is `errored`, for a reason in the engine's own
  * fixed words, with every approved check that was not carried out reported
- * unverified, as not carried out, and every check that was carried out to
- * its end before the error as it was counted; or, if nothing could be
+ * unverified, as not carried out (so is one whose record could not be
+ * counted), and every other check as it was counted; or, if nothing could be
  * counted, without the approved checks, as version 1, saying so. What the comparisons alone showed stays beside it.
  *
  * Two things are kept apart throughout, because they are different facts:
@@ -92,6 +92,13 @@ export type RemoteResult = {
   };
   executionStatus: ExecutionStatus;
   endedEarly?: { reason: string };
+  /**
+   * Present exactly when the run ended in error over its approved checks, and then one of two fixed codes, so
+   * that a reader need not match a sentence: `approved-checks-not-carried-out` (the result is format version 2
+   * and lists every check) or `approved-checks-not-reported` (the result is format version 1 and lists none,
+   * although the run had approved checks). Absent from every other result.
+   */
+  erroredBecause?: "approved-checks-not-carried-out" | "approved-checks-not-reported";
   /**
    * Format version 2 only. What the approved checks of the run came to, counted over the signed sets: each
    * check by the hash of its exact binding, with its outcome and, where it says nothing, one fixed reason; the
@@ -174,7 +181,7 @@ const WORST_FIRST: Verdict[] = ["failed", "errored", "blocked", "unverified", "p
  */
 export const ERRORED_REASONS = {
   /** The result carries the approved checks: those carried out before the error as counted, every other unverified as not carried out. */
-  notCarriedOut: "The run ended in error: not all of its approved checks could be carried out or counted. A check that was not carried out is reported as unverified, not carried out.",
+  notCarriedOut: "The run ended in error: not all of its approved checks could be carried out or counted. A check that was not carried out, or whose record could not be counted, is reported as unverified, not carried out.",
   /** Not even that could be counted: the result is format version 1 and lists no approved check. */
   notReported: "The run ended in error: its approved checks could not be carried out or counted, and could not be reported. This result does not list them.",
   /** Why what the comparisons showed is not the verdict of such a run. */
@@ -462,6 +469,8 @@ export function remoteResult(run: RemoteRun): RemoteResult {
     },
     executionStatus: executed.length === 0 ? "nothing executed" : endedEarly ? "ended early" : "completed",
     ...(endedEarly ? { endedEarly } : {}),
+    // Said from what this result carries, not copied from the record.
+    ...(errored ? { erroredBecause: approvedChecks === undefined ? ("approved-checks-not-reported" as const) : ("approved-checks-not-carried-out" as const) } : {}),
     ...(approvedChecks === undefined ? {} : { approvedChecks }),
     producer: { name: "releaseproof-engine", resultSchema: REMOTE_RESULT_SCHEMA, kind: "remote-run", executionMode: run.executionMode },
     workspaceId: run.workspaceId,
