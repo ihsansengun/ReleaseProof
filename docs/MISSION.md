@@ -442,16 +442,34 @@ the dashboard changes of the table above; it was not gone through item by item f
   statement 1, "The results page of the prepared run Checkout loyalty points shows 2 requirements as
   verified."; statement 2, "The results page of the prepared run Checkout loyalty points shows 1 requirement
   as unverified."; statement 8, "The overview of the prepared workspace shows 8 requirements as verified."
-  With the approval, in the owner's words: "Preserve the exact wording and expected behaviour of statements 1,
+  With the approval, in the owner's words (six points of a list, run together here): "Preserve the exact wording and expected behaviour of statements 1,
   2 and 8. Do not treat the remaining six statements as approved. Use ReleaseProof to test its own dashboard
   as soon as the necessary execution path is ready. Record any unsupported checks honestly as Unverified.
   Continue conventional tests and independent security reviews. Keep trusted verdicts disabled." And:
   "Prioritise connecting the real control plane, dispatcher and worker so these approved dashboard tests can
   execute end to end. Do not apply hosted database migrations or incur new costs without my approval."
   What this is and is not: the wording of three statements is approved. Statements 3, 4, 5, 6, 7 and 9 of that
-  file are still proposals. No check has been written for the three from this approval yet (an earlier trial
-  used wordings and checks nobody had approved); a check for each still has to be proposed and approved on the
+  file are still proposals. No check has been written for the three from this approval yet (an earlier trial carried the statements out before anyone had approved them, with checks nobody had reviewed); a check for each still has to be proposed and approved on the
   approval screen, by its rules; nothing has been run with them; nothing is trusted.
+  The approval is not recorded here as an answer to the open question below of whether a prepared sample may
+  show a plain "Passed" and "Verified": that is still the owner's to rule.
+- **Decided, 1 December 2026. How a run of approved checks is started, signed and carried out, for the
+  prototype.** Four questions were put to the owner, each with two options, and the owner chose the first of
+  each. The options as they were put:
+  - Who may start a run of approved checks: "Workspace owner". A signed-in owner of the workspace starts a
+    run for their own project in the dashboard; the backend dispatches on their behalf and the database checks
+    that they own that workspace. (Not chosen: an operator's tool only.)
+  - Where the key lives that signs what the engine is handed: "Dashboard backend". The backend holds one
+    signing key as a new secret, a local value for now and nothing hosted; at dispatch it checks each stored
+    approval again with the engine's rules and signs exactly those checks. (Not chosen: keep the stand-in.)
+  - How a worker shows who it is: "Per-run secret, stated limit". Today's design is kept for the prototype,
+    and the limit is stated on reports and in this record: where a result came from rests on whoever received
+    the run's secret. (Not chosen: an enrolled worker identity, which is still needed before a result could
+    be trusted.)
+  - Where the worker runs: "Local machine, no cost". A local process beside the dashboard and the database;
+    no hosting, no new cost, nothing applied to a hosted database. (Not chosen: hosted on Fly.io.)
+  None of this is built at the time of writing. None of it turns trust on, and none of it is approval to host
+  anything, to apply a migration to a hosted database or to spend money.
 - Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
   rule). Still open.
 - **Decided in principle, 1 December 2026. How a person's data is erased.** In the owner's words: "Design
