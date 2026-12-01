@@ -2,8 +2,8 @@
 
 Status: **design only. Nothing here is implemented.** Trusted verdicts stay
 disabled. Nothing here is applied to a hosted database, deployed, or given a
-production credential. It was reviewed independently once, and this text is
-the revision after that review.
+production credential. It was reviewed independently twice, and this text is
+the revision after the second review.
 
 This note is stage 7 of [TRUSTED-BINDING.md](TRUSTED-BINDING.md) ("Result
 authenticity" and "Stages"). The engine's half exists and is used by nothing:
@@ -112,7 +112,7 @@ Who can do what today, and after this stage.
 | Holder of a run's worker credential | Does not exist | Before the worker claims: registers a key of their own and submits a result that checks out. After the worker claims: can end the run in error, which destroys one real result, and nothing else |
 | The page under test, having taken over the engine | Makes the engine write any untrusted result | Holds the run's private key and signs what it likes. Never holds the credential. Can name evidence ids of another run (see "Evidence"). Residual risk 7 of TRUSTED-BINDING stands |
 | Holder of `run_dispatcher` | Issues a token for any queued run in any workspace and writes its result | Dispatches any queued run in any workspace with sets of their choosing, takes the credential, registers a key and records a result that reads "Signature checked". **Total for where a result came from, and across workspaces** |
-| The backend, compromised | Has the publishable key only | Sees every credential in transit. Can record "signature checked" for every run that submits while it is compromised, and end any such run in error. The page's own check (see "Recording") still refuses to show a signature that does not verify |
+| The backend, compromised | Has the publishable key only | Sees every credential in transit. Can record "signature checked" for every run that submits while it is compromised, and end any such run in error. Once the backend is sound again, the page's own check shows such a row as not checking out. While it is compromised, nothing it shows can be relied on |
 | Holder of the gateway's database password alone | Does not exist | A connection, and refusal rows against a run id they know, up to the cap. Nothing else. See "What a leak gives" |
 | Someone who reads logs | Finds no token in what the dashboard writes. **PostgreSQL may log it**: see "Logs" | The same, for the credential and the result's bytes |
 | Someone who reads the database | Finds token hashes only | Finds credential hashes and public keys only. Nothing that signs |
@@ -131,8 +131,9 @@ Who can do what today, and after this stage.
 - **Lifetime, fixed at dispatch and by the database's clock**:
   `claim_by = dispatched_at + 5 minutes`;
   `expires_at = dispatched_at + least(max_minutes + 20 minutes, 24 hours)`.
-  The caller cannot choose either. A key not registered by `claim_by` leaves
-  the credential dead. A run with a huge `max_minutes` still gets 24 hours.
+  The caller cannot choose either. After `claim_by` no key can be registered.
+  A credential with no key is then good for one thing until `expires_at`: an
+  error report. A run with a huge `max_minutes` still gets 24 hours.
 - **Where it lives**: in the worker's control process only. It never enters
   the run machine, the engine's request file or a log.
 - **The token**: an envelope run has no ingestion token. `dispatch_run`
@@ -187,10 +188,12 @@ is a matter for hosting and is not designed here.
 ### Verification: the backend checks one thing, the database the rest
 
 **The backend** (`node:crypto` and the engine's own code, carried as a kit)
-checks shape and signature only:
+checks shape, key and signature only:
 
 1. The envelope parses as `ResultEnvelope`. If not: `malformed`.
-2. The signature verifies over `signedEnvelopeText` with `publicKey`. If not:
+2. `publicKey` is an Ed25519 public key. If not (the engine's `key`
+   refusal): `malformed`.
+3. The signature verifies over `signedEnvelopeText` with `publicKey`. If not:
    `signature`.
 
 It then calls `worker_api.submit_signed_result` every time, with what it
@@ -223,7 +226,9 @@ Inside, in this order. It is the order `ingest_run_result` has today:
 4. The credential is not used and not expired. A key is registered. The run
    is `running`.
 5. `p_backend_found` is `stands`, or the refusal is `envelope_malformed` or
-   `envelope_signature` as the backend found.
+   `envelope_signature` as the backend found. Any other value, a null, or
+   `stands` with a null envelope is refused as `envelope_malformed`. Nothing
+   but the exact word `stands` goes on.
 6. `p_verified_with_key` is the registered key. Otherwise `unexpected_key`.
 7. The envelope's ids, compared as lower-case text, are the run, its
    workspace and the project stored at dispatch. Its snapshots and sets are
@@ -257,6 +262,8 @@ signature verifies with the registered key. It cannot check that itself.
 - The database hashes each `bytea` and compares it with the envelope's value,
   and stores `encode(bytes, 'base64')` of the bytes it hashed.
 - An entry of the result whose bytes do not travel is stored without a body.
+- Arrays of unequal length, a reference twice, or a result entry that has
+  both a `body` of its own and travelling bytes: `envelope_evidence`.
 - The engine decides which evidence travels and signs that list. The control
   process maps each reference to a file with the checks
   `scripts/ingest-local-run.mjs` makes today: the real path is inside the
@@ -280,8 +287,16 @@ and the hash of the result's bytes.
 **The page checks the signature again each time it shows the row**, with the
 same carried code and no secret. It writes "Signature checked" only if the
 stored signature verifies with the stored key. A row recorded falsely, by a
-stolen password or a compromised backend, then never displays as checked, and
-`envelope_checked_at` is not the one thing a later stage would rest on.
+stolen password, or by a backend that was compromised and is no longer, then
+does not display as checked, and `envelope_checked_at` is not the one thing a
+later stage would rest on.
+
+- The kit uses `node:crypto` and is imported only from server code
+  (`import "server-only"`, the Node runtime, never a client component).
+- The check runs on the run's own page only. Lists of runs do not select
+  `envelope`, which can hold 2,000 evidence entries.
+- It verifies the stored `envelope` with `envelope_public_key` of the same
+  row. The cost is one Ed25519 verification a view.
 
 What that check can and cannot repeat:
 
@@ -302,7 +317,7 @@ same), 409 for a conflict or a closed run, 422 otherwise.
 
 | Reason recorded | When |
 |---|---|
-| `invalid_credential`, `expired_credential` | Wrong hash; past `claim_by` or `expires_at`, or used |
+| `invalid_credential`, `expired_credential` | Wrong hash; a key offered past `claim_by`; anything past `expires_at`; used |
 | `key_already_registered`, `key_reused`, `invalid_key` | See "Key registration"; not 32 bytes in base64url |
 | `no_key_registered` | A result before any key |
 | `envelope_malformed`, `envelope_signature` | As the backend found |
@@ -332,15 +347,24 @@ After that a refusal is still answered but no longer recorded.
 `POST /api/worker/runs/{runId}/ended` with the credential and one reason from
 a fixed list: `engine_error`, `time_limit`, `machine_lost`, `result_unsafe`,
 `key_refused`. No free text. `worker_api.report_run_ended_in_error` sets the
-run to `failed`, writes `public.run_failures` and uses the credential up. A
-run with a result is refused (`run_closed`); a result after it is refused the
-same way.
+run to `failed`, writes `public.run_failures` and uses the credential up.
+
+- It is accepted until `expires_at` for a run that is `queued` or `running`,
+  with a key or without one, before `claim_by` or after. A worker whose
+  machine never started can so report `machine_lost`.
+- A report for a run that has a result is refused as `run_closed`.
+- A result after a report meets a used credential at step 4 and is refused as
+  `expired_credential`, which the worker sees as `invalid_credential` (401).
 
 **A worker that says nothing is deferred.** No function sets such a run to
 `failed`: it would have no caller and nothing to schedule it. `expires_at` is
 kept in `run_dispatches`, and the page says "No result arrived in time" for a
-run past it with no result. That is safe: the page states a fact it can read,
+run past it with no result. What it gives: the page states a fact it can read,
 no verdict is made up, and a late result is refused by the expired credential.
+What it does not give: a record. The run stays `queued` or `running` in the
+database. **This narrows the owner's rule "the control plane should still
+record that the run ended in error" until a dispatcher exists to record it.**
+It is put to the owner as open question 6, not decided here.
 
 ### What is stored at dispatch, and what that is worth today
 
@@ -392,7 +416,7 @@ PostgreSQL cannot verify Ed25519, with or without `pgcrypto`. The choices:
 | (c) The database verifies an HMAC | A per-run secret; `pgcrypto`'s `hmac` over the signed text | No new credential at all; one atomic function | The database must keep the secret in clear, so whoever reads it can forge until the run closes. Nobody without that secret can check a stored result again. Not a signing key, which is what was approved. The engine's half is rewritten |
 | (d) Both | Ed25519 in the backend, HMAC in the database | The database gates acceptance by itself | Still needs (a)'s credential to record that the signature was checked. Without it, (d) is (c). A second key in the engine |
 | (e) A gateway secret as an argument | The backend passes a secret of its own to functions served by the data interface; the database stores its hash | No login role, no pooled connection | The functions are open to `anon`, and the secret travels in every request to the data interface. Not preferred |
-| pgsodium | Ed25519 verified inside the database | No credential, atomic | Not installed in the PostgreSQL 16 this was drafted beside. Reported as being retired by the vendor (not verified). The backend would not be the component |
+| pgsodium | Ed25519 verified inside the database | No credential, atomic | Not in a plain PostgreSQL (checked on version 16). Whether the local stack's PostgreSQL 17 image carries it is not verified. Reported as being retired by the vendor (not verified). The backend would not be the component |
 
 **Recommendation: (a), with two rules that shrink what the secret is worth.**
 It is a recommendation. The decision is the owner's: see open question 1.
@@ -409,7 +433,9 @@ the backend.
 **What a leak of the password gives, exactly.** A connection as
 `worker_gateway`, which reads no table, and the use of that connection. With
 no worker credential: refusal rows against known run ids, up to the cap. With
-a live credential for a run whose key is registered: a result recorded with
+a live credential: also `envelope_malformed` and `envelope_signature` rows at
+will, up to the same cap; and, for a run whose key is registered, a result
+recorded with
 the envelope columns set and no valid signature, if it passes every check the
 database makes itself. That is one run per stolen credential, never
 `verdictsTrusted: true` (the constraint stands), and the page does not show
@@ -429,7 +455,7 @@ its tables hold rows. Nothing is applied to a hosted database.
 
 | Object | What | Who may use it |
 |---|---|---|
-| Schema `worker_api` | Holds every function below. Not among the schemas the data interface serves (`supabase/config.toml` lists `public` only) | Usage: `run_dispatcher`, `worker_gateway` |
+| Schema `worker_api` | Holds every function below. Not among the schemas the data interface serves (`supabase/config.toml` lists `public` only) | Usage: `run_dispatcher` from the first migration (D1); `worker_gateway` added by the second (D3) |
 | Role `worker_gateway` | Made `nologin`, `noinherit`, with no table right, and left so by the migration. A local script gives it `login` and a local password, on the local stack only | The backend |
 | Role `envelope_recorder` | `nologin`. Owns `submit_signed_result`. Holds the only right to insert the envelope columns | Nothing logs in as it |
 | `public.run_dispatches` | One row a run: project, origin, the two times, snapshots, sets. Never changed | Members read |
@@ -441,6 +467,11 @@ its tables hold rows. Nothing is applied to a hosted database.
 | `public.issue_run_ingest_token` | One line more: refuses a dispatched run | As today |
 | `worker_api.register_run_key`, `submit_signed_result`, `report_run_ended_in_error` | Each takes the run and the credential first | `worker_gateway` only |
 
+Every `worker_api` function is `security definer` with
+`set search_path = pg_catalog, pg_temp`, and writes every name with its
+schema. `dispatch_run`, `register_run_key` and `report_run_ended_in_error` are
+owned by `ingestion`, which is given the rights on the new tables that they
+need and no more. `submit_signed_result` is owned by `envelope_recorder`.
 Every new function is revoked from `public`, `anon`, `authenticated` and
 `service_role`. Each migration's pull request updates the lists in
 `tests/db/security.test.ts`, which already names every function's callers and
@@ -453,8 +484,9 @@ of keys of its own: a member sees a run's key on its result row.
 `signedEnvelopeText`, `signResultEnvelope`, `ResultEnvelope` and
 `ENVELOPE_REFUSALS` are used as they are. `envelopeProblems` stays the
 engine's statement of every check and is not what the dashboard runs: the
-database makes the checks after the signature, and the negative suite below
-has a test for each of its refusals. What must change:
+database makes the checks after the signature. So that the SQL and the
+engine's second half cannot drift apart, D3 runs the kit's refusal vectors
+against the database function. What must change:
 
 1. **Move the envelope into a module of its own** (`remote/envelope.ts`),
    exported again from `approved-verdict.ts`. No behaviour changes. Reason:
@@ -519,7 +551,7 @@ It does not prove:
   the claim is the worker, as far as the server can tell;
 - that the dispatcher was honest. Whoever can dispatch can make a result of
   their own read "Signature checked", in any workspace;
-- that the backend was honest, beyond the signature the page checks again;
+- that the backend is honest: it both checks and shows;
 - that the worker was not taken over. A page that owns the engine signs what
   it likes;
 - that the result is correct;
@@ -540,7 +572,8 @@ It does not prove:
 ## Stages of implementation
 
 Six pull requests, each reviewed on its own. `npm run db:start` is the local
-Supabase stack, and CI runs the same. No new test needs the data interface:
+Supabase stack (PostgreSQL 17, `supabase/config.toml`), and CI runs the same.
+No new test needs the data interface:
 every new function is called over a direct connection, and that no key can
 reach one is tested with `has_function_privilege` in `tests/db`.
 
@@ -548,9 +581,9 @@ reach one is tested with `has_function_privilege` in `tests/db`.
 |---|---|---|---|
 | E1 | engine | The envelope in its own module; the named signature check; the kit and its vectors | No |
 | E2 | engine | `run-remote` makes the key and signs, behind a switch; which evidence travels | No |
-| D1 | dashboard | Migration: `worker_api`, `run_dispatches`, the credential, `dispatch_run`; the token and the dispatch exclude one another; the logging check | No |
+| D1 | dashboard | Migration: `worker_api` (usage to `run_dispatcher` only), `run_dispatches`, the credential, `dispatch_run`; the token and the dispatch exclude one another; the logging check | No |
 | D2 | dashboard | The carried kit, the pure signature check, the wording and its tests. No database, no route | No |
-| D3 | dashboard | Migration: `worker_gateway`, the claim, the error report, the envelope columns, the narrowed insert right, `submit_signed_result` | **Yes** |
+| D3 | dashboard | Migration: `worker_gateway` and its usage of `worker_api`, the claim, the error report, the envelope columns, the narrowed insert right, `submit_signed_result`; the kit's refusal vectors run against that function | **Yes** |
 | D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | **Yes** |
 
 E1, E2, D1 and D2 are built first. A credential and a dispatch record are
@@ -563,7 +596,8 @@ D4 needs no new credential there.
 Each is a named test. Each must end refused with the reason given, store
 nothing, and leave the run and the credential as they were.
 
-- **Credential:** none; wrong; another run's; expired; past the claim limit;
+- **Credential:** none; wrong; another run's; expired; a key offered past
+  the claim limit;
   a huge `max_minutes` (still ends in 24 hours); used after an error report;
   an ingestion token presented as one.
 - **Key:** a second key for a run; another run's key; not 32 bytes; no
@@ -582,8 +616,9 @@ nothing, and leave the run and the credential as they were.
   error).
 - **Replay:** the same result again (`already_accepted`, nothing written,
   with the used credential); another result with the used credential
-  (`result_conflict`); a result after an error report and the reverse; both
-  at once (one wins, the other is refused).
+  (`result_conflict`); a result after an error report (`expired_credential`);
+  an error report after a result (`run_closed`); both at once (one wins, the
+  other is refused).
 - **The path:** each worker function is denied to `anon`, `authenticated`,
   `service_role` and `run_dispatcher`; `worker_api` is not served by the data
   interface; `ingestion` cannot insert an envelope column; `worker_gateway`
@@ -593,7 +628,13 @@ nothing, and leave the run and the credential as they were.
 - **Dispatch:** a snapshot of another workspace or project, with another
   hash, or whose approval was withdrawn; an origin that is not the
   environment's; a set for a snapshot not listed.
-- **Ended in error:** a reason not in the list; free text; twice.
+- **Ended in error:** a reason not in the list; free text; twice; past
+  `expires_at`. Accepted, as positive cases: with no key before `claim_by`,
+  and with no key after it.
+- **What the backend found:** a fourth word; a null; `stands` with a null
+  envelope (each `envelope_malformed`); a key that is not Ed25519.
+- **Evidence lists:** arrays of unequal length; a reference twice; a result
+  entry with a `body` of its own and travelling bytes.
 - **Logs:** the handlers, run against each refusal above, write neither the
   credential, the key, the envelope nor the body; the database's settings
   write no parameter.
@@ -630,15 +671,18 @@ bytes; the same key registered twice.
 4. **The token path for remote runs.** Once dispatch exists, should every
    `remote` and `repository` run need an envelope, and the token be left to
    stub runs? *Blocked:* nothing now.
-5. **The time to claim.** Five minutes from dispatch. *Blocked:* nothing; it
-   is a constant in D1.
-6. **The cap on a credential's life.** `max_minutes` plus 20 minutes, and
-   never more than 24 hours, which is the token's bound today. The run form
-   allows 120 minutes at most, so a cap near two and a half hours would also
-   do. *Blocked:* nothing; it is a constant in D1, and the cap must be settled
-   before anything is hosted.
-7. **A re-check that nobody schedules.** The first draft had a script that
+5. **A re-check that nobody schedules.** The first draft had a script that
    checked stored signatures again, and nobody to run it. This draft has the
    page check each time it shows a row, which answers that for what a person
    sees. What remains: whether a sweep of every stored row is also wanted
    before stage 9. *Blocked:* nothing now.
+6. **A worker that says nothing is shown, not recorded.** The page says "No
+   result arrived in time"; the database keeps no record that the run ended,
+   which is less than the standing rule asks. Is that enough until a
+   dispatcher exists to record it? *Blocked:* nothing.
+
+**Defaults the owner may change, to be confirmed before anything is hosted.**
+These are not questions, and D1 is built with them as constants: five minutes
+from dispatch to register a key; a credential's life of `max_minutes` plus 20
+minutes, never more than 24 hours (the token's bound today; the run form
+allows 120 minutes at most, so about two and a half hours would also do).
