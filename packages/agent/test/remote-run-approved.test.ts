@@ -864,6 +864,15 @@ test("only the engine's tests stand in for what carries a check out: every call 
     ["cli.ts", "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }) });"],
     [path.join("remote", "run.ts"), "export async function runRemote(options: RemoteRunOptions, forTestsOnly?: RemoteRunTestHooks): Promise<RemoteRun> {"],
   ]);
+  // Outside the source one file more calls it: the demonstration against the synthetic shop, which a person runs
+  // by hand. It names it in two lines, where it takes it in and where it calls it, with its options and nothing
+  // after them, and names the second argument by none of its names.
+  const demonstration = path.resolve(src, "..", "..", "..", "eval", "demonstrations", "shop-approved", "run.mts");
+  assert.deepEqual(lines(demonstration, /\brunRemote\b/), [
+    'import { checkedRecording, runRemote } from "../../../packages/agent/src/remote/run.ts";',
+    "await runRemote({ run: startable, recording, outDir, approvedSets });",
+  ]);
+  assert.doesNotMatch(readFileSync(demonstration, "utf8"), hooks);
   // Nor is the module that holds it taken in whole, or by a name put together, anywhere in the source.
   assert.deepEqual(files.filter((file) => /import\s*\*|import\(|require\(/.test(without(file)) && /remote\/run|\.\/run\.ts/.test(without(file))).map((file) => path.relative(src, file)), []);
   // What carries the checks of a run out is called in one place, by the run; and where it is told what to carry

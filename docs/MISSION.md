@@ -41,7 +41,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | merged (#69) |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
 | Binding format V2, stage 3a | Version 2's hashes; a signed statement may name version 2; refused unless made under this engine's wording and list versions and rendered as this engine renders it | merged (#70) |
-| Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand; says of itself that it is not trusted | merged (#74); the statements it checks await the owner's approval |
+| Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand, through a remote run that carries its approved checks out; says of itself that it is not trusted | merged (#74); changed on 1 December 2026 to the two statements the owner approved that day, word for word (not merged yet). How each is checked was approved by nobody through the approval screen |
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
 | Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | merged (#81), on the owner's rules of 29 and 30 November 2026; reviewed with no blocker or high open |
@@ -206,8 +206,10 @@ plane and no customer's run does.
    row without the dashboard.
 3. **A result that carries the approved checks** (stage 6). The format exists (version 2), the writer carries
    what a run record holds, and a remote run that is given signed sets carries the checks out and puts what
-   they came to there (this change). Such a run is started only by the `run-remote` command, by hand, with
-   binding statements signed by a trusted key. Still to do: the dashboard's ingestion of version 2, refusing
+   they came to there (this change). Such a run is started by the `run-remote` command, by hand, with
+   binding statements signed by a trusted key; and by the demonstration script
+   (`eval/demonstrations/shop-approved`), by hand, which makes the same calls with a stand-in key of its own. By
+   nothing else. Still to do: the dashboard's ingestion of version 2, refusing
    trust, and its rendering, untrusted; an errored result of such a run shown as errored; and an independent
    review of this change.
 4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
@@ -250,9 +252,16 @@ plane and no customer's run does.
   and uncovered until actually tested." (The owner's instruction of 30 November 2026 led to this wording: "For
   statement 2, distinguish purchase points from the total balance. If the intended total includes 100 welcome
   points and 49 purchase points, the total is 149. Keep the original 124-point requirement separate and
-  uncovered until it is actually tested.") Not done yet: the demonstration script
-  (`eval/demonstrations/shop-approved`) still checks the earlier wording ("49 potential loyalty points") and
-  still says its statements are not approved. It is to be changed to the approved statements, word for word.
+  uncovered until it is actually tested.") Done, 1 December 2026: the demonstration script
+  (`eval/demonstrations/shop-approved`) carries the two approved statements word for word, through a remote
+  run that carries its approved checks out, and keeps the 124-point requirement in its text with no check
+  bound to it. Run twice against each shop: on the shop as it is, both checks verified; on the copy with the
+  deliberate fault, both unverified and neither failed (`read-given-up` for the subtotal, with another value
+  seen; `condition-not-met` for the points). Not trusted. The owner approved the statements; how each is
+  checked (the element read, the steps, the times) was written by the demonstration's author and approved by
+  nobody through the approval screen. It is signed with the script's own stand-in key; the stand-in also gave
+  the approver's affirmations. The earlier script (`eval/demonstrations/shop-protected`) still carries
+  the earlier wording of statement 2 ("49 potential loyalty points"), which is not the approved statement.
 - **Decided, 1 December 2026. Whether a draft's marks may be shown to an approver as a proposal.** In the
   owner's words: "AI may suggest governing-text selections, but a human must explicitly review and approve
   them." As built (dashboard #27), the page starts from no marks, reads none from a proposal or an address,
