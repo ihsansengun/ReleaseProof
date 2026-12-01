@@ -103,7 +103,8 @@ What a reader must hold to:
   lists exactly those sets and checks. That holds which checks are listed.
   It holds no outcome, a set's hash is as the dispatcher declared it, and
   the hash stored with an approval is as its writer stated it. No hosted
-  server does any of this, and nothing is trusted for it.
+  server does any of this (the authors' statement; see MISSION, "Open for
+  the owner"), and nothing is trusted for it.
 
 ### How a run carries its approved checks out
 
@@ -221,7 +222,8 @@ server that checks an envelope is the dashboard, on a local database**: it
 stores what a run was dispatched with, registers a run's key and checks an
 envelope. (The engine's own demonstration, `eval/demonstrations/shop-approved`,
 also checks one, against the script's own values and with no server.) No
-hosted server does this, and nothing is trusted for it. The engine contacts
+hosted server does this (the authors' statement; see MISSION, "Open for the
+owner"), and nothing is trusted for it. The engine contacts
 no server and holds no credential, with the switch on or off.
 
 **What the envelope shows, and all it shows:** that `result.json`, and each
@@ -263,7 +265,8 @@ reads the file as soon as it is there and registers the key with the server
 before it submits anything; a server takes a key before it takes a result,
 and refuses a result signed with a key that was never registered for the
 run. The dashboard's backend does this on a local database only; no hosted
-server does this (in the dashboard's preview mode the routes answer 404),
+server does this (the authors' statement; in the dashboard's preview mode
+the routes answer 404),
 and nothing in the engine registers a key.
 
 ### The envelope

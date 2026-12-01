@@ -1,11 +1,12 @@
 # Design: trusted checks (requirement, element and condition binding)
 
-Status: **design, fourth draft. Its stages 1 to 8 have been worked
-through; what of each is built and merged is recorded in
-[../MISSION.md](../MISSION.md): the engine's parts, and the dashboard's on
-a local database only. Stage 8, the independent review of the whole, was
-made on 1 December 2026. Stage 9, activation, is not started and is the
-owner's. Nothing is trusted.** The text below is the design as it was
+Status: **design, fourth draft. Work has been done under each of its
+stages 1 to 8; none of it makes a result trusted, and what is missing is
+listed in the mission record ([../MISSION.md](../MISSION.md)). The
+dashboard's parts are on a local database only. For stage 8 a review of
+the whole was made once, on 1 December 2026, of what then existed; it does
+not pass that stage for activation. Stage 9, activation, is not started
+and is the owner's.** The text below is the design as it was
 written. Where what was built differs from it or stops short of it,
 that is said under "Stages", in [RESULT-ENVELOPE.md](RESULT-ENVELOPE.md)
 and in the mission record.
@@ -715,13 +716,20 @@ run that is handed none reports what it did before.)
    anything that issues the engine's signed statements from the stored
    approvals, anything that dispatches a run in the product, and a worker.
 8. Independent security review of the whole, including the exact change
-   that activation would make. *Done, 1 December 2026.* Its verdict: trust
-   is off, and no way was found to turn it on or to store a trusted
-   result. It found two links missing: nothing issues the engine's signed
-   statements from stored approvals (still open), and nothing held the
-   checks a result lists to what was dispatched (closed since in the
-   dashboard, on a local database). What it says must close before
-   activation could be considered is listed in the mission record.
+   that activation would make. *Made, 1 December 2026 (once, of what then
+   existed: engine pull request 92, dashboard pull request 33).* It is not
+   a review of anything merged since, or of a control plane, a worker
+   identity or a dispatcher, which do not exist; a review of the whole as
+   it then stands would be needed again (the reviewers' view, not a
+   decision). Its verdict: trust is off, and no way was found to turn it
+   on or to store a trusted result. It found two links missing: nothing
+   issues the engine's signed statements from stored approvals (still
+   open), and nothing held the checks a result lists to what was
+   dispatched (held since, as to which checks are listed and not what they
+   came to: dashboard pull requests 35 and 37, local database). What it
+   says must close before activation could be considered, what it did not
+   examine, and the change it says activation would be, are in the
+   mission record. The review's text is not in this repository.
 9. Activation, needing the owner's explicit approval: the engine constant;
    the migration that replaces the constraint as described under "The
    locks"; and a switch per project. First for the synthetic shop on a

@@ -13,7 +13,8 @@ request 92, commit c66a752). In the dashboard: D1 (pull request 30, commit
 32, commit d8eb57d). See "Stages of implementation", and "What was settled in
 building" for where the building differs from the words below. Trusted
 verdicts stay disabled. Nothing here is applied to a hosted database,
-deployed, or given a production credential. The design was reviewed
+deployed, or given a production credential (the authors' statement; see
+MISSION, "Open for the owner"). The design was reviewed
 independently twice, and its text is the revision after the second review,
 with the record of what was built added on 1 December 2026, and brought up
 to the dashboard's pull request 37 (commit e27d97b) the same day.
@@ -135,7 +136,7 @@ Who can do what today, and after this stage.
 | Holder of a run's worker credential | Does not exist | Before the worker claims: registers a key of their own and submits a result that checks out. After the worker claims: can end the run in error, which destroys one real result, and nothing else |
 | The page under test, having taken over the engine | Makes the engine write any untrusted result | Holds the run's private key and signs what it likes. Never holds the credential. Can name evidence ids of another run (see "Evidence"). Residual risk 7 of TRUSTED-BINDING stands |
 | Holder of `run_dispatcher` | Issues a token for any queued run in any workspace and writes its result | Dispatches any queued run in any workspace with sets of their choosing (as built since the dashboard's pull request 35: with any approvals of that workspace that stand, and a hash of their choosing for each set), takes the credential, registers a key and records a result that reads "Signature checked". **Total for where a result came from, and across workspaces** |
-| The backend, compromised | Has the publishable key only | Sees every credential in transit. Can record "signature checked" for every run that submits while it is compromised, and end any such run in error. It can also register a key of its own for a run whose credential it sees, and sign what it likes with it. Once the backend is sound again, the page's own check shows as not checking out only a row that was recorded without a signature that verifies. A row signed with a key the backend registered itself verifies for good, and the page shows it as checked. While it is compromised, nothing it shows can be relied on |
+| The backend, compromised | Has the publishable key only | Sees every credential in transit. Can record "signature checked" for every run that submits while it is compromised, and end any such run in error. It can also register a key of its own for a run whose credential it sees, before the run's key is registered (the first key stands), and sign what it likes with it. Once the backend is sound again, the page's own check shows as not checking out only a row that was recorded without a signature that verifies. A row signed with a key the backend registered itself verifies for good, and the page shows it as checked. While it is compromised, nothing it shows can be relied on |
 | Holder of the gateway's database password alone | Does not exist | A connection, and refusal rows against a run id they know, up to the cap. Nothing else. See "What a leak gives" |
 | Someone who reads logs | Finds no token in what the dashboard writes. **PostgreSQL may log it**: see "Logs" | The same, for the credential and the result's bytes |
 | Someone who reads the database | Finds token hashes only | Finds credential hashes and public keys only. Nothing that signs |
@@ -220,8 +221,10 @@ What each side checks of a key:
 
 What is signed is exactly `signedEnvelopeText`, unchanged: the bytes of
 `result.json` as written, and each piece of evidence that travels. The
-binding sets are those the run was authorised with. Today that is none, and
-the format allows an empty list.
+binding sets are those the run was authorised with. When this was written
+that was none, and the format allows an empty list. (Since the engine's
+pull requests 89 and 92 a run that is handed signed sets and told to sign
+names them.)
 
 ### Submission
 
@@ -359,8 +362,8 @@ stored signature verifies with the stored key. A row recorded without a
 signature that verifies (by a stolen password, or by a backend that was
 compromised and reported a signature as checked when it was not) then does
 not display as checked. That is all the re-check exposes. A backend that,
-while it was compromised, registered a key of its own for a run and signed
-with it leaves a row whose signature verifies for good: the page shows it as
+while it was compromised, registered a key of its own for a run (before the
+run's key was registered) and signed with it leaves a row whose signature verifies for good: the page shows it as
 checked, and nothing in the re-check tells it from a worker's row. So
 `envelope_checked_at` is not the one thing a later stage would rest on, and
 the page's re-check cannot be that thing either.
@@ -554,7 +557,8 @@ kept. None of that is in this stage.
 ## Database changes
 
 Two migrations, each with an undo in `supabase/undo` that refuses to run while
-its tables hold rows. Nothing is applied to a hosted database.
+its tables hold rows. Nothing is applied to a hosted database (the authors'
+statement; see MISSION, "Open for the owner").
 
 | Object | What | Who may use it |
 |---|---|---|
