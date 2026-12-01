@@ -1,8 +1,10 @@
 # Design: the result envelope, the server's half
 
-Status: **design, with all six of its stages merged, but for one part of D4:
-the local end-to-end script that runs the engine is not merged (see "What was
-settled in building").** In the engine: stage
+Status: **design, with all six of its stages merged, the local end-to-end
+script of D4 among them (dashboard pull request 33, commit d4ab7d0), for a
+local database only. The end-to-end review of the whole (stage 8 of
+TRUSTED-BINDING.md) was made on 1 December 2026; what the dashboard changed
+after it is under "What was settled in building".** In the engine: stage
 E1 (the envelope in a module of its own, the signature check by name, the kit
 and its vectors; pull request 91, commit 3c85a53) and stage E2 (`run-remote`
 makes the run's key and signs, behind a switch that is off by default; pull
@@ -11,9 +13,11 @@ request 92, commit c66a752). In the dashboard: D1 (pull request 30, commit
 32, commit d8eb57d). See "Stages of implementation", and "What was settled in
 building" for where the building differs from the words below. Trusted
 verdicts stay disabled. Nothing here is applied to a hosted database,
-deployed, or given a production credential. The design was reviewed
+deployed, or given a production credential (the authors' statement; see
+MISSION, "Open for the owner"). The design was reviewed
 independently twice, and its text is the revision after the second review,
-with the record of what was built added on 1 December 2026.
+with the record of what was built added on 1 December 2026, and brought up
+to the dashboard's pull request 37 (commit e27d97b) the same day.
 
 This note is stage 7 of [TRUSTED-BINDING.md](TRUSTED-BINDING.md) ("Result
 authenticity" and "Stages"). The engine's half exists
@@ -131,8 +135,8 @@ Who can do what today, and after this stage.
 | Holder of a run's token who is not the worker | Submits any untrusted result first; the real one is then refused as a conflict | An envelope run has no token. See the next row |
 | Holder of a run's worker credential | Does not exist | Before the worker claims: registers a key of their own and submits a result that checks out. After the worker claims: can end the run in error, which destroys one real result, and nothing else |
 | The page under test, having taken over the engine | Makes the engine write any untrusted result | Holds the run's private key and signs what it likes. Never holds the credential. Can name evidence ids of another run (see "Evidence"). Residual risk 7 of TRUSTED-BINDING stands |
-| Holder of `run_dispatcher` | Issues a token for any queued run in any workspace and writes its result | Dispatches any queued run in any workspace with sets of their choosing, takes the credential, registers a key and records a result that reads "Signature checked". **Total for where a result came from, and across workspaces** |
-| The backend, compromised | Has the publishable key only | Sees every credential in transit. Can record "signature checked" for every run that submits while it is compromised, and end any such run in error. Once the backend is sound again, the page's own check shows such a row as not checking out. While it is compromised, nothing it shows can be relied on |
+| Holder of `run_dispatcher` | Issues a token for any queued run in any workspace and writes its result | Dispatches any queued run in any workspace with sets of their choosing (as built since the dashboard's pull request 35: with any approvals of that workspace that stand, and a hash of their choosing for each set), takes the credential, registers a key and records a result that reads "Signature checked". **Total for where a result came from, and across workspaces** |
+| The backend, compromised | Has the publishable key only | Sees every credential in transit. Can record "signature checked" for every run that submits while it is compromised, and end any such run in error. It can also register a key of its own for a run whose credential it sees, before the run's key is registered (the first key stands), and sign what it likes with it. Once the backend is sound again, the page's own check shows as not checking out only a row that was recorded without a signature that verifies. A row signed with a key the backend registered itself verifies for good, and the page shows it as checked. While it is compromised, nothing it shows can be relied on |
 | Holder of the gateway's database password alone | Does not exist | A connection, and refusal rows against a run id they know, up to the cap. Nothing else. See "What a leak gives" |
 | Someone who reads logs | Finds no token in what the dashboard writes. **PostgreSQL may log it**: see "Logs" | The same, for the credential and the result's bytes |
 | Someone who reads the database | Finds token hashes only | Finds credential hashes and public keys only. Nothing that signs |
@@ -217,8 +221,10 @@ What each side checks of a key:
 
 What is signed is exactly `signedEnvelopeText`, unchanged: the bytes of
 `result.json` as written, and each piece of evidence that travels. The
-binding sets are those the run was authorised with. Today that is none, and
-the format allows an empty list.
+binding sets are those the run was authorised with. When this was written
+that was none, and the format allows an empty list. (Since the engine's
+pull requests 89 and 92 a run that is handed signed sets and told to sign
+names them.)
 
 ### Submission
 
@@ -300,6 +306,12 @@ Inside, in this order. It is the order `ingest_run_result` has today:
 11. If the run was dispatched with sets, the result is format 2 and its
     `approvedChecks.sets` are the stored sets: snapshot id and hash,
     `bindingsSha256`, format version and count. If with none, it carries none.
+    As built since the dashboard's pull request 35, a step 11b follows: the
+    checks the result lists are the checks stored at dispatch
+    (`run_dispatches.binding_checks`), the whole list, each by its snapshot,
+    its name, its hash and its binding format, each once and none besides.
+    Otherwise `checks_differ`. No outcome is held to anything: what a check
+    came to is the result's own statement.
 12. Evidence, as under "Evidence" below.
 
 Anything that cannot be read is a refusal, not an error: bad UTF-8, a
@@ -327,10 +339,15 @@ signature verifies with the registered key. It cannot check that itself.
 - **Known residual, inherited from the token path.** `evidence.id` is a
   primary key across all runs, and the engine derives an id from the run id,
   the step and the kind (`evidenceIdOf`). A result for run A that
-  names ids of run B makes B's real result fail later. It needs B's run id,
-  so in practice the same workspace, and it costs one run. The fix is a key on
-  (`run_id`, `id`). It changes an existing table's primary key and is left to
-  the review of stage 8, with a named test that shows the collision.
+  names ids of run B makes B's real result fail later. It needs B's run id
+  and nothing else of B, and it costs one run. It is not confined to one
+  workspace: the key is across all runs, and the end-to-end review of 1
+  December 2026 showed the collision between runs of two workspaces (an
+  earlier text of this note said "in practice the same workspace", which
+  was wrong). The fix is a key on (`run_id`, `id`), which changes an
+  existing table's primary key. **A known defect, open:** it is not fixed
+  on the dashboard's main branch at pull request 37 (commit e27d97b), where
+  a named test records the collision as it is.
 
 ### Recording
 
@@ -341,10 +358,15 @@ and the hash of the result's bytes.
 
 **The page checks the signature again each time it shows the row**, with the
 same carried code and no secret. It writes "Signature checked" only if the
-stored signature verifies with the stored key. A row recorded falsely, by a
-stolen password, or by a backend that was compromised and is no longer, then
-does not display as checked, and `envelope_checked_at` is not the one thing a
-later stage would rest on.
+stored signature verifies with the stored key. A row recorded without a
+signature that verifies (by a stolen password, or by a backend that was
+compromised and reported a signature as checked when it was not) then does
+not display as checked. That is all the re-check exposes. A backend that,
+while it was compromised, registered a key of its own for a run (before the
+run's key was registered) and signed with it leaves a row whose signature verifies for good: the page shows it as
+checked, and nothing in the re-check tells it from a worker's row. So
+`envelope_checked_at` is not the one thing a later stage would rest on, and
+the page's re-check cannot be that thing either.
 
 - The kit uses `node:crypto` and is imported only from server code
   (`import "server-only"`, the Node runtime, never a client component).
@@ -380,6 +402,7 @@ same), 409 for a conflict or a closed run, 422 otherwise.
 | `envelope_run`, `envelope_snapshots`, `envelope_sets` | Not this run, or not what was dispatched |
 | `envelope_result`, `envelope_evidence` | The bytes are not those signed; evidence missing, extra, altered or not named by the result |
 | `sets_differ` | The result's `approvedChecks.sets` are not the stored sets |
+| `checks_differ` | As built since the dashboard's pull request 35: the checks the result lists are not exactly the checks stored at dispatch (step 11b) |
 | `wrong_run`, `invalid_result`, `unsupported_format`, `run_closed`, `result_conflict` | As today; `wrong_run` also for a result of another workspace, project, snapshot or origin |
 
 The cap of 100 refusals a run is shared with the token path. Anyone with the
@@ -416,8 +439,10 @@ run to `failed`, writes `public.run_failures` and uses the credential up.
 **A worker that says nothing is deferred.** No function sets such a run to
 `failed`: it would have no caller and nothing to schedule it. `expires_at` is
 kept in `run_dispatches`, and the page says "No result arrived in time" for a
-run past it with no result. (That wording is not built: as built, the page
-shows nothing for a worker that says nothing.) What it gives, as designed: the page states a fact it can read,
+run past it with no result. (That wording is not built. As built, the page
+shows nothing new for such a run: it stays queued or running and reads "No
+result yet.", and nothing in the page reads `expires_at`, so it cannot tell
+a silent worker from one still at work.) What it gives, as designed: the page states a fact it can read,
 no verdict is made up, and a late result is refused by the expired credential.
 What it does not give: a record. The run stays `queued` or `running` in the
 database. **This narrows the owner's rule "the control plane should still
@@ -447,6 +472,17 @@ It cannot show that the declared sets are what the owner approved. That waits
 for a control plane that issues statements, and must store the hashes in the
 same transaction. Until a dispatcher exists, the only caller is a local
 script and the tests.
+
+**As built since the dashboard's pull request 35** (commit ad172d4; see "What
+was settled in building"): each set declared at dispatch also names the
+stored approvals it is made of (`approvals`), and the database reads each
+check's name and hash from those rows and stores them
+(`run_dispatches.binding_checks`). So the checks a result may list are
+checks whose approvals stood at dispatch. The set's `bindingsSha256` is
+still stored as the dispatcher declared it, and the two paragraphs above
+still hold for it. An approval withdrawn after dispatch still leaves a
+recorded result; since pull request 37 the page shows such a withdrawal with
+its date, and what it should mean for the result is not decided.
 
 ### Logs
 
@@ -521,14 +557,15 @@ kept. None of that is in this stage.
 ## Database changes
 
 Two migrations, each with an undo in `supabase/undo` that refuses to run while
-its tables hold rows. Nothing is applied to a hosted database.
+its tables hold rows. Nothing is applied to a hosted database (the authors'
+statement; see MISSION, "Open for the owner").
 
 | Object | What | Who may use it |
 |---|---|---|
 | Schema `worker_api` | Holds every function below. Not among the schemas the data interface serves (`supabase/config.toml` lists `public` only) | Usage: `run_dispatcher` from the first migration (D1); `worker_gateway` added by the second (D3) |
 | Role `worker_gateway` | Made `nologin`, `noinherit`, with no table right, and left so by the migration. A local script gives it `login` and a local password, on the local stack only | The backend |
 | Role `envelope_recorder` | `nologin`. Owns `submit_signed_result`. Holds the only right to insert the envelope columns | Nothing logs in as it |
-| `public.run_dispatches` | One row a run: project, origin, the two times, snapshots, sets. Never changed | Members read |
+| `public.run_dispatches` | One row a run: project, origin, the two times, snapshots, sets and, since the dashboard's pull request 35, the checks of those sets as read from the approvals named (`binding_checks`). Never changed | Members read |
 | `private.run_worker_credentials` | Hash, used time; `public_key` (unique) and `claimed_at`, null until the claim | No one directly |
 | `public.run_failures` | One row a run: fixed reason, time. Never changed | Members read |
 | `run_results`, new columns | `envelope`, `envelope_public_key`, `result_bytes_sha256`, `envelope_checked_at`, `envelope_checked_by`. All null or all set (a check) | `ingestion`'s insert right is narrowed to the old columns, so `ingest_run_result` cannot set them |
@@ -669,9 +706,10 @@ cautious way:
   this is written.
 - `scripts/ingest-local-run.mjs` keeps serving stub runs. A new local script
   dispatches, runs the engine, registers and submits, on the local stack only.
-  (Not merged: it is proposed in dashboard pull request 33,
-  `scripts/integration-demo/`, not merged at the time of writing. The merged
-  routes are tested with a stand-in worker.)
+  (Merged: dashboard pull request 33, commit d4ab7d0,
+  `scripts/integration-demo/`. Its own README says where it stands in for
+  something: it writes the approval rows and the queued run itself,
+  dispatches itself, and signs the engine's statements with a stand-in key.)
   The engine gets its ids and snapshots from its request file, as now. The
   credential stays in the script.
 - The run's page. **Wording**, in neutral colour, never a tick, never the
@@ -679,9 +717,11 @@ cautious way:
   - "Signature checked", and under it: "The signature stored with this
     result verifies with the key stored for this run, and names this run. It
     was checked again just now. The database recorded it only after matching
-    the key, the run and the approved checks." (the wording as built). A
-    sentence follows that says this is where the result came from, not that
-    the result is correct, and not a verdict.
+    the key, the run and the approved checks." (the wording as first built.
+    The end-to-end review found its last sentence to say more than was held,
+    and it was changed: see "The page's wording" under "What was settled in
+    building"). A sentence follows that says this is where the result came
+    from, not that the result is correct, and not a verdict.
   - "A signature was recorded for this result and does not check out." (the
     stored signature does not verify when the page looks)
   - As built, a result with no envelope (one submitted with the run's token)
@@ -689,7 +729,8 @@ cautious way:
   - "Ended in error: the engine stopped before it could write a result." (one
     sentence per fixed reason). "This run has no verdict."
   - "No result arrived in time. This run has no verdict." (Not built: the
-    page shows nothing for a worker that says nothing.)
+    page shows nothing new for a worker that says nothing. The run stays
+    queued or running and its page reads "No result yet.")
 
   A run that ended in error is shown today as "not completed"
   (`src/lib/data/progress.ts`). A test holds that the word "Failed" never
@@ -718,18 +759,101 @@ words. Each is also noted at its place above, where the note spoke of it.
 - **Waiting.** A worker function waits at most 5 seconds for a row that
   another holds.
 - **A body that is slow to arrive.** The route answers 408, `body_timeout`.
-- **The page's wording.** As quoted under "Dashboard changes". A result with
-  no envelope shows nothing new.
+- **The page's wording.** A result with no envelope shows nothing new under
+  "Signature checked". The sentence on what the database matched, as first
+  built, ended "the key, the run and the approved checks"; the end-to-end
+  review showed that to say more than was held. As built at the dashboard's
+  pull request 37 it is one of three, by what the page could read:
+  - "The database recorded it only after matching the key, the run and,
+    where the run was dispatched with sets of checks, their hashes. It did
+    not check the individual checks this result lists."
+  - "The database recorded it only after matching the key, the run and the
+    checks the run was dispatched with: the hash of each set, and each check
+    by name and hash. It did not check that any check was carried out, or
+    what any check came to." (only where the page itself read the dispatch
+    and found the checks listed to be its checks)
+  - the first sentence of the first, alone (the result lists checks and the
+    page could not show what they were held to).
 - **A worker that says nothing.** The wording "No result arrived in time" is
-  not built. The page shows nothing for such a run. Question 6 stays open for
-  the owner.
-- **The local end-to-end script.** The script that dispatches, runs the
-  engine, registers and submits is not in the dashboard's main. It is
-  proposed in dashboard pull request 33 (`scripts/integration-demo/`), not
-  merged at the time of writing. The merged routes are tested with a stand-in
-  worker, not the engine.
+  not built. The page shows nothing new for such a run: it stays queued or
+  running and reads "No result yet." Question 6 stays open for the owner.
+- **The local end-to-end script.** Merged: dashboard pull request 33, commit
+  d4ab7d0 (`scripts/integration-demo/`). It dispatches, runs the engine,
+  registers the run's key and submits, on one machine with synthetic data,
+  and has cases that must be refused. It is a demonstration with stand-ins,
+  named in its README: the script writes the approval rows and the queued
+  run, dispatches as `run_dispatcher` itself, and a stand-in key of its own
+  signs the engine's statements. It is not the signed-in page, no picture
+  travels in it, and by its README it has been run only against a plain
+  PostgreSQL with a stand-in for the parts of Supabase the migrations rely
+  on. The routes are also tested with a stand-in worker.
 - **The gateway's place.** `src/lib/worker/gateway.ts`, not
   `src/lib/worker-gateway/`.
+
+Settled after the end-to-end review of 1 December 2026, in the dashboard, on
+a local database only (pull requests 34 to 37). Nothing in it is trusted.
+
+- **A set names its approvals** (pull request 35, commit ad172d4). Each set
+  declared to `dispatch_run` carries `approvals`: the ids of the stored
+  approvals of checks (`binding_approvals`) it is made of. The database
+  reads each check's name and hash from those rows itself, refuses one that
+  is not an approval of the run's workspace for that set's snapshot or is
+  withdrawn (`private.binding_approval_stands`), and stores the checks in a
+  new column, `run_dispatches.binding_checks`. A rule on the table holds
+  that the checks stored fit the sets stored. Not checked, because the
+  database cannot: that a set's `bindingsSha256` is the hash of the checks
+  it names (the dispatcher's word), and that the hash stored with an
+  approval is the engine's hash of that check (its writer's word).
+- **Step 11b and `checks_differ`** (pull request 35). A result recorded
+  with an envelope must list exactly the checks stored at dispatch, each by
+  snapshot, name, hash and binding format, each once and none besides.
+  Otherwise it is refused as `checks_differ` and nothing is stored. The
+  review had a result written by hand, with made-up check names, recorded
+  through this path; that one is now refused. Outcomes are held to nothing:
+  a result written by hand that names exactly the checks dispatched, with
+  outcomes of its writer's choosing, is still recorded. The token path
+  (`ingest_run_result`) is unchanged.
+- **Sets of binding format 1 are refused at dispatch** (pull request 35). A
+  stored approval is always of format 2, so no approval can be named for
+  such a set. The migration says this follows from that table and is no
+  decision that format 1 may never be dispatched. Put to the owner.
+- **The two migrations were changed in place** for the three points above
+  (`20261203000100`, `20261203000200`; the first again in pull request 37).
+  A database made from the earlier text is made again. The files say they
+  were changed before being applied to any hosted database; no hosted
+  database was looked at for this note.
+- **An errored result may state what its comparisons showed** (pull request
+  34, commit 639765f; migration `20261204000100`). The table's rule let a
+  verdict differ from what the comparisons showed in one way only, so the
+  engine's explicit errored result was refused on both paths unless its
+  comparisons showed `errored` too. The rule now also takes a verdict of
+  `errored` over any of the five observations, in a result that says it is
+  not trusted. No function was changed and nothing becomes storable as
+  trusted. Not changed: step 11. The errored result that lists no checks
+  (format 1, `approved-checks-not-reported`) for a run dispatched with sets
+  is still refused there as `sets_differ`, as "Engine changes" says; with
+  the run's token it is taken. Put to the owner.
+- **The page's words for the checks, as built** (pull requests 36 and 37,
+  commits 36fc830 and e27d97b). The section is headed "Checks this result
+  lists as approved (not trusted)". Every outcome is said as the result's
+  statement: "The result says: observed to hold (not trusted)", "The result
+  says: observed to fail (not trusted)", "The result says nothing for this
+  check". For a result recorded with an envelope whose stored signature
+  checks now, the page reads the dispatch, the approvals it names by their
+  ids and each criteria revision with its approval, and only where all of
+  it fits, and each set's hash is the engine's hash of those checks computed
+  again by the page, does it say the checks were held to the dispatch. It
+  then shows beside a check "From the criteria this check was approved for,
+  approved on <date>:", the requirement's text from the stored criteria,
+  and "Whether it holds is the result's statement."
+- **What the page says is not shown**, in a line of its own above the
+  checks: "None of that shows that a check was carried out, that an engine
+  produced this result, or that what a check came to is correct: those are
+  the result's own statement, and the result is not trusted." One line was
+  still in the page's own voice at pull request 37: the one for a reading
+  that first showed another value.
+- **Evidence ids.** The collision under "Evidence" is a known defect and is
+  open: see there.
 
 ## What this proves and does not
 
@@ -749,7 +873,13 @@ It does not prove:
   it likes;
 - that the result is correct;
 - that the declared sets are what the owner approved, until something issues
-  statements and stores their hashes in one transaction;
+  statements and stores their hashes in one transaction. (Since the
+  dashboard's pull request 35 the checks a result lists are held to
+  approvals that stood at dispatch. A set's hash is still the dispatcher's
+  word, and the engine is still handed its statements by whoever starts
+  it);
+- that any check was carried out, that an engine produced the result, or
+  that an outcome in it is what was observed;
 - that the stored result is still the signed bytes, except through the
   database function and the triggers that forbid a change.
 
@@ -777,13 +907,13 @@ reach one is tested with `has_function_privilege` in `tests/db`.
 | D1 | dashboard | Migration: `worker_api` (usage to `run_dispatcher` only), `run_dispatches`, the credential, `dispatch_run`; the token and the dispatch exclude one another; the logging check | No | merged (dashboard pull request 30, commit 6b48bba) |
 | D2 | dashboard | The carried kit, the pure signature check, the wording and its tests. No database, no route | No | merged with D4 (dashboard pull request 32, commit d8eb57d) |
 | D3 | dashboard | Migration: `worker_gateway` and its usage of `worker_api`, the claim, the error report, the envelope columns, the narrowed insert right, `submit_signed_result`; the kit's refusal vectors run against that function | Yes. Answered 1 December 2026 | merged (dashboard pull request 31, commit e5727bb) |
-| D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | Yes. Answered 1 December 2026 | merged with D2 (dashboard pull request 32, commit d8eb57d), except the local end-to-end script that runs the engine: proposed in dashboard pull request 33 (`scripts/integration-demo/`), not merged at the time of writing. The merged routes are tested with a stand-in worker |
+| D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | Yes. Answered 1 December 2026 | merged with D2 (dashboard pull request 32, commit d8eb57d); the local end-to-end script that runs the engine merged after it (dashboard pull request 33, commit d4ab7d0, `scripts/integration-demo/`) |
 
 A credential and a dispatch record are needed under every option, so E1, E2
 and D1 did not wait. D3 and D4 were to wait for the owner's answer to question
 1, which came on 1 December 2026 ("Open questions for the owner"). All six
-stages are merged, but for D4's local end-to-end script (see its row); D2 was
-merged in one pull request with D4. CI already checks the engine out at a pinned commit, so
+stages are merged, D4's local end-to-end script among them (see its row); D2
+was merged in one pull request with D4. CI already checks the engine out at a pinned commit, so
 D4 needs no new credential there.
 
 ## The negative suite
@@ -867,12 +997,16 @@ bytes; the same key registered twice.
    and the claim must prove, would close the race before the claim. It needs
    a register of workers and a credential that outlives a run. *Blocked:*
    nothing in this stage. The review of stage 8 should not conclude without
-   the answer.
+   the answer. (That review was made on 1 December 2026 without it, and
+   lists who the worker is among what must close before activation could be
+   considered. The question is still open.)
 3. **Who dispatches.** Nothing does. This stage is tested with a local script
    acting as `run_dispatcher`, and a holder of that role can do everything.
    Is the dispatcher, and the issuing of binding statements with it, a stage
    of its own before stage 8? *Blocked:* the claim "the sets are what the
-   owner approved". *Not blocked:* everything here.
+   owner approved". *Not blocked:* everything here. (Stage 8's review was
+   made on 1 December 2026 with no dispatcher and nothing that issues
+   statements; it lists both as open. The question is still open.)
 4. **The token path for remote runs.** Once dispatch exists, should every
    `remote` and `repository` run need an envelope, and the token be left to
    stub runs? *Blocked:* nothing now.
@@ -883,7 +1017,8 @@ bytes; the same key registered twice.
    before stage 9. *Blocked:* nothing now.
 6. **A worker that says nothing is shown, not recorded.** (As built it is
    not shown either: the wording below is not built, and the page shows
-   nothing for such a run. The question stays open.) The page says "No
+   nothing new for such a run, which stays queued or running and reads "No
+   result yet." The question stays open.) The page says "No
    result arrived in time"; the database keeps no record that the run ended,
    which is less than the standing rule asks. Is that enough until a
    dispatcher exists to record it? *Blocked:* nothing.
@@ -891,12 +1026,18 @@ bytes; the same key registered twice.
 **Still open for the owner, found in building.**
 
 - A worker that goes silent leaves its run `queued` or `running`, with no
-  record that it failed, and the page shows nothing for it. This is question
-  6, still open.
+  record that it failed, and the page shows nothing new for it: it reads "No
+  result yet." This is question 6, still open.
 - Whether the existing token path should refuse very large and very small
   numbers, as the worker path does. It has the same expansion of a number
   into a long text as before. It was left unchanged, to preserve the format
   it supports.
+- Found after the end-to-end review, each a question and none answered:
+  whether the errored result that lists no checks should be accepted with
+  an envelope, or the worker's report is the record; whether sets of binding
+  format 1 may ever be dispatched; who computes a dispatch's set hash;
+  whether a withdrawal after dispatch voids a result. They are listed with
+  the others in [../MISSION.md](../MISSION.md), "Open for the owner".
 
 **Defaults the owner may change, to be confirmed before anything is hosted.**
 These are not questions, and D1 is built with them as constants: five minutes

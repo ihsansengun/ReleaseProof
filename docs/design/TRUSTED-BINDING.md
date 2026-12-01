@@ -1,6 +1,15 @@
 # Design: trusted checks (requirement, element and condition binding)
 
-Status: **design for review, fourth draft. Nothing here is implemented.**
+Status: **design, fourth draft. Work has been done under each of its
+stages 1 to 8; none of it makes a result trusted, and what is missing is
+listed in the mission record ([../MISSION.md](../MISSION.md)). The
+dashboard's parts are on a local database only. For stage 8 a review of
+the whole was made once, on 1 December 2026, of what then existed; it does
+not pass that stage for activation. Stage 9, activation, is not started
+and is the owner's.** The text below is the design as it was
+written. Where what was built differs from it or stops short of it,
+that is said under "Stages", in [RESULT-ENVELOPE.md](RESULT-ENVELOPE.md)
+and in the mission record.
 Tracked as RPAI-33. Until every stage below is built, has passed an
 independent security review, and the owner has explicitly approved
 activation, a remote run reports `verdictsTrusted: false` and no requirement
@@ -449,7 +458,11 @@ real one.
   a credential of the worker's own, separate from the run's token. **No
   such credential exists today**: a worker's only credential is the run's
   token. Until it does, an envelope shows that a result was not altered,
-  not where it came from. The private half never leaves the worker. (If
+  not where it came from. (Since 1 December 2026 the dashboard issues one
+  when a run is dispatched, on a local database only: RESULT-ENVELOPE.md.
+  It is a bearer secret for one run, and whoever presents it first
+  registers the key. Nothing dispatches a run but tests and a
+  demonstration script.) The private half never leaves the worker. (If
   the key were handed out with the run, as the ingestion token is, whoever
   held the token would hold the key, and the envelope would add little.)
 - **What the server stores at dispatch**, in the same transaction as
@@ -485,7 +498,14 @@ real one.
 **What this proves and does not.** It proves the result came from the
 worker that claimed the run, for that run and those approved sets, and that
 neither it nor its evidence was altered afterwards. It does not prove the worker was not compromised, and it does not
-prove the result is correct. A worker that the page under test has taken
+prove the result is correct. (As built, less than the first sentence
+says, as the end-to-end review of 1 December 2026 pointed out: "the worker
+that claimed the run" is whoever first presented the run's credential, and
+"those approved sets" are sets whose hashes the dispatcher declared. Since
+the dashboard's pull request 35 the checks in them are read from stored
+approvals that stood at dispatch; nothing yet issues the engine's signed
+statements from those approvals. See "What this proves and does not" in
+RESULT-ENVELOPE.md.) A worker that the page under test has taken
 over signs whatever it is made to. Worker isolation and network
 restriction remain separate gates.
 
@@ -498,7 +518,9 @@ opened without it.
 - **In the engine**, `verdictsTrusted` is written false at one place today
   (where a run's record is made); the place where the result is built reads
   it from the record. Until activation it is to be held false at both, by a
-  constant and a test. This stops an honest engine from claiming trust. It
+  constant and a test. (As built on 1 December 2026: the place where the
+  result is built still reads it from the record, and the end-to-end review
+  found one of the two places pinned by a test, not both.) This stops an honest engine from claiming trust. It
   does nothing against someone who holds an ingestion token.
 - **In the database**, a constraint on the table of results refuses every
   row that says `verdictsTrusted: true`, however the row gets there. It is
@@ -575,7 +597,7 @@ verify the wrong thing with full standing.
 | 19 | Model | Propose a check that suits it | A proposal is nothing until a person approves it |
 | 20 | Approver | Approve without reading, or approve too few conditions | Residual risks 5 and 6 |
 | 21 | Token holder who is not the worker | Submit a forged trusted result, or an untrusted one before the real one | Refused without an envelope signed with the key the worker registered. This holds once workers have a credential of their own; with the token alone a holder could register a key first. Someone who has the worker has its key: residual risk 7 |
-| 22 | Operator | Replace the trusted keys file and present a set of their own | The engine would believe it. The server would not: such a set has other hashes than those stored at dispatch, so the result is refused. An operator who also runs the worker: residual risk 7 |
+| 22 | Operator | Replace the trusted keys file and present a set of their own | The engine would believe it. The server would not: such a set has other hashes than those stored at dispatch, so the result is refused. (As built, this holds only as far as what is stored at dispatch comes from approvals. Since the dashboard's pull request 35 each check's name and hash does, on a local database; a set's hash is still as the dispatcher declared it.) An operator who also runs the worker: residual risk 7 |
 | 23 | Control plane, compromised | Sign anything | Total. Residual risk 8 |
 | 24 | Plan author | Change the application's stored state before a check reads it | Checks run before any step of a plan. A plan in another run at the same time: residual risk 12 |
 | 25 | Application | Answer "accepted" to a request that did nothing; show a default value when its own data request failed | Each write is witnessed by a `see`; any error answer makes the check unverified |
@@ -681,14 +703,32 @@ run that is handed none reports what it did before.)
    trusted key; a run that is given none reports what it did before. The
    envelope is used by no run unless it is told to sign its result (stage
    E2 of RESULT-ENVELOPE.md; a kit hands a server its signature check,
-   with vectors: stage E1 of RESULT-ENVELOPE.md). Not done: the
-   dashboard's ingestion and rendering, the worker's own
-   credential, the registration of the run's key, and the named server
-   component that alone may record that an envelope was verified. Until a
-   worker credential exists an envelope shows that a result was not
-   altered, not where it came from.
+   with vectors: stage E1 of RESULT-ENVELOPE.md). *The dashboard's side
+   of 6 and 7 is written too, on a local database only* (1 December 2026;
+   the pull requests are named in RESULT-ENVELOPE.md and in the mission
+   record): ingestion of format version 2, still refusing trust, and its
+   rendering, untrusted; a worker's credential issued at dispatch; the
+   registration of the run's key; and the dashboard's backend as the named
+   component that alone may record that an envelope was verified. With
+   the credential, an envelope shows that a result was not altered after
+   it was signed with the key that the first presenter of the run's
+   credential registered. It does not show who that was. Not done:
+   anything that issues the engine's signed statements from the stored
+   approvals, anything that dispatches a run in the product, and a worker.
 8. Independent security review of the whole, including the exact change
-   that activation would make.
+   that activation would make. *Made, 1 December 2026 (once, of what then
+   existed: engine pull request 92, dashboard pull request 33).* It is not
+   a review of anything merged since, or of a control plane, a worker
+   identity or a dispatcher, which do not exist; a review of the whole as
+   it then stands would be needed again (the view of the reviewer of this record, not a statement of the end-to-end review, and not a decision). Its verdict: trust is off, and no way was found to turn it
+   on or to store a trusted result. It found two links missing: nothing
+   issues the engine's signed statements from stored approvals (still
+   open), and nothing held the checks a result lists to what was
+   dispatched (held since, as to which checks are listed and not what they
+   came to: dashboard pull requests 35 and 37, local database). What it
+   says must close before activation could be considered, what it did not
+   examine, and the change it says activation would be, are in the
+   mission record. The review's text is not in this repository.
 9. Activation, needing the owner's explicit approval: the engine constant;
    the migration that replaces the constraint as described under "The
    locks"; and a switch per project. First for the synthetic shop on a

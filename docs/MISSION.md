@@ -41,7 +41,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 2b | The wording safeguard as a module: every wording under a kind, every hit with its place, a version | merged (#69) |
 | Gate | What an act's request must carry, signed by the approver (needs binding format V2) | not started |
 | Binding format V2, stage 3a | Version 2's hashes; a signed statement may name version 2; refused unless made under this engine's wording and list versions and rendered as this engine renders it | merged (#70) |
-| Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand, through a remote run that carries its approved checks out; says of itself that it is not trusted | merged (#74); changed on 1 December 2026 to the two statements the owner approved that day, word for word (not merged yet). How each is checked was approved by nobody through the approval screen |
+| Demonstration, whole chain | The synthetic shop from a signed approval to a signed result (`eval/demonstrations/shop-approved`), run by hand, through a remote run that carries its approved checks out; says of itself that it is not trusted | merged (#74); changed on 1 December 2026 to the two statements the owner approved that day, word for word (#90, commit eab872b). How each is checked was approved by nobody through the approval screen |
 | Approved checks and envelope, engine side | What the approved checks of a run come to, counted over the signed sets; the text a worker signs for a result and the checks a server makes of it | merged (#73) |
 | Protected path over https | The isolated browser, the checkpoint and the runner together over https | merged (#72) |
 | Binding format V2, stage 3b | The engine's own questions about the text a check rests on; the signed confirmations must be exactly those. Rebuilt on the owner's two rules: plain text only, and the approver marks what governs a requirement and affirms that nothing else does | merged (#81), on the owner's rules of 29 and 30 November 2026; reviewed with no blocker or high open |
@@ -51,16 +51,22 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 5, first part | The approval kit: the engine's own rules for what an approver is asked and shown, built into one file for the dashboard to carry, with a set of vectors (drafts, the questions or refusals, the rendered text and its hashes) that hold the file and the engine together. No screen, nothing stored, nothing signed | merged (#84) |
 | Binding format V2, stage 5, in the dashboard | The dashboard carries the kit (held to the engine's pinned hash and its 29 vectors) and lays out, for one proposed check, the engine's reasons for refusing it or the exact text to approve with the engine's questions. What governs a requirement, the affirmations and the answers are the approver's and are never taken from a draft. No page, nothing stored, nothing signed | merged (dashboard #21) |
 | Binding format V2, stage 5: the words asked | The kit hands on the fixed words of the two affirmations and of each question (the very sentences of the text that is approved), so that a screen asks in the engine's words. A text that raises more questions than a binding can carry (40) is refused in words of its own, where before it could be asked about and then never stand | merged (#85; the dashboard takes it: dashboard #23) |
-| Trusted checks, stage 5: what is stored | In the dashboard's database: the criteria text as written, numbered and hashed by the database, with an owner's approval and its withdrawal; and proposed checks, an owner's approval of one (the check as approved, the text shown, what was affirmed and confirmed) and its withdrawal. The database holds what it can; the engine's rules are not in it, and what issues a statement for a run must check again. No run reads any of it, nothing is signed, and none of it is applied to a hosted database | merged (dashboard #22, #24) |
+| Trusted checks, stage 5: what is stored | In the dashboard's database: the criteria text as written, numbered and hashed by the database, with an owner's approval and its withdrawal; and proposed checks, an owner's approval of one (the check as approved, the text shown, what was affirmed and confirmed) and its withdrawal. The database holds what it can; the engine's rules are not in it, and what issues a statement for a run must check again. No run reads any of it, nothing is signed, and none of it is applied to a hosted database (the authors' statement; see "Open for the owner") | merged (dashboard #22, #24) |
 | Trusted checks, stage 5: the pages | In the dashboard: a criteria document's page (its text by revision, an owner's approval and its withdrawal, proposed checks and a new proposal) and a proposed check's page. On the latter an owner marks which other text governs the requirement (nothing is marked for them: not by the proposal, not by a link), reads the engine's own text of what would be approved for exactly those marks, and ticks each affirmation and each question by itself; a changed mark takes the text and the form away until the check is shown again. The server works out everything that is stored. No run reads any of it | merged (dashboard #25, #26, #27) |
-| Trusted checks, stage 6: the result format | Result format version 2: version 1 with the approved checks of the run beside it (each by the hash of its exact binding, with its outcome and fixed reason; the sets by their hashes; what they come to), saying of itself that it is not trusted, never raising or lowering the verdict, and written only in the shape the engine's own counting gives, consistent with itself (the bindings are not in it, so it does not show that a hash is real: that is the envelope's work). A run record has a place for it | merged (#87) |
+| Trusted checks, stage 6: the result format | Result format version 2: version 1 with the approved checks of the run beside it (each by the hash of its exact binding, with its outcome and fixed reason; the sets by their hashes; what they come to), saying of itself that it is not trusted, never raising or lowering the verdict, and written only in the shape the engine's own counting gives, consistent with itself. The bindings are not in it, so it does not show that a hash is the hash of a real binding. The envelope does not show that either: it names the hashes of the sets and no check. What holds a check's hash to anything is in the dashboard, on a local database (dashboard #35, below), and only for a result recorded with an envelope. A run record has a place for it | merged (#87) |
 | Trusted checks: a run carries its approved checks out | A remote run that is given the signed sets of its approved checks carries each check out after its scenarios, in the browser that can reach nothing but the target (no other browser is tried: without it a check is Unverified), counts them over the signed sets and reports them in format version 2, untrusted, beside a verdict they neither raise nor lower. It carries out only sets that came out of the engine's own check of the signed statements for that run, under a key that run was authorised with, from one frozen copy of the list it was handed (that those keys are the control plane's is for whoever names them: for the command, its file of keys). Checks not started within the run's time limit are Unverified, not carried out. A run whose checks cannot all be carried out or counted writes an explicit errored result with a fixed, safe reason (the owner's decision of 1 December 2026): checks whose records stand keep what they came to, a real failure too; a check that was not carried out, or whose record could not be counted, is Unverified, not carried out. The result also carries a fixed code for such a run (`erroredBecause`). A run that is given no sets writes what it wrote before, byte for byte. Nothing gives a run signed sets but the `run-remote` command, when it is handed binding statements signed by a trusted key (`--approved-checks`): no worker and no control plane does | merged (#89, commit 42e028c; reviewed independently before merge) |
 | Result envelope, stage E1: its own module, the signature check, the kit | The envelope a result is signed in stands in a module of its own that loads no browser (`envelope.ts`; what signs is apart, in `envelope-signing.ts`). The signature check has a name (shape, key, signature: `stands`, `malformed` or `signature`), and the engine's whole check is written in terms of it. An envelope kit, built into one file and pinned as the approval kit is, hands a server that check and the signed text and nothing that signs, with 116 vectors signed by test keys (what stands, and a case of every refusal; the forms of an id, the sequence and limits of the lists, and each way a key as text is refused for its point) that hold the built file, the engine and, later, the dashboard's database together. No run makes a key or signs anything; nothing is trusted | merged (#91, commit 3c85a53) |
-| Result envelope, stage E2: a run signs its result | Behind a switch that is off unless given (`run-remote --sign-result`; off, the command writes byte for byte what it wrote before and makes no key), a remote run makes an Ed25519 key of its own, writes the public half to `run-key.pub` before it carries anything out, and when its result is written signs an envelope (`envelope.json`) over the bytes of `result.json` as they are on disk, the run's ids, snapshots and signed sets, and each picture that travels (a picture that is missing, a link or outside the run's directory is left out, never signed as if present). Record, result and envelope are written together or not at all. The private half stays in one module's memory and is in no file or output. The engine contacts no server and holds no credential; whoever starts the run registers the key. An envelope shows that a result was not altered after it was signed with the run's key, and nothing more. The dashboard stores what a run was dispatched with, registers a run's key and checks an envelope, on a local database only (rows below); nothing is hosted, and nothing is trusted for it | merged (#92, commit c66a752) |
-| Result envelope, stage D1, in the dashboard | A migration on the local database: a schema for the worker's functions that the data interface does not serve, a record of each dispatch (project, origin, the two times, snapshots, sets), a credential for the run's worker issued at dispatch, and a check of what the database would log. Applied to no hosted database | merged (dashboard #30, commit 6b48bba) |
-| Result envelope, stage D3, in the dashboard | A migration on the local database: the backend's own role, which reads no table, and the worker functions it alone may call (registering a run's key, reporting that a run ended in error, recording a signed result), with the engine's refusal vectors run against the database. Applied to no hosted database | merged (dashboard #31, commit e5727bb) |
+| Result envelope, stage E2: a run signs its result | Behind a switch that is off unless given (`run-remote --sign-result`; off, the command writes byte for byte what it wrote before and makes no key), a remote run makes an Ed25519 key of its own, writes the public half to `run-key.pub` before it carries anything out, and when its result is written signs an envelope (`envelope.json`) over the bytes of `result.json` as they are on disk, the run's ids, snapshots and signed sets, and each picture that travels (a picture that is missing, a link or outside the run's directory is left out, never signed as if present). Record, result and envelope are written together or not at all. The private half stays in one module's memory and is in no file or output. The engine contacts no server and holds no credential; whoever starts the run registers the key. An envelope shows that a result was not altered after it was signed with the run's key, and nothing more. The dashboard stores what a run was dispatched with, registers a run's key and checks an envelope, on a local database only (rows below); no hosted server does this (the authors' statement, not checked for this record: see "Open for the owner"; in the dashboard's preview mode the worker's routes answer 404), and nothing is trusted for it | merged (#92, commit c66a752) |
+| Result envelope, stage D1, in the dashboard | A migration on the local database: a schema for the worker's functions that the data interface does not serve, a record of each dispatch (project, origin, the two times, snapshots, sets), a credential for the run's worker issued at dispatch, and a check of what the database would log. Applied to no hosted database (the authors' statement; see "Open for the owner") | merged (dashboard #30, commit 6b48bba) |
+| Result envelope, stage D3, in the dashboard | A migration on the local database: the backend's own role, which reads no table, and the worker functions it alone may call (registering a run's key, reporting that a run ended in error, recording a signed result), with the engine's refusal vectors run against the database. Applied to no hosted database (the authors' statement; see "Open for the owner") | merged (dashboard #31, commit e5727bb) |
 | Result envelope, stages D2 and D4, in the dashboard | The dashboard carries the engine's envelope kit, held to its pinned hash; the worker's three routes (key, result, ended) reach the database through the backend's own connection; and the run's page checks a stored signature again each time it shows the result and says "Signature checked" only if it verifies. Local only; nothing is trusted for it | merged (dashboard #32, commit d8eb57d) |
-| Trusted verification, the rest | The dashboard's ingestion of format version 2 (still refusing trust) and its rendering, untrusted (the rest of stage 6); the signed result envelope's other half (stage 7); independent review of the whole (stage 8); activation (stage 9, the owner's) | stage 6 and stage 7 merged (rows above; nothing applied to a hosted database, nothing trusted); stage 8 not started; stage 9 is the owner's |
+| Local integration demonstration, in the dashboard | A script (`scripts/integration-demo/`) that, on one machine with synthetic data, dispatches runs on a local database, has the engine carry out the two approved statements against the synthetic shop and sign its result, sends key and result through the worker's routes, and renders the results page's own components from the stored rows; with it, cases that must be refused (an altered result, another key, another run's credential, a replay, a used or expired credential). It does not show a run of the product: the script writes the approval rows and the queued run itself, dispatches itself, and a stand-in key of its own signs for the control plane. It is not the signed-in page, no picture travels in it, it has been run only against a plain PostgreSQL with a stand-in for the parts of Supabase the migrations rely on, and the faulty shop comes out Unverified in it, not Failed | merged (dashboard #33, commit d4ab7d0). The end-to-end review ran three of its scenarios (the correct shop, the faulty shop, a stopped engine); the rest it read |
+| Errored results stored and shown, in the dashboard | A migration on the local database (`20261204000100`): a result whose verdict is `errored` may state what its comparisons alone showed, so the engine's explicit errored result that lists its checks is stored, with the run's token and with an envelope, and the results page has a section for it in fixed words. The page's sentence on what the database matched now says only what was matched. With it, a plan for testing the dashboard with the engine (`docs/DOGFOODING.md`), whose nine statements are proposals nobody approved. Not done by it: the errored result that lists no checks is still refused with an envelope for a run dispatched with sets; a worker that goes silent still leaves no record. Nothing is trusted | merged (dashboard #34, commit 639765f) |
+| A result's checks held to the dispatch, in the dashboard | On the local database: each set a run is dispatched with names the stored approvals it is made of, by their ids. The database reads each check's name and hash from those rows itself (`private.binding_approval_stands` refuses one that does not stand for that snapshot) and stores them with the dispatch (`run_dispatches.binding_checks`). A result recorded with an envelope must list exactly those checks, each by snapshot, name, hash and format, each once and none besides (step 11b; otherwise `checks_differ`, and nothing is stored). A set in binding format 1 is refused at dispatch, because no stored approval can back one. It holds no outcome: a result written by hand that names the right checks, with outcomes of its writer's choosing, is still recorded. A set's hash is still the dispatcher's word, and the hash stored with an approval is its writer's word. The token path is unchanged and holds nothing. The two migrations `20261203000100` and `20261203000200` were changed in place for this (see "Open for the owner") | merged (dashboard #35, commit ad172d4) |
+| A result's own words shown only as its own, in the dashboard | On the results page a text that comes from a result is never a heading, a label or a verdict line: it is a quotation marked as not checked, or it is said again in fixed words that begin "The result says" or "The result gives". The part of the page that runs in the browser is sent only what the page shows, built field by field, and a test walks every text sent and finds it on the screen. This shows whose words they are. It does not make any of them true, and prepared data keeps its own texts | merged (dashboard #36, commit 36fc830) |
+| The requirement shown from the stored approval, in the dashboard | For a result recorded with an envelope whose stored signature checks when the page looks, the page reads the dispatch, the approvals it names and each criteria revision with its approval, and shows beside each check the requirement's text from the stored criteria ("From the criteria this check was approved for, approved on ..."), followed by "Whether it holds is the result's statement." It says the checks were held to the dispatch only where it read all of that itself and each set's hash agrees with the engine's hash computed again by the page. Every outcome line is the result's statement: "The result says: observed to hold (not trusted)". It does not show that a check was carried out, that an engine produced the result, or that an outcome is correct, and the page says so. One line (a reading that first showed another value) is still in the page's own voice. The reviewers did not run the signed-in page through the real data interface | merged (dashboard #37, commit e27d97b) |
+| Trusted verification, the rest | The dashboard's ingestion of format version 2 (still refusing trust) and its rendering, untrusted (the rest of stage 6); the signed result envelope's other half (stage 7); independent review of the whole (stage 8); activation (stage 9, the owner's) | stage 6 and stage 7 merged: the dashboard's ingestion and rendering of format 2 is dashboard #28 (named in item 3 of "What stands between this and a trusted result" below, not in a row above); the rest is in the rows above, with the local end-to-end script in dashboard #33 and the storing and showing of an errored result in dashboard #34. Nothing is trusted. Stage 8: a review was made once, on 1 December 2026, of what then existed (next row); that does not pass the stage for activation. Stage 9: not started, and the owner's alone |
+| Stage 8: independent end-to-end review | The review read both repositories as they stood (engine at #92, commit c66a752; dashboard at #33, commit d4ab7d0) and ran probes on a database of its own. Verdict: trust is off, and no way was found to turn it on or to store a trusted result. Two links were found missing between the approval screen and the results page: nothing issues the engine's signed statements from the approvals stored in the dashboard (still open), and nothing held the checks a result lists to what was dispatched (held since, as to which checks are listed and not what they came to: dashboard #35, #37, local database). In the review's words: "Activation today would make the worker platform, the dispatcher and the backend each able to mint a trusted Passed." Not examined by it (its whole list): the engine's browser test suites and CI path, which it did not run; binding format V2's rules and the approval kit's vectors; the network checkpoint and the isolation internals beyond reading their entry points; the approval screen's forms in a browser; the real Supabase stack, the data interface and `tests/api`; the worker image for Fly and the egress proxy; scenarios 3 to 6 and 8 of the demonstration, which it read from an earlier run and did not run again; the unmerged text of engine #93 beyond its changes to this file; and its statement about the ordinary browser (gate 8) is from reading the launch call, not from a run. Its table of the owner's rules marks "Existing CI path preserved" as not verified by it. The review's text is not in this repository, and was not found on the dashboard's main branch either; what this record needs of it is carried here and in the two sections named at the right | MADE ONCE, 1 December 2026, of the two repositories as they then stood (engine #92, dashboard #33). No blocker; one high, six medium, five low. It is not a review of anything merged since (dashboard #34 to #37 and engine #93, each reviewed by itself only) or of what gates 1, 3 and 4 will add, and it does not pass this stage for activation: a review of the whole as it then stands would be needed again (the view of the reviewer of this record, not a statement of the end-to-end review, and not a decision). The high finding was a sentence of the results page that said more than was held, with nothing tying a check's name or hash to the dispatch: the sentence corrected (#34), each check's name and hash held (#35), the page's words (#37); the set's hash is still the dispatcher's word (gate 2). What it leaves open is under "Remaining gates before activation could be considered", and the change it says activation would be is under "What activation would change" |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -162,13 +168,15 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    signed result (done, #74).
 2. The protected path over https (done, #72: three parts together against stand-in applications; the shop
    itself has not been run over https).
-3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database; of this, what
-   is stored is done: dashboard #22, #24); result format version; the signed result envelope; independent
-   review of the whole. Stage 9 (activation) is the owner's.
+3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (done on a local database: dashboard
+   #22, #24 to #27); result format version (done: #87, dashboard #28); the signed result envelope (done, local
+   only: #91, #92, dashboard #30 to #32); independent review of the whole (made, 1 December 2026: once, of what then existed; see the table). What that
+   review leaves open is under "Remaining gates before activation could be considered". Stage 9 (activation)
+   is not started, and is the owner's.
 4. BINDING-FORMAT-V2 stages 2 to 5: 2 to 4 are done (4b: #83). Of 5, the approval kit is done (#84), the
    dashboard carries it (dashboard #21), the kit hands on the fixed words of the affirmations and questions
-   (#85), and the dashboard has taken that kit (dashboard #23). The screens follow, and with item 3 what is
-   signed.
+   (#85), and the dashboard has taken that kit (dashboard #23). The screens are built (dashboard #25, #26,
+   #27). What is signed from what they store is not: nothing issues a signed statement from a stored approval.
 5. The customer workflow on the protected path: ticket and pull request in, GitHub Check and dashboard out.
 6. Product readiness: limits, costs, credentials handling.
 
@@ -203,8 +211,12 @@ plane and no customer's run does.
    engine's part before them (3b, 4a, 4b and the approval kit). The owner decided on 1 December 2026 what was
    open here (below): a model may suggest marks, which a person must review and approve one by one; no second
    confirmation where the approving action is already explicit; withdrawing needs a confirmation and an audit
-   record. This change does not touch the dashboard: whether its pages already do all of that is to be checked
-   there.
+   record. As the end-to-end review of 1 December 2026 found it in the dashboard: a withdrawal asks for a
+   confirmation and leaves a record of who and when (dashboard #29; the confirmation is in the page's server
+   action, so a row written directly needs none); approving needs a signed-in owner and single ticks, and
+   nothing tells a person from software driving an owner's session. (The review read this from the code; it
+   did not examine the approval screen's forms in a browser.) Apart from the review: a screen that shows
+   suggested marks is not built, as the decision below records.
 2. **Done on a local database: bindings stored, proposed and approved** (TRUSTED-BINDING stage 5; dashboard
    #22, #24, #26). The hosted database is not to be touched without the owner's approval. Whatever issues a
    signed statement for a run must check what is stored with the engine's rules again: an owner can write a
@@ -215,19 +227,133 @@ plane and no customer's run does.
    binding statements signed by a trusted key; and by the demonstration script
    (`eval/demonstrations/shop-approved`), by hand, which makes the same calls with a stand-in key of its own. By
    nothing else. Merged since: the dashboard's ingestion of version 2, refusing trust, and its rendering,
-   untrusted (dashboard #28, commit a55ec9c); #89 was reviewed independently before it was merged. Not
-   checked for this record: whether the dashboard shows an errored result of such a run as errored.
+   untrusted (dashboard #28, commit a55ec9c); #89 was reviewed independently before it was merged. An
+   errored result of such a run that lists its checks is stored and shown as errored since dashboard #34; the
+   one that lists no checks is taken with the run's token and refused with an envelope (gate 10 of the list
+   below).
 4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
    and a named server component that alone may record that an envelope was verified. The owner decided the
    component on 1 December 2026 (below): the dashboard's backend. Built and merged in both repositories on
    1 December 2026 (the rows of the table above), for a local database only: no migration is applied to a
-   hosted database, no worker is hosted, and no result is trusted for it.
-5. **An independent review of the whole**, with the exact change that activation would make (stage 8).
-6. **Activation** (stage 9): the owner's, explicitly, first for the synthetic shop on a development database.
+   hosted database, no worker is hosted (both the authors' statement; see "Open for the owner"), and no result
+   is trusted for it. Since then, also local only: which
+   checks a result lists is held to the dispatch (dashboard #35) and the page shows what was held (dashboard
+   #37). What the checks came to is held to nothing.
+5. **Made, 1 December 2026 (once, of what then existed; see the table): an independent review of the whole**,
+   with the exact change that activation would make (stage 8). This gate is not passed by it: the review is
+   not of anything merged since, nor of what gates 1, 3 and 4 of the next section will add. Its verdict is in
+   the table above; what it says must close first is the next section, and the change it describes is under
+   "What activation would change".
+6. **Activation** (stage 9): not started. The owner's, explicitly, first for the synthetic shop on a
+   development database.
 7. **The customer workflow** on the protected path: reading a ticket and planning tests need a paid model,
    for which no budget is approved; hosting needs the Fly.io token.
 8. **The open items above**, among them two intermittent test failures whose causes are not known (items 1
    and 9), limits on the browser's memory and processor time, and worker-level outbound network restrictions.
+
+## Remaining gates before activation could be considered (the reviewers' list and this record's, not a decision)
+
+This is the end-to-end review's list of what must close before the owner could consider activation (its
+question 7), in its order, with a note of where each stands on the two main branches as read on 1 December 2026
+(engine #93, commit a43b7c2; dashboard #37, commit e27d97b). It is a list made by reviewers and kept by this
+record. The owner has decided nothing in it, and closing all of it would not be activation, which is the
+owner's alone. No gate in it is marked closed. Nothing in this list is trusted. The review's text is not in
+this repository; what is said of it here was read from the review itself.
+
+1. **Statements issued from stored approvals, by a real control plane. OPEN.** Nothing in either repository
+   signs the engine's statements (the criteria approval and the binding statement) from the approvals stored
+   in the dashboard. In both demonstrations a stand-in key made by the script signs them. Until this exists,
+   what the engine carries out is what whoever starts it hands it. The review asks that the control plane also check each stored approval
+   again with the engine's rules (the hash stored with an approval is its writer's word) and store each set's
+   hash itself, in the same transaction as the dispatch. Until then "approved" means "declared by the
+   dispatcher".
+2. **Each check of a result held to the dispatch, and the requirement's text shown from the stored approval.
+   BUILT as the review worded it, on a local database (dashboard #35, #37): which checks a result lists is
+   held; nothing about what they came to is. Not closed in the sense that a result's checks can be relied
+   on.** Held, for a result recorded with an envelope: it must list exactly the checks stored at dispatch, by
+   snapshot, name, hash and format, each once, and those were read by the database from approvals of that
+   workspace and snapshot that stood at dispatch. Shown: the requirement's text from the stored criteria, only
+   where the page computed the check's hash and each set's hash again and found the approval of the criteria
+   standing at dispatch. Not held:
+   - any outcome. A result written by hand that names the right checks, with outcomes of its writer's
+     choosing, is still recorded, and is now shown beside the real requirement text;
+   - the set's hash: the dispatcher's word;
+   - the approval's stored hash: its writer's word. Both hashes are checked again by the page only, after the
+     fact, and by no rule of the database;
+   - whether an engine produced the result, or any check was carried out;
+   - anything on the token path;
+   - anything hosted.
+
+   Not run: the signed-in page was not run through the real data interface by any reviewer.
+3. **Who the worker is. OPEN.** A run's credential is a bearer secret, the first key offered with it is the
+   run's key, and the file of keys the engine believes is chosen by whoever starts it. So, in the review's
+   words, a trusted verdict would rest entirely on the worker platform. This is the owner's
+   open question 2 of `docs/design/RESULT-ENVELOPE.md`. The isolation of a hosted machine belongs here too and
+   is untested on the intended hosting (open item 6).
+4. **A real dispatcher, and something that creates runs. OPEN.** Nothing in the product queues a run for a
+   worker or dispatches one; the tests and the demonstration script do. `run_dispatcher` is total across workspaces: whoever holds it can
+   dispatch any queued run of any workspace and have a result of their own recorded as "Signature checked".
+5. **The page must not take trust from the result's own word. OPEN. Not built.** The review asks that the
+   page require the envelope columns and a signature that verifies now, and that the token path never carry
+   trust. Today
+   the page has no lock of its own for the run's verdict: it would count a stored result that says it is
+   trusted, and rests wholly on the table's rule that refuses such a row.
+6. **A Failed shown for a real defect. OPEN.** The deliberately faulty shop comes out Unverified in both
+   demonstrations (in the dashboard's, for a reason that was not the same in every run). A probe against the
+   dashboard's preview (dashboard `docs/DOGFOODING.md`) had a deliberately false statement come out `failed`
+   against a correct page, in the one run made of it. That is a wrong statement refuted, not a defect
+   detected. By that plan's own account a deliberately faulty dashboard was not tried, and each case ran once
+   or twice.
+7. **The act-request gate. OPEN, and the owner's** ("A decision taken and to be confirmed by the owner",
+   above).
+8. **Recorded scenarios run in an ordinary browser, and the signing key is in the same process. OPEN.** Only
+   approved checks refuse to run without the isolated browser. The recorded scenarios of a remote run are
+   started in an ordinary one, and in a signed run the run's private key is in the memory of that same engine
+   process. (Read from the code, by the review and again for this record; not shown by a run.)
+9. **Evidence keyed for each run, and the evidence leg exercised. OPEN.** In the dashboard's database an
+   evidence id is one key across all runs, so a result that names another run's ids makes that run's own
+   result fail later; the review showed it across workspaces. No demonstration sends a picture. Both are open on the
+   dashboard's main branch at #37 (commit e27d97b).
+10. **Every run ends on record. PARTLY.** Since dashboard #34 the engine's explicit errored result is stored
+    and shown, with one exception: the one that lists no checks (`approved-checks-not-reported`), for a run
+    dispatched with sets, is refused with an envelope (`sets_differ`), though it is taken with the run's
+    token. The worker is then to report the run as ended in error, and no worker exists that does. A worker
+    that goes silent leaves no record at all: the run stays queued or running, and its page reads "No result
+    yet."
+11. **Withdrawal after dispatch, the age of an approval, the local-target rule, and a hosted database's
+    logging settings. OPEN.** A withdrawal after dispatch is shown with its date and the words "after this
+    run was dispatched" since dashboard #37 (of a check's approval, and of the approval of the criteria text),
+    but only for a result recorded with an envelope whose checks the page found held. For a result recorded
+    with the run's token the page says only that an approval with that hash "was withdrawn on" a date, with no
+    before or after. Nothing stored changes by it, and whether it
+    voids a result is undecided. The other three are, in the review's words, named in the designs and not
+    built; they were not looked at again for this record.
+
+**Acceptable residual, to be stated to customers** (the review's list and the review's judgement, as it gives
+it; whether it is acceptable is the owner's to say): what is displayed is not proof of what is stored;
+readings are at instants; an application can always make a check Unverified; a careless approval; coverage is
+a judgement; a compromised control plane is total; shared test data.
+
+### What activation would change (not proposed, not started, the owner's alone)
+
+The review was asked for the exact change that activation would be. This is its list, copied from it because
+its text is not in this repository. It is a list of what would have to change, as the two repositories stood
+when the review read them (engine #92, dashboard #33); the line numbers are of those commits and have moved
+since. Nobody has proposed any of it, none of it is started, and it is the owner's alone to approve.
+
+- **Engine:** `remote/run.ts:188,438`; `remote/approved-verdict.ts:57,177,196`; the verdict rule in
+  `remote/result.ts:311` (today the checks never raise the verdict; the design's rule is "passed: every
+  binding of every set verified"); the test pin `test/remote-binding.test.ts:568`.
+- **Database:** replace `run_results_not_trusted_yet` and `run_results_approved_checks_not_trusted` with rules
+  that allow trust only for format 2 on a row whose envelope columns are set; `approved_checks_stand` line 75;
+  `submit_signed_result` lines 965-968. `ingest_run_result` must go on refusing. The `run_results_untrusted_*`
+  rules then stop applying to such rows by their own wording.
+- **Dashboard:** `approved-checks.ts:82-86` (the reader refuses a trusted block); `coverage.ts:89-91`; the
+  words "(not trusted)" in `approved-checks.ts` and `approved-checks.tsx`; `verdict.tsx`; `envelope-note.tsx`.
+  The design's switch for each project does not exist.
+
+Not carried into the list of gates above: the review's shorter list of things that "should" be fixed. Some of it is done in
+the dashboard changes of the table above; it was not gone through item by item for this record.
 
 ## Decisions the owner still has to make
 
@@ -276,12 +402,15 @@ plane and no customer's run does.
   confirming step.** In the owner's words: "Do not add a redundant second confirmation if the final approval
   action is already explicit." And: "Withdrawing an approval requires confirmation and an audit record." As
   built before the decision, each was one press of its own button, after every statement and question had
-  been ticked singly.
+  been ticked singly. Since dashboard #29 (commit 1518cba) a withdrawal asks for a confirmation, and it is
+  stored with who withdrew and when (as the end-to-end review found it; the confirmation is the page's, so a
+  row written directly needs none).
 - **Decided, 1 December 2026. Characters that cannot be seen, or that change the direction of text, in a
   criteria text.** In the owner's words: "Refuse invisible or direction-changing characters in criteria used
   for trusted verification, with clear feedback." As built before the decision, such a text was stored and
   shown as it is; the engine already refuses a binding whose quote, or a line shown with it, holds such
-  characters.
+  characters. Since dashboard #29 (commit 1518cba) the database refuses a criteria text that holds one, by a
+  rule on the table, and the server checks for it as well (as the end-to-end review found it).
 - **Decided, 1 December 2026. What a run writes when its approved checks cannot be carried.** In the owner's
   words: "When approved checks cannot be carried out, write an explicit errored run result with a safe
   reason. Do not omit the result silently. Do not mark an unexecuted check Passed or Failed. Preserve accurate
@@ -290,7 +419,9 @@ plane and no customer's run does.
   that first gives a run approved checks (`docs/remote-result-format.md`, "A run whose approved checks could
   not be carried out or counted"). The control plane's own record that a run ended in error when the engine wrote no result is built
   (dashboard #31 and #32: a worker reports it with the run's credential). Not built: a record for a worker that
-  goes silent, which is open for the owner.
+  goes silent, which is open for the owner. Since dashboard #34 the dashboard stores and shows the engine's
+  explicit errored result, but for the one that lists no checks when it comes with an envelope (gate 10 of the
+  list above; a question below).
 - **Decided, 1 December 2026. The server component for result authenticity.** In the owner's words: "Use the
   dashboard backend/control plane as the authoritative server component. I approve implementing worker
   authentication and run-bound signing-key registration." Local first. No production credentials, no
@@ -324,10 +455,11 @@ plane and no customer's run does.
 - The Fly.io token for the approved hosting test.
 - Branch protection: make `test` and `isolation` required checks on `main` (recommended, not yet set).
 
-Open for the owner as of 1 December 2026, after the result envelope's stages were merged:
+Open for the owner as of 1 December 2026, after the result envelope's stages were merged and the end-to-end
+review was made. Each is open. None is answered here, and no answer is assumed:
 
-- A worker that goes silent leaves its run queued or running, with no record that it failed
-  (`docs/design/RESULT-ENVELOPE.md`, question 6).
+- A worker that goes silent leaves its run queued or running, with no record that it failed, and its page
+  reads "No result yet." (`docs/design/RESULT-ENVELOPE.md`, question 6).
 - Whether the existing token path should refuse very large and very small numbers, as the worker path now
   does. It has the same expansion of a number into a long text as before, and was left unchanged to preserve
   the format it supports.
@@ -339,3 +471,26 @@ Open for the owner as of 1 December 2026, after the result envelope's stages wer
 - Activation of trusted verdicts.
 - Questions 2 to 6 of `docs/design/RESULT-ENVELOPE.md` ("Open questions for the owner") are still open and
   unanswered.
+- Whether a prepared sample, labelled as prepared or synthetic on every screen, may show a plain "Passed" and
+  "Verified". The dashboard shows its prepared runs so. The end-to-end review (finding 5) reads "Never report
+  Passed where the proof is missing" strictly and calls this a breach of it by that reading; whether a
+  labelled sample is exempt is the owner's to rule.
+- Whether the errored result that lists no checks should be accepted with an envelope for a run dispatched
+  with sets, or whether the worker's report that the run ended in error is the record and that result is
+  knowingly not stored. Today it is refused there, and nothing reports in its place.
+- Whether sets in the older binding format (format 1) may ever be dispatched. Since dashboard #35 one is
+  refused at dispatch, because a stored approval is always of format 2 and so none can back it. That follows
+  from what is stored and was not decided by anyone.
+- Who computes the hash of a set for a dispatch. Today whoever dispatches declares it, and the database
+  cannot compute it.
+- Whether a withdrawal after dispatch, of a check's approval or of the criteria text's, voids a result.
+  Today nothing stored changes, and the page shows the withdrawal with its date.
+- The nine statements proposed for testing the dashboard with the engine (dashboard `docs/DOGFOODING.md`)
+  await approval of their exact wording, one by one. None is approved and none is used.
+- Confirmation that the dashboard's migrations `20261203000100` and `20261203000200` have not been applied to
+  any hosted database. They were changed in place (dashboard #35, and `20261203000100` again in #37), so a
+  database that took the earlier text would keep the earlier schema under the same version. The files say of
+  themselves that they were changed before being applied to any hosted database. No hosted database was
+  looked at for this record, here or where the record says "applied to no hosted database", "no worker is
+  hosted" or "no hosted server does this": each is the authors' statement, not something this record or any
+  reviewer checked. The dashboard documents a preview deployment; whether one is live was not seen.
