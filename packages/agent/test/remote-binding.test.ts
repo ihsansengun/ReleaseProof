@@ -478,8 +478,8 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   const handed = readFileSync(path.join(src, kit), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => line.trim() !== "");
   for (const line of handed) assert.match(line, /^export (type )?\{[^}]*\} from "\.\/(binding-v2|safeguard|request)\.ts";$/, line);
   assert.deepEqual(handed, [
-    'export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION } from "./binding-v2.ts";',
-    'export type { ConfirmationCode, Interpretation, Questions } from "./binding-v2.ts";',
+    'export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION, wordsAsked } from "./binding-v2.ts";',
+    'export type { ConfirmationCode, Interpretation, Questions, WordsAsked } from "./binding-v2.ts";',
     'export { SAFEGUARD_VERSION } from "./safeguard.ts";',
     'export { sha256Hex } from "./request.ts";',
   ]);

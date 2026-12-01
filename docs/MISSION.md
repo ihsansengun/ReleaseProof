@@ -48,7 +48,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 4a | The runner carries out a version 2 binding handed to it directly: the approved drawing time in every reading, the longer hold, refusal of one that is not whole or not rendered as this engine renders it. Called by nothing; version 1 carried out as before | merged (#78), after six reviews: the first three and the fifth each found a high, all fixed; the fourth and sixth found none. Reads at particular instants, at most 0.3 s apart: not proof of what was shown between |
 | Binding format V2, pages that poll | Once a version 2 reading is made, a page that sends reads by itself is given up to a second and a half for one to be answered before it is closed; nothing is read in that time | merged (#80), reviewed with no blocker or high. Lows recorded: nothing pins that the wait is skipped when a reading fails; one test of the drawing suite ("a number that outstays the drawing time...") failed once in five full runs, by timing |
 | Binding format V2, stage 4b | Signed sets of version 2 may be handed to the runner; version 1 is known and no longer carried out; the runner's suite, the protected path's suite and both demonstrations carry out version 2 | merged (#83) |
-| Binding format V2, stage 5, first part | The approval kit: the engine's own rules for what an approver is asked and shown, built into one file for the dashboard to carry, with a set of vectors (drafts, the questions or refusals, the rendered text and its hashes) that hold the file and the engine together. No screen, nothing stored, nothing signed | in review |
+| Binding format V2, stage 5, first part | The approval kit: the engine's own rules for what an approver is asked and shown, built into one file for the dashboard to carry, with a set of vectors (drafts, the questions or refusals, the rendered text and its hashes) that hold the file and the engine together. No screen, nothing stored, nothing signed | merged (#84) |
+| Binding format V2, stage 5, in the dashboard | The dashboard carries the kit (held to the engine's pinned hash and its 29 vectors) and lays out, for one proposed check, the engine's reasons for refusing it or the exact text to approve with the engine's questions. What governs a requirement, the affirmations and the answers are the approver's and are never taken from a draft. No page, nothing stored, nothing signed | merged (dashboard #21) |
+| Binding format V2, stage 5: the words asked | The kit hands on the fixed words of the two affirmations and of each question (the very sentences of the text that is approved), so that a screen asks in the engine's words. A text that raises more questions than a binding can carry (40) is refused in words of its own, where before it could be asked about and then never stand | in review |
 | Trusted verification, the rest | Binding format V2 stage 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
@@ -153,8 +155,10 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    itself has not been run over https).
 3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
    version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
-4. BINDING-FORMAT-V2 stages 2 to 5 (2a in review; it is taken before items 2 and 3 because the gate on what
-   an act's request must carry, and the approval screens of item 3, both need the version 2 shape).
+4. BINDING-FORMAT-V2 stages 2 to 5: 2 to 4 are done (4b: #83). Of 5, the approval kit is done (#84), the
+   dashboard carries it (dashboard #21), and the kit's handing on of the fixed words of the affirmations and
+   questions is in review; the dashboard then takes the new kit. The screens follow, and with item 3 what is
+   stored and signed.
 5. The customer workflow on the protected path: ticket and pull request in, GitHub Check and dashboard out.
 6. Product readiness: limits, costs, credentials handling.
 
@@ -180,9 +184,8 @@ fail, the approver would have to say which reads a page may give up (a field of 
 
 Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run uses any of the parts above.
 
-1. **The owner's decision on stage 3b** (first of the decisions below). Stages 4 and 5 of binding format
-   version 2 follow from it: signed version 2 sets handed to the runner and version 1 no longer carried out
-   (4b), and the approval screens. The runner's own part, the drawing time, does not wait for it (4a).
+1. **The approval screens** (binding format version 2, stage 5). The engine's part up to there is done: 3b,
+   4a, 4b (version 2 is what the runner carries out; version 1 is not carried out) and the approval kit.
 2. **Bindings stored, proposed and approved** in the dashboard and its database (TRUSTED-BINDING stage 5).
    The database work has not been tried on this machine; the hosted database is not to be touched without
    the owner's approval.
@@ -222,9 +225,17 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
 - **Standing rule from the owner, 29 November 2026:** no owner-only decision is made provisionally on the
   owner's behalf, even when the option seems conservative. (Choice (a) was built before the owner ruled;
   that was wrong, and is not to be repeated.)
-- **The demonstration statements:** whether the two statements the demonstrations check are approved as an
-  authoritative example (the second can be read two ways: 49 points for this cart, or 149 with the welcome
-  points; the demonstration checks 49).
+- **The demonstration statements** (the owner's instruction of 30 November 2026: statement 2 must tell
+  purchase points from the total balance; the original 124-point requirement stays apart and uncovered until
+  it is tested). Proposed, shown to the owner, awaiting approval, and not used as authorised until then:
+  (1) "With two Canvas Tote Bags in the cart, the cart subtotal is $49.98." (2) "With two Canvas Tote Bags in
+  the cart, the cart shows 49 purchase points for this purchase." The demonstration still checks the earlier
+  wording ("49 potential loyalty points"), labelled as not approved.
+- **Whether a draft's marks may be shown to an approver as a proposal** (new, 1 December 2026). Which other
+  text governs a requirement is the approver's to mark, and the marks decide what the engine asks and refuses.
+  The dashboard's review module therefore takes no mark from a draft. Whether a screen may show marks a model
+  proposed, for the person to accept or change one by one, or must start from none, is for the owner. Until
+  decided: none are shown.
 - Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
   rule), and whether the approver may list reads a page may give up, so that such a page can be reported failed.
 

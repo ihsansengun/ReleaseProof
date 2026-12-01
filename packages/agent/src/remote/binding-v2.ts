@@ -381,6 +381,22 @@ function surroundings(criteria: string, start: number, end: number) {
 }
 
 /**
+ * The fixed words in which an approver is asked what only they can say of a binding: the two affirmations that
+ * every binding carries, and each question by its code. They are the very sentences `interpretationOf` writes
+ * into the text that is approved, handed out so that a screen asks in the engine's words and does not read them
+ * back out of that text. Pure, and it decides nothing: whether anything is asked at all is `questionsOf`'s.
+ */
+export type WordsAsked = { affirmed: { code: typeof AFFIRMED; words: string }; nothingElse: { code: typeof NOTHING_ELSE_GOVERNS; words: string }; questions: Record<ConfirmationCode, string> };
+export function wordsAsked(binding: BindingV2): WordsAsked {
+  const n = inWords(binding.expected.value);
+  return {
+    affirmed: { code: AFFIRMED, words: AFFIRMATION(n) },
+    nothingElse: { code: NOTHING_ELSE_GOVERNS, words: NOTHING_ELSE(n) },
+    questions: { "not-a-rate": QUESTIONS["not-a-rate"](n), "condition-established": QUESTIONS["condition-established"](n), "whole-statement": QUESTIONS["whole-statement"](n) },
+  };
+}
+
+/**
  * The text an approver is shown before signing, and its hash.
  *
  * `criteria` is the snapshot's text, whole and exactly as approved. Pure. It
@@ -571,6 +587,7 @@ export const QUESTION_REFUSALS = {
   valueNotNumber: "a value is not at one whole number of its quote, as the engine reads numbers",
   missing: "a question this engine asks of its text was not confirmed",
   unasked: "it carries a confirmation of a question this engine does not ask of its text",
+  tooManyQuestions: "its text raises more questions than a binding can carry confirmations of",
 } as const;
 
 export type Questions = { ok: true; questions: z.infer<typeof Confirmation>[] } | { ok: false; refusals: string[] };
@@ -802,6 +819,9 @@ export function questionsOf(binding: BindingV2, criteria: string): Questions {
   for (const span of binding.governing.spans) look("governing", span.start, span.end);
 
   if (refusals.size > 0) return done();
+  // A binding carries no more confirmations than its shape allows. A text that raises more could never stand as a
+  // binding: it is refused here, in words of its own, so that nobody is asked questions whose answers cannot be signed.
+  if (questions.size > MAX_CONFIRMATIONS) return { ok: false, refusals: [QUESTION_REFUSALS.tooManyQuestions] };
   return { ok: true, questions: [...questions.values()].sort((a, b) => a.start - b.start || a.end - b.end || byCodeUnit(a.code, b.code)) };
 }
 
