@@ -23,6 +23,7 @@ import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrusted
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
 import { remoteResult } from "./remote/result.ts";
 import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";
+import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
 import { loadRemoteRequest, RemoteRequestRefused } from "./remote/request.ts";
 import { Scenario, Step, type RunReport, type ScenarioResult } from "./schema.ts";
 
@@ -44,7 +45,7 @@ const USAGE = `Usage:
   releaseproof run-remote <request.json> --approvals <file> --authority-keys <file>
         --expect-run <id> --expect-workspace <id> --expect-project <id>
         --ledger <dir> --recording <file> --out <dir> [--target-manifest <file>]
-        [--approved-checks <file>]
+        [--approved-checks <file>] [--sign-result]
         run an approved remote request against its target from a recording.
         The run is claimed in the ledger and starts once. No model is called.
         --allow-local-target accepts a target named "localhost", for a trial
@@ -55,9 +56,20 @@ const USAGE = `Usage:
         before it starts. The checks are carried out after the scenarios, in
         a browser that can reach nothing but the target, and reported beside
         them, not trusted as a verdict. Without it the run has none
+        --sign-result has the run make a key of its own and sign its result
+        with it. Off unless given. The public half of the key is written to
+        run-key.pub in the output directory before anything is carried out,
+        for whoever started the run to register with a server; the private
+        half never leaves this process. The signed statement of the result is
+        written to envelope.json beside result.json. It shows the result was
+        not altered after it was signed with that key. It does not make the
+        result trusted, and nothing here contacts a server. It needs an
+        output directory that holds no run-key.pub and no envelope.json yet
         Exit status: 0 when a result was written, whatever its verdict
         (failed and errored included: read the verdict from result.json);
-        2 when the run was refused or nothing could be written
+        2 when the run was refused or nothing could be written, or, with
+        --sign-result, when the key could not be written or the result
+        could not be signed (then no result is left either)
   releaseproof check-remote-request <request.json> --integrity-only
         format, target and hashes only. Authority is NOT checked
 
@@ -191,6 +203,7 @@ async function main(): Promise<number> {
       ledger: { type: "string" },
       "allow-local-target": { type: "boolean", default: false },
       "approved-checks": { type: "string" },
+      "sign-result": { type: "boolean", default: false },
       "target-manifest": { type: "string" },
       "expect-run": { type: "string" },
       "expect-workspace": { type: "string" },
@@ -282,7 +295,9 @@ async function main(): Promise<number> {
       });
       // And again for the run as it starts: the sets a run carries out are the ones checked against that very run.
       const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);
-      const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }) });
+      // Whether the run signs its result: only when asked for by name. Off, the run writes what it always wrote.
+      const signResult = values["sign-result"] === true;
+      const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });
       // What is printed may end up in a log that leaves the machine, so it says only what the result itself says:
       // no reason a scenario gave, which can repeat a recording's or a page's words.
       const stated = remoteResult(run);
@@ -303,11 +318,14 @@ async function main(): Promise<number> {
           : `Verdict: ${stated.verdict}${stated.verdict !== stated.verdictBasis.observed ? ` (the comparisons alone: ${stated.verdictBasis.observed}; not trusted as a verdict yet)` : ""}. ${stated.verdictBasis.reason}`,
       );
       console.log(`Written to ${path.join(values.out!, "result.json")}, with the working behind it in remote-run.json.`);
+      // Fixed words: nothing of the key or of what was signed is printed.
+      if (signResult) console.log("Signed with this run's own key: envelope.json, beside the result, and the key's public half in run-key.pub. This shows the result was not altered after it was signed. It is not trusted as a verdict for it.");
       // A result was written: that is what this status says, whatever the verdict in it, an errored one included.
       return 0;
     } catch (error) {
       // The run was carried out and nothing could be written: said in the engine's fixed words, with no place in them.
-      if (error instanceof RemoteRunNotWritten) {
+      // And so for a run that was to sign its result and could not write its key, or could not sign.
+      if (error instanceof RemoteRunNotWritten || error instanceof RunKeyNotWritten || error instanceof RemoteResultNotSigned) {
         console.error(error.message);
         return 2;
       }

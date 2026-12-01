@@ -6,6 +6,10 @@
 - `remote-run.json`: the working behind it (the checked analysis and plan,
   every scenario's full result). Nothing needs it to read the result.
 
+Asked to sign its result (`--sign-result`, off unless given), it writes two
+more, `run-key.pub` and `envelope.json`: see "A signed result" below. The two
+files above are then the same, byte for byte.
+
 The engine is the only author of `result.json`, and the only place a
 run-level verdict is stated. A reader shows what the file says. It does not
 work out a verdict, a requirement status or a step outcome from anything else
@@ -90,8 +94,9 @@ What a reader must hold to:
   a name is listed twice or belongs to no set) gives an errored result
   without the block (below). The block does not carry the bindings, so
   nothing in it shows that a hash is the hash of a real binding or set: that
-  is what the signed envelope and the sets stored at dispatch are for, and
-  neither exists yet.
+  is what the signed envelope and the sets stored at dispatch are for. A run
+  can sign an envelope when asked to ("A signed result", below); nothing
+  stores sets at dispatch yet, and nothing checks an envelope.
 
 ### How a run carries its approved checks out
 
@@ -183,10 +188,109 @@ that such a run ended in error is then the control plane's to do.
 **The command's exit status.** `run-remote` exits 0 whenever a result was
 written, whatever the verdict in it: `failed` and `errored` included. The
 verdict is read from `result.json`, never from the exit status. It exits 2
-when the run was refused or nothing could be written.
+when the run was refused or nothing could be written. With `--sign-result`
+it also exits 2 when the run's key could not be written (nothing was then
+carried out) or its result could not be signed (no result is then left).
 
 Not an error, and reported as it is: a check that is `unverified` for any of
 the runner's reasons, a browser that could not be had, and the time limit.
+
+## A signed result (`run-key.pub`, `envelope.json`)
+
+`run-remote --sign-result` has the run make a key of its own and sign its
+result with it. The switch is off unless it is given, and with it off the
+command writes exactly what it wrote before and makes no key. This is stage
+E2 of [design/RESULT-ENVELOPE.md](design/RESULT-ENVELOPE.md). **Nothing
+checks an envelope yet**: no server, no dashboard. The engine contacts no
+server and holds no credential, with the switch on or off.
+
+**What the envelope shows, and all it shows:** that `result.json`, and each
+picture the envelope names, was not altered after it was signed by whoever
+holds the run's key. It does not show who that is, that the run was not
+taken over, or that the result is correct. `verdictsTrusted` stays `false`,
+an approved-checks block still says `trusted: false`, and no verdict changes.
+A reader must not show a signed result as verified, trusted or passed.
+
+### The key
+
+- The run makes an Ed25519 key pair when it starts: after the request, the
+  approvals and the signed sets have been checked and the run is claimed,
+  and before any scenario or approved check is carried out.
+- The private half stays in the engine's memory. It is written to no file,
+  printed nowhere, read from no file and no environment variable, and gone
+  when the process ends. Each run makes another key.
+- The public half is written to `run-key.pub` in the output directory: the
+  32 bytes of the key in base64url, 43 characters, with no line break and
+  nothing else. This is the form a server registers and stores
+  (`runPublicKeyOf` in `envelope.ts` reads it). The file is written under
+  another name and then given its own, so it is never there half written.
+- **A signed run needs a fresh output directory.** If `run-key.pub` or
+  `envelope.json` is already there, the run refuses before it carries
+  anything out (exit 2): a key or an envelope left by another run could be
+  taken for this run's.
+- The key signs for one run and once. The run's ids, snapshots and signed
+  sets are fixed when the key is made, and it signs one envelope.
+
+**The hand-over.** The engine cannot register its key: the worker's
+credential is held by the control process outside the run machine and never
+enters it. So the engine writes `run-key.pub` and carries on. It waits for
+nothing and cannot know whether its key was registered. The control process
+reads the file as soon as it is there and registers the key with the server
+before it submits anything; a server takes a key before it takes a result,
+and refuses a result signed with a key that was never registered for the
+run. Until a server exists, nothing registers a key.
+
+### The envelope
+
+Written to `envelope.json` when the run ends, beside `result.json`: the
+`ResultEnvelope` of `envelope.ts`, as indented JSON with a line break at the
+end. It holds, and its signature covers (`signedEnvelopeText`):
+
+| Field | What it is |
+|---|---|
+| `envelopeVersion` | `1` |
+| `runId`, `workspaceId`, `projectId` | Those of the authorised request |
+| `snapshots` | Each criteria snapshot of the run: `id` and `sha256`, sorted by id |
+| `bindingSets` | Each signed set the run was authorised with: `snapshotId` and `bindingsSha256`, sorted. The same sets `approvedChecks.sets` states, where the result carries that block. Empty for a run that was given none |
+| `resultSha256` | The SHA-256 of `result.json`, byte for byte |
+| `evidence` | Each picture that travels: `reference` (the `id` of its entry in the result's `evidence`) and the `sha256` of its bytes, sorted by reference |
+| `signature` | Ed25519, in base64url, by the run's key |
+
+- **The bytes signed are the file's.** The run writes `result.json`, reads
+  the bytes back, holds them to what it meant to write, and signs those. The
+  same result written with other spacing is another result.
+- **An errored result is signed like any other.**
+- **All three, or none.** `remote-run.json`, `result.json` and
+  `envelope.json` are each written under another name and then given their
+  own, the envelope last. If any cannot be written, or the result cannot be
+  signed, none of the three is left, and the command says so in fixed words.
+  `run-key.pub` stays: it holds a public key and says nothing of the run.
+- Neither `run-key.pub` nor `envelope.json` is written through a link at
+  its temporary name: that name is cleared and the file is made new there.
+  (`result.json` and `remote-run.json` are written as they were before.)
+- Before it writes the envelope the run checks it as a server's backend
+  would, with the key as written to `run-key.pub`. One that does not stand
+  is not written.
+
+### Which pictures travel
+
+The engine decides, and signs exactly that list. A picture travels if the
+result names it, its path is one `filesThatMayLeave` allows
+(`scenarios/<id>/step-N.png` or `.jpg`), and when the envelope is made it is
+a plain file inside the run's output directory, reached through no link,
+not empty, at most 500,000 bytes, and within 3,600,000 bytes for all
+pictures together (taken in the result's sequence), 2,000 at most.
+
+A picture the result names that is not such a file (missing, a link, under
+a linked directory, too large) **is left out of the envelope**. It is not
+signed as if it were there, nothing outside the output directory is read,
+and the result is signed all the same. The result still names it; a reader
+tells which pictures were signed by the envelope's `evidence` list, and
+`filesThatMayLeave(result, { signed: envelope })` lists only those ("What
+stays on the machine"). An id
+the result gives to two entries travels under neither. The hash is of the
+bytes on disk when the envelope is made, so a picture changed after that no
+longer matches.
 
 ## Whose words are in it
 
@@ -435,6 +539,17 @@ a text area); a field inside a closed component.
 may be uploaded, stored elsewhere or shown: `result.json` and the `step-N`
 pictures it names. Anything that carries a run's output off the machine must
 take its list from there and nowhere else.
+
+For a run that signed its result, the caller hands over the envelope as read
+from `envelope.json`: `filesThatMayLeave(result, { signed: envelope })`. The
+list is then `result.json`, **only the pictures the envelope names** in its
+`evidence` (each by the `id` the result gives it), `envelope.json` and
+`run-key.pub`. A picture the result names and the envelope does not was not
+signed, and is not listed: a server refuses a signed result that arrives
+with a picture that was not signed. The last two files must leave for a
+server to check the signature. They hold hashes, the run's ids and a public
+key, and no text of a page. The function reads which pictures the envelope
+names and checks nothing of it. Without `signed` the list is what it was.
 
 - **A remote run records no browser trace and takes no picture at a
   comparison.** Both would hold what the page showed with nothing covered,

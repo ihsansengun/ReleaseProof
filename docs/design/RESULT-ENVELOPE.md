@@ -1,16 +1,18 @@
 # Design: the result envelope, the server's half
 
-Status: **design, with its first stage written.** Stage E1 (the engine: the
-envelope in a module of its own, the signature check by name, the kit and its
-vectors) is written; see "Engine changes". Nothing else here is implemented,
-and nothing in the dashboard. Trusted verdicts stay
+Status: **design, with its first two stages written.** Stage E1 (the engine:
+the envelope in a module of its own, the signature check by name, the kit and
+its vectors) and stage E2 (the engine: `run-remote` makes the run's key and
+signs, behind a switch that is off by default) are written; see "Engine
+changes". Nothing else here is implemented, and nothing in the dashboard. Trusted verdicts stay
 disabled. Nothing here is applied to a hosted database, deployed, or given a
 production credential. It was reviewed independently twice, and this text is
 the revision after the second review.
 
 This note is stage 7 of [TRUSTED-BINDING.md](TRUSTED-BINDING.md) ("Result
-authenticity" and "Stages"). The engine's half exists and is used by no run:
-`packages/agent/src/remote/envelope.ts`. This note designs the rest:
+authenticity" and "Stages"). The engine's half exists
+(`packages/agent/src/remote/envelope.ts`) and, since stage E2, is used by a
+run only when it is told to sign its result. This note designs the rest:
 a worker's credential, registration of the run's key, verification by a named
 server component, and the one path that may record that an envelope was
 checked. "Dashboard" below means the repository `releaseproof-dashboard`.
@@ -53,12 +55,13 @@ Engine (`packages/agent/src/remote/envelope.ts`; what signs is beside it in
   `releaseproof-result-envelope-v1`. No time and no nonce.
 - `signResultEnvelope`, `envelopeProblems`, `ENVELOPE_REFUSALS` (nine fixed
   sentences). Stored evidence must be exactly the signed evidence.
-- No run calls any of it. Outside its tests it is used in two places: the
-  `shop-approved` demonstration calls `signResultEnvelope` and
-  `envelopeProblems`, and the envelope kit hands part of it on. `run.ts`
-  writes `result.json` as
-  `JSON.stringify(result, null, 2)` and a line break, makes no key and writes
-  no envelope.
+- No run calls any of it unless it is told to sign its result (stage E2,
+  `--sign-result`): then `run-key.ts` makes the key and signs. Outside that
+  and its tests it is used in two places: the `shop-approved` demonstration
+  calls `signResultEnvelope` and `envelopeProblems`, and the envelope kit
+  hands part of it on. `run.ts` writes `result.json` as
+  `JSON.stringify(result, null, 2)` and a line break; a run that is not told
+  to sign makes no key and writes no envelope.
 - Since stage E1 the module imports the schema library and `node:crypto` and
   nothing else. (Before, it stood in a module that imports `check.ts`, which
   imports the browser library, and could not be carried into another
@@ -593,6 +596,41 @@ unit, and the limits of the lists (40, 40 and 2,000).
    at the end, over the bytes just written.
 5. **The engine decides which evidence travels**, under limits of its own,
    and signs exactly that list.
+
+*Items 4 and 5 are written (stage E2).* The switch is `--sign-result`
+(`signResult` of `runRemote`). The key is made and signs in
+`remote/run-key.ts`, which alone holds the private half; `run.ts` writes the
+files. What a run writes is set out in
+[../remote-result-format.md](../remote-result-format.md), "A signed result".
+What this note left open, and how it was settled, each time the more
+cautious way:
+
+- *The hand-over.* The engine writes `run-key.pub` before it carries anything
+  out and waits for nothing: it cannot know whether its key was registered.
+  **If registration is refused, the run's work is lost**, and the control
+  process reports the run as ended in error (`key_refused`). This note does
+  not say how the control process learns that the file is there. `claim_by`
+  is five minutes from dispatch, which must cover starting the machine.
+- *A picture that cannot be sent* (missing, a link, outside the directory,
+  over a limit) is left out of the envelope and the result is signed all the
+  same: "an entry of the result whose bytes do not travel is stored without a
+  body". The limits are 500,000 bytes a picture, 3,600,000 together and 2,000
+  pictures.
+- *The sets named* are those the run was authorised with, as "What is signed"
+  says. They are the sets `approvedChecks.sets` states in every result but
+  one: a run whose approved checks could not be reported at all writes format
+  1 with no sets, while its envelope names them. **Such an errored result
+  cannot be submitted with an envelope**: step 11 of the database's checks
+  refuses it ("format 1 for a run dispatched with sets"). The run is recorded
+  only through the control process's error report. No test reaches that case
+  through a run.
+- *A run that cannot write its key or sign* leaves no result and the command
+  exits 2 in fixed words. Reporting that to the server is the control
+  process's, and is not built.
+- `run-key.pub` holds the key's 43 characters and no line break.
+- *A key signs for one run, once*, and a signed run needs an output directory
+  that holds no key and no envelope yet. Of the files of such a run, only
+  the pictures the envelope names may leave with it.
 
 ## Dashboard changes
 

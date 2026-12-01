@@ -672,7 +672,8 @@ test("if what a run found cannot be written, neither file is left behind, and wh
     });
     assert.deepEqual(readdirSync(dir), [inTheWay], "something of the run was left behind");
   }
-  // And a run that can write leaves exactly its two files.
+  // And a run that can write leaves exactly its two files. (It was not told to sign its result: one that is
+  // leaves two more, and remote-run-signed.test.ts holds those.)
   const { run } = authorised(undefined);
   const dir = out();
   await runRemote({ run, recording: recording(), outDir: dir, now: still });
@@ -861,7 +862,9 @@ test("only the engine's tests stand in for what carries a check out: every call 
   const namings = files.flatMap((file) => lines(file, /\brunRemote\b/).map((line) => [path.relative(src, file), line])).sort((x, y) => (x[0]! < y[0]! ? -1 : x[0]! > y[0]! ? 1 : 0));
   assert.deepEqual(namings, [
     ["cli.ts", 'import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";'],
-    ["cli.ts", "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }) });"],
+    // (Since stage E2 of docs/design/RESULT-ENVELOPE.md the call also hands on whether the run signs its result,
+    // and still nothing after its options.)
+    ["cli.ts", "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });"],
     [path.join("remote", "run.ts"), "export async function runRemote(options: RemoteRunOptions, forTestsOnly?: RemoteRunTestHooks): Promise<RemoteRun> {"],
   ]);
   // Outside the source one file more calls it: the demonstration against the synthetic shop, which a person runs
@@ -885,7 +888,7 @@ test("only the engine's tests stand in for what carries a check out: every call 
     'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
     "if (checksEvidence !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
     "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",
-    "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }) });",
+    "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });",
     "stated.verdict === \"errored\" && approvedSets !== undefined",
   ]);
   // Trust stays off: nothing in the source writes it on, and the run's record says false in one place.
