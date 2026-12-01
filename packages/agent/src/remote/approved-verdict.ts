@@ -16,7 +16,8 @@
  *
  * (The envelope a worker signs its result in stood here until stage E1 of
  * docs/design/RESULT-ENVELOPE.md. It is in envelope.ts now, which loads no
- * browser. Nothing here refers to it.)
+ * browser. This note is the one mention of it left here: no code in this
+ * module refers to it.)
  */
 import { z } from "zod";
 import { BINDING_FORMAT_VERSION, bindingSha256, bindingsSha256, type Binding, type BindingBody, type SignedSetOf } from "./binding.ts";

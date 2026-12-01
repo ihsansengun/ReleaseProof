@@ -3,14 +3,14 @@
 // server makes of an envelope, and the vectors that hold a server's copy and its database to the engine. No run
 // uses any of it: a test below holds every source file that refers to it, and what the module itself reaches for.
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { checkEnvelopeSignature, checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, envelopeProblems, ResultEnvelope, runPublicKeyOf, signedEnvelopeText } from "../src/remote/envelope.ts";
+import { checkEnvelopeSignature, checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, envelopeProblems, isRunPublicKeyText, ResultEnvelope, runPublicKeyOf, signedEnvelopeText } from "../src/remote/envelope.ts";
 import { signResultEnvelope } from "../src/remote/envelope-signing.ts";
 import { sha256Hex } from "../src/remote/request.ts";
-import { envelopeVectors, envelopeVectorsFile, envelopeVectorsText, ENVELOPE_VERSION, EVERY_REFUSAL, TEST_KEY_SENTENCES, type EnvelopeVector } from "./vectors/envelope-cases.ts";
+import { envelopeVectors, envelopeVectorsFile, envelopeVectorsText, ENVELOPE_VERSION, EVERY_REFUSAL, TEST_KEY_SENTENCES, UNHELD_KEY, type EnvelopeVector } from "./vectors/envelope-cases.ts";
 
 const RUN = { runId: "a0000000-0000-4000-8000-000000000401", workspaceId: "a0000000-0000-4000-8000-00000000000a", projectId: "a0000000-0000-4000-8000-000000000101" };
 const SNAPSHOTS = [{ id: "rules-r3", sha256: "1".repeat(64) }, { id: "limits-r1", sha256: "2".repeat(64) }];
@@ -174,14 +174,165 @@ test("the signature check takes the key as a server holds it: 32 bytes in base64
   assert.ok(respelled.length > 0);
   // Not a text; not 32 bytes; the right bytes in another spelling or another alphabet; a private key's own text; a key object.
   const none: unknown[] = [undefined, null, 7, {}, [key], "", "AAAA", key.slice(0, -1), `${key}A`, ` ${key}`, `${key}\n`, bytes.toString("base64"), bytes.toString("hex"), ...respelled, worker.publicKey, worker.publicKey.export({ format: "pem", type: "spki" })];
+  // Whether a key may be registered is the same question, answered yes or no, and it hands back no key.
+  assert.equal(isRunPublicKeyText(key), true);
+  assert.equal(isRunPublicKeyText(new Proxy({}, { get: () => { throw new Error("no"); } })), false);
   for (const wrong of none) {
+    assert.equal(isRunPublicKeyText(wrong), false, String(wrong).slice(0, 40));
     assert.equal(runPublicKeyOf(wrong), undefined, String(wrong).slice(0, 40));
     assert.deepEqual(checkEnvelopeSignatureWithKeyText(envelope, wrong), { found: "malformed", refusal: ENVELOPE_REFUSALS.key }, String(wrong).slice(0, 40));
     // The shape is read first here too.
     assert.deepEqual(checkEnvelopeSignatureWithKeyText({}, wrong), { found: "malformed", refusal: ENVELOPE_REFUSALS.malformed });
   }
-  // The key of another kind of curve has 32 bytes too. It is read as an Ed25519 key, and verifies nothing.
-  assert.equal(checkEnvelopeSignatureWithKeyText(envelope, textOf(generateKeyPairSync("x25519").publicKey)).found, "signature");
+  // The key of another kind of curve has 32 bytes too. They are read as an Ed25519 key's: where they are a point of
+  // that curve (about half the time) it is a key that verifies nothing, and where they are not it is no key.
+  const others = Array.from({ length: 40 }, () => Buffer.from(textOf(generateKeyPairSync("x25519").publicKey), "base64url"));
+  for (const other of others) assert.equal(checkEnvelopeSignatureWithKeyText(envelope, other.toString("base64url")).found, mayBeAKey(other) ? "signature" : "malformed");
+  assert.ok(others.some(mayBeAKey) && !others.every(mayBeAKey));
+});
+
+// ---- the point of a key that is handed over as text ---------------------------------
+// The curve's arithmetic written out here a second time, another way than the module writes it (a point is found
+// by taking the root, as RFC 8032 5.1.3 does, where the module asks only whether there is one), so that the
+// module's rule is held to something other than itself.
+const P = 2n ** 255n - 19n;
+const inField = (value: bigint) => ((value % P) + P) % P;
+const toThe = (base: bigint, exponent: bigint) => {
+  let [result, square] = [1n, inField(base)];
+  for (let left = exponent; left > 0n; left >>= 1n) {
+    if (left & 1n) result = inField(result * square);
+    square = inField(square * square);
+  }
+  return result;
+};
+const oneOver = (value: bigint) => toThe(value, P - 2n);
+const D = inField(-121665n * oneOver(121666n));
+type Point = readonly [bigint, bigint];
+/** The point 32 bytes are, read as OpenSSL reads them (y taken as it is, in the field), or nothing where there is no x. */
+function pointOf(bytes: Buffer): Point | undefined {
+  const low = Buffer.from(bytes).reverse();
+  const bit = low[0]! >> 7;
+  low[0] = low[0]! & 0x7f;
+  const y = inField(BigInt(`0x${low.toString("hex")}`));
+  const [u, v] = [inField(y * y - 1n), inField(D * y * y + 1n)];
+  let x = inField(u * toThe(v, 3n) * toThe(u * toThe(v, 7n), (P - 5n) / 8n));
+  if (inField(v * x * x) === inField(-u)) x = inField(x * toThe(2n, (P - 1n) / 4n));
+  else if (inField(v * x * x) !== u) return undefined;
+  if (Number(x & 1n) !== bit) x = inField(-x);
+  assert.equal(inField(-x * x + y * y), inField(1n + D * x * x * y * y), "the point found is on the curve");
+  return [x, y];
+}
+const sum = ([x1, y1]: Point, [x2, y2]: Point): Point => {
+  const k = inField(D * x1 * x2 * y1 * y2);
+  return [inField((x1 * y2 + x2 * y1) * oneOver(1n + k)), inField((y1 * y2 + x1 * x2) * oneOver(1n - k))];
+};
+const eightTimes = (point: Point) => [1, 2, 3].reduce<Point>((at) => sum(at, at), point);
+const isSmall = (point: Point) => { const [x, y] = eightTimes(point); return x === 0n && y === 1n; };
+const bytesOf = (y: bigint, bit = 0) => {
+  const bytes = Buffer.from(y.toString(16).padStart(64, "0"), "hex").reverse();
+  bytes[31] = bytes[31]! | (bit << 7);
+  return bytes;
+};
+const yOf = (bytes: Buffer) => { const low = Buffer.from(bytes).reverse(); low[0] = low[0]! & 0x7f; return BigInt(`0x${low.toString("hex")}`); };
+/** The rule, stated from the arithmetic above: y below P, a point of the curve, and not one that eight times over is the neutral point. */
+const mayBeAKey = (bytes: Buffer) => { const point = yOf(bytes) < P ? pointOf(bytes) : undefined; return point !== undefined && !isSmall(point); };
+/** What OpenSSL would take these bytes for, with nothing asked of them. */
+const unasked = (bytes: Buffer) => createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: bytes.toString("base64url") }, format: "jwk" });
+
+test("a key as text is refused for its point: a point of small order in every way it can be written, a y written a second way, and bytes that are no point of the curve", () => {
+  const envelope = signed();
+  const refused = (bytes: Buffer, what: string) => {
+    assert.equal(runPublicKeyOf(bytes.toString("base64url")), undefined, what);
+    assert.equal(isRunPublicKeyText(bytes.toString("base64url")), false, what);
+    assert.deepEqual(checkEnvelopeSignatureWithKeyText(envelope, bytes.toString("base64url")), { found: "malformed", refusal: ENVELOPE_REFUSALS.key }, what);
+  };
+  // The points of small order, found here and not taken from the module: every y that with either bit gives a
+  // point which eight times over is the neutral point. They are found by going through the 8 points themselves:
+  // the neutral point, the point of order 2, the two of order 4, and the four of order 8 (the roots of the two of order 4).
+  const order8 = 2707385501144840649318225287225658788936804267575313519463743609750303402022n;
+  const smallY = [1n, P - 1n, 0n, order8, P - order8];
+  const points = new Set<string>();
+  for (const y of smallY) for (const bit of [0, 1]) {
+    const point = pointOf(bytesOf(y, bit));
+    assert.ok(point !== undefined && isSmall(point), `${y} is the y of a point of small order`);
+    points.add(point.join(" "));
+  }
+  assert.equal(points.size, 8, "the eight points of small order, and no more");
+  // The four of order 8 are of order 8 and no less; the two of y = 0 are of order 4.
+  for (const y of [order8, P - order8]) { const point = pointOf(bytesOf(y))!; const four = sum(sum(point, point), sum(point, point)); assert.deepEqual(four, [0n, P - 1n]); }
+  { const point = pointOf(bytesOf(0n))!; assert.deepEqual(sum(point, point), [0n, P - 1n]); }
+  // Every way 32 bytes are read as one of them: each y, and the two of them that can be written a second way
+  // (0 as p, 1 as p + 1), with either bit. Fourteen. All are refused, and OpenSSL would have taken every one.
+  const everyWay = [...smallY, P, P + 1n].flatMap((y) => [bytesOf(y, 0), bytesOf(y, 1)]);
+  assert.equal(new Set(everyWay.map((bytes) => bytes.toString("hex"))).size, 14);
+  for (const bytes of everyWay) {
+    assert.equal(unasked(bytes).asymmetricKeyType, "ed25519");
+    refused(bytes, bytes.toString("hex"));
+  }
+  // Why: with the neutral point as the key, one signature anyone can write verifies every message. The engine's
+  // check of a key object asks nothing of the point and says such an envelope stands; the check of a key as text refuses the key.
+  const anyones = Buffer.concat([bytesOf(1n), Buffer.alloc(32)]);
+  for (let index = 0; index < 16; index += 1) assert.ok(verify(null, Buffer.from(`any message ${index}`), unasked(bytesOf(1n)), anyones));
+  const forged = { ...envelope, runId: "b0000000-0000-4000-8000-000000000401", signature: anyones.toString("base64url") };
+  assert.equal(checkEnvelopeSignature(forged, unasked(bytesOf(1n))).found, "stands");
+  assert.deepEqual(checkEnvelopeSignatureWithKeyText(forged, bytesOf(1n).toString("base64url")), { found: "malformed", refusal: ENVELOPE_REFUSALS.key });
+  // A y that is not below p, whatever it is: all 19 of them, with either bit.
+  for (let over = 0n; over < 19n; over += 1n) for (const bit of [0, 1]) refused(bytesOf(P + over, bit), `y = p + ${over}`);
+  assert.equal(bytesOf(P + 18n, 1).toString("hex"), "ff".repeat(32));
+  // The same point with its y below p is a key, where it is a point and not of small order: y = 3 is one.
+  assert.ok(mayBeAKey(bytesOf(3n)));
+  assert.ok(runPublicKeyOf(bytesOf(3n).toString("base64url")) !== undefined);
+  assert.equal(bytesOf(3n).toString("base64url"), UNHELD_KEY);
+  refused(bytesOf(P + 3n), "3 written as p + 3");
+  // Bytes that are no point: y = 2 has no x.
+  assert.equal(pointOf(bytesOf(2n)), undefined);
+  refused(bytesOf(2n), "y = 2");
+  // The low y, and the y just below p, each with either bit: the module's answer is the arithmetic's.
+  let [let_through, held_back] = [0, 0];
+  const held = (bytes: Buffer) => {
+    const expected = mayBeAKey(bytes);
+    assert.equal(runPublicKeyOf(bytes.toString("base64url")) !== undefined, expected, bytes.toString("hex"));
+    assert.equal(isRunPublicKeyText(bytes.toString("base64url")), expected, bytes.toString("hex"));
+    if (expected) let_through += 1; else held_back += 1;
+  };
+  for (let y = 0n; y < 300n; y += 1n) for (const bit of [0, 1]) { held(bytesOf(y, bit)); held(bytesOf(P - 1n - y, bit)); }
+  // And for 32 bytes made from a count, which are a point about half the time.
+  for (let index = 0; index < 1_500; index += 1) held(createHash("sha256").update(`bytes ${index}`).digest());
+  assert.ok(let_through > 600 && held_back > 600, `${let_through} let through, ${held_back} held back`);
+  // Every key that is made as a key is let through, and is the same key.
+  for (let index = 0; index < 200; index += 1) {
+    const made = generateKeyPairSync("ed25519").publicKey;
+    const read = runPublicKeyOf(textOf(made));
+    assert.ok(read !== undefined && read.equals(made));
+    assert.ok(mayBeAKey(Buffer.from(textOf(made), "base64url")));
+  }
+});
+
+test("the signature check answers, and never throws, whatever it is handed as a key; the whole check is as it always was", () => {
+  const envelope = signed();
+  const key = textOf(worker.publicKey);
+  const shapedLikeOne = { type: "public", asymmetricKeyType: "ed25519" };
+  // Shaped like a key object, and holding a real key in a form the verifying function would have read.
+  const carrying = { type: "public", asymmetricKeyType: "ed25519", key: worker.publicKey.export({ format: "pem", type: "spki" }), format: "pem" };
+  const throwing = new Proxy({}, { get: () => { throw new Error("no"); }, getPrototypeOf: () => { throw new Error("no"); } });
+  const notKeyObjects: unknown[] = [undefined, null, 7, "", key, {}, [], shapedLikeOne, carrying, throwing, worker.publicKey.export({ format: "pem", type: "spki" }), worker.publicKey.export({ format: "jwk" }), Buffer.from(key, "base64url")];
+  for (const wrong of notKeyObjects) {
+    assert.deepEqual(checkEnvelopeSignature(envelope, wrong as never), { found: "malformed", refusal: ENVELOPE_REFUSALS.key });
+    // The shape is read first.
+    assert.deepEqual(checkEnvelopeSignature({}, wrong as never), { found: "malformed", refusal: ENVELOPE_REFUSALS.malformed });
+  }
+  // Key objects that are not an Ed25519 public key.
+  for (const wrong of [worker.privateKey, generateKeyPairSync("ed448").publicKey, generateKeyPairSync("x25519").publicKey, generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey, generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey]) {
+    assert.deepEqual(checkEnvelopeSignature(envelope, wrong), { found: "malformed", refusal: ENVELOPE_REFUSALS.key });
+  }
+  // The whole check is the engine's own, called with a key object. Handed what is not one, it does what it always
+  // did, which for nothing at all and for a plain object is to throw: that is a caller's mistake, not an envelope's.
+  const whole = (runKey: unknown) => envelopeProblems(envelope, stored({ runKey }), RESULT, kept);
+  assert.throws(() => whole(undefined), TypeError);
+  assert.throws(() => whole(null), TypeError);
+  assert.throws(() => whole(shapedLikeOne), { code: "ERR_INVALID_ARG_TYPE" });
+  assert.deepEqual(whole(key), [ENVELOPE_REFUSALS.key]);
+  assert.deepEqual(envelopeProblems({}, stored({ runKey: undefined }), RESULT, kept), [ENVELOPE_REFUSALS.malformed]);
 });
 
 test("the whole check begins with the signature check and says what it says: where the signature does not stand, its one sentence and nothing more", () => {
@@ -203,7 +354,7 @@ test("the whole check begins with the signature check and says what it says: whe
 
 const vectorsFile = new URL(`./vectors/${envelopeVectorsFile(ENVELOPE_VERSION)}`, import.meta.url);
 const written = readFileSync(vectorsFile, "utf8");
-type VectorsFile = { envelopeVersion: number; testKeys: { note: string; run: string; other: string }; vectors: EnvelopeVector[] };
+type VectorsFile = { envelopeVersion: number; testKeys: { note: string; run: string; other: string }; markers: Record<string, string>; vectors: EnvelopeVector[] };
 
 test("the envelope vectors are what the engine answers, to the byte, and the file is the one that was pinned", () => {
   assert.equal(ENVELOPE_VERSION, 1, "a change of what an envelope is is a new envelope version, with a new file of vectors");
@@ -233,6 +384,10 @@ test("the file of vectors stands by itself: each vector, read back from it, gets
     const evidence = new Map(vector.evidence.map((piece) => [piece.reference, Buffer.from(piece.bytes, "base64")]));
     assert.equal(evidence.size, vector.evidence.length, vector.name);
     const runKey = runPublicKeyOf(vector.publicKey);
+    assert.equal(isRunPublicKeyText(vector.publicKey), vector.expected.keyAccepted, vector.name);
+    assert.equal(vector.expected.keyAccepted, runKey !== undefined, vector.name);
+    // The marker of a stand-in key is on exactly the vectors whose key is no key.
+    assert.equal(vector.problemsWithStandInKey, runKey === undefined ? true : undefined, vector.name);
     if (runKey === undefined) {
       // A key that cannot be read has no key object to hand the whole check. What the vector states is what the
       // whole check says of any key that is not an Ed25519 public key, whatever else is wrong: held with one here.
@@ -258,7 +413,8 @@ test("the file of vectors stands by itself: each vector, read back from it, gets
 });
 
 test("the vectors cover every sentence an envelope is refused in, every word of the signature check, and what stands", () => {
-  const { vectors, testKeys } = JSON.parse(written) as VectorsFile;
+  const file = JSON.parse(written) as VectorsFile;
+  const { vectors, testKeys } = file;
   assert.deepEqual([...EVERY_REFUSAL].sort(), Object.values(ENVELOPE_REFUSALS).sort());
   assert.equal(EVERY_REFUSAL.length, 9);
   // Every sentence, alone as the only thing wrong. And the three words.
@@ -270,17 +426,66 @@ test("the vectors cover every sentence an envelope is refused in, every word of 
   assert.ok(whole.some((vector) => (vector.envelope as ResultEnvelope).bindingSets.length === 0 && (vector.envelope as ResultEnvelope).evidence.length === 0));
   // More than one thing wrong at once: every sentence, in the sequence of the whole check.
   assert.ok(vectors.some((vector) => vector.expected.problems.length >= 5));
-  // Ids in upper case. The engine compares ids as written: stored as written it stands, stored in lower case it is
-  // another run. (The design has a database compare them in lower case. This holds what the engine does, and the
-  // vector says so in a note.)
+  // Ids in upper case. Ids are compared as written, against the stored ids: stored in lower case, as a database
+  // holds them, an envelope in upper case is not this run's. Stored in upper case too, it stands, and that is a
+  // state only the engine can be in: the vector is marked, and what checks a database skips it.
   const upper = vectors.filter((vector) => vector.expected.found === "stands" && /[A-F]/.test((vector.envelope as ResultEnvelope).runId));
-  assert.deepEqual(upper.map((vector) => vector.expected.problems), [[], [ENVELOPE_REFUSALS.run]]);
-  assert.match(upper[1]!.note ?? "", /lower-case/);
+  assert.deepEqual(upper.map((vector) => [vector.expected.problems, vector.engineOnly]), [[[], true], [[ENVELOPE_REFUSALS.run], undefined]]);
+  // The marker is on exactly the vectors whose stored ids a database's columns of ids cannot give back as they
+  // are written here: anything but 8-4-4-4-12 in lower case. (An evidence reference is in lower case in every vector.)
+  const asADatabaseHoldsIt = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  for (const vector of vectors) {
+    const held = [vector.stored.runId, vector.stored.workspaceId, vector.stored.projectId, ...vector.evidence.map((piece) => piece.reference)].every((id) => asADatabaseHoldsIt.test(id));
+    assert.equal(vector.engineOnly, held ? undefined : true, vector.name);
+    if (vector.engineOnly) assert.match(vector.note ?? "", /database cannot hold/, vector.name);
+  }
+  assert.equal(vectors.filter((vector) => vector.engineOnly).length, 1);
+  assert.deepEqual(Object.keys(file.markers).sort(), ["engineOnly", "problemsWithStandInKey"]);
+  // A key that is no key: the whole check's answer was worked out with a stand-in, and the vector says so. Every
+  // way a key as text is refused has a vector: its spelling, a point of small order in each of the fourteen ways
+  // it is written, a y written twice, and bytes that are no point.
+  const noKey = vectors.filter((vector) => vector.problemsWithStandInKey);
+  assert.ok(noKey.every((vector) => vector.expected.found === "malformed"));
+  assert.equal(noKey.filter((vector) => vector.expected.refusal === ENVELOPE_REFUSALS.key).length, vectors.filter((vector) => vector.expected.refusal === ENVELOPE_REFUSALS.key).length);
+  const smallKeys = new Set(noKey.filter((vector) => /small order|neutral point/.test(vector.name)).map((vector) => vector.publicKey));
+  assert.equal(smallKeys.size, 14);
+  for (const key of smallKeys) {
+    const point = pointOf(Buffer.from(key, "base64url"));
+    assert.ok(point !== undefined && isSmall(point), key);
+  }
+  // The neutral point with the signature anyone can write: were the key let through, it would stand.
+  const anyones = vectors.find((vector) => /^key: the neutral point, with the signature anyone can write/.test(vector.name))!;
+  const { signature: anyonesSignature } = anyones.envelope as ResultEnvelope;
+  assert.ok(verify(null, Buffer.from(anyones.signedText!, "utf8"), unasked(Buffer.from(anyones.publicKey, "base64url")), Buffer.from(anyonesSignature, "base64url")));
+  assert.deepEqual(anyones.expected, { keyAccepted: false, found: "malformed", refusal: ENVELOPE_REFUSALS.key, problems: [ENVELOPE_REFUSALS.key] });
+  assert.ok(noKey.some((vector) => /written a second way/.test(vector.name)) && noKey.some((vector) => /no point of the curve/.test(vector.name)));
+  // And a key that is let through though nobody holds it: a point, not of small order.
+  assert.deepEqual(vectors.filter((vector) => vector.publicKey === UNHELD_KEY).map((vector) => vector.expected.found), ["signature"]);
+  // The forms of an id are the schema library's rule. Each is held by a vector, so that another version of the
+  // library cannot change one unseen.
+  const idCase = (name: RegExp) => vectors.filter((vector) => name.test(vector.name));
+  for (const form of [/version 0/, /version 9/, /version f/, /variant 7/, /variant c/, /variant 0/, /all F in upper case/, /in braces/, /without its hyphens/, /urn:uuid:/, /a space before it/, /a line break after it/]) {
+    const found = idCase(form);
+    assert.ok(found.length >= 1 && found.every((vector) => vector.expected.refusal === ENVELOPE_REFUSALS.malformed), String(form));
+  }
+  for (const form of [/the nil id/, /all f in lower case/, /versions 1, 8 and 7/]) assert.deepEqual(idCase(form).map((vector) => vector.expected), [{ keyAccepted: true, found: "stands", refusal: null, problems: [] }], String(form));
+  // The sequence of the lists is by code unit, and the limits are 40, 40 and 2,000: at the limit it stands, one over it is malformed.
+  const lists = (vector: EnvelopeVector) => { const { snapshots, bindingSets, evidence } = vector.envelope as ResultEnvelope; return [snapshots.length, bindingSets.length, evidence.length]; };
+  const byCodeUnit = whole.find((vector) => (vector.envelope as ResultEnvelope).snapshots[0]?.id === "Z")!;
+  assert.deepEqual((byCodeUnit.envelope as ResultEnvelope).snapshots.map((entry) => entry.id), ["Z", "a", "a-b", "a.b", "a0", "aB", "a_b", "ab"]);
+  assert.notDeepEqual(byCodeUnit.stored.snapshots.map((entry) => entry.id), (byCodeUnit.envelope as ResultEnvelope).snapshots.map((entry) => entry.id));
+  assert.ok(whole.some((vector) => lists(vector)[0] === 40 && lists(vector)[1] === 40));
+  assert.ok(whole.some((vector) => lists(vector)[2] === 2_000));
+  const malformed = vectors.filter((vector) => vector.expected.refusal === ENVELOPE_REFUSALS.malformed && typeof vector.envelope === "object" && vector.envelope !== null && Array.isArray((vector.envelope as ResultEnvelope).snapshots) && Array.isArray((vector.envelope as ResultEnvelope).evidence));
+  assert.ok(malformed.some((vector) => lists(vector)[0] === 41 && lists(vector)[1] === 40));
+  assert.ok(malformed.some((vector) => lists(vector)[0] === 40 && lists(vector)[1] === 41));
+  assert.ok(malformed.some((vector) => lists(vector)[2] === 2_001));
   // The keys are test keys, made from sentences anyone can read, and the file says so. No private half is in it.
   assert.match(testKeys.note, /TEST keys/);
   for (const [name, sentence] of Object.entries(TEST_KEY_SENTENCES)) assert.match(sentence, /TEST key .* Not a credential\./, name);
   assert.doesNotMatch(written, /PRIVATE|"d":|privateKey/);
-  assert.ok(vectors.every((vector) => vector.publicKey === testKeys.run || vector.publicKey === testKeys.other || runPublicKeyOf(vector.publicKey) === undefined));
+  // Every key in it is a test key, or no key, or the one point that nobody holds a private half for.
+  assert.ok(vectors.every((vector) => vector.publicKey === testKeys.run || vector.publicKey === testKeys.other || vector.publicKey === UNHELD_KEY || runPublicKeyOf(vector.publicKey) === undefined));
 });
 
 // ---- who uses it, and what it reaches for --------------------------------------------
@@ -298,14 +503,15 @@ test("the envelope is used by no run: only the kit hands part of it on, what sig
   walk(src);
   const [mine, signing, kit] = ["envelope.ts", "envelope-signing.ts", "envelope-kit.ts"].map((name) => path.join(src, "remote", name));
   // By the literal spellings of the modules' names and of what they hand out.
-  const refers = /envelope(-signing|-kit)?(\.[cm]?[jt]s)?["'`]|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|EnvelopeStatement|EnvelopeSignatureFinding|checkEnvelopeSignature|runPublicKeyOf/;
+  const refers = /envelope(-signing|-kit)?(\.[cm]?[jt]s)?["'`]|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|EnvelopeStatement|EnvelopeSignatureFinding|checkEnvelopeSignature|runPublicKeyOf|isRunPublicKeyText/;
   assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), [path.join("remote", "envelope-kit.ts"), path.join("remote", "envelope-signing.ts")]);
   const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const reaches = (file: string) => [...without(file).matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["'][^"']+["'];?$/gm)].map((match) => match[0].trim());
   const loads = (file: string) => without(file).match(/\bimport\s*\(|\brequire\s*\(|^\s*import\s*["']|getBuiltinModule|createRequire/gm);
   // The module itself: two things brought in, and no other way of bringing anything in. Nothing of the engine: not
-  // the check runner, and so not the browser library. Of node:crypto, nothing that signs or makes a key.
-  assert.deepEqual(reaches(mine), ['import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";', 'import { z } from "zod";']);
+  // the check runner, and so not the browser library. Of node:crypto, nothing that signs or makes a key: what
+  // hashes, what reads a public key, what verifies, and the class of a key object, to tell one from what is not one.
+  assert.deepEqual(reaches(mine), ['import { createHash, createPublicKey, KeyObject, verify } from "node:crypto";', 'import { z } from "zod";']);
   assert.equal(loads(mine), null);
   assert.doesNotMatch(without(mine), /\bsign\s*\(|createSign|createPrivateKey|generateKeyPair|privateKey|trusted|verdict/i);
   // What signs: the module above, and node:crypto. It is named by no source file: no run signs a result.
@@ -319,7 +525,7 @@ test("the envelope is used by no run: only the kit hands part of it on, what sig
   const handed = readFileSync(kit, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => line.trim() !== "");
   for (const line of handed) assert.match(line, /^export (type )?\{[^}]*\} from "\.\/envelope\.ts";$/, line);
   assert.deepEqual(handed, [
-    'export { checkEnvelopeSignature, checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, ResultEnvelope, signedEnvelopeText } from "./envelope.ts";',
+    'export { checkEnvelopeSignature, checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, isRunPublicKeyText, ResultEnvelope, signedEnvelopeText } from "./envelope.ts";',
     'export type { EnvelopeSignatureFinding, EnvelopeStatement } from "./envelope.ts";',
   ]);
   // And the kit is itself used by nothing.

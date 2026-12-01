@@ -53,8 +53,10 @@ Engine (`packages/agent/src/remote/envelope.ts`; what signs is beside it in
   `releaseproof-result-envelope-v1`. No time and no nonce.
 - `signResultEnvelope`, `envelopeProblems`, `ENVELOPE_REFUSALS` (nine fixed
   sentences). Stored evidence must be exactly the signed evidence.
-- Nothing calls any of it outside its tests, and the envelope kit hands part
-  of it on. `run.ts` writes `result.json` as
+- No run calls any of it. Outside its tests it is used in two places: the
+  `shop-approved` demonstration calls `signResultEnvelope` and
+  `envelopeProblems`, and the envelope kit hands part of it on. `run.ts`
+  writes `result.json` as
   `JSON.stringify(result, null, 2)` and a line break, makes no key and writes
   no envelope.
 - Since stage E1 the module imports the schema library and `node:crypto` and
@@ -172,6 +174,35 @@ key registered for any other run is refused as `key_reused` (unique). A result
 for a run with no key is refused as `no_key_registered`, so registration
 always comes first.
 
+What each side checks of a key:
+
+- **The database checks its form**, and that is all it can check: the text is
+  the one spelling of 32 bytes in base64url (43 characters, no padding, no
+  spare bits set). Anything else is `invalid_key`. It cannot tell whether the
+  32 bytes are a point of the curve.
+- **The backend checks its point, when the key is offered.** The key route
+  asks the kit (`isRunPublicKeyText`) before it calls
+  `register_run_key`, and on a no it registers nothing: the refusal is
+  `invalid_key`. How that refusal is written down (the database function
+  records its own refusals; this one is found before it is called) is settled
+  with the key route, in D4. A
+  worker cannot register an arbitrary 32 bytes as its key. The kit refuses a
+  key when its y is written a second way (not below the
+  field's prime), when the bytes are no point of the curve, and when the
+  point is one of the eight of small order (in each of the fourteen ways 32
+  bytes can be read as one). Under such a key anyone could write a signature
+  that verifies; for the neutral point one fixed signature verifies every
+  message.
+- **The second line is at submission.** `checkEnvelopeSignatureWithKeyText`
+  refuses the same keys, as the engine's `key` refusal. Were such a key in a
+  row all the same (the database, which checks form only, would hold it), no
+  envelope stands under it: the backend finds `malformed`, the result is
+  refused, and the page's check of a row says the same.
+- `key_reused` is uniqueness of the key's text. For every key the backend
+  lets through, one text is one key: one spelling of the bytes, one way of
+  writing the point. So for those keys uniqueness of text is uniqueness of
+  key. (Two texts can be one point only where the backend refuses both.)
+
 What is signed is exactly `signedEnvelopeText`, unchanged: the bytes of
 `result.json` as written, and each piece of evidence that travels. The
 binding sets are those the run was authorised with. Today that is none, and
@@ -198,8 +229,10 @@ is a matter for hosting and is not designed here.
 checks shape, key and signature only:
 
 1. The envelope parses as `ResultEnvelope`. If not: `malformed`.
-2. `publicKey` is an Ed25519 public key. If not (the engine's `key`
-   refusal): `malformed`.
+2. `publicKey` is an Ed25519 public key: the one spelling of 32 bytes, which
+   are a point of the curve written the one way, and not a point of small
+   order (see "Key registration"). If not (the engine's `key` refusal):
+   `malformed`.
 3. The signature verifies over `signedEnvelopeText` with `publicKey`. If not:
    `signature`.
 
@@ -237,9 +270,12 @@ Inside, in this order. It is the order `ingest_run_result` has today:
    `stands` with a null envelope is refused as `envelope_malformed`. Nothing
    but the exact word `stands` goes on.
 6. `p_verified_with_key` is the registered key. Otherwise `unexpected_key`.
-7. The envelope's ids, compared as lower-case text, are the run, its
-   workspace and the project stored at dispatch. Its snapshots and sets are
-   those stored at dispatch.
+7. The envelope's ids, compared as they are written, are the run, its
+   workspace and the project stored at dispatch, each as the text of the
+   stored id, which a database holds in lower case. This is the engine's
+   rule. An envelope whose ids are written in upper case is an envelope (the
+   schema allows either case) and is refused here as `envelope_run`: it is
+   not this run's. Its snapshots and sets are those stored at dispatch.
 8. `sha256(p_result)`, by the built-in function, is the envelope's
    `resultSha256`.
 9. The stored result is derived here and nowhere else:
@@ -325,7 +361,7 @@ same), 409 for a conflict or a closed run, 422 otherwise.
 | Reason recorded | When |
 |---|---|
 | `invalid_credential`, `expired_credential` | Wrong hash; a key offered past `claim_by`; anything past `expires_at`; used |
-| `key_already_registered`, `key_reused`, `invalid_key` | See "Key registration"; not 32 bytes in base64url |
+| `key_already_registered`, `key_reused`, `invalid_key` | See "Key registration"; `invalid_key`: the database's check of a key's form (not the one spelling of 32 bytes in base64url), and the key route's check of its point with the kit (written a second way, no point of the curve, of small order), made before anything is registered. (Such a key in a row all the same is found again when a result is submitted: `envelope_malformed`) |
 | `no_key_registered` | A result before any key |
 | `envelope_malformed`, `envelope_signature` | As the backend found |
 | `unexpected_key` | Verified with a key that is not the run's |
@@ -493,7 +529,12 @@ of keys of its own: a member sees a run's key on its result row.
 engine's statement of every check and is not what the dashboard runs: the
 database makes the checks after the signature. So that the SQL and the
 engine's second half cannot drift apart, D3 runs the kit's refusal vectors
-against the database function. What must change:
+against the database function. It skips every vector marked
+`engineOnly: true`: what the server stored in such a vector is something a
+database cannot hold. A vector marked `problemsWithStandInKey: true` has a
+key that is no key; its `expected.problems` was worked out with a stand-in,
+and a database never holds such a key as one the backend verified with. What
+must change:
 
 1. **Move the envelope into a module of its own** (`remote/envelope.ts`),
    exported again from `approved-verdict.ts`. No behaviour changes. Reason:
@@ -518,11 +559,25 @@ and, unless malformed, the envelope as read. The kit is
 in `test/vectors/envelope-kit-v1.sha256`. The vectors are
 `test/vectors/envelope-v1.json`, pinned in `envelope-v1.sha256`, signed with
 test keys made from sentences written in `test/vectors/envelope-cases.ts`.
-**One vector shows a difference between this note and the engine:** the
-engine compares ids as they are written, so an envelope with ids in upper
-case, held against ids stored in lower case, is refused as another run. This
-note has the database compare them as lower-case text and lists that case as
-accepted. Which side moves is not decided here.
+There are 116 vectors.
+**Ids are compared as they are written**, by the engine and by the database
+(step 7 above). The stored ids are in lower case, so an envelope with ids in
+upper case is refused as not this run's, and a vector holds that. One other
+vector has the *stored* ids in upper case too, where the envelope stands: it
+states the engine's rule, a database cannot hold what it stores, and it is
+marked `engineOnly: true`. The later database stage (D3) skips vectors
+marked `engineOnly`. (An earlier draft of this note had the database compare
+ids as lower-case text and listed upper-case ids as accepted. That is
+withdrawn: the database follows the engine.)
+**A key as text is refused for its point** (`isRunPublicKeyText`, which the
+key route asks at registration, and `checkEnvelopeSignatureWithKeyText`; see
+"Key registration"). Each vector states whether its key may be registered
+(`expected.keyAccepted`). `checkEnvelopeSignature`, which takes a key
+object, and `envelopeProblems` ask nothing of the point, as before. The
+vectors hold each refused way of writing a key, and the forms of an id (which
+are the schema library's rule: the kit's built file leaves the library
+outside, and was tested with zod 4.6.7), the sequence of the lists by code
+unit, and the limits of the lists (40, 40 and 2,000).
 
 4. **`run-remote` makes the key and signs**, behind a switch that is off by
    default: `run-key.pub` at the start, `envelope.json` beside `result.json`
@@ -629,12 +684,17 @@ nothing, and leave the run and the credential as they were.
   an ingestion token presented as one.
 - **Key:** a second key for a run; another run's key; not 32 bytes; no
   credential; a finished run; a result before any key; verified with a key
-  that is not the run's.
+  that is not the run's; a key of the right form whose point the backend
+  refuses (of small order, written a second way, or no point of the curve):
+  refused at registration as `invalid_key`, and, put in a row by hand, no
+  result is accepted under it (`envelope_malformed`).
 - **Envelope:** none; malformed; signed with another key; one byte of the
   result changed; the result written with other spacing; another run,
   workspace or project named; other snapshots or sets than dispatched, one
   more, one fewer; evidence missing, extra, altered, or not named by the
-  result; another run's envelope replayed.
+  result; another run's envelope replayed; ids written in upper case
+  (`envelope_run`: ids are compared as written, and stored ids are in lower
+  case).
 - **Result:** names another run, workspace, project, snapshot or origin; the
   environment's address changed after dispatch (held to the stored origin);
   approved sets differ from those dispatched; format 1 for a run dispatched
@@ -671,7 +731,7 @@ nothing, and leave the run and the credential as they were.
   The test records what happens today.
 
 And the positive cases: a run with no sets; a run with sets and a format 2
-result; ids written in upper case; evidence of several pieces, one without
+result; evidence of several pieces, one without
 bytes; the same key registered twice.
 
 ## Open questions for the owner

@@ -16,9 +16,11 @@
  *
  * Nothing here signs. What signs a result is in envelope-signing.ts, which a
  * server is never handed. Of node:crypto this module takes what hashes, what
- * reads a public key and what verifies.
+ * reads a public key, what verifies, and the class of a key object (to tell
+ * one from what is not one).
  *
- * Three things, all pure:
+ * Four things, all pure:
+ *   - whether a text may be registered as a run's key (`isRunPublicKeyText`);
  *   - the exact text a worker signs for a result (`signedEnvelopeText`);
  *   - the signature check, by name (`checkEnvelopeSignature`): shape, key and
  *     signature. It is what a server's backend runs;
@@ -28,7 +30,7 @@
  *     statement of those checks. A database makes the second half itself, and
  *     is held to this by the vectors in test/vectors.
  */
-import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { createHash, createPublicKey, KeyObject, verify } from "node:crypto";
 import { z } from "zod";
 
 const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
@@ -109,6 +111,10 @@ export const ENVELOPE_REFUSALS = {
  *     signature verifies with it. The envelope is given back as it was read.
  *   - `malformed`: it is not an envelope (the refusal `malformed`), or the key
  *     is not an Ed25519 public key (the refusal `key`). Nothing is given back.
+ *     Which keys are refused depends on how the key is handed over. A key
+ *     object is refused when it is not one, not public, or not Ed25519, and
+ *     nothing is asked of its point. A key as text (what a server holds) is
+ *     held to more: see `runPublicKeyOf`.
  *   - `signature`: it is an envelope and the signature does not verify with
  *     that key. The envelope is given back as it was read, and it is not one
  *     to rely on.
@@ -154,18 +160,86 @@ function signatureFinding(envelope: unknown, keyOf: () => KeyObject | undefined)
  * evidence: `envelopeProblems` goes on to those.
  */
 export function checkEnvelopeSignature(envelope: unknown, runKey: KeyObject): EnvelopeSignatureFinding {
-  return signatureFinding(envelope, () => (runKey.type !== "public" || runKey.asymmetricKeyType !== "ed25519" ? undefined : runKey));
+  // A server calls this through the kit, and must be answered, never thrown at. What is not a key object at all
+  // (nothing, a text, a plain object that is shaped like one) is no key, as a private key or a key of another
+  // kind is. For a key object the answer is `ed25519PublicKey`'s, which is the engine's rule as it always was.
+  try {
+    return signatureFinding(envelope, () => (runKey instanceof KeyObject ? ed25519PublicKey(runKey) : undefined));
+  } catch {
+    // Reached only after the shape was read and found good: what threw is the key.
+    return { found: "malformed", refusal: ENVELOPE_REFUSALS.key };
+  }
+}
+
+/** The engine's rule for a key object: a public one, and Ed25519. Nothing is asked of the point it holds. */
+const ed25519PublicKey = (runKey: KeyObject) => (runKey.type !== "public" || runKey.asymmetricKeyType !== "ed25519" ? undefined : runKey);
+
+// ---- the point of a key that is handed over as text ----
+// The field of Ed25519 is the integers below P, and its curve is -x^2 + y^2 = 1 + D x^2 y^2 (RFC 8032, 5.1).
+const P = 2n ** 255n - 19n;
+const D = 37095705934669439343138083508754565189542113879843219016388785533085940283555n;
+/** base^exponent in the field. */
+function power(base: bigint, exponent: bigint): bigint {
+  let [result, square] = [1n, base % P];
+  for (let left = exponent; left > 0n; left >>= 1n) {
+    if (left & 1n) result = (result * square) % P;
+    square = (square * square) % P;
+  }
+  return result;
+}
+/**
+ * A WEAK point is one that, added to itself until there are eight of it,
+ * gives the neutral point (the curve's 8-torsion; the vectors and the design
+ * note name it as the textbooks do). There are eight. These are their y: 1
+ * (the neutral point itself), -1 (the one that doubled gives it), 0 (the two
+ * that doubled twice give it), and the two y of the last four. A weak point
+ * has one of these five y, and every point with one of them is weak.
+ */
+const Y_OF_THE_LAST_FOUR = 2707385501144840649318225287225658788936804267575313519463743609750303402022n;
+const WEAK_Y: readonly bigint[] = [0n, 1n, P - 1n, Y_OF_THE_LAST_FOUR, P - Y_OF_THE_LAST_FOUR];
+/**
+ * Whether 32 bytes are a point a run's key may be. They hold y in their low
+ * 255 bits, least byte first, and one bit for x. Refused, in this sequence:
+ *   - a y that is not below P: a second way of writing a y that has one;
+ *   - a y of a weak point, whatever the bit for x is: with such a key a
+ *     signature can be made by anyone, and for the neutral point one fixed
+ *     signature verifies every message;
+ *   - a y with no x: (y^2 - 1) / (D y^2 + 1) must be a square, and it is one
+ *     exactly when (y^2 - 1)(D y^2 + 1) to the power (P - 1) / 2 is 0 or 1
+ *     (D y^2 + 1 is never 0). Otherwise the bytes are not a point of the curve.
+ * What is NOT refused: a point that is the sum of a weak point and one that
+ * is not weak. Whoever registers such a key holds its private half.
+ */
+function isPointOfARunKey(bytes: Buffer): boolean {
+  const low = Buffer.from(bytes).reverse();
+  low[0] = low[0]! & 0x7f;
+  const y = BigInt(`0x${low.toString("hex")}`);
+  if (y >= P || WEAK_Y.includes(y)) return false;
+  const square = (y * y) % P;
+  const euler = power(((square + P - 1n) * (D * square + 1n)) % P, (P - 1n) / 2n);
+  return euler === 1n || euler === 0n;
 }
 
 /**
  * A run's public key as it is registered and stored: the 32 bytes of an
- * Ed25519 public key, in base64url, spelled the one way those bytes are
- * spelled. Anything else is no key, and nothing is given back.
+ * Ed25519 public key, in base64url. What is given back is a key for which
+ * all of these hold, and anything else is no key:
+ *   - the text is the one spelling of its 32 bytes (43 characters of
+ *     base64url, with no spare bits set and no padding);
+ *   - the bytes are the one way of writing their point: y is below P;
+ *   - the point is on the curve;
+ *   - the point is not a weak one (see `isPointOfARunKey`).
+ * So one key text is one point, and no envelope stands under a key that
+ * nobody holds because it is one of the eight weak ones.
+ *
+ * This is the rule for a key as TEXT, which is how a server holds one. A key
+ * object handed to `checkEnvelopeSignature` or `envelopeProblems` is not held
+ * to the last three: nothing is asked of its point.
  */
 export function runPublicKeyOf(text: unknown): KeyObject | undefined {
   if (typeof text !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(text)) return undefined;
   const bytes = Buffer.from(text, "base64url");
-  if (bytes.length !== 32 || bytes.toString("base64url") !== text) return undefined;
+  if (bytes.length !== 32 || bytes.toString("base64url") !== text || !isPointOfARunKey(bytes)) return undefined;
   try {
     return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: text }, format: "jwk" });
   } catch {
@@ -174,9 +248,25 @@ export function runPublicKeyOf(text: unknown): KeyObject | undefined {
 }
 
 /**
+ * Whether a text may be registered as a run's key: exactly whether
+ * `runPublicKeyOf` reads a key from it. It is what a server asks when a key
+ * is offered, before it stores one, so that a key no envelope could stand
+ * under is refused then and not when a result arrives. It answers yes or no,
+ * for anything it is handed; it never throws and hands back no key.
+ */
+export function isRunPublicKeyText(text: unknown): boolean {
+  try {
+    return runPublicKeyOf(text) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The same check, with the key as a server holds it: as text (see
- * `runPublicKeyOf`). A key that cannot be read is the refusal `key`, as a key
- * of another kind is.
+ * `runPublicKeyOf`, which says what is refused: another spelling, bytes that
+ * are no point, a weak point). A key that is refused is the refusal
+ * `key`, as a key of another kind is. It never throws.
  */
 export function checkEnvelopeSignatureWithKeyText(envelope: unknown, publicKey: unknown): EnvelopeSignatureFinding {
   return signatureFinding(envelope, () => runPublicKeyOf(publicKey));
@@ -202,8 +292,10 @@ export function envelopeProblems(
   result: Buffer,
   evidence: ReadonlyMap<string, Buffer>,
 ): string[] {
-  // Shape, key and signature: the signature check, and nothing written a second time.
-  const first = checkEnvelopeSignature(envelope, stored.runKey);
+  // Shape, key and signature: the signature check, and nothing written a second time. (It is asked as it always
+  // was, of `stored.runKey` as it is: for a key object this is `checkEnvelopeSignature` exactly. For what is not
+  // a key object, which only a caller's mistake hands over, that function answers `key` and this one does not.)
+  const first = signatureFinding(envelope, () => ed25519PublicKey(stored.runKey));
   if (first.found !== "stands") return [first.refusal];
   const { signature: _signature, ...statement } = first.envelope;
   // Genuinely signed by the run's key. Is it for this run, these approved sets, this result and this evidence?
