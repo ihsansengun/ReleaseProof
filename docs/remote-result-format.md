@@ -93,12 +93,17 @@ What a reader must hold to:
   is trusted, its counts or standing are not those of its checks, a check or
   a name is listed twice or belongs to no set) gives an errored result
   without the block (below). The block does not carry the bindings, so
-  nothing in it shows that a hash is the hash of a real binding or set: that
-  is what the signed envelope and the sets stored at dispatch are for. A run
-  can sign an envelope when asked to ("A signed result", below). The
-  dashboard stores what a run was dispatched with, its sets among them, and
-  checks an envelope, on a local database only: nothing is hosted, and
-  nothing is trusted for it.
+  nothing in it shows that a hash is the hash of a real binding or set. The
+  signed envelope does not show that either: it names the sets' hashes and
+  no check. A run can sign an envelope when asked to ("A signed result",
+  below). The dashboard stores what a run was dispatched with, on a local
+  database only: its sets and, since the dashboard's pull request 35, the
+  name and hash of each check, read from the stored approvals the dispatch
+  names. A result that comes with an envelope is recorded there only if it
+  lists exactly those sets and checks. That holds which checks are listed.
+  It holds no outcome, a set's hash is as the dispatcher declared it, and
+  the hash stored with an approval is as its writer stated it. No hosted
+  server does any of this, and nothing is trusted for it.
 
 ### How a run carries its approved checks out
 
@@ -181,6 +186,15 @@ a record whose block cannot be carried, whoever built that record. A reader of v
 `verdict: "errored"` with `erroredBecause: "approved-checks-not-reported"`
 is a run that had approved checks and lists none.
 
+How the dashboard takes these two results, on a local database (its pull
+request 34, migration `20261204000100`): the version-2 result is stored and
+shown as errored, whether it comes with the run's token or with an envelope.
+The version-1 result is stored when it comes with the run's token. With an
+envelope, for a run that was dispatched with sets, it is refused
+(`sets_differ`), and the run is then on record only if a worker reports that
+it ended in error; no worker exists that does. Whether that should change is
+put to the owner.
+
 `remote-run.json` says the same with `erroredBecause`. Both files are made
 whole before either is written, each under another name first and then
 given its own. If writing itself fails, neither is left behind, and the
@@ -202,11 +216,13 @@ the runner's reasons, a browser that could not be had, and the time limit.
 `run-remote --sign-result` has the run make a key of its own and sign its
 result with it. The switch is off unless it is given, and with it off the
 command writes exactly what it wrote before and makes no key. This is stage
-E2 of [design/RESULT-ENVELOPE.md](design/RESULT-ENVELOPE.md). **An envelope
-is checked by the dashboard only, on a local database**: it stores what a run
-was dispatched with, registers a run's key and checks an envelope. Nothing is
-hosted, and nothing is trusted for it. The engine contacts no
-server and holds no credential, with the switch on or off.
+E2 of [design/RESULT-ENVELOPE.md](design/RESULT-ENVELOPE.md). **The only
+server that checks an envelope is the dashboard, on a local database**: it
+stores what a run was dispatched with, registers a run's key and checks an
+envelope. (The engine's own demonstration, `eval/demonstrations/shop-approved`,
+also checks one, against the script's own values and with no server.) No
+hosted server does this, and nothing is trusted for it. The engine contacts
+no server and holds no credential, with the switch on or off.
 
 **What the envelope shows, and all it shows:** that `result.json`, and each
 picture the envelope names, was not altered after it was signed by whoever
@@ -247,7 +263,8 @@ reads the file as soon as it is there and registers the key with the server
 before it submits anything; a server takes a key before it takes a result,
 and refuses a result signed with a key that was never registered for the
 run. The dashboard's backend does this on a local database only; no hosted
-server exists, and nothing in the engine registers a key.
+server does this (in the dashboard's preview mode the routes answer 404),
+and nothing in the engine registers a key.
 
 ### The envelope
 
