@@ -524,6 +524,11 @@ function summaryOf(results: ScenarioResult[], executed: number, planned: number)
   return `${executed} of ${plural(planned, "planned scenario")} ran. ${plural(matched, "comparison")} matched and ${mismatched} did not.`;
 }
 
+/** The file a run that signs its result writes the public half of its key to: the key's 43 characters and nothing else. */
+export const RUN_KEY_FILE = "run-key.pub";
+/** The file a run that signs its result writes its signed statement of the result to, beside the result. */
+export const SIGNED_ENVELOPE_FILE = "envelope.json";
+
 /**
  * The only files of a run's directory that may be uploaded, stored elsewhere
  * or shown: the result itself and the pictures it names. Everything else a
@@ -531,8 +536,19 @@ function summaryOf(results: ScenarioResult[], executed: number, planned: number)
  * printed and what pages said) holds text that has not been cleaned, and
  * stays on the machine. A remote run records no browser trace and takes no
  * uncovered picture at a comparison, so there is none of either to leave.
+ *
+ * Of a run that signed its result (`signed`, which only the caller that ran
+ * it so can say; off unless it is exactly `true`), two files more, after the
+ * rest: the signed statement of the result, and the public half of the run's
+ * key, which a server must be given to check the signature. Each holds
+ * hashes, ids of the run and a key's public half, and no text of a page. The
+ * private half is in no file. Without `signed` the list is what it was.
  */
-export function filesThatMayLeave(result: RemoteResult): string[] {
+export function filesThatMayLeave(result: RemoteResult, of: { signed?: boolean } = {}): string[] {
   const named = Array.isArray(result?.evidence) ? result.evidence : [];
-  return ["result.json", ...named.map((entry) => entry?.path).filter((file): file is string => typeof file === "string" && /^scenarios\/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/step-\d{1,3}\.(png|jpg)$/.test(file))];
+  return [
+    "result.json",
+    ...named.map((entry) => entry?.path).filter((file): file is string => typeof file === "string" && /^scenarios\/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/step-\d{1,3}\.(png|jpg)$/.test(file)),
+    ...(of?.signed === true ? [SIGNED_ENVELOPE_FILE, RUN_KEY_FILE] : []),
+  ];
 }

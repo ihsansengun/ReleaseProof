@@ -1,7 +1,8 @@
 // The envelope a result is signed in: the engine's side of stage 7 of docs/design/TRUSTED-BINDING.md, and stage
 // E1 of docs/design/RESULT-ENVELOPE.md. The text a worker signs, the signature check by its name, every check a
-// server makes of an envelope, and the vectors that hold a server's copy and its database to the engine. No run
-// uses any of it: a test below holds every source file that refers to it, and what the module itself reaches for.
+// server makes of an envelope, and the vectors that hold a server's copy and its database to the engine. One
+// module uses it for a run: run-key.ts, for a remote run that is told to sign its result (stage E2;
+// remote-run-signed.test.ts). A test below holds every source file that refers to it, and what the module itself reaches for.
 import assert from "node:assert/strict";
 import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -504,7 +505,7 @@ test("the vectors cover every sentence an envelope is refused in, every word of 
 
 // ---- who uses it, and what it reaches for --------------------------------------------
 
-test("the envelope is used by no run: only the kit hands part of it on, what signs stands apart, and the module reaches for nothing but the schema library and node:crypto", () => {
+test("the envelope is used by one module for a run that signs its result, and by nothing else: the kit hands part of it on, what signs stands apart, and the module reaches for nothing but the schema library and node:crypto", () => {
   const src = path.join(import.meta.dirname, "../src");
   const files: string[] = [];
   const walk = (dir: string) => {
@@ -518,7 +519,9 @@ test("the envelope is used by no run: only the kit hands part of it on, what sig
   const [mine, signing, kit] = ["envelope.ts", "envelope-signing.ts", "envelope-kit.ts"].map((name) => path.join(src, "remote", name));
   // By the literal spellings of the modules' names and of what they hand out.
   const refers = /envelope(-signing|-kit)?(\.[cm]?[jt]s)?["'`]|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|EnvelopeStatement|EnvelopeSignatureFinding|checkEnvelopeSignature|runPublicKeyOf|isRunPublicKeyText/;
-  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), [path.join("remote", "envelope-kit.ts"), path.join("remote", "envelope-signing.ts")]);
+  // (run-key.ts since stage E2: it signs for a run that is told to sign its result. remote-run-signed.test.ts
+  // holds its lines. Neither the run nor the command names anything of the envelope.)
+  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), [path.join("remote", "envelope-kit.ts"), path.join("remote", "envelope-signing.ts"), path.join("remote", "run-key.ts")]);
   const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const reaches = (file: string) => [...without(file).matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["'][^"']+["'];?$/gm)].map((match) => match[0].trim());
   const loads = (file: string) => without(file).match(/\bimport\s*\(|\brequire\s*\(|^\s*import\s*["']|getBuiltinModule|createRequire/gm);
@@ -528,11 +531,11 @@ test("the envelope is used by no run: only the kit hands part of it on, what sig
   assert.deepEqual(reaches(mine), ['import { createHash, createPublicKey, KeyObject, verify } from "node:crypto";', 'import { z } from "zod";']);
   assert.equal(loads(mine), null);
   assert.doesNotMatch(without(mine), /\bsign\s*\(|createSign|createPrivateKey|generateKeyPair|privateKey|trusted|verdict/i);
-  // What signs: the module above, and node:crypto. It is named by no source file: no run signs a result.
+  // What signs: the module above, and node:crypto. It is named by one source file, which signs for a run that is told to.
   assert.deepEqual(reaches(signing), ['import { createHash, sign, type KeyObject } from "node:crypto";', 'import { ResultEnvelope, signedEnvelopeText, type EnvelopeStatement } from "./envelope.ts";']);
   assert.equal(loads(signing), null);
   assert.deepEqual([...without(signing).matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]), ["signResultEnvelope"]);
-  assert.deepEqual(files.filter((file) => file !== signing && /envelope-signing|signResultEnvelope/.test(without(file))), []);
+  assert.deepEqual(files.filter((file) => file !== signing && /envelope-signing|signResultEnvelope/.test(without(file))).map((file) => path.relative(src, file)), [path.join("remote", "run-key.ts")]);
   // The kit is statements that hand on and nothing else: no function, no value of its own, from the one module.
   // Which names it hands on is held exactly: what signs is not among them, nor the whole check, which is the
   // engine's statement and not what a server runs. (remote-envelope-kit.test.ts holds the same of the built file.)

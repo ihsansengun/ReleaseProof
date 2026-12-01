@@ -330,9 +330,11 @@ test("what counts the approved checks is used by the run that carries them out, 
   // (The names of the envelope are still among these, as they were when it stood in this module: a file that
   // took to naming one would be seen here too.)
   const refers = /approved-verdict|approvedChecks|ApprovedChecks|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|NOT_CARRIED_OUT/;
-  // The envelope's own three modules, which are not this test's: remote-envelope.test.ts holds who uses them
-  // (no run), every line of the kit, and what each reaches for.
-  const envelopes = ["envelope.ts", "envelope-signing.ts", "envelope-kit.ts"].map((name) => path.join(src, "remote", name));
+  // The envelope's own three modules, which are not this test's: remote-envelope.test.ts holds who uses them,
+  // every line of the kit, and what each reaches for. And, since stage E2 of docs/design/RESULT-ENVELOPE.md, the
+  // one module that signs for a run that is told to sign its result (run-key.ts): remote-run-signed.test.ts holds
+  // every line of it that names what signs, and who uses it.
+  const envelopes = ["envelope.ts", "envelope-signing.ts", "envelope-kit.ts", "run-key.ts"].map((name) => path.join(src, "remote", name));
   const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // Four files refer to it: what carries the approved checks of a run out and has them counted, the record of a
   // run, which has a place for what was counted, the result writer, which carries what the record holds, and the
@@ -380,9 +382,10 @@ test("what counts the approved checks is used by the run that carries them out, 
   ]);
   // The command prints the counts the result states, and nothing else of the block.
   assert.deepEqual(lines("cli.ts"), ["if (stated.approvedChecks !== undefined) {", "const { counts } = stated.approvedChecks;"]);
-  // Nothing in the source signs a result or checks an envelope: no run, and no command. Outside the envelope's
-  // own three modules no file names any of it, by a name it hands out or by the name of a module, and that now
-  // goes for the counting too, where the envelope stood until stage E1 of docs/design/RESULT-ENVELOPE.md.
+  // One module in the source signs a result, for a run that is told to (run-key.ts, stage E2): no command does,
+  // and the run itself names nothing of the envelope. Outside the envelope's own three modules and that one, no
+  // file names any of it, by a name it hands out or by the name of a module, and that goes for the counting
+  // too, where the envelope stood until stage E1 of docs/design/RESULT-ENVELOPE.md.
   const envelope = /signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|EnvelopeStatement|EnvelopeSignatureFinding|checkEnvelopeSignature|runPublicKeyOf|envelope(-signing|-kit)?(\.[cm]?[jt]s)?["'`]/;
   assert.deepEqual(files.filter((file) => !envelopes.includes(file) && envelope.test(readFileSync(file, "utf8"))), []);
   const code = without(mine);

@@ -34,6 +34,18 @@
  * ended early, so what its comparisons showed is not given as `passed`. A
  * run that is given no signed sets does none of this and writes what it
  * wrote before.
+ *
+ * A run that is told to sign its result (`signResult`, off unless asked for;
+ * stage E2 of docs/design/RESULT-ENVELOPE.md) does two things more, and
+ * changes no byte of the record or the result. Before any scenario or check
+ * is carried out it makes a key of its own (run-key.ts, where the private
+ * half stays) and writes the public half to `run-key.pub`, for whoever
+ * started the run to register with a server. And when the record and the
+ * result are written it signs the result's bytes as they are on disk, with
+ * the run's ids, snapshots and signed sets and the pictures that travel, and
+ * writes that beside them as `envelope.json`: all three files, or none. It
+ * contacts no server and holds no credential, and the result is no more
+ * trusted for it: `verdictsTrusted` stays false.
  */
 import { trustedRoutes, type EvidenceRoute } from "../execute/kept.ts";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -46,7 +58,8 @@ import type { SourceRecord } from "../sources.ts";
 import { validatePlan } from "../validate.ts";
 import { isStartable, type AuthoritativeSnapshot, type StartableRun } from "./authority.ts";
 import { RemoteRequestRefused, type AdmittedRun } from "./request.ts";
-import { remoteResult, REMOTE_VIEWPORT } from "./result.ts";
+import { remoteResult, REMOTE_VIEWPORT, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./result.ts";
+import { makeRunKey, RemoteResultNotSigned, RunKeyNotWritten, type RunKey } from "./run-key.ts";
 import type { ApprovedChecks } from "./approved-verdict.ts";
 import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
 
@@ -222,6 +235,14 @@ export type RemoteRunOptions = {
    * comes from an authority of its owner's, and for tests. It can only narrow whom the application is taken to be.
    */
   applicationAuthorities?: Parameters<CarryOutOne>[0]["applicationAuthorities"];
+  /**
+   * Whether the run makes a key of its own and signs its result with it. Off unless it is exactly `true`: the
+   * run then writes what it wrote before, byte for byte, and makes no key. On, the run writes the public half of
+   * its key to `run-key.pub` before it carries anything out, and a signed statement of its result to
+   * `envelope.json` when the result is written (run-key.ts says what is signed). The record and the result are
+   * the same bytes either way. It makes nothing trusted.
+   */
+  signResult?: boolean;
 };
 
 /**
@@ -234,7 +255,11 @@ export type RemoteRunOptions = {
  */
 export type RemoteRunTestHooks = { standInForCheck?: CarryOutOne };
 
-/** The run was carried out and what it found could not be written. Fixed words: no place on this machine is in them. */
+/**
+ * The run was carried out and what it found could not be written. Fixed words: no place on this machine is in
+ * them. Of a run that signs its result this is said too, and then no signed statement of the result was left
+ * there either: the record, the result and that statement are written together or not at all.
+ */
 export class RemoteRunNotWritten extends Error {
   constructor() {
     super("The run's record and result could not be written to the output directory. Neither file was left there.");
@@ -258,8 +283,11 @@ const notExecuted = (scenario: Plan["scenarios"][number]["scenario"], baseUrl: s
 });
 
 /**
- * Runs a startable remote run from a recording and writes `remote-run.json`
- * and one directory per scenario into `outDir`. Calls no model.
+ * Runs a startable remote run from a recording and writes `remote-run.json`,
+ * `result.json` and one directory per scenario into `outDir`. Calls no model.
+ * Told to sign its result, it writes `run-key.pub` first and `envelope.json`
+ * last, and throws `RunKeyNotWritten` or `RemoteResultNotSigned`, in fixed
+ * words, where it cannot.
  */
 export async function runRemote(options: RemoteRunOptions, forTestsOnly?: RemoteRunTestHooks): Promise<RemoteRun> {
   // A type can be cast. This asks whether the object really came out of the authority check.
@@ -315,6 +343,24 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   const checked = validatePlan(recording.plan, analysis, manifest, request.limits.maxScenarios, { declared: true, quoted: true });
 
   await mkdir(options.outDir, { recursive: true });
+  const at = (name: string) => path.join(options.outDir, name);
+  const unfinished = (name: string) => at(`.${name}.unfinished`);
+  // A run that signs its result makes its key now, before any scenario or check is carried out, and writes the
+  // public half out: whoever started the run registers it with a server, which takes a key before it takes a
+  // result. The file is written under another name and then given its own, so that it is never there half
+  // written. The run waits for nothing: it cannot know whether its key was registered. Only the public half is
+  // ever held here (run-key.ts keeps the other).
+  let runKey: RunKey | undefined;
+  if (options.signResult === true) {
+    try {
+      runKey = makeRunKey();
+      await writeFile(unfinished(RUN_KEY_FILE), runKey.publicKey);
+      await rename(unfinished(RUN_KEY_FILE), at(RUN_KEY_FILE));
+    } catch {
+      await rm(unfinished(RUN_KEY_FILE), { force: true }).catch(() => {});
+      throw new RunKeyNotWritten();
+    }
+  }
   const deadline = started + request.limits.maxMinutes * 60_000;
   const limitReached = `The run reached its limit of ${request.limits.maxMinutes} ${request.limits.maxMinutes === 1 ? "minute" : "minutes"}.`;
   const results: ScenarioResult[] = [];
@@ -395,20 +441,33 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   // result is found between the two. The result is what the run found, in the format a control plane reads; the
   // record is the working behind it. Each is written under another name first and then given its own, so that
   // neither is ever there half written, and a failure leaves neither behind.
-  const files = [
+  const files: [string, string][] = [
     ["remote-run.json", `${JSON.stringify(run, null, 2)}\n`],
     ["result.json", `${JSON.stringify(remoteResult(run), null, 2)}\n`],
-  ] as const;
-  const at = (name: string) => path.join(options.outDir, name);
-  const unfinished = (name: string) => at(`.${name}.unfinished`);
+  ];
+  // A run that signs its result writes a third file with these two, and all three or none are left.
+  const names = [...files.map(([name]) => name), ...(runKey === undefined ? [] : [SIGNED_ENVELOPE_FILE])];
   try {
     for (const [name, text] of files) await writeFile(unfinished(name), text);
-    for (const [name] of files) await rename(unfinished(name), at(name));
-  } catch {
-    // Only writing itself failed. One file without the other says less than neither: both are taken away. What
-    // is said of it is fixed: the failure's own words name places on this machine.
-    for (const [name] of files) for (const file of [unfinished(name), at(name)]) await rm(file, { force: true }).catch(() => {});
-    throw new RemoteRunNotWritten();
+    if (runKey !== undefined) {
+      // What is signed is the result as it is on disk: the bytes just written are read back, held to the bytes
+      // that were meant, and signed. Giving the file its own name below changes none of them. The sets named are
+      // the run's own frozen copy of the signed sets it was authorised with (none, if it was given none); the
+      // pictures that travel are read from the same bytes that are signed (run-key.ts).
+      const written = await readFile(unfinished("result.json"));
+      if (!written.equals(Buffer.from(files[1]![1], "utf8"))) throw new RemoteRunNotWritten();
+      const bindingSets = (approvedSets ?? []).map((set) => ({ snapshotId: set.snapshotId, bindingsSha256: set.bindingsSha256 }));
+      const statement = await runKey.envelopeFor({ runId: request.runId, workspaceId: request.workspaceId, projectId: request.projectId, snapshots: snapshots.map((snapshot) => ({ id: snapshot.id, sha256: snapshot.sha256 })), bindingSets, result: written, outDir: options.outDir });
+      await writeFile(unfinished(SIGNED_ENVELOPE_FILE), statement);
+    }
+    // The signed statement is given its name last: where it is there, the record and the result are too.
+    for (const name of names) await rename(unfinished(name), at(name));
+  } catch (error) {
+    // Only writing or signing itself failed. One file without the others says less than none: all are taken
+    // away. What is said of it is fixed: the failure's own words name places on this machine. The public half of
+    // the run's key stays where it was written: it may have been registered already, and it says nothing.
+    for (const name of names) for (const file of [unfinished(name), at(name)]) await rm(file, { force: true }).catch(() => {});
+    throw error instanceof RemoteResultNotSigned ? new RemoteResultNotSigned() : new RemoteRunNotWritten();
   }
   return run;
 }

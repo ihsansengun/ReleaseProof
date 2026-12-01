@@ -541,10 +541,13 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     // (Not a binding's hash worked out here: the field of that name in a check's record, read to find two records for one check.)
     'return typeof record.bindingSha256 === "string" ? record.bindingSha256 : undefined;',
   ]);
-  // The run asks, before anything starts, whether what it was handed are such sets, and refuses if not.
+  // The run asks, before anything starts, whether what it was handed are such sets, and refuses if not. And a run
+  // that signs its result (stage E2 of docs/design/RESULT-ENVELOPE.md) names each of those sets in what it signs,
+  // by its snapshot and its hash as the set itself holds them: it reads the one field and works nothing out.
   assert.deepEqual(named(path.join("remote", "run.ts")), [
     'import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
     "const held = heldSets(options.approvedSets, options.run);",
+    "const bindingSets = (approvedSets ?? []).map((set) => ({ snapshotId: set.snapshotId, bindingsSha256: set.bindingsSha256 }));",
   ]);
   // What says a set came out of the check is written where the check is, and said yes to nowhere else.
   const binding = code(path.join(src, "remote", "binding.ts"));
