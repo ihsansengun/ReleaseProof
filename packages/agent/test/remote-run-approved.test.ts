@@ -345,7 +345,8 @@ const erroredAsNotCarriedOut = (dir: string, ids: string[], observed = "unverifi
   assert.equal(result.erroredBecause, "approved-checks-not-carried-out");
   assert.deepEqual(record.approvedChecks, result.approvedChecks);
   assert.equal(result.verdictsTrusted, false);
-  for (const part of ["SECRET", "7c1f", "run.pem", "/home/worker", "page said", "149"]) assert.equal(text.includes(part), false, `"${part}" is in what the run wrote`);
+  // Each part is long enough that a hash or a time in the files cannot hold it by chance.
+  for (const part of ["SECRET", "SECRET-7c1f", "run.pem", "/home/worker", "page said", "total 149"]) assert.equal(text.includes(part), false, `"${part}" is in what the run wrote`);
   return { result, record };
 };
 
@@ -426,25 +427,60 @@ test("when what was recorded cannot be counted, each record is counted by itself
       }
     }
   }
-  // Two records for one check: the first stands, the second is left out, and the check nobody recorded has none.
-  const twice = authorised([a, b]);
-  const dir = out();
-  await runRemote({ run: twice.run, recording: recording(), outDir: dir, now: still, approvedSets: twice.sets }, { standInForCheck: async () => record(a, "failed") });
-  erroredAsNotCarriedOut(dir, ["a", "b"], "unverified", { a: "failed" });
+  // Two records for one check, one verified and one failed, in either sequence: which is the check's cannot be
+  // known, so neither stands, and no record that says verified puts out one that says failed. A sound record of
+  // another check still stands.
+  const c = two("c");
+  for (const sequence of [["verified", "failed"], ["failed", "verified"]] as const) {
+    const twice = authorised([a, b, c]);
+    const dir = out();
+    let calls = 0;
+    await runRemote({ run: twice.run, recording: recording(), outDir: dir, now: still, approvedSets: twice.sets }, { standInForCheck: async (options) => (options.binding.id === "c" ? record(c, "failed") : record(a, sequence[calls++]!)) });
+    erroredAsNotCarriedOut(dir, ["a", "b", "c"], "unverified", { c: "failed" });
+  }
 });
 
-test("where the checks are carried out, a set is asked again whether it is this run's, and sets that cannot be counted together give nothing to report", async () => {
+test("where the checks are carried out, a set is asked again whether it is this run's: one that is not ends the carrying out, and what was recorded before it is counted", async () => {
   const { run, sets } = authorised([two("a")]);
   const set = sets[0]!;
   const of = { run, snapshots: run.snapshots, baseUrl: `${NOWHERE}/`, runId: RUN, now: still, deadline: still() + 60_000 };
   // (A run refuses each of these before it starts, below. This is the second hold, where the checks are carried out.)
-  for (const given of [[{ ...set }], [set, structuredClone(set)], [set, set]] as ApprovedSets[]) {
+  // A set that is not the run's: nothing of it is carried out, and the run ends in error.
+  const first = standIn({ a: "failed" });
+  const alone = await carryOutApprovedChecks({ ...of, sets: [{ ...set }], carryOut: first.standInForCheck });
+  assert.equal(first.asked.length, 0);
+  assert.equal(alone.erroredBecause, "approved-checks-not-carried-out");
+  assert.deepEqual(alone.approvedChecks!.checks.map((check) => [check.outcome, check.reason]), [["unverified", "not-carried-out"]]);
+  // After a set that is: what that set's check came to is kept, a failure too, and nothing more is carried out.
+  const other = { ...set, snapshotId: RULES.id, bindings: [], bindingsSha256: bindingsV2Sha256([]) };
+  const second = standIn({ a: "failed" });
+  const after = await carryOutApprovedChecks({ ...of, sets: [set, other], carryOut: second.standInForCheck });
+  assert.equal(second.asked.length, 1);
+  assert.equal(after.erroredBecause, "approved-checks-not-carried-out");
+  assert.deepEqual(after.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome]), [["a", "failed"]]);
+  // Sets that cannot be counted together give nothing to report.
+  for (const given of [[set, structuredClone(set)], [set, set]] as ApprovedSets[]) {
     const stood = standIn({ a: "verified" });
-    const outcome = await carryOutApprovedChecks({ ...of, sets: given, carryOut: stood.standInForCheck });
-    assert.deepEqual(outcome, { erroredBecause: "approved-checks-not-reported", reachedLimit: false });
-    // Nothing of a set that is not the run's is carried out. (Of the same set twice, each is the run's: carried out, and then not counted.)
-    assert.equal(stood.asked.length, given[1] === set ? 2 : given[0] === set ? 1 : 0);
+    assert.deepEqual(await carryOutApprovedChecks({ ...of, sets: given, carryOut: stood.standInForCheck }), { erroredBecause: "approved-checks-not-reported", reachedLimit: false });
   }
+});
+
+test("a list of sets that holds more checks than a result can carry is refused before the run starts, so that of a list a run accepts something can always be reported", () => {
+  // Three snapshots, 200 checks each, each set authorised by itself: more than one call hands over, and more than a result carries.
+  const text = JOURNEY.content;
+  const parts = ["part-1", "part-2", "part-3"].map((id) => snapshotOf({ id, content: text }));
+  const now = new Date();
+  const raw = request(NOWHERE, { criteria: parts });
+  const run = authoriseForExecution(admitRemoteRun(raw, now, LOCAL), approvalsFor(raw, now), trusted, { expected: EXPECTED, ledger: memoryLedger(), now });
+  const sets = parts.flatMap((part, at) => {
+    const bindings = Array.from({ length: 200 }, (_, index) => Binding.parse({ formatVersion: 1, ...body(`check-${at}-${String(index).padStart(3, "0")}`), snapshotId: part.id }));
+    const statement = { bindingApprovalVersion: 1 as const, ...common(raw, part, now), bindingFormatVersion: 1, bindingCount: 200, bindingsSha256: bindingsSha256(bindings), approvedBy: "owner-a@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z" };
+    return authoriseBindingsOfEitherVersion(run, { statements: [{ ...statement, signature: signed(signedBindingStatement(statement)) }], bindings }, trusted, now);
+  });
+  assert.equal(sets.length, 3);
+  assert.equal(sets.every((set) => isSignedSetFor(set, run)), true);
+  assert.equal("sets" in heldSets(sets.slice(0, 2), run), true, "400 checks can be reported");
+  assert.deepEqual(heldSets(sets, run), { refused: ["the sets of approved checks handed to the run cannot be read or counted together"] });
 });
 
 /** A stand-in application: one page that shows a loyalty balance, as the scenarios of these runs read it. */
