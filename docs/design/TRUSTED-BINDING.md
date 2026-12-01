@@ -720,8 +720,7 @@ run that is handed none reports what it did before.)
    existed: engine pull request 92, dashboard pull request 33).* It is not
    a review of anything merged since, or of a control plane, a worker
    identity or a dispatcher, which do not exist; a review of the whole as
-   it then stands would be needed again (the reviewers' view, not a
-   decision). Its verdict: trust is off, and no way was found to turn it
+   it then stands would be needed again (the view of the reviewer of this record, not a statement of the end-to-end review, and not a decision). Its verdict: trust is off, and no way was found to turn it
    on or to store a trusted result. It found two links missing: nothing
    issues the engine's signed statements from stored approvals (still
    open), and nothing held the checks a result lists to what was
