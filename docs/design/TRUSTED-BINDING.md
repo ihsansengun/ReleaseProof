@@ -663,7 +663,9 @@ run that is handed none reports what it did before.)
    *The engine's side of 6 and 7 is written*
    (`packages/agent/src/remote/approved-verdict.ts`): the standing of each
    approved check and of the run, counted over the signed sets, which says
-   of itself that it is not trusted; the exact text a worker signs; and the
+   of itself that it is not trusted; and
+   (`packages/agent/src/remote/envelope.ts`, a module of its own since
+   stage E1 of RESULT-ENVELOPE.md) the exact text a worker signs and the
    checks a server makes of an envelope, as a function with no server
    around it. *The result that carries them is written too* (format
    version 2, `docs/remote-result-format.md`): a run record has a place
@@ -677,7 +679,8 @@ run that is handed none reports what it did before.)
    December 2026). Nothing gives a run signed sets yet but the
    `run-remote` command, when it is handed binding statements signed by a
    trusted key; a run that is given none reports what it did before. The
-   envelope is used by nothing. Not done: the
+   envelope is used by no run (a kit hands a server its signature check,
+   with vectors: stage E1 of RESULT-ENVELOPE.md). Not done: the
    dashboard's ingestion and rendering, the worker's own
    credential, the registration of the run's key, and the named server
    component that alone may record that an envelope was verified. Until a
