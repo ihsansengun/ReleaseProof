@@ -345,7 +345,7 @@ test("what counts the approved checks is used by the run that carries them out, 
     "approvedChecks: unknown;",
     "const { request, approvals, approvedChecks, keyId, publicKeyPem, now, allowLocalTarget, expected } = input;",
     "if (approvedChecks === undefined) return { ok: false, reasons: [ISSUER_REFUSALS.noChecks] };",
-    "authoriseBindingsOfEitherVersion(authorised, approvedChecks, trusted, now);",
+    "const written = [asWritten(request), asWritten(approvals), asWritten(approvedChecks)];",
   ]);
   // Four files refer to it: what carries the approved checks of a run out and has them counted, the record of a
   // run, which has a place for what was counted, the result writer, which carries what the record holds, and the

@@ -186,6 +186,7 @@ function cases(): Case[] {
   const all = [...BINDINGS_A, ...BINDINGS_B];
   const elsewhere = bindingFor(SNAPSHOT_A, CRITERIA_A, STATEMENTS_A[0]!, (draft) => ({ ...draft, observation: { path: "/summary", locator: { by: "testid", value: "count-other" }, valueKind: "number", unit: "plain" } }));
   const third = bindingFor(SNAPSHOT_A, CRITERIA_A, { ...STATEMENTS_A[0]!, id: "count-verified-again" });
+  const twoHosts = requestOf({ target: { baseUrl: "https://app.example.test/", allowedHosts: ["app.example.test", "files.example.test"] } });
   const wider = requestOf({ limits: { maxUsd: 0, maxScenarios: 1, maxMinutes: 60 } });
   return [
     { name: "accepted: one snapshot, a set of two checks of format version 2" },
@@ -196,6 +197,9 @@ function cases(): Case[] {
     { name: "accepted: the run that was expected", expected: { ...RUN } },
     { name: "accepted: at the last millisecond before the statements expire", now: "2026-12-01T12:29:59.999Z" },
     { name: "refused: a target on this machine, where that is not allowed", request: local, approvals: approvalsOf(local), approvedChecks: checksOf(local, BINDINGS_A) },
+    { name: "refused: a second allowed host, which a run cannot yet reach, every statement signed for it", request: twoHosts, approvals: approvalsOf(twoHosts), approvedChecks: checksOf(twoHosts, BINDINGS_A) },
+    { name: "refused: a second allowed host and statements signed with another key: what the engine cannot do is said first", request: twoHosts, approvals: approvalsOf(twoHosts, { key: OTHER_KEY.privateKey }), approvedChecks: checksOf(twoHosts, BINDINGS_A, { key: OTHER_KEY.privateKey }) },
+    { name: "refused: another run than the one expected and statements signed with another key: the statements are said first", approvals: approvalsOf(request, { key: OTHER_KEY.privateKey }), approvedChecks: checksOf(request, BINDINGS_A, { key: OTHER_KEY.privateKey }), expected: { ...RUN, runId: OTHER_RUN } },
     { name: "refused: every statement signed with another key", approvals: approvalsOf(request, { key: OTHER_KEY.privateKey }), approvedChecks: checksOf(request, BINDINGS_A, { key: OTHER_KEY.privateKey }) },
     { name: "refused: the public key handed in is another key's", publicKeyPem: OTHER_KEY.publicKeyPem },
     { name: "refused: the statements of approved checks signed with another key, the criteria approval with the right one", approvedChecks: checksOf(request, BINDINGS_A, { key: OTHER_KEY.privateKey }) },

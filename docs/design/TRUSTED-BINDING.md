@@ -326,30 +326,62 @@ approval kit and the envelope kit are handed on.
   half only.
 - **`checkIssued`.** Handed the request, the approvals, the approved checks,
   one key id with its public key, a time, and whether a target on the
-  worker's own machine is allowed, it applies the engine's own acceptance in
-  the sequence the `run-remote` command does: the request is admitted, it is
-  the run that was expected (where one is named), every snapshot has a
-  criteria approval that verifies and fits, and the binding statements
-  verify and cover exactly the bindings beside them. It answers yes, or no
-  with the engine's reasons, and never throws. It is for a control plane to
-  ask before it dispatches a run, so that it hands out nothing its own
-  engine would refuse.
-- **What a yes does not say.** That the run will start (a run starts once,
-  by the worker's ledger, which is not asked); that the worker trusts the
-  key (its own keys file says); that a check will be carried out or will
-  hold. One difference from the engine: where no approved checks are handed
-  in at all, the engine takes the run as one with none, and `checkIssued`
-  refuses, since a control plane that asks means to hand some out.
+  worker's own machine is allowed, it makes every check the `run-remote`
+  command makes of those three before the run is claimed, with the engine's
+  own functions and in the command's sequence: the request is admitted
+  (`admitRemoteRun`); it asks nothing the engine cannot yet do
+  (`unsupported`, today a second allowed host); every snapshot has a
+  criteria approval that verifies and fits (`authoriseRemoteRun`); the
+  binding statements verify and cover exactly the bindings beside them
+  (`authoriseBindingsOfEitherVersion`); and it is the run that was expected
+  (`unexpected`, where one is named). The first that refuses gives the
+  reasons, as with the command. What is wrong with what the kit itself is
+  handed (the key, the time, the switch, the expected run's shape, approved
+  checks that are absent) is said before any of that, in fixed words; the
+  command reads such things from its own flags and says them in another
+  sequence and in other words. It answers yes, or no with reasons, and never
+  throws. It is for a control plane to ask before it dispatches a run, so
+  that it hands out nothing its own engine would refuse for the request or
+  the statements.
+- **What is checked is what would be written.** The three are each written
+  as JSON and read back, and the engine is asked about what was read: a
+  worker is handed files. What cannot be written is refused in fixed words.
+  The time is read once, and every check is made at that one time.
+- **What it does not ask.** It does not make the run startable
+  (`authoriseForExecution`): that claims the run in a ledger. A test holds
+  that for every vector the kit's answer is the answer of the command's own
+  sequence with the run made startable on a ledger kept in memory. Nor does
+  it ask anything of what the worker brings: its keys file, recording,
+  manifest, ledger and output directory.
+- **What a yes does not say.**
+  - That the run will start: a run starts once, by the worker's ledger.
+  - That the worker trusts the key: its own keys file says.
+  - That the statements will still stand when the worker checks them. They
+    may have expired by then, and on a worker whose clock is behind the
+    control plane's they may read as dated in the future.
+  - That the request names the run that was dispatched, where `expected` is
+    left out. The engine's caller always names the run it asked for; a
+    control plane that asks this should too.
+  - That a target on the worker's own machine will be allowed:
+    `allowLocalTarget` is the caller's word about how the worker's engine
+    will be started.
+  - That a check will be carried out or will hold.
+- **Where it is stricter than the engine.** Where no approved checks are
+  handed in at all, the engine takes the run as one with none, and
+  `checkIssued` refuses, since a control plane that asks means to hand some
+  out.
 - **Vectors.** `test/vectors/issuer-v1.json` (pinned by
   `issuer-v1.sha256`): for a request, statements signed by test keys, a key
   and a time, the scope hash, each signed text, each set's hash, and the
-  engine's answer; what is accepted, and a case of each refusal a control
-  plane could cause. A control plane runs its carried file against them.
+  engine's answer; what is accepted, and cases of what a control plane could
+  get wrong. A control plane runs its carried file against them.
   The test keys are made from sentences written in the file and are trusted
   by nothing.
-- **What it changes.** Nothing a run does. The reading of a keys file is
-  split in two (`trustedKeysOf` holds every rule but the reading of the
-  file, and `loadTrustedKeys` calls it), so that the kit takes no file. The
+- **What it changes.** Nothing a run does. Two things were moved so that the
+  kit takes no file and no run with it. The reading of a keys file is split
+  in two (`trustedKeysOf` holds every rule but the reading of the file, and
+  `loadTrustedKeys` calls it). And `unsupported` is written in `request.ts`,
+  word for word as it was, and handed on from `run.ts` as before. The
   request format, both statements and the other two kits' bytes are as they
   were.
 

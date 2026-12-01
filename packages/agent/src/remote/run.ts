@@ -57,7 +57,7 @@ import { AnalysisDraft, Manifest, PlanDraft, Step, type Analysis, type Plan, typ
 import type { SourceRecord } from "../sources.ts";
 import { validatePlan } from "../validate.ts";
 import { isStartable, type AuthoritativeSnapshot, type StartableRun } from "./authority.ts";
-import { RemoteRequestRefused, type AdmittedRun } from "./request.ts";
+import { RemoteRequestRefused, unsupported } from "./request.ts";
 import { remoteResult, REMOTE_VIEWPORT, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./result.ts";
 import { makeRunKey, RemoteResultNotSigned, RunKeyNotWritten, type RunKey } from "./run-key.ts";
 import type { ApprovedChecks } from "./approved-verdict.ts";
@@ -138,20 +138,10 @@ export function checkedRecording(raw: unknown): RemoteRecording {
   return parsed.data;
 }
 
-/**
- * What this engine cannot yet do for a request, found before the run is
- * claimed so that a refusal here uses nothing up. Today a run can reach its
- * target's own origin and nothing else.
- */
-export function unsupported(admitted: Pick<AdmittedRun, "request">): string[] {
-  const { target } = admitted.request;
-  const base = new URL(target.baseUrl);
-  const own = new Set([base.host.toLowerCase(), base.hostname.toLowerCase()]);
-  const others = target.allowedHosts.filter((host) => !own.has(host.toLowerCase()));
-  return others.length === 0
-    ? []
-    : [`target.allowedHosts names hosts besides the target's own (${others.join(", ")}). A run can reach only its target's origin for now.`];
-}
+// What this engine cannot yet do for a request (`unsupported`) is written beside the request's own rules, in
+// request.ts, so that what asks it without a run (the issuer kit) does not take this module with it. It is
+// handed on from here as it always was.
+export { unsupported };
 
 /** An approved snapshot as a source of requirements. Only these are authoritative in a remote run. */
 export function snapshotSources(snapshots: readonly AuthoritativeSnapshot[]): SourceRecord[] {

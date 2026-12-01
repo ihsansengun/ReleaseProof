@@ -15,7 +15,8 @@ import { authoriseForExecution, authoriseRemoteRun, memoryLedger, trustedKeysOf,
 import type { BindingApproval } from "../src/remote/binding.ts";
 import { authoriseBindingsOfEitherVersion, interpretationOf, questionsOf } from "../src/remote/binding-v2.ts";
 import { checkIssued, ISSUER_REFUSALS } from "../src/remote/issuer-kit.ts";
-import { admitRemoteRun } from "../src/remote/request.ts";
+import { admitRemoteRun, RemoteRequestRefused, unsupported as unsupportedOfRequest } from "../src/remote/request.ts";
+import { unsupported } from "../src/remote/run.ts";
 import { buildIssuerKit } from "../scripts/build-issuer-kit.mts";
 import { ISSUER_VECTORS_VERSION, issuerVectors, issuerVectorsFile, issuerVectorsText, type IssuerVector } from "./vectors/issuer-cases.ts";
 
@@ -106,6 +107,60 @@ test("the built kit gives the engine's answers for every issuer vector, read bac
   }
 });
 
+/**
+ * What the `run-remote` command would answer, by the engine's own functions in the command's sequence (cli.ts):
+ * the request admitted, what the engine cannot yet do, the keys, the approvals and the statements checked, the
+ * run made startable (with a ledger kept in memory, new each time), and the statements checked again for the
+ * run as it starts. Each of the three files is what its JSON reads back as. The command's caller always names
+ * the run it asked for: where a vector names none, the request's own.
+ */
+function commandSays(vector: IssuerVector): { ok: true } | { ok: false; reasons: string[] } {
+  const read = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
+  const now = new Date(vector.now);
+  try {
+    const admitted = admitRemoteRun(read(vector.request), now, { allowLocalTarget: vector.allowLocalTarget });
+    const cannot = unsupported(admitted);
+    if (cannot.length > 0) throw new RemoteRequestRefused(cannot);
+    const trusted = trustedKeysOf({ keys: [{ keyId: vector.keyId, publicKeyPem: vector.publicKeyPem }] });
+    const evidence = read(vector.approvals);
+    const checks = vector.approvedChecks === undefined ? undefined : read(vector.approvedChecks);
+    if (checks !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checks, trusted, now);
+    const { runId, workspaceId, projectId } = admitted.request;
+    const startable = authoriseForExecution(admitted, evidence, trusted, { expected: vector.expected ?? { runId, workspaceId, projectId }, ledger: memoryLedger(), now });
+    if (checks !== undefined) authoriseBindingsOfEitherVersion(startable, checks, trusted, now);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof RemoteRequestRefused) return { ok: false, reasons: error.reasons };
+    throw error;
+  }
+}
+
+/** The one case in which the kit is stricter than the engine, by its design: see `ISSUER_REFUSALS.noChecks`. */
+const STRICTER_THAN_THE_ENGINE = "refused: no approved checks handed in at all";
+
+test("for every vector the kit answers what the run-remote command would, by the engine's own functions in the command's sequence and with the run made startable; but for the one case in which the kit is stricter", () => {
+  // What the engine cannot yet do is asked by the command and by the kit with one function, written in one place.
+  assert.equal(unsupported, unsupportedOfRequest);
+  const { vectors } = JSON.parse(written) as VectorsFile;
+  let stricter = 0;
+  for (const vector of vectors) {
+    const command = commandSays(vector);
+    if (vector.name === STRICTER_THAN_THE_ENGINE) {
+      stricter += 1;
+      assert.equal(vector.approvedChecks, undefined, vector.name);
+      assert.deepEqual(command, { ok: true }, vector.name);
+      assert.deepEqual(vector.finding, { ok: false, reasons: [ISSUER_REFUSALS.noChecks] }, vector.name);
+      continue;
+    }
+    assert.deepEqual(vector.finding, command, vector.name);
+    assert.deepEqual(checkIssued(handed(vector)), command, vector.name);
+  }
+  assert.equal(stricter, 1);
+  // Among them, a request the command refuses for what the engine cannot yet do, though every statement for it stands.
+  const twoHosts = vectors.find((vector) => vector.name.startsWith("refused: a second allowed host, which a run cannot yet reach"))!;
+  assert.deepEqual(twoHosts.finding, { ok: false, reasons: ["target.allowedHosts names hosts besides the target's own (files.example.test). A run can reach only its target's origin for now."] });
+});
+
 // ---- built through the kit, signed here with a key of the test's own, and handed to the engine itself ----
 
 const RUN = { runId: "3e1f5a7c-9b2d-4e6f-8a0c-2b4d6f8a0c1e", workspaceId: "6c8e0a2c-4e6f-4b1d-9f3a-5c7e9a1c3e5f", projectId: "1d3f5b7d-9f1b-4d5f-a7c9-e1a3c5e7a9c1" };
@@ -117,12 +172,12 @@ const pemOf = (key: KeyObject) => String(key.export({ format: "pem", type: "spki
 
 type Kit = typeof import("../src/remote/issuer-kit.ts");
 /** A whole run's worth, as a control plane would make it: every text and hash from the kit, every signature from `signer`. */
-function issue(kit: Kit, signer: (text: string) => string, over: { keyId?: string; baseUrl?: string; host?: string; issuedAt?: string; expiresAt?: string; statementRunId?: string } = {}) {
+function issue(kit: Kit, signer: (text: string) => string, over: { keyId?: string; baseUrl?: string; host?: string; hosts?: string[]; issuedAt?: string; expiresAt?: string; statementRunId?: string } = {}) {
   const keyId = over.keyId ?? "throwaway-1";
   const request = {
     requestVersion: kit.REMOTE_REQUEST_VERSION,
     ...RUN,
-    target: { baseUrl: over.baseUrl ?? "https://target.example.test/", allowedHosts: [over.host ?? "target.example.test"] },
+    target: { baseUrl: over.baseUrl ?? "https://target.example.test/", allowedHosts: over.hosts ?? [over.host ?? "target.example.test"] },
     criteria: [{ id: SNAPSHOT, content: CRITERIA, sha256: kit.sha256Hex(CRITERIA), approvedBy: "user:2f4a6c8e-0b1d-4f3a-9c5e-7a9c1e3a5c7e", approvedAt: "2026-12-01T08:00:00.000Z" }],
     limits: { maxUsd: 0, maxScenarios: 1, maxMinutes: 10 },
   };
@@ -247,6 +302,41 @@ test("checkIssued refuses, with reasons and without throwing: a wrong key, an un
   const garbage: unknown[] = [undefined, null, 0, "", "{}", [], {}, [null], { statements: 1, bindings: 2 }, { statements: [null], bindings: [null] }, new Map(), () => 1, Symbol("s"), 10n, Number.NaN];
   for (const wrong of garbage) {
     for (const place of ["request", "approvals", "approvedChecks"] as const) refused({ ...good, [place]: wrong }, /./, `${place} that is ${String(typeof wrong === "symbol" ? "a symbol" : JSON.stringify(wrong, (_key, value: unknown) => (typeof value === "bigint" ? "a bigint" : value)))}`);
+  }
+  // What the engine cannot yet do: a second allowed host, though every statement is signed for exactly that request.
+  const twoHosts = issue(kit, signedWith(privateKey), { hosts: ["target.example.test", "cdn.example.test"] });
+  refused({ ...twoHosts, publicKeyPem: pemOf(publicKey), now: NOW, allowLocalTarget: false }, "target.allowedHosts names hosts besides the target's own (cdn.example.test). A run can reach only its target's origin for now.", "a second allowed host");
+  // What is checked is what would be written. A request whose limits are not its own but its prototype's has
+  // none once written; a member that is not written at all is not there for the engine either.
+  const { limits, ...withoutLimits } = issued.request;
+  const inherited = Object.assign(Object.create({ limits }) as object, withoutLimits);
+  assert.deepEqual((inherited as typeof issued.request).limits, limits);
+  refused({ ...good, request: inherited }, /^limits: /, "limits that are inherited");
+  refused({ ...good, request: { ...issued.request, toJSON: () => ({}) } }, /./, "a request that writes itself as something else");
+  for (const wrong of [() => 1, Symbol("s"), 10n]) for (const place of ["request", "approvals", "approvedChecks"] as const) refused({ ...good, [place]: wrong }, ISSUER_REFUSALS.written, `${place} that cannot be written`);
+  const circular: Record<string, unknown> = { ...issued.request };
+  circular.self = circular;
+  refused({ ...good, request: circular }, ISSUER_REFUSALS.written, "a request that holds itself");
+  // What is written and read back is what is checked, and a yes for it: dates in place of texts are written as texts.
+  assert.deepEqual(kit.checkIssued({ ...good, request: { ...issued.request, criteria: [{ ...issued.request.criteria[0]!, approvedAt: new Date(issued.request.criteria[0]!.approvedAt) }] } }), { ok: true });
+  // The time is read once, by the standard way of reading a date. A date that answers for itself, and answers
+  // an earlier time each time or a time before the statements expired, is not believed.
+  const lying = (really: string, says: () => number) => Object.defineProperty(new Date(really), "getTime", { value: says });
+  refused({ ...good, now: lying("2026-12-01T12:30:00.000Z", () => NOW.getTime()) }, /it has expired/, "a time that says it is earlier than it is");
+  let asked = 0;
+  refused({ ...good, now: lying("2026-12-02T12:00:00.000Z", () => (asked++ === 0 ? Number.NaN : NOW.getTime())) }, /it has expired/, "a time that answers differently each time");
+  assert.deepEqual(kit.checkIssued({ ...good, now: lying(NOW.toISOString(), () => Number.NaN) }), { ok: true });
+  assert.deepEqual(kit.checkIssued({ ...good, now: lying(NOW.toISOString(), () => { throw new Error("time"); }) }), { ok: true });
+  // What is thrown at it may itself throw when it is asked what it is. The fixed words, and no throw.
+  const hostile = () => new Proxy({}, { getPrototypeOf: () => { throw new Error("what am I"); }, get: () => { throw new Error("read"); } });
+  refused(Object.defineProperty({ ...good }, "request", { enumerable: true, get: () => { throw hostile(); } }), ISSUER_REFUSALS.unknown, "a request whose reading throws something that throws");
+  for (const place of ["keyId", "publicKeyPem", "now", "allowLocalTarget", "expected", "approvals", "approvedChecks"] as const) refused(Object.defineProperty({ ...good }, place, { enumerable: true, get: () => { throw hostile(); } }), ISSUER_REFUSALS.unknown, `${place} whose reading throws something that throws`);
+  const throwsHostile = () => new Proxy({}, { get: () => { throw hostile(); }, ownKeys: () => { throw hostile(); }, has: () => { throw hostile(); }, getPrototypeOf: () => { throw hostile(); }, getOwnPropertyDescriptor: () => { throw hostile(); } });
+  for (const place of ["request", "approvals", "approvedChecks", "keyId", "publicKeyPem", "now", "expected"] as const) refused({ ...good, [place]: throwsHostile() }, /./, `${place} that throws something that throws`);
+  refused(throwsHostile(), ISSUER_REFUSALS.unknown, "an input that throws something that throws");
+  // A refusal whose reasons are not the engine's list of texts is not handed on as one.
+  for (const reasons of [[], [7], "text", null, [hostile()]]) {
+    refused(Object.defineProperty({ ...good }, "request", { enumerable: true, get: () => { throw Object.assign(new RemoteRequestRefused(["x"]), { reasons }); } }), ISSUER_REFUSALS.unknown, `reasons that are ${JSON.stringify(reasons === null ? null : typeof reasons)}`);
   }
   // Whether a target on this machine is allowed must be said: yes or no, and nothing else.
   for (const wrong of [undefined, null, "false", 0, 1, {}]) refused({ ...good, allowLocalTarget: wrong }, ISSUER_REFUSALS.input, `allowLocalTarget that is ${String(wrong)}`);

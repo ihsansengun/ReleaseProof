@@ -554,7 +554,7 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     'import { authoriseBindingsOfEitherVersion } from "./binding-v2.ts";',
     'export { BindingApproval, BINDING_APPROVAL_VERSION, signedBindingStatement } from "./binding.ts";',
     'export { BINDING_FORMAT_VERSION_2, BindingV2, bindingsV2Sha256 } from "./binding-v2.ts";',
-    "authoriseBindingsOfEitherVersion(authorised, approvedChecks, trusted, now);",
+    "authoriseBindingsOfEitherVersion(authorised, checksRead, trusted, at);",
   ]);
   assert.doesNotMatch(code(path.join(src, issuer)), /authoriseForExecution|Ledger|loadTrustedKeys|loadRemoteRequest|node:fs|\bsign\b|createPrivateKey|verdictsTrusted/);
   // The run asks, before anything starts, whether what it was handed are such sets, and refuses if not. And a run

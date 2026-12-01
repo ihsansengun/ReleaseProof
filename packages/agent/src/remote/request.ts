@@ -209,6 +209,21 @@ export function admitRemoteRun(raw: unknown, now: Date = new Date(), options: { 
   };
 }
 
+/**
+ * What this engine cannot yet do for a request, found before the run is
+ * claimed so that a refusal here uses nothing up. Today a run can reach its
+ * target's own origin and nothing else.
+ */
+export function unsupported(admitted: Pick<AdmittedRun, "request">): string[] {
+  const { target } = admitted.request;
+  const base = new URL(target.baseUrl);
+  const own = new Set([base.host.toLowerCase(), base.hostname.toLowerCase()]);
+  const others = target.allowedHosts.filter((host) => !own.has(host.toLowerCase()));
+  return others.length === 0
+    ? []
+    : [`target.allowedHosts names hosts besides the target's own (${others.join(", ")}). A run can reach only its target's origin for now.`];
+}
+
 /** Reads a request file and decides whether it may run. */
 export async function loadRemoteRequest(file: string, now: Date = new Date(), options: { allowLocalTarget?: boolean } = {}): Promise<AdmittedRun> {
   let raw: unknown;

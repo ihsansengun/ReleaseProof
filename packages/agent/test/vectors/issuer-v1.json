@@ -18,6 +18,7 @@
     "key": "the key is not one entry of a keys file: a key id and a public key in PEM form",
     "now": "the time now cannot be read, so nothing can be checked",
     "noChecks": "no approved checks were handed in: this check is of a run that is handed them",
+    "written": "the request, its approvals or its approved checks cannot be written as JSON, so they are not what a worker would be handed",
     "expected": "the run that is expected is not named by three ids",
     "unknown": "the check could not be completed, and nothing is taken as accepted"
   },
@@ -1949,6 +1950,716 @@
         "reasons": [
           "target.allowedHosts.0: must be a lowercase host name, with an optional port",
           "target.allowedHosts.0: must not be a name for this machine"
+        ]
+      }
+    },
+    {
+      "name": "refused: a second allowed host, which a run cannot yet reach, every statement signed for it",
+      "request": {
+        "requestVersion": 1,
+        "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+        "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+        "target": {
+          "baseUrl": "https://app.example.test/",
+          "allowedHosts": [
+            "app.example.test",
+            "files.example.test"
+          ]
+        },
+        "criteria": [
+          {
+            "id": "a0000000-0000-4000-8000-0000000000a1",
+            "content": "The number of requirements shown as verified is 2.\n\nThe number of requirements shown as open is 1.\n",
+            "sha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+            "approvedAt": "2026-12-01T09:00:00.000Z"
+          }
+        ],
+        "limits": {
+          "maxUsd": 0,
+          "maxScenarios": 1,
+          "maxMinutes": 10
+        }
+      },
+      "approvals": [
+        {
+          "approvalVersion": 1,
+          "keyId": "test-issuer-a",
+          "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+          "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+          "targetOrigin": "https://app.example.test",
+          "scopeSha256": "4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95",
+          "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+          "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+          "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+          "approvedAt": "2026-12-01T09:00:00.000Z",
+          "issuedAt": "2026-12-01T11:59:00.000Z",
+          "expiresAt": "2026-12-01T12:30:00.000Z",
+          "signature": "0pWJZrJVTh9pZLDLhEnLIraZO8F_81FOov2mBYwxCytjJV0qqnjxs--k2NyA-PBEgc-R9AuOaFM-uaMQPpaZBw"
+        }
+      ],
+      "approvedChecks": {
+        "statements": [
+          {
+            "bindingApprovalVersion": 1,
+            "keyId": "test-issuer-a",
+            "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+            "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+            "targetOrigin": "https://app.example.test",
+            "scopeSha256": "4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "bindingFormatVersion": 2,
+            "bindingCount": 2,
+            "bindingsSha256": "1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f",
+            "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+            "approvedAt": "2026-12-01T09:00:00.000Z",
+            "issuedAt": "2026-12-01T11:59:00.000Z",
+            "expiresAt": "2026-12-01T12:30:00.000Z",
+            "signature": "9qRMlDQkaSK7APz960IMtKUKaBHZtULWsKpIl36dARSgt4Zvu_jioA4jFEHObQ2H9fibGHWcktTkaiqJrIeJCg"
+          }
+        ],
+        "bindings": [
+          {
+            "formatVersion": 2,
+            "id": "count-verified",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "quote": {
+              "start": 0,
+              "end": 50
+            },
+            "locale": "en-US",
+            "timezone": "UTC",
+            "background": [],
+            "tolerated": [],
+            "settling": {
+              "within": 2,
+              "readings": 3
+            },
+            "setup": {
+              "kind": "fresh-browser"
+            },
+            "steps": [
+              {
+                "kind": "see",
+                "reading": {
+                  "path": "/summary",
+                  "locator": {
+                    "by": "testid",
+                    "value": "count-open"
+                  },
+                  "valueKind": "number",
+                  "unit": "plain"
+                },
+                "expected": {
+                  "from": "literal",
+                  "value": "1"
+                }
+              }
+            ],
+            "observation": {
+              "path": "/summary",
+              "locator": {
+                "by": "testid",
+                "value": "count-verified"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "start": 48,
+              "end": 49,
+              "value": "2"
+            },
+            "comparison": {
+              "operator": "equals"
+            },
+            "affirmed": "equals-not-bound-not-change",
+            "governing": {
+              "spans": [],
+              "nothingElse": "nothing-else-governs"
+            },
+            "confirmations": [],
+            "safeguardVersion": 1,
+            "drawing": {
+              "within": 2
+            },
+            "templateVersion": 1,
+            "interpretationSha256": "61ab1d619ddd6f13060a055f03c4641aa92b76f306da700506f3f9c72a915f37"
+          },
+          {
+            "formatVersion": 2,
+            "id": "count-open",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "quote": {
+              "start": 52,
+              "end": 98
+            },
+            "locale": "en-US",
+            "timezone": "UTC",
+            "background": [],
+            "tolerated": [],
+            "settling": {
+              "within": 2,
+              "readings": 3
+            },
+            "setup": {
+              "kind": "fresh-browser"
+            },
+            "steps": [
+              {
+                "kind": "see",
+                "reading": {
+                  "path": "/summary",
+                  "locator": {
+                    "by": "testid",
+                    "value": "count-verified"
+                  },
+                  "valueKind": "number",
+                  "unit": "plain"
+                },
+                "expected": {
+                  "from": "literal",
+                  "value": "2"
+                }
+              }
+            ],
+            "observation": {
+              "path": "/summary",
+              "locator": {
+                "by": "testid",
+                "value": "count-open"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "start": 44,
+              "end": 45,
+              "value": "1"
+            },
+            "comparison": {
+              "operator": "equals"
+            },
+            "affirmed": "equals-not-bound-not-change",
+            "governing": {
+              "spans": [],
+              "nothingElse": "nothing-else-governs"
+            },
+            "confirmations": [],
+            "safeguardVersion": 1,
+            "drawing": {
+              "within": 2
+            },
+            "templateVersion": 1,
+            "interpretationSha256": "fc0d5382fde876acde77fbf63df988bf41bbddfb823a925e3982af282ce5b14d"
+          }
+        ]
+      },
+      "keyId": "test-issuer-a",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAaw/K+La714U/6c77clucHsnV2hZxeZT+aXajDkodDkQ=\n-----END PUBLIC KEY-----\n",
+      "now": "2026-12-01T12:00:00.000Z",
+      "allowLocalTarget": false,
+      "built": {
+        "scopeSha256": "4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95",
+        "approvalTexts": [
+          "releaseproof-criteria-approval-v1\n1\ntest-issuer-a\n0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5\n5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11\nhttps://app.example.test\n4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95\na0000000-0000-4000-8000-0000000000a1\n12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b\nuser:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d\n2026-12-01T09:00:00.000Z\n2026-12-01T11:59:00.000Z\n2026-12-01T12:30:00.000Z"
+        ],
+        "statementTexts": [
+          "releaseproof-binding-approval-v1\n1\ntest-issuer-a\n0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5\n5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11\nhttps://app.example.test\n4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95\na0000000-0000-4000-8000-0000000000a1\n12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b\n2\n2\n1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f\nuser:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d\n2026-12-01T09:00:00.000Z\n2026-12-01T11:59:00.000Z\n2026-12-01T12:30:00.000Z"
+        ],
+        "sets": [
+          {
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "bindingCount": 2,
+            "bindingsSha256": "1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f"
+          }
+        ]
+      },
+      "finding": {
+        "ok": false,
+        "reasons": [
+          "target.allowedHosts names hosts besides the target's own (files.example.test). A run can reach only its target's origin for now."
+        ]
+      }
+    },
+    {
+      "name": "refused: a second allowed host and statements signed with another key: what the engine cannot do is said first",
+      "request": {
+        "requestVersion": 1,
+        "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+        "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+        "target": {
+          "baseUrl": "https://app.example.test/",
+          "allowedHosts": [
+            "app.example.test",
+            "files.example.test"
+          ]
+        },
+        "criteria": [
+          {
+            "id": "a0000000-0000-4000-8000-0000000000a1",
+            "content": "The number of requirements shown as verified is 2.\n\nThe number of requirements shown as open is 1.\n",
+            "sha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+            "approvedAt": "2026-12-01T09:00:00.000Z"
+          }
+        ],
+        "limits": {
+          "maxUsd": 0,
+          "maxScenarios": 1,
+          "maxMinutes": 10
+        }
+      },
+      "approvals": [
+        {
+          "approvalVersion": 1,
+          "keyId": "test-issuer-a",
+          "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+          "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+          "targetOrigin": "https://app.example.test",
+          "scopeSha256": "4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95",
+          "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+          "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+          "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+          "approvedAt": "2026-12-01T09:00:00.000Z",
+          "issuedAt": "2026-12-01T11:59:00.000Z",
+          "expiresAt": "2026-12-01T12:30:00.000Z",
+          "signature": "T-NPumS2DMBC6GxIHGcU8EBGHvJ5w2ZiIUXBAmnAzdoBuetyVNX3dw2shl4q6kRddjZ3oxJW_OHAUa5gVQ6sDg"
+        }
+      ],
+      "approvedChecks": {
+        "statements": [
+          {
+            "bindingApprovalVersion": 1,
+            "keyId": "test-issuer-a",
+            "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+            "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+            "targetOrigin": "https://app.example.test",
+            "scopeSha256": "4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "bindingFormatVersion": 2,
+            "bindingCount": 2,
+            "bindingsSha256": "1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f",
+            "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+            "approvedAt": "2026-12-01T09:00:00.000Z",
+            "issuedAt": "2026-12-01T11:59:00.000Z",
+            "expiresAt": "2026-12-01T12:30:00.000Z",
+            "signature": "ZOY-r_hm6VhD0qPce0dy4w8drS45vJ-LPz_ieE-PYKaGzIIy_8_ncO0IcyOBDLxrowM3dNisXfbTQ0SVXb7DAA"
+          }
+        ],
+        "bindings": [
+          {
+            "formatVersion": 2,
+            "id": "count-verified",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "quote": {
+              "start": 0,
+              "end": 50
+            },
+            "locale": "en-US",
+            "timezone": "UTC",
+            "background": [],
+            "tolerated": [],
+            "settling": {
+              "within": 2,
+              "readings": 3
+            },
+            "setup": {
+              "kind": "fresh-browser"
+            },
+            "steps": [
+              {
+                "kind": "see",
+                "reading": {
+                  "path": "/summary",
+                  "locator": {
+                    "by": "testid",
+                    "value": "count-open"
+                  },
+                  "valueKind": "number",
+                  "unit": "plain"
+                },
+                "expected": {
+                  "from": "literal",
+                  "value": "1"
+                }
+              }
+            ],
+            "observation": {
+              "path": "/summary",
+              "locator": {
+                "by": "testid",
+                "value": "count-verified"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "start": 48,
+              "end": 49,
+              "value": "2"
+            },
+            "comparison": {
+              "operator": "equals"
+            },
+            "affirmed": "equals-not-bound-not-change",
+            "governing": {
+              "spans": [],
+              "nothingElse": "nothing-else-governs"
+            },
+            "confirmations": [],
+            "safeguardVersion": 1,
+            "drawing": {
+              "within": 2
+            },
+            "templateVersion": 1,
+            "interpretationSha256": "61ab1d619ddd6f13060a055f03c4641aa92b76f306da700506f3f9c72a915f37"
+          },
+          {
+            "formatVersion": 2,
+            "id": "count-open",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "quote": {
+              "start": 52,
+              "end": 98
+            },
+            "locale": "en-US",
+            "timezone": "UTC",
+            "background": [],
+            "tolerated": [],
+            "settling": {
+              "within": 2,
+              "readings": 3
+            },
+            "setup": {
+              "kind": "fresh-browser"
+            },
+            "steps": [
+              {
+                "kind": "see",
+                "reading": {
+                  "path": "/summary",
+                  "locator": {
+                    "by": "testid",
+                    "value": "count-verified"
+                  },
+                  "valueKind": "number",
+                  "unit": "plain"
+                },
+                "expected": {
+                  "from": "literal",
+                  "value": "2"
+                }
+              }
+            ],
+            "observation": {
+              "path": "/summary",
+              "locator": {
+                "by": "testid",
+                "value": "count-open"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "start": 44,
+              "end": 45,
+              "value": "1"
+            },
+            "comparison": {
+              "operator": "equals"
+            },
+            "affirmed": "equals-not-bound-not-change",
+            "governing": {
+              "spans": [],
+              "nothingElse": "nothing-else-governs"
+            },
+            "confirmations": [],
+            "safeguardVersion": 1,
+            "drawing": {
+              "within": 2
+            },
+            "templateVersion": 1,
+            "interpretationSha256": "fc0d5382fde876acde77fbf63df988bf41bbddfb823a925e3982af282ce5b14d"
+          }
+        ]
+      },
+      "keyId": "test-issuer-a",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAaw/K+La714U/6c77clucHsnV2hZxeZT+aXajDkodDkQ=\n-----END PUBLIC KEY-----\n",
+      "now": "2026-12-01T12:00:00.000Z",
+      "allowLocalTarget": false,
+      "built": {
+        "scopeSha256": "4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95",
+        "approvalTexts": [
+          "releaseproof-criteria-approval-v1\n1\ntest-issuer-a\n0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5\n5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11\nhttps://app.example.test\n4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95\na0000000-0000-4000-8000-0000000000a1\n12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b\nuser:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d\n2026-12-01T09:00:00.000Z\n2026-12-01T11:59:00.000Z\n2026-12-01T12:30:00.000Z"
+        ],
+        "statementTexts": [
+          "releaseproof-binding-approval-v1\n1\ntest-issuer-a\n0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5\n5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11\nhttps://app.example.test\n4c4d8691d1db55a7e9f93a8a3eb3860e10fc555eff5e8e0ab551712f88b5fe95\na0000000-0000-4000-8000-0000000000a1\n12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b\n2\n2\n1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f\nuser:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d\n2026-12-01T09:00:00.000Z\n2026-12-01T11:59:00.000Z\n2026-12-01T12:30:00.000Z"
+        ],
+        "sets": [
+          {
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "bindingCount": 2,
+            "bindingsSha256": "1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f"
+          }
+        ]
+      },
+      "finding": {
+        "ok": false,
+        "reasons": [
+          "target.allowedHosts names hosts besides the target's own (files.example.test). A run can reach only its target's origin for now."
+        ]
+      }
+    },
+    {
+      "name": "refused: another run than the one expected and statements signed with another key: the statements are said first",
+      "request": {
+        "requestVersion": 1,
+        "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+        "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+        "target": {
+          "baseUrl": "https://app.example.test/",
+          "allowedHosts": [
+            "app.example.test"
+          ]
+        },
+        "criteria": [
+          {
+            "id": "a0000000-0000-4000-8000-0000000000a1",
+            "content": "The number of requirements shown as verified is 2.\n\nThe number of requirements shown as open is 1.\n",
+            "sha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+            "approvedAt": "2026-12-01T09:00:00.000Z"
+          }
+        ],
+        "limits": {
+          "maxUsd": 0,
+          "maxScenarios": 1,
+          "maxMinutes": 10
+        }
+      },
+      "approvals": [
+        {
+          "approvalVersion": 1,
+          "keyId": "test-issuer-a",
+          "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+          "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+          "targetOrigin": "https://app.example.test",
+          "scopeSha256": "564ca7af99c3361b397459b5b64cc7684f49c417278eae1d3ad3cfc6d008a736",
+          "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+          "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+          "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+          "approvedAt": "2026-12-01T09:00:00.000Z",
+          "issuedAt": "2026-12-01T11:59:00.000Z",
+          "expiresAt": "2026-12-01T12:30:00.000Z",
+          "signature": "7Fqg8Q7I2YaoKBdkZDv6Bixg_sqNZmuA3hhiFJsvBkfkzprRLIzG8U6qgb9-Vh2CHOgiQTmHEv6aNoBcqXtXBQ"
+        }
+      ],
+      "approvedChecks": {
+        "statements": [
+          {
+            "bindingApprovalVersion": 1,
+            "keyId": "test-issuer-a",
+            "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5",
+            "runId": "5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11",
+            "targetOrigin": "https://app.example.test",
+            "scopeSha256": "564ca7af99c3361b397459b5b64cc7684f49c417278eae1d3ad3cfc6d008a736",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "bindingFormatVersion": 2,
+            "bindingCount": 2,
+            "bindingsSha256": "1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f",
+            "approvedBy": "user:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d",
+            "approvedAt": "2026-12-01T09:00:00.000Z",
+            "issuedAt": "2026-12-01T11:59:00.000Z",
+            "expiresAt": "2026-12-01T12:30:00.000Z",
+            "signature": "two9E8pSQzdyABMMmzWvnXvhDXQ1nJIhHzYcnr-hOKryoHoudWmxpke_Radf5Om0_eDIRmj3oq7FsjgfiN-CCg"
+          }
+        ],
+        "bindings": [
+          {
+            "formatVersion": 2,
+            "id": "count-verified",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "quote": {
+              "start": 0,
+              "end": 50
+            },
+            "locale": "en-US",
+            "timezone": "UTC",
+            "background": [],
+            "tolerated": [],
+            "settling": {
+              "within": 2,
+              "readings": 3
+            },
+            "setup": {
+              "kind": "fresh-browser"
+            },
+            "steps": [
+              {
+                "kind": "see",
+                "reading": {
+                  "path": "/summary",
+                  "locator": {
+                    "by": "testid",
+                    "value": "count-open"
+                  },
+                  "valueKind": "number",
+                  "unit": "plain"
+                },
+                "expected": {
+                  "from": "literal",
+                  "value": "1"
+                }
+              }
+            ],
+            "observation": {
+              "path": "/summary",
+              "locator": {
+                "by": "testid",
+                "value": "count-verified"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "start": 48,
+              "end": 49,
+              "value": "2"
+            },
+            "comparison": {
+              "operator": "equals"
+            },
+            "affirmed": "equals-not-bound-not-change",
+            "governing": {
+              "spans": [],
+              "nothingElse": "nothing-else-governs"
+            },
+            "confirmations": [],
+            "safeguardVersion": 1,
+            "drawing": {
+              "within": 2
+            },
+            "templateVersion": 1,
+            "interpretationSha256": "61ab1d619ddd6f13060a055f03c4641aa92b76f306da700506f3f9c72a915f37"
+          },
+          {
+            "formatVersion": 2,
+            "id": "count-open",
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "snapshotSha256": "12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b",
+            "quote": {
+              "start": 52,
+              "end": 98
+            },
+            "locale": "en-US",
+            "timezone": "UTC",
+            "background": [],
+            "tolerated": [],
+            "settling": {
+              "within": 2,
+              "readings": 3
+            },
+            "setup": {
+              "kind": "fresh-browser"
+            },
+            "steps": [
+              {
+                "kind": "see",
+                "reading": {
+                  "path": "/summary",
+                  "locator": {
+                    "by": "testid",
+                    "value": "count-verified"
+                  },
+                  "valueKind": "number",
+                  "unit": "plain"
+                },
+                "expected": {
+                  "from": "literal",
+                  "value": "2"
+                }
+              }
+            ],
+            "observation": {
+              "path": "/summary",
+              "locator": {
+                "by": "testid",
+                "value": "count-open"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "start": 44,
+              "end": 45,
+              "value": "1"
+            },
+            "comparison": {
+              "operator": "equals"
+            },
+            "affirmed": "equals-not-bound-not-change",
+            "governing": {
+              "spans": [],
+              "nothingElse": "nothing-else-governs"
+            },
+            "confirmations": [],
+            "safeguardVersion": 1,
+            "drawing": {
+              "within": 2
+            },
+            "templateVersion": 1,
+            "interpretationSha256": "fc0d5382fde876acde77fbf63df988bf41bbddfb823a925e3982af282ce5b14d"
+          }
+        ]
+      },
+      "keyId": "test-issuer-a",
+      "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAaw/K+La714U/6c77clucHsnV2hZxeZT+aXajDkodDkQ=\n-----END PUBLIC KEY-----\n",
+      "now": "2026-12-01T12:00:00.000Z",
+      "allowLocalTarget": false,
+      "expected": {
+        "runId": "c2a4e6f8-1b3d-4f5a-8c7e-9b0d2f4a6c8e",
+        "workspaceId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "projectId": "9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5"
+      },
+      "built": {
+        "scopeSha256": "564ca7af99c3361b397459b5b64cc7684f49c417278eae1d3ad3cfc6d008a736",
+        "approvalTexts": [
+          "releaseproof-criteria-approval-v1\n1\ntest-issuer-a\n0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5\n5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11\nhttps://app.example.test\n564ca7af99c3361b397459b5b64cc7684f49c417278eae1d3ad3cfc6d008a736\na0000000-0000-4000-8000-0000000000a1\n12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b\nuser:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d\n2026-12-01T09:00:00.000Z\n2026-12-01T11:59:00.000Z\n2026-12-01T12:30:00.000Z"
+        ],
+        "statementTexts": [
+          "releaseproof-binding-approval-v1\n1\ntest-issuer-a\n0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n9f8e7d6c-5b4a-4f3e-a2d1-c0b9a8f7e6d5\n5b0d6c1e-3f2a-4c7b-9d1e-8a6f4b2c0d11\nhttps://app.example.test\n564ca7af99c3361b397459b5b64cc7684f49c417278eae1d3ad3cfc6d008a736\na0000000-0000-4000-8000-0000000000a1\n12b1b7820aa5b5cb0400f9729250cab5915c786b737b019a73dfc89ec534f03b\n2\n2\n1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f\nuser:7d3c1b9a-2e4f-4a6c-8b0d-1f3e5a7c9b2d\n2026-12-01T09:00:00.000Z\n2026-12-01T11:59:00.000Z\n2026-12-01T12:30:00.000Z"
+        ],
+        "sets": [
+          {
+            "snapshotId": "a0000000-0000-4000-8000-0000000000a1",
+            "bindingCount": 2,
+            "bindingsSha256": "1b0acee591a6e1fed66b9d75414bd789817986f47df1a3e59727d70a5176184f"
+          }
+        ]
+      },
+      "finding": {
+        "ok": false,
+        "reasons": [
+          "approval 1 has a signature that does not verify",
+          "criteria snapshot \"a0000000-0000-4000-8000-0000000000a1\" has no valid approval"
         ]
       }
     },
