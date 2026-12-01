@@ -16,11 +16,13 @@
 // (The address is this machine's by its name, which is the one form the engine's check of a request takes for a
 // target on the machine it runs on, and only when told that such a target is allowed.)
 import { generateKeyPairSync, sign } from "node:crypto";
-import { approvedChecksOf, envelopeProblems, signResultEnvelope } from "../../../packages/agent/src/remote/approved-verdict.ts";
+import { approvedChecksOf } from "../../../packages/agent/src/remote/approved-verdict.ts";
 import { authoriseRemoteRun, scopeSha256, signedStatement, type TrustedKeys } from "../../../packages/agent/src/remote/authority.ts";
 import { signedBindingStatement } from "../../../packages/agent/src/remote/binding.ts";
 import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, interpretationOf, questionsOf } from "../../../packages/agent/src/remote/binding-v2.ts";
 import type { CheckRecord } from "../../../packages/agent/src/remote/check.ts";
+import { envelopeProblems } from "../../../packages/agent/src/remote/envelope.ts";
+import { signResultEnvelope } from "../../../packages/agent/src/remote/envelope-signing.ts";
 import { carryOutProtectedCheck } from "../../../packages/agent/src/remote/protected-check.ts";
 import { admitRemoteRun, sha256Hex } from "../../../packages/agent/src/remote/request.ts";
 

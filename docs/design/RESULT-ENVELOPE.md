@@ -1,13 +1,16 @@
 # Design: the result envelope, the server's half
 
-Status: **design only. Nothing here is implemented.** Trusted verdicts stay
+Status: **design, with its first stage written.** Stage E1 (the engine: the
+envelope in a module of its own, the signature check by name, the kit and its
+vectors) is written; see "Engine changes". Nothing else here is implemented,
+and nothing in the dashboard. Trusted verdicts stay
 disabled. Nothing here is applied to a hosted database, deployed, or given a
 production credential. It was reviewed independently twice, and this text is
 the revision after the second review.
 
 This note is stage 7 of [TRUSTED-BINDING.md](TRUSTED-BINDING.md) ("Result
-authenticity" and "Stages"). The engine's half exists and is used by nothing:
-`packages/agent/src/remote/approved-verdict.ts`. This note designs the rest:
+authenticity" and "Stages"). The engine's half exists and is used by no run:
+`packages/agent/src/remote/envelope.ts`. This note designs the rest:
 a worker's credential, registration of the run's key, verification by a named
 server component, and the one path that may record that an envelope was
 checked. "Dashboard" below means the repository `releaseproof-dashboard`.
@@ -41,7 +44,8 @@ Standing rules that bind this design:
 
 ## What exists today
 
-Engine (`packages/agent/src/remote/approved-verdict.ts`):
+Engine (`packages/agent/src/remote/envelope.ts`; what signs is beside it in
+`envelope-signing.ts`. Until stage E1 both stood in `approved-verdict.ts`):
 
 - `ResultEnvelope` and `signedEnvelopeText`: run, workspace and project ids,
   snapshots, binding sets, the hash of the result's bytes, evidence hashes
@@ -49,11 +53,14 @@ Engine (`packages/agent/src/remote/approved-verdict.ts`):
   `releaseproof-result-envelope-v1`. No time and no nonce.
 - `signResultEnvelope`, `envelopeProblems`, `ENVELOPE_REFUSALS` (nine fixed
   sentences). Stored evidence must be exactly the signed evidence.
-- Nothing calls any of it outside its test. `run.ts` writes `result.json` as
+- Nothing calls any of it outside its tests, and the envelope kit hands part
+  of it on. `run.ts` writes `result.json` as
   `JSON.stringify(result, null, 2)` and a line break, makes no key and writes
   no envelope.
-- The module imports `check.ts`, which imports the browser library. It cannot
-  be carried into another repository as it stands.
+- Since stage E1 the module imports the schema library and `node:crypto` and
+  nothing else. (Before, it stood in a module that imports `check.ts`, which
+  imports the browser library, and could not be carried into another
+  repository.)
 - A result states `runId`, `workspaceId`, `projectId`, `target.baseUrl` and
   `snapshots`, copied from the run's request (`result.ts`, `request.ts`).
 
@@ -497,6 +504,26 @@ against the database function. What must change:
 3. **An envelope kit**, built and pinned as the approval kit is
    (`packages/agent/scripts/build-approval-kit.mts`), with vectors: a fixed
    key, an envelope, its signed text, and each refusal.
+*Items 1 to 3 are written (stage E1), with these differences from the words
+above.* The envelope is in `remote/envelope.ts` and is **not** exported again
+from `approved-verdict.ts`: the two places that used it (its test and the
+`shop-approved` demonstration) name the new module. What signs
+(`signResultEnvelope`) is in `remote/envelope-signing.ts`, so that the kit's
+built file does not reach for a function that signs. The first half has the
+name `checkEnvelopeSignature(envelope, runKey)`; a server, which holds a key
+as text, calls `checkEnvelopeSignatureWithKeyText(envelope, publicKey)`. Each
+answers `stands`, `malformed` or `signature`, with the engine's fixed sentence
+and, unless malformed, the envelope as read. The kit is
+`remote/envelope-kit.ts`, built by `scripts/build-envelope-kit.mts` and pinned
+in `test/vectors/envelope-kit-v1.sha256`. The vectors are
+`test/vectors/envelope-v1.json`, pinned in `envelope-v1.sha256`, signed with
+test keys made from sentences written in `test/vectors/envelope-cases.ts`.
+**One vector shows a difference between this note and the engine:** the
+engine compares ids as they are written, so an envelope with ids in upper
+case, held against ids stored in lower case, is refused as another run. This
+note has the database compare them as lower-case text and lists that case as
+accepted. Which side moves is not decided here.
+
 4. **`run-remote` makes the key and signs**, behind a switch that is off by
    default: `run-key.pub` at the start, `envelope.json` beside `result.json`
    at the end, over the bytes just written.
