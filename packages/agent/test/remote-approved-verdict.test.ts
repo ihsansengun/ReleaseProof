@@ -336,10 +336,21 @@ test("what counts the approved checks is used by the run that carries them out, 
   // every line of it that names what signs, and who uses it.
   const envelopes = ["envelope.ts", "envelope-signing.ts", "envelope-kit.ts", "run-key.ts"].map((name) => path.join(src, "remote", name));
   const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  // And the issuer kit (issuer-kit.ts), which is not this test's either: it is used by no run, and what it calls
+  // `approvedChecks` is the file of signed statements and bindings a run is handed, before anything is carried
+  // out or counted. It takes nothing from the counting and nothing of the envelope: held here, by every line of
+  // its code that has one of these names. (remote-binding.test.ts holds what it takes of bindings.)
+  const issuer = path.join(src, "remote", "issuer-kit.ts");
+  assert.deepEqual(without(issuer).split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
+    "approvedChecks: unknown;",
+    "const { request, approvals, approvedChecks, keyId, publicKeyPem, now, allowLocalTarget, expected } = input;",
+    "if (approvedChecks === undefined) return { ok: false, reasons: [ISSUER_REFUSALS.noChecks] };",
+    "authoriseBindingsOfEitherVersion(authorised, approvedChecks, trusted, now);",
+  ]);
   // Four files refer to it: what carries the approved checks of a run out and has them counted, the record of a
   // run, which has a place for what was counted, the result writer, which carries what the record holds, and the
   // command, which prints the counts of the result. Every line of theirs that does is held here, exactly.
-  assert.deepEqual(files.filter((file) => file !== mine && !envelopes.includes(file) && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
+  assert.deepEqual(files.filter((file) => file !== mine && !envelopes.includes(file) && file !== issuer && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
   const lines = (name: string) => without(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => refers.test(line));
   // What carries the checks out counts them over the signed sets, with the records of the checks that were
   // carried out to their end (or, if that pile is refused, with those of them that stand one by one), and hands

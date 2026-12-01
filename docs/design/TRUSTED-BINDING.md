@@ -297,6 +297,62 @@ expiresAt
 - **Keys.** The same keys may sign both kinds of statement. Separate keys
   would only limit what one stolen key can do.
 
+## The issuer kit
+
+A control plane that issues the two kinds of signed statement must write
+exactly the text the engine verifies, and must not write that text a second
+time. It is handed the engine's own code for it as one built file, as the
+approval kit and the envelope kit are handed on.
+
+- **What it is.** `packages/agent/src/remote/issuer-kit.ts` names what is
+  handed on; `scripts/build-issuer-kit.mts` builds it into one file, which
+  the control plane keeps in its own repository. The built file's hash is
+  pinned (`test/vectors/issuer-kit-v1.sha256`), and it changes when anything
+  the kit carries changes, or when the builder does. The schema library and
+  the runtime are left outside the file, as for the other kits.
+- **What it hands on.** For the request: `RemoteRunRequest`,
+  `REMOTE_REQUEST_VERSION`, `sha256Hex`. For the criteria approval:
+  `Approval`, `APPROVAL_VERSION`, `scopeSha256`, `signedStatement`. For the
+  statement of a set of approved checks: `BindingApproval`,
+  `BINDING_APPROVAL_VERSION`, `signedBindingStatement`; and for a set of
+  binding format version 2, which that same statement names by
+  `bindingFormatVersion`: `BINDING_FORMAT_VERSION_2`, `BindingV2`,
+  `bindingsV2Sha256`. And `checkIssued`, with its fixed words
+  (`ISSUER_REFUSALS`).
+- **It signs nothing.** The built file holds no call that signs, reads no
+  private key and no file, and keeps no ledger; a test holds it to that. The
+  control plane signs each text with its own key in its own code (Ed25519
+  over the text as UTF-8, written in base64url). The kit is given the public
+  half only.
+- **`checkIssued`.** Handed the request, the approvals, the approved checks,
+  one key id with its public key, a time, and whether a target on the
+  worker's own machine is allowed, it applies the engine's own acceptance in
+  the sequence the `run-remote` command does: the request is admitted, it is
+  the run that was expected (where one is named), every snapshot has a
+  criteria approval that verifies and fits, and the binding statements
+  verify and cover exactly the bindings beside them. It answers yes, or no
+  with the engine's reasons, and never throws. It is for a control plane to
+  ask before it dispatches a run, so that it hands out nothing its own
+  engine would refuse.
+- **What a yes does not say.** That the run will start (a run starts once,
+  by the worker's ledger, which is not asked); that the worker trusts the
+  key (its own keys file says); that a check will be carried out or will
+  hold. One difference from the engine: where no approved checks are handed
+  in at all, the engine takes the run as one with none, and `checkIssued`
+  refuses, since a control plane that asks means to hand some out.
+- **Vectors.** `test/vectors/issuer-v1.json` (pinned by
+  `issuer-v1.sha256`): for a request, statements signed by test keys, a key
+  and a time, the scope hash, each signed text, each set's hash, and the
+  engine's answer; what is accepted, and a case of each refusal a control
+  plane could cause. A control plane runs its carried file against them.
+  The test keys are made from sentences written in the file and are trusted
+  by nothing.
+- **What it changes.** Nothing a run does. The reading of a keys file is
+  split in two (`trustedKeysOf` holds every rule but the reading of the
+  file, and `loadTrustedKeys` calls it), so that the kit takes no file. The
+  request format, both statements and the other two kits' bytes are as they
+  were.
+
 ## How the engine carries out a check
 
 The checks of a run are carried out before any step of a plan, one at a
