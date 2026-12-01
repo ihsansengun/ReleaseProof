@@ -524,6 +524,14 @@ function summaryOf(results: ScenarioResult[], executed: number, planned: number)
   return `${executed} of ${plural(planned, "planned scenario")} ran. ${plural(matched, "comparison")} matched and ${mismatched} did not.`;
 }
 
+/** What was handed over as a run's signed statement is not one. Fixed words: nothing of what was handed over is in them. */
+export class SignedStatementNotRead extends Error {
+  constructor() {
+    super("What was handed over as the signed statement of a result is not one: it must be the object read from envelope.json. No list of files was made.");
+    this.name = "SignedStatementNotRead";
+  }
+}
+
 /** The file a run that signs its result writes the public half of its key to: the key's 43 characters and nothing else. */
 export const RUN_KEY_FILE = "run-key.pub";
 /** The file a run that signs its result writes its signed statement of the result to, beside the result. */
@@ -538,7 +546,8 @@ export const SIGNED_ENVELOPE_FILE = "envelope.json";
  * uncovered picture at a comparison, so there is none of either to leave.
  *
  * Of a run that signed its result, the caller hands over the signed statement
- * as it reads in `envelope.json` (`signed`), and the list is another one: the
+ * (`signed`): the OBJECT parsed from the text of `envelope.json`, never that
+ * text itself. The list is then another one: the
  * result; of the pictures, ONLY those the statement names in its `evidence`,
  * each by the id the result gives it (a picture the run did not sign, because
  * it was not there, was a link or was over a limit, is not listed: a server
@@ -547,16 +556,24 @@ export const SIGNED_ENVELOPE_FILE = "envelope.json";
  * must be given to check the signature. Those two hold hashes, ids of the run
  * and a key's public half, and no text of a page. The private half is in no
  * file. This reads which pictures the statement names and checks nothing of
- * it. Without `signed`, or with something that is no such statement, the list
- * is what it was.
+ * it: a caller checks the statement against the result first.
+ *
+ * Without `signed` (the key absent, or `undefined`) the list is what it was.
+ * With a `signed` that is no such statement (`null`, the file's text, `true`,
+ * an object with no list of evidence) this throws `SignedStatementNotRead`:
+ * a caller that believes it sends a signed result is never handed the list
+ * of an unsigned one. A caller treats a list that does not hold
+ * `envelope.json` as "not signed", and sends nothing as signed from it.
  */
 export function filesThatMayLeave(result: RemoteResult, of: { signed?: { readonly evidence: readonly { readonly reference: string }[] } } = {}): string[] {
   const named = Array.isArray(result?.evidence) ? result.evidence : [];
   const pictured = named.filter((entry) => typeof entry?.path === "string" && /^scenarios\/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/step-\d{1,3}\.(png|jpg)$/.test(entry.path));
-  const signed = of?.signed !== null && typeof of?.signed === "object" && Array.isArray(of.signed.evidence) ? of.signed.evidence : undefined;
-  if (signed === undefined) return ["result.json", ...pictured.map((entry) => entry.path)];
-  // Only what was signed, and only where the id names one entry of the result.
-  const references = new Set(signed.map((piece) => piece?.reference));
-  const travelling = pictured.filter((entry) => references.has(entry.id) && named.filter((other) => other?.id === entry.id).length === 1);
+  // Not said to be signed: the list as it always was.
+  if (of?.signed === undefined) return ["result.json", ...pictured.map((entry) => entry.path)];
+  // Said to be signed, by something that is no signed statement: no list, rather than the list of an unsigned run.
+  if (of.signed === null || typeof of.signed !== "object" || !Array.isArray(of.signed.evidence)) throw new SignedStatementNotRead();
+  // Only what was signed, and only where the id names one entry of the result. An id or a reference that is no text names nothing.
+  const references = new Set(of.signed.evidence.map((piece: unknown) => (piece as { reference?: unknown } | null)?.reference).filter((reference): reference is string => typeof reference === "string"));
+  const travelling = pictured.filter((entry) => typeof entry.id === "string" && references.has(entry.id) && named.filter((other) => other?.id === entry.id).length === 1);
   return ["result.json", ...travelling.map((entry) => entry.path), SIGNED_ENVELOPE_FILE, RUN_KEY_FILE];
 }

@@ -95,8 +95,10 @@ What a reader must hold to:
   without the block (below). The block does not carry the bindings, so
   nothing in it shows that a hash is the hash of a real binding or set: that
   is what the signed envelope and the sets stored at dispatch are for. A run
-  can sign an envelope when asked to ("A signed result", below); nothing
-  stores sets at dispatch yet, and nothing checks an envelope.
+  can sign an envelope when asked to ("A signed result", below). The
+  dashboard stores what a run was dispatched with, its sets among them, and
+  checks an envelope, on a local database only: nothing is hosted, and
+  nothing is trusted for it.
 
 ### How a run carries its approved checks out
 
@@ -200,8 +202,10 @@ the runner's reasons, a browser that could not be had, and the time limit.
 `run-remote --sign-result` has the run make a key of its own and sign its
 result with it. The switch is off unless it is given, and with it off the
 command writes exactly what it wrote before and makes no key. This is stage
-E2 of [design/RESULT-ENVELOPE.md](design/RESULT-ENVELOPE.md). **Nothing
-checks an envelope yet**: no server, no dashboard. The engine contacts no
+E2 of [design/RESULT-ENVELOPE.md](design/RESULT-ENVELOPE.md). **An envelope
+is checked by the dashboard only, on a local database**: it stores what a run
+was dispatched with, registers a run's key and checks an envelope. Nothing is
+hosted, and nothing is trusted for it. The engine contacts no
 server and holds no credential, with the switch on or off.
 
 **What the envelope shows, and all it shows:** that `result.json`, and each
@@ -227,7 +231,11 @@ A reader must not show a signed result as verified, trusted or passed.
 - **A signed run needs a fresh output directory.** If `run-key.pub` or
   `envelope.json` is already there, the run refuses before it carries
   anything out (exit 2): a key or an envelope left by another run could be
-  taken for this run's.
+  taken for this run's. The command looks for the two names before it claims
+  the run, so a directory that was used before does not use the run up: the
+  same run can still be started with another directory. The run looks again
+  as it starts, in the same fixed words; a refusal there, or a key that
+  cannot be written, comes after the claim, and the run is then used up.
 - The key signs for one run and once. The run's ids, snapshots and signed
   sets are fixed when the key is made, and it signs one envelope.
 
@@ -238,7 +246,8 @@ nothing and cannot know whether its key was registered. The control process
 reads the file as soon as it is there and registers the key with the server
 before it submits anything; a server takes a key before it takes a result,
 and refuses a result signed with a key that was never registered for the
-run. Until a server exists, nothing registers a key.
+run. The dashboard's backend does this on a local database only; no hosted
+server exists, and nothing in the engine registers a key.
 
 ### The envelope
 
@@ -540,8 +549,9 @@ may be uploaded, stored elsewhere or shown: `result.json` and the `step-N`
 pictures it names. Anything that carries a run's output off the machine must
 take its list from there and nowhere else.
 
-For a run that signed its result, the caller hands over the envelope as read
-from `envelope.json`: `filesThatMayLeave(result, { signed: envelope })`. The
+For a run that signed its result, the caller hands over the envelope:
+`filesThatMayLeave(result, { signed: envelope })`. `envelope` is the object
+parsed from the text of `envelope.json`, never the file's text itself. The
 list is then `result.json`, **only the pictures the envelope names** in its
 `evidence` (each by the `id` the result gives it), `envelope.json` and
 `run-key.pub`. A picture the result names and the envelope does not was not
@@ -549,7 +559,18 @@ signed, and is not listed: a server refuses a signed result that arrives
 with a picture that was not signed. The last two files must leave for a
 server to check the signature. They hold hashes, the run's ids and a public
 key, and no text of a page. The function reads which pictures the envelope
-names and checks nothing of it. Without `signed` the list is what it was.
+names and checks nothing of it: the caller checks the envelope against the
+result first.
+
+Without `signed` (the key absent, or `undefined`) the list is what it was.
+With a `signed` that is no envelope (`null`, as after a parse that failed;
+the file's text; `true`; an object with no `evidence` list) the function
+throws `SignedStatementNotRead`, in fixed words, and gives no list: a caller
+that believes it is sending a signed result is never handed the list of an
+unsigned one. A caller treats a list that does not include `envelope.json`
+as "not signed", and sends nothing as signed from it. A piece of the
+envelope with no `reference`, or a result entry whose `id` is not text,
+names no picture.
 
 - **A remote run records no browser trace and takes no picture at a
   comparison.** Both would hold what the page showed with nothing covered,

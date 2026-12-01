@@ -23,7 +23,7 @@ import { Binding, bindingSha256, bindingsSha256, signedBindingStatement } from "
 import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
 import { checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, envelopeProblems, runPublicKeyOf, type ResultEnvelope } from "../src/remote/envelope.ts";
 import { admitRemoteRun, sha256Hex } from "../src/remote/request.ts";
-import { evidenceIdOf, filesThatMayLeave, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE, type RemoteResult } from "../src/remote/result.ts";
+import { evidenceIdOf, filesThatMayLeave, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE, SignedStatementNotRead, type RemoteResult } from "../src/remote/result.ts";
 import { RemoteRecording, RemoteRunNotWritten, runRemote } from "../src/remote/run.ts";
 import { EVIDENCE_LIMITS, makeRunKey, RemoteResultNotSigned, RunKeyNotWritten } from "../src/remote/run-key.ts";
 
@@ -50,6 +50,18 @@ syncBuiltinESMExports();
 const givenNames: string[] = [];
 const reallyRename = fsPromises.rename;
 (fsPromises as { rename: unknown }).rename = (from: string, to: string) => reallyRename(from, to).then((done) => (givenNames.push(String(to)), done));
+syncBuiltinESMExports();
+
+// And what a test sets here happens once, straight after the run has cleared a name and before it writes there.
+let afterCleared: ((file: string) => void) | undefined;
+const reallyRm = fsPromises.rm;
+(fsPromises as { rm: unknown }).rm = (file: string, options?: Parameters<typeof reallyRm>[1]) =>
+  reallyRm(file, options).then((done) => {
+    const then = afterCleared;
+    afterCleared = undefined;
+    then?.(String(file));
+    return done;
+  });
 syncBuiltinESMExports();
 
 const RUN = "a0000000-0000-4000-8000-000000000431";
@@ -294,7 +306,12 @@ test("a run that is not told to sign writes exactly what it wrote before and mak
   // What may leave: the list as it was, and then the envelope and the public half of the key, only where the caller says the run signed.
   assert.deepEqual(filesThatMayLeave(result), ["result.json"]);
   assert.deepEqual(filesThatMayLeave(result, {}), ["result.json"]);
-  for (const noEnvelope of [undefined, null, false, true, "yes", {}, { evidence: "none" }]) assert.deepEqual(filesThatMayLeave(result, { signed: noEnvelope as never }), ["result.json"], String(noEnvelope));
+  assert.deepEqual(filesThatMayLeave(result, { signed: undefined }), ["result.json"]);
+  assert.deepEqual(filesThatMayLeave(result, null as never), ["result.json"]);
+  // Something handed over as the signed statement that is none (the file's text among them): no list at all, in fixed words.
+  for (const noEnvelope of [null, false, true, 0, "yes", readFileSync(path.join(dir, "envelope.json"), "utf8"), {}, { evidence: "none" }, { evidence: null }, [], () => envelope]) {
+    assert.throws(() => filesThatMayLeave(result, { signed: noEnvelope as never }), (error: unknown) => error instanceof SignedStatementNotRead && error.message === "What was handed over as the signed statement of a result is not one: it must be the object read from envelope.json. No list of files was made.", String(noEnvelope));
+  }
   assert.deepEqual(filesThatMayLeave(result, { signed: envelope }), ["result.json", "envelope.json", "run-key.pub"]);
   for (const file of filesThatMayLeave(result, { signed: envelope })) assert.ok(existsSync(path.join(dir, file)), file);
   // Held against anything else than this run, a server refuses it.
@@ -443,6 +460,9 @@ test("a run that cannot write the public half of its key carries nothing out, an
     ["run-key.pub", (file) => writeFileSync(file, "A".repeat(43))],
     ["envelope.json", (file) => writeFileSync(file, "{}")],
     ["envelope.json", (file) => mkdirSync(file)],
+    ["run-key.pub", (file) => symlinkSync(path.join(path.dirname(file), "nowhere"), file)],
+    ["envelope.json", (file) => symlinkSync(path.join(path.dirname(file), "nowhere"), file)],
+    // And a link that leads through itself, which cannot be asked about at all.
     ["run-key.pub", (file) => symlinkSync(path.join(file, "nowhere"), file)],
     ["envelope.json", (file) => symlinkSync(path.join(file, "nowhere"), file)],
   ];
@@ -458,6 +478,7 @@ test("a run that cannot write the public half of its key carries nothing out, an
     });
     assert.deepEqual(asked, [], "a check was carried out by a run that had not written its key");
     assert.deepEqual(readdirSync(dir), [inTheWay]);
+    assert.equal(existsSync(path.join(dir, "nowhere")), false);
   }
   // A key pair whose halves do not belong together: the run signs, finds that what it signed does not stand
   // under the public half it wrote out, and leaves no record, no result and no envelope.
@@ -492,6 +513,41 @@ test("neither of the two files a signed run adds is written through a link at it
   }
 });
 
+test("a link put at a temporary name after the run cleared it, and before the run writes there, is not written through", async () => {
+  const words: Record<string, string> = { [RUN_KEY_FILE]: "The run's public key could not be made or written to the output directory, which must hold no key and no envelope yet. Nothing of the run was carried out.", [SIGNED_ENVELOPE_FILE]: "The run's record and result could not be written to the output directory. Neither file was left there." };
+  for (const name of [RUN_KEY_FILE, SIGNED_ENVELOPE_FILE]) {
+    const { run, sets } = authorised([two("a")]);
+    const dir = out();
+    const temporary = path.join(dir, `.${name}.unfinished`);
+    // Both links that could be written through: one to a file that is there, and one to a name nothing has yet.
+    for (const kept of [true, false]) {
+      const outside = path.join(mkdtempSync(path.join(tmpdir(), "rp-outside-")), "kept");
+      if (kept) writeFileSync(outside, "what is outside the run's directory");
+      let planted = 0;
+      const plant = (file: string) => {
+        if (file !== temporary) return void (afterCleared = plant);
+        symlinkSync(outside, temporary);
+        planted += 1;
+      };
+      afterCleared = plant;
+      const asked: string[] = [];
+      await assert.rejects(runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets, signResult: true }, { standInForCheck: async (options) => (asked.push(options.binding.id), record(options.binding, "verified")) }), (error: unknown) => {
+        assert.ok(error instanceof (name === RUN_KEY_FILE ? RunKeyNotWritten : RemoteRunNotWritten), name);
+        assert.equal((error as Error).message, words[name]);
+        return true;
+      });
+      afterCleared = undefined;
+      assert.equal(planted, 1, `${name}: the link was not put there between the clearing and the writing`);
+      if (kept) assert.equal(readFileSync(outside, "utf8"), "what is outside the run's directory", `${name}: a file outside the directory was written`);
+      else assert.equal(existsSync(outside), false, `${name}: a file outside the directory was made`);
+      // The key's refusal comes before anything is carried out. The envelope's leaves the key and nothing else.
+      if (name === RUN_KEY_FILE) assert.deepEqual(asked, []);
+      assert.deepEqual(readdirSync(dir), name === RUN_KEY_FILE ? [] : [RUN_KEY_FILE]);
+      if (name === SIGNED_ENVELOPE_FILE) rmSync(path.join(dir, RUN_KEY_FILE));
+    }
+  }
+});
+
 test("a key signs for the run it was made for, once: what it is asked to sign names no run, and a second asking is refused", async () => {
   const dir = out();
   const result = Buffer.from("{}\n", "utf8");
@@ -510,6 +566,12 @@ test("a key signs for the run it was made for, once: what it is asked to sign na
   const spent = makeRunKey(BOUND);
   await assert.rejects(spent.envelopeFor({ result: Buffer.from("not a result"), outDir: dir }), RemoteResultNotSigned);
   await assert.rejects(spent.envelopeFor({ result, outDir: dir }), RemoteResultNotSigned);
+  // So is one whose one asking handed over nothing that could be read at all: refused in the fixed words, and no second.
+  for (const nothing of [null, undefined, 7, "text"]) {
+    const never = makeRunKey(BOUND);
+    await assert.rejects(never.envelopeFor(nothing as never), (error: unknown) => error instanceof RemoteResultNotSigned && error.message === "The run's result could not be signed. No record, result or envelope was left in the output directory.", String(nothing));
+    await assert.rejects(never.envelopeFor({ result, outDir: dir }), RemoteResultNotSigned, String(nothing));
+  }
 });
 
 // ---- which evidence travels -----------------------------------------------------------------
@@ -598,6 +660,17 @@ test("a picture travels, and is signed, only if it is there as a plain file insi
   assert.deepEqual(filesThatMayLeave(stated as never, { signed: { evidence: [] } }), ["result.json", "envelope.json", "run-key.pub"]);
   // An envelope that names what the result does not, or an id the result gives twice, adds no file.
   assert.deepEqual(filesThatMayLeave(stated as never, { signed: { evidence: [{ reference: id("S5-2") }, { reference: id("twice") }, { reference: id("nobody") }, null as never] } }), ["result.json", "envelope.json", "run-key.pub"]);
+  // An entry of the result with no id, or an id that is no text, is named by no envelope: not by a piece with no
+  // reference, and not by a reference that is the same number.
+  const { id: _none, ...unnamed } = entry("S1-1", "scenarios/S1/step-1.png");
+  for (const pieces of [[null], [{}], [undefined], [{ reference: undefined }], [{ reference: null }]]) assert.deepEqual(filesThatMayLeave({ evidence: [unnamed] } as never, { signed: { evidence: pieces as never } }), ["result.json", "envelope.json", "run-key.pub"], JSON.stringify(pieces));
+  for (const odd of [1, null, true]) assert.deepEqual(filesThatMayLeave({ evidence: [{ ...unnamed, id: odd }] } as never, { signed: { evidence: [{ reference: odd }] as never } }), ["result.json", "envelope.json", "run-key.pub"], String(odd));
+  // Not said to be signed, the list is the one it always was, those entries included.
+  for (const result of [stated, { evidence: [unnamed] }, { evidence: [{ ...unnamed, id: 1 }] }]) {
+    assert.deepEqual(filesThatMayLeave(result as never, { signed: undefined }), filesThatMayLeave(result as never));
+    assert.deepEqual(filesThatMayLeave(result as never, {}), filesThatMayLeave(result as never));
+  }
+  assert.deepEqual(filesThatMayLeave({ evidence: [unnamed] } as never), ["result.json", "scenarios/S1/step-1.png"]);
 
   // The most that travels together: pieces are taken in the result's sequence, one that would pass the total is
   // left out, and a smaller one after it still travels.
@@ -757,15 +830,50 @@ test("the command signs only when asked by name, prints nothing of the key, and 
   holdsNoPrivateKey("what the command printed", Buffer.from(done.text, "utf8"), privateKey);
   for (const written of every(outDir)) holdsNoPrivateKey(written, readFileSync(path.join(outDir, written)), privateKey);
 
-  // A run that cannot write its key is said so in the engine's fixed words, with status 2, before it carries anything out.
+  // An output directory that already holds a key or an envelope (a file, a directory, a link that leads nowhere)
+  // is refused in the engine's fixed words, with status 2, before the run is claimed: nothing is carried out,
+  // nothing is added there, and the run is not used up.
   const THIRD = "a0000000-0000-4000-8000-000000000434";
+  const notWritten = /^The run's public key could not be made or written to the output directory, which must hold no key and no envelope yet\. Nothing of the run was carried out\.$/m;
+  const used: [string, (blocked: string) => void][] = [
+    [RUN_KEY_FILE, (blocked) => mkdirSync(path.join(blocked, RUN_KEY_FILE, "kept"), { recursive: true })],
+    [RUN_KEY_FILE, (blocked) => (mkdirSync(blocked), writeFileSync(path.join(blocked, RUN_KEY_FILE), "A".repeat(43)))],
+    [SIGNED_ENVELOPE_FILE, (blocked) => (mkdirSync(blocked), writeFileSync(path.join(blocked, SIGNED_ENVELOPE_FILE), "{}"))],
+    [SIGNED_ENVELOPE_FILE, (blocked) => (mkdirSync(blocked), symlinkSync(path.join(blocked, "nowhere"), path.join(blocked, SIGNED_ENVELOPE_FILE)))],
+  ];
+  const ledgerBefore = every(path.join(dir, "ledger"));
+  for (const [index, [name, put]] of used.entries()) {
+    const blocked = path.join(dir, `out-used-${index}`);
+    put(blocked);
+    const refused = await exec(args(THIRD, blocked, ["--sign-result"]));
+    assert.equal(refused.code, 2, refused.text);
+    assert.match(refused.text, notWritten);
+    assert.equal(refused.text.includes(dir), false);
+    assert.deepEqual(readdirSync(blocked), [name]);
+  }
+  assert.deepEqual(every(path.join(dir, "ledger")), ledgerBefore, "a run refused for its output directory was claimed");
+  assert.equal(readFileSync(sink, "utf8").trim().split("\n").length, 1, "a key was made for a run that was refused");
+  // Not asked to sign, a directory that holds those names is no reason to refuse: the command is as it was.
+  // (Not run here: it would use the run up. The same run, asked to sign into a fresh directory, still starts.)
+  const fresh = path.join(dir, "out-fresh");
+  const started = await exec(args(THIRD, fresh, ["--sign-result"]));
+  assert.equal(started.code, 0, started.text);
+  assert.deepEqual(readdirSync(fresh).sort(), ["envelope.json", "remote-run.json", "result.json", "run-key.pub"]);
+  // And a run starts once: asked again, it is refused for that, whatever the directory.
+  const twice = await exec(args(THIRD, path.join(dir, "out-twice"), ["--sign-result"]));
+  assert.equal(twice.code, 2, twice.text);
+  assert.doesNotMatch(twice.text, notWritten);
+
+  // A run that is claimed and then cannot write its key (something that is no file stands at the temporary name)
+  // is said so by the run itself, in the same words and with status 2, before it carries anything out.
+  const FOURTH = "a0000000-0000-4000-8000-000000000435";
   const blocked = path.join(dir, "out-blocked");
-  mkdirSync(path.join(blocked, RUN_KEY_FILE, "kept"), { recursive: true });
-  const refused = await exec(args(THIRD, blocked, ["--sign-result"]));
+  mkdirSync(path.join(blocked, `.${RUN_KEY_FILE}.unfinished`, "kept"), { recursive: true });
+  const refused = await exec(args(FOURTH, blocked, ["--sign-result"]));
   assert.equal(refused.code, 2, refused.text);
-  assert.match(refused.text, /^The run's public key could not be made or written to the output directory, which must hold no key and no envelope yet\. Nothing of the run was carried out\.$/m);
+  assert.match(refused.text, notWritten);
   assert.equal(refused.text.includes(dir), false);
-  assert.deepEqual(readdirSync(blocked), [RUN_KEY_FILE]);
+  assert.deepEqual(readdirSync(blocked), [`.${RUN_KEY_FILE}.unfinished`]);
 });
 
 // ---- who signs, and with what ------------------------------------------------------------------
@@ -831,6 +939,7 @@ test("one module makes a run's key and signs, the run alone uses it, the command
   // and has the result signed; the command only knows the two errors, to print their fixed words.
   assert.deepEqual(everywhere(/run-key(\.[cm]?[jt]s)?["'`]|makeRunKey|envelopeFor|RunKeyNotWritten|RemoteResultNotSigned/).filter(([file]) => file !== path.join("remote", "run-key.ts")), [
     ["cli.ts", 'import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";'],
+    ["cli.ts", "console.error(new RunKeyNotWritten().message);"],
     ["cli.ts", "if (error instanceof RemoteRunNotWritten || error instanceof RunKeyNotWritten || error instanceof RemoteResultNotSigned) {"],
     [path.join("remote", "run.ts"), 'import { makeRunKey, RemoteResultNotSigned, RunKeyNotWritten, type RunKey } from "./run-key.ts";'],
     [path.join("remote", "run.ts"), "if ((await there(RUN_KEY_FILE)) || (await there(SIGNED_ENVELOPE_FILE))) throw new RunKeyNotWritten();"],
@@ -848,6 +957,17 @@ test("one module makes a run's key and signs, the run alone uses it, the command
     "const statement = await runKey.envelopeFor({ result: written, outDir: options.outDir });",
   ]);
   assert.equal((without(runner).match(/verdictsTrusted: false,/g) ?? []).length, 1);
+  // Each of the two files a signed run adds is made new at its temporary name, or not at all; and the key hears
+  // that it was asked before it looks at what it was handed.
+  assert.deepEqual(lines(runner, /flag:/), ['await writeFile(unfinished(name), text, { flag: "wx" });']);
+  // What cannot be asked about, for any reason but that it is not there, counts as there.
+  assert.deepEqual(lines(runner, /const there = /), ['const there = (name: string) => lstat(at(name)).then(() => true, (error: { code?: string }) => (error?.code === "ENOENT" ? false : true));']);
+  assert.deepEqual(lines(key, /asked|= of;/), ["let asked = false;", "const again = asked;", "asked = true;", 'if (again) throw new Error("asked twice");', "const { result, outDir } = of;"]);
+  // The command looks for a key or an envelope already there before it claims the run, and what it cannot ask
+  // about, for any reason but that it is not there, counts as there.
+  assert.deepEqual(lines(path.join(src, "cli.ts"), /const there = /), ['const there = await lstat(path.join(values.out!, name)).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT");']);
+  const command = without(path.join(src, "cli.ts"));
+  assert.ok(command.indexOf("for (const name of [RUN_KEY_FILE, SIGNED_ENVELOPE_FILE]) {") > 0 && command.indexOf("for (const name of [RUN_KEY_FILE, SIGNED_ENVELOPE_FILE]) {") < command.indexOf("const startable = authoriseForExecution("));
   // The command: the switch is a flag that is false unless given, read as exactly true, and handed on only then.
   assert.deepEqual(lines(path.join(src, "cli.ts"), /sign-result|signResult/), [
     "[--approved-checks <file>] [--sign-result]",
@@ -855,6 +975,7 @@ test("one module makes a run's key and signs, the run alone uses it, the command
     "--sign-result, when the key could not be written or the result",
     '"sign-result": { type: "boolean", default: false },',
     'const signResult = values["sign-result"] === true;',
+    "if (signResult) {",
     "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });",
     "if (signResult) console.log(\"Signed with this run's own key: envelope.json, beside the result, and the key's public half in run-key.pub. This shows the result was not altered after it was signed. It is not trusted as a verdict for it.\");",
   ]);

@@ -160,12 +160,14 @@ export function makeRunKey(run: Omit<Signed, "result" | "evidence">): RunKey {
   const sign = (of: Signed) => signResultEnvelope(of, pair.privateKey);
   return Object.freeze({
     publicKey,
-    envelopeFor: async ({ result, outDir }: Parameters<RunKey["envelopeFor"]>[0]) => {
-      // Noted before anything is signed: whatever comes of this call, there is no second.
+    envelopeFor: async (of: Parameters<RunKey["envelopeFor"]>[0]) => {
+      // Noted before anything is signed, and before what was handed over is looked at: whatever comes of this
+      // call, there is no second.
       const again = asked;
       asked = true;
       try {
         if (again) throw new Error("asked twice");
+        const { result, outDir } = of;
         const envelope = sign({ ...bound, result, evidence: await evidenceThatTravels(result, outDir) });
         // Checked as a server's backend checks it, with the key as it was written out, before it is handed on.
         if (checkEnvelopeSignatureWithKeyText(envelope, publicKey).found !== "stands") throw new Error("not signed");
