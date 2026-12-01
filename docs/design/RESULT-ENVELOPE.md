@@ -1,0 +1,688 @@
+# Design: the result envelope, the server's half
+
+Status: **design only. Nothing here is implemented.** Trusted verdicts stay
+disabled. Nothing here is applied to a hosted database, deployed, or given a
+production credential. It was reviewed independently twice, and this text is
+the revision after the second review.
+
+This note is stage 7 of [TRUSTED-BINDING.md](TRUSTED-BINDING.md) ("Result
+authenticity" and "Stages"). The engine's half exists and is used by nothing:
+`packages/agent/src/remote/approved-verdict.ts`. This note designs the rest:
+a worker's credential, registration of the run's key, verification by a named
+server component, and the one path that may record that an envelope was
+checked. "Dashboard" below means the repository `releaseproof-dashboard`.
+
+## Purpose and the owner's decision
+
+The owner decided, on 1 December 2026:
+
+> "Use the dashboard backend/control plane as the authoritative server
+> component. I approve implementing worker authentication and run-bound
+> signing-key registration. The worker must authenticate to the server using a
+> securely issued, short-lived, narrowly scoped identity. The server must
+> verify the worker's authority, the run and signing-key association, and the
+> signed result. Reject invalid signatures, unexpected keys, wrong-run results,
+> expired authorisation and replay attempts. A worker must not be able to
+> register an arbitrary key and declare itself trusted without authenticating.
+> Implement and test locally first. Do not create production credentials,
+> deploy or incur hosting costs without separate approval."
+
+Standing rules that bind this design:
+
+- "Trusted Passed verdicts remain disabled. Stage 9 activation requires my
+  explicit approval."
+- No hosted database migration is applied without separate approval.
+- "Do not require a service-role key."
+- "Never log passwords, session tokens or request bodies."
+- "If the engine cannot safely produce its result, the control plane should
+  still record that the run ended in error."
+- The owner wants a working prototype, not more infrastructure than the
+  decision needs. Several parts of the first draft were cut for that reason.
+
+## What exists today
+
+Engine (`packages/agent/src/remote/approved-verdict.ts`):
+
+- `ResultEnvelope` and `signedEnvelopeText`: run, workspace and project ids,
+  snapshots, binding sets, the hash of the result's bytes, evidence hashes
+  and an Ed25519 signature, under the domain line
+  `releaseproof-result-envelope-v1`. No time and no nonce.
+- `signResultEnvelope`, `envelopeProblems`, `ENVELOPE_REFUSALS` (nine fixed
+  sentences). Stored evidence must be exactly the signed evidence.
+- Nothing calls any of it outside its test. `run.ts` writes `result.json` as
+  `JSON.stringify(result, null, 2)` and a line break, makes no key and writes
+  no envelope.
+- The module imports `check.ts`, which imports the browser library. It cannot
+  be carried into another repository as it stands.
+- A result states `runId`, `workspaceId`, `projectId`, `target.baseUrl` and
+  `snapshots`, copied from the run's request (`result.ts`, `request.ts`).
+
+Dashboard database (`supabase/migrations`):
+
+- `runs`: `adapter` is `stub`, `remote` or `repository`; `status` is `queued`,
+  `running`, `finished`, `cancelled` or `failed`. A run names an environment,
+  not a project, not a criteria revision and not an origin. `max_minutes` is
+  only held above zero. No role but the owner of the tables may insert a run.
+  Only the seed does.
+- `private.run_ingest_tokens`, `public.issue_run_ingest_token` (callable by
+  `run_dispatcher` and by its owner `ingestion`; once per queued run, one
+  minute to 24 hours) and `public.ingest_run_result(run, token, jsonb)`
+  (callable by `anon` and `authenticated`; runs as `ingestion`). Latest
+  definition: `20261202000100_result_format_2.sql`.
+- The result arrives as `jsonb`. `result_sha256` is the hash of the database's
+  own rendering of it, not of the bytes the engine wrote.
+- Trust: `run_results_not_trusted_yet` refuses `verdictsTrusted: true` on every
+  row (`20261122000100`). Format 2 must say `trusted: false` in both places.
+- Refusals: `public.run_ingest_rejections`, a fixed reason, at most 100 a run,
+  never the token or the result. No screen lists them (none found in `src`).
+- Bindings and their approvals (`20261201000200`). A binding's snapshot id is
+  the criteria revision's id. In that file's words, "no run reads these
+  tables, nothing here signs anything".
+- The only thing that sets `failed` or `running` is the seed, as `postgres`.
+
+Dashboard code:
+
+- There is no `src/app/api` and no route handler for a worker. The backend
+  holds one key, the publishable one, and says so as a rule
+  (`src/lib/supabase/config.ts`).
+- **Nothing dispatches a run.** `src/lib/execution` builds the stub adapter or
+  throws "Not implemented yet." Nothing issues a binding statement, signs a
+  set, or stores a set hash for a run.
+- `worker/` holds the run-machine image, the egress proxy and a Fly validation
+  script. The image does not contain the engine. Nothing there submits a
+  result.
+- The one submitter is `scripts/ingest-local-run.mjs`, local stack only. It
+  **rewrites the result** before sending, putting each picture into its
+  evidence entry. That cannot be squared with a signed byte hash.
+- `docs/plans/KAN-16-remote-adapter.md` has the engine inside the machine and
+  an outside process that uploads.
+
+So a worker here is two things: the **engine in the run machine**, beside the
+page under test, and the **worker's control process** outside it.
+
+## Threat model
+
+Who can do what today, and after this stage.
+
+| Who | Today | After this stage |
+|---|---|---|
+| Owner with the publishable key and a session | Reads their workspace. Cannot issue a token or write a result. Can write an approval through the data interface without the dashboard | The same. The worker functions are in a schema the data interface does not serve, and are granted to no role a key can become |
+| Member of another workspace | Reads nothing of this one (row-level security) | The same |
+| Holder of a run's token who is not the worker | Submits any untrusted result first; the real one is then refused as a conflict | An envelope run has no token. See the next row |
+| Holder of a run's worker credential | Does not exist | Before the worker claims: registers a key of their own and submits a result that checks out. After the worker claims: can end the run in error, which destroys one real result, and nothing else |
+| The page under test, having taken over the engine | Makes the engine write any untrusted result | Holds the run's private key and signs what it likes. Never holds the credential. Can name evidence ids of another run (see "Evidence"). Residual risk 7 of TRUSTED-BINDING stands |
+| Holder of `run_dispatcher` | Issues a token for any queued run in any workspace and writes its result | Dispatches any queued run in any workspace with sets of their choosing, takes the credential, registers a key and records a result that reads "Signature checked". **Total for where a result came from, and across workspaces** |
+| The backend, compromised | Has the publishable key only | Sees every credential in transit. Can record "signature checked" for every run that submits while it is compromised, and end any such run in error. Once the backend is sound again, the page's own check shows such a row as not checking out. While it is compromised, nothing it shows can be relied on |
+| Holder of the gateway's database password alone | Does not exist | A connection, and refusal rows against a run id they know, up to the cap. Nothing else. See "What a leak gives" |
+| Someone who reads logs | Finds no token in what the dashboard writes. **PostgreSQL may log it**: see "Logs" | The same, for the credential and the result's bytes |
+| Someone who reads the database | Finds token hashes only | Finds credential hashes and public keys only. Nothing that signs |
+
+## The design
+
+### The worker's credential
+
+- **Issued at dispatch**, by `worker_api.dispatch_run(run, expected)`, callable
+  by `run_dispatcher` only, in the transaction that stores what the run was
+  dispatched with. Returned once, as the function's result. Only its SHA-256
+  is stored. The dispatcher must not log it.
+- **Form**: `rpw_` and 244 random bits, made as the token is made today.
+- **Scope**: one run, three uses, each once: register one key, submit one
+  result, or report that the run ended in error.
+- **Lifetime, fixed at dispatch and by the database's clock**:
+  `claim_by = dispatched_at + 5 minutes`;
+  `expires_at = dispatched_at + least(max_minutes + 20 minutes, 24 hours)`.
+  The caller cannot choose either. After `claim_by` no key can be registered.
+  A credential with no key is then good for one thing until `expires_at`: an
+  error report. A run with a huge `max_minutes` still gets 24 hours.
+- **Where it lives**: in the worker's control process only. It never enters
+  the run machine, the engine's request file or a log.
+- **The token**: an envelope run has no ingestion token. `dispatch_run`
+  refuses a run that has one, and `issue_run_ingest_token` refuses a run that
+  was dispatched; both lock the run's row. So `ingest_run_result` answers
+  `invalid_token` for an envelope run without being changed. Stub runs and the
+  seed keep the token.
+
+Stated plainly: this is a bearer secret for one run, not an identity a worker
+holds before the run. Whoever receives the dispatch receives it. It is
+"securely issued" only as far as the dispatch channel is private, and no
+dispatch channel exists yet.
+
+### Key registration (the claim)
+
+1. The engine makes an Ed25519 key pair when the run starts, before it opens
+   a browser. It writes the public half to `run-key.pub` (32 bytes,
+   base64url). The private half stays in the engine's memory.
+2. The control process sends the credential and the public key to
+   `POST /api/worker/runs/{runId}/key`.
+3. `worker_api.register_run_key` checks the credential, the claim limit and
+   that the run is `queued`, stores the key and the time on the credential's
+   own row, and sets the run to `running`.
+
+Rules, all in SQL: one key a run (it is a column of the run's one credential
+row); the first registration stands; the same key again answers
+`already_registered`; another key is refused as `key_already_registered`; a
+key registered for any other run is refused as `key_reused` (unique). A result
+for a run with no key is refused as `no_key_registered`, so registration
+always comes first.
+
+What is signed is exactly `signedEnvelopeText`, unchanged: the bytes of
+`result.json` as written, and each piece of evidence that travels. The
+binding sets are those the run was authorised with. Today that is none, and
+the format allows an empty list.
+
+### Submission
+
+`POST /api/worker/runs/{runId}/result`, credential in the `Authorization`
+header. The handler refuses a request with no credential of the right form,
+or with a `Content-Length` over 6 MiB, before it reads the body. The body:
+
+- `envelope`: the envelope as the engine wrote it;
+- `publicKey`: the run's public key, as registered;
+- `result`: the bytes of `result.json`, in base64, untouched;
+- `evidence`: a list of `{ reference, bytes }`, bytes in base64.
+
+The result is never edited on the way. Evidence travels beside it. The
+gateway's connections are few and capped. Limiting how often a caller may try
+is a matter for hosting and is not designed here.
+
+### Verification: the backend checks one thing, the database the rest
+
+**The backend** (`node:crypto` and the engine's own code, carried as a kit)
+checks shape, key and signature only:
+
+1. The envelope parses as `ResultEnvelope`. If not: `malformed`.
+2. `publicKey` is an Ed25519 public key. If not (the engine's `key`
+   refusal): `malformed`.
+3. The signature verifies over `signedEnvelopeText` with `publicKey`. If not:
+   `signature`.
+
+It then calls `worker_api.submit_signed_result` every time, with what it
+found. It passes the envelope written out again from the parsed value, never
+the request's own text, so the two readers cannot differ.
+
+**The database** does every other check, and must: nothing the backend says
+about the run is believed.
+
+```
+worker_api.submit_signed_result(
+  p_run_id uuid, p_credential text,
+  p_envelope jsonb,            -- null when the backend found it malformed
+  p_result bytea,              -- the bytes as submitted
+  p_evidence_references text[], p_evidence_bytes bytea[],
+  p_verified_with_key text,    -- the key the backend verified with
+  p_backend_found text         -- 'stands', 'malformed' or 'signature'
+) returns jsonb
+```
+
+Inside, in this order. It is the order `ingest_run_result` has today:
+
+1. Lock the credential's row, then the run's row, `for update`. Every worker
+   function locks in that order, so a result, an error report and a second
+   submission wait for one another.
+2. The credential's hash. Otherwise `invalid_credential`.
+3. A result exists for the run: if `sha256(p_result)` is its
+   `result_bytes_sha256`, answer `already_accepted`; otherwise
+   `result_conflict`. A used credential gets these answers and no other.
+4. The credential is not used and not expired. A key is registered. The run
+   is `running`.
+5. `p_backend_found` is `stands`, or the refusal is `envelope_malformed` or
+   `envelope_signature` as the backend found. Any other value, a null, or
+   `stands` with a null envelope is refused as `envelope_malformed`. Nothing
+   but the exact word `stands` goes on.
+6. `p_verified_with_key` is the registered key. Otherwise `unexpected_key`.
+7. The envelope's ids, compared as lower-case text, are the run, its
+   workspace and the project stored at dispatch. Its snapshots and sets are
+   those stored at dispatch.
+8. `sha256(p_result)`, by the built-in function, is the envelope's
+   `resultSha256`.
+9. The stored result is derived here and nowhere else:
+   `convert_from(p_result, 'UTF8')::jsonb`. The backend never passes a parsed
+   result.
+10. The result names this run, this workspace and this project. Its
+    `snapshots` have the ids and hashes dispatched. The origin of its
+    `target.baseUrl` is the origin stored at dispatch. Then every rule
+    `ingest_run_result` applies today, and the table's constraints on trust.
+11. If the run was dispatched with sets, the result is format 2 and its
+    `approvedChecks.sets` are the stored sets: snapshot id and hash,
+    `bindingsSha256`, format version and count. If with none, it carries none.
+12. Evidence, as under "Evidence" below.
+
+Anything that cannot be read is a refusal, not an error: bad UTF-8, a
+`\u0000`, a cast that fails and a row the table refuses are caught and
+recorded as `invalid_result`; a second row for the run as `result_conflict`.
+
+The database takes one thing on the backend's word: that the Ed25519
+signature verifies with the registered key. It cannot check that itself.
+
+### Evidence
+
+- Every reference in the envelope is the `id` of an entry in the result's
+  `evidence` list. Label and media type are read from that entry, which is
+  signed with the result. The two lists hold the same references, once each.
+- The database hashes each `bytea` and compares it with the envelope's value,
+  and stores `encode(bytes, 'base64')` of the bytes it hashed.
+- An entry of the result whose bytes do not travel is stored without a body.
+- Arrays of unequal length, a reference twice, or a result entry that has
+  both a `body` of its own and travelling bytes: `envelope_evidence`.
+- The engine decides which evidence travels and signs that list. The control
+  process maps each reference to a file with the checks
+  `scripts/ingest-local-run.mjs` makes today: the real path is inside the
+  run's directory, it is a plain file, and it is within the size limit. The
+  list comes from an engine that may have been taken over.
+- **Known residual, inherited from the token path.** `evidence.id` is a
+  primary key across all runs, and the engine derives an id from the run id,
+  the step and the kind (`evidenceIdOf`). A result for run A that
+  names ids of run B makes B's real result fail later. It needs B's run id,
+  so in practice the same workspace, and it costs one run. The fix is a key on
+  (`run_id`, `id`). It changes an existing table's primary key and is left to
+  the review of stage 8, with a named test that shows the collision.
+
+### Recording
+
+One insert into `run_results`, with the envelope columns set, the evidence
+rows, the run set to `finished` and the credential marked used, in one
+transaction. The row keeps the envelope with its signature, the public key
+and the hash of the result's bytes.
+
+**The page checks the signature again each time it shows the row**, with the
+same carried code and no secret. It writes "Signature checked" only if the
+stored signature verifies with the stored key. A row recorded falsely, by a
+stolen password, or by a backend that was compromised and is no longer, then
+does not display as checked, and `envelope_checked_at` is not the one thing a
+later stage would rest on.
+
+- The kit uses `node:crypto` and is imported only from server code
+  (`import "server-only"`, the Node runtime, never a client component).
+- The check runs on the run's own page only. Lists of runs do not select
+  `envelope`, which can hold 2,000 evidence entries.
+- It verifies the stored `envelope` with `envelope_public_key` of the same
+  row. The cost is one Ed25519 verification a view.
+
+What that check can and cannot repeat:
+
+- It repeats the signature over the envelope. On serving a piece of evidence,
+  its hash can be compared with the envelope's; that is deferred.
+- It **cannot** repeat that the stored result is the signed bytes. The bytes
+  are read into `jsonb` and not kept. That link rests on step 9 above and on
+  the triggers that make a stored result unchangeable.
+
+### Refusal
+
+Nothing is stored and the credential is not used up. One row goes to
+`run_ingest_rejections` with a fixed reason, written by the database
+function, whoever found the problem. Never the credential, a key, the
+envelope or any part of the result. The worker is answered with the fixed
+code only: 401 for a credential (wrong, expired and unknown run look the
+same), 409 for a conflict or a closed run, 422 otherwise.
+
+| Reason recorded | When |
+|---|---|
+| `invalid_credential`, `expired_credential` | Wrong hash; a key offered past `claim_by`; anything past `expires_at`; used |
+| `key_already_registered`, `key_reused`, `invalid_key` | See "Key registration"; not 32 bytes in base64url |
+| `no_key_registered` | A result before any key |
+| `envelope_malformed`, `envelope_signature` | As the backend found |
+| `unexpected_key` | Verified with a key that is not the run's |
+| `envelope_run`, `envelope_snapshots`, `envelope_sets` | Not this run, or not what was dispatched |
+| `envelope_result`, `envelope_evidence` | The bytes are not those signed; evidence missing, extra, altered or not named by the result |
+| `sets_differ` | The result's `approvedChecks.sets` are not the stored sets |
+| `wrong_run`, `invalid_result`, `unsupported_format`, `run_closed`, `result_conflict` | As today; `wrong_run` also for a result of another workspace, project, snapshot or origin |
+
+The cap of 100 refusals a run is shared with the token path. Anyone with the
+publishable key and a run id can fill it today, through `ingest_run_result`.
+After that a refusal is still answered but no longer recorded.
+
+### Replay
+
+- The same bytes again: `already_accepted`, nothing written. Other bytes,
+  however well signed: `result_conflict`. The same result with other spacing
+  is other bytes.
+- A credential that is used or expired, for a run with no result: refused.
+- An envelope of another run names another run, and was signed by a key that
+  cannot be registered twice.
+- The envelope has no time in it. Freshness comes from the run: one key, one
+  result, one credential with an end.
+
+### A run that ended in error
+
+`POST /api/worker/runs/{runId}/ended` with the credential and one reason from
+a fixed list: `engine_error`, `time_limit`, `machine_lost`, `result_unsafe`,
+`key_refused`. No free text. `worker_api.report_run_ended_in_error` sets the
+run to `failed`, writes `public.run_failures` and uses the credential up.
+
+- It is accepted until `expires_at` for a run that is `queued` or `running`,
+  with a key or without one, before `claim_by` or after. A worker whose
+  machine never started can so report `machine_lost`.
+- A report for a run that has a result is refused as `run_closed`.
+- A result after a report meets a used credential at step 4 and is refused as
+  `expired_credential`, which the worker sees as `invalid_credential` (401).
+
+**A worker that says nothing is deferred.** No function sets such a run to
+`failed`: it would have no caller and nothing to schedule it. `expires_at` is
+kept in `run_dispatches`, and the page says "No result arrived in time" for a
+run past it with no result. What it gives: the page states a fact it can read,
+no verdict is made up, and a late result is refused by the expired credential.
+What it does not give: a record. The run stays `queued` or `running` in the
+database. **This narrows the owner's rule "the control plane should still
+record that the run ended in error" until a dispatcher exists to record it.**
+It is put to the owner as open question 6, not decided here.
+
+### What is stored at dispatch, and what that is worth today
+
+`dispatch_run` stores in `public.run_dispatches`: the project, the target
+origin, `claim_by`, `expires_at`, each snapshot id and hash, and each set's
+`bindingsSha256`, count and format version.
+
+- **Checked by the database**: each snapshot is a criteria revision of the
+  run's workspace and project, with that hash, whose approval stands; the
+  origin is that of the run's environment at that moment; each set is of a
+  listed snapshot. An environment's address changed later changes nothing:
+  the stored origin is what a result is held to.
+- **Checked at dispatch only**: an approval withdrawn while the run is under
+  way still leaves a recorded result. Noted for the review of stage 8.
+- **Not checked, and cannot be**: that a `bindingsSha256` is the hash of the
+  approved bindings. That hash is the engine's computation. The database
+  stores it as the dispatcher declared it.
+
+Nothing in the dashboard issues binding statements. So this stage can hold a
+result to the sets *the dispatcher declared*, and refuse one that differs.
+It cannot show that the declared sets are what the owner approved. That waits
+for a control plane that issues statements, and must store the hashes in the
+same transaction. Until a dispatcher exists, the only caller is a local
+script and the tests.
+
+### Logs
+
+The dashboard's handlers log the run id and the fixed outcome, and nothing
+else. That is not the whole of it. The credential and the result's bytes
+reach PostgreSQL as parameters of a statement, and PostgreSQL writes
+parameters to its own log under some settings: `log_statement`,
+`log_min_duration_statement` and `log_min_duration_sample` (a large
+submission is the likely slow statement), `log_parameter_max_length`,
+`log_parameter_max_length_on_error`, and the `pgaudit` and `auto_explain`
+extensions. The token path has the same exposure today.
+
+- A test in `tests/db` reads those settings on the local stack and fails if
+  one would write a parameter.
+- The same list is part of what the owner approves before anything is hosted.
+
+## Where verification happens, and with what credential
+
+PostgreSQL cannot verify Ed25519, with or without `pgcrypto`. The choices:
+
+| Option | What it is | For | Against |
+|---|---|---|---|
+| (a) A database role for the backend | The backend connects to PostgreSQL as a role that may execute the worker functions and nothing else | Standard grants. No key that passes row-level security. Needs no data interface | One new server-side secret: that role's password. Ends the rule that the dashboard holds one key |
+| (b) A short-lived JWT for a custom role | The backend mints it with the project's JWT secret | No direct connection | That secret can mint a `service_role` token. It is the service-role key under another name. Refused |
+| (c) The database verifies an HMAC | A per-run secret; `pgcrypto`'s `hmac` over the signed text | No new credential at all; one atomic function | The database must keep the secret in clear, so whoever reads it can forge until the run closes. Nobody without that secret can check a stored result again. Not a signing key, which is what was approved. The engine's half is rewritten |
+| (d) Both | Ed25519 in the backend, HMAC in the database | The database gates acceptance by itself | Still needs (a)'s credential to record that the signature was checked. Without it, (d) is (c). A second key in the engine |
+| (e) A gateway secret as an argument | The backend passes a secret of its own to functions served by the data interface; the database stores its hash | No login role, no pooled connection | The functions are open to `anon`, and the secret travels in every request to the data interface. Not preferred |
+| pgsodium | Ed25519 verified inside the database | No credential, atomic | Not in a plain PostgreSQL (checked on version 16). Whether the local stack's PostgreSQL 17 image carries it is not verified. Reported as being retired by the vendor (not verified). The backend would not be the component |
+
+**Recommendation: (a), with two rules that shrink what the secret is worth.**
+It is a recommendation. The decision is the owner's: see open question 1.
+
+1. *Two keys.* Every function the role may call also demands the run's worker
+   credential.
+2. *A record anyone can check again*, which the page does each time.
+
+It fits the decision: the dashboard backend verifies, and no service-role key
+is involved. No worker function is served by the data interface at all, so an
+owner with the publishable key and a worker with a credential cannot go round
+the backend.
+
+**What a leak of the password gives, exactly.** A connection as
+`worker_gateway`, which reads no table, and the use of that connection. With
+no worker credential: refusal rows against known run ids, up to the cap. With
+a live credential: also `envelope_malformed` and `envelope_signature` rows at
+will, up to the same cap; and, for a run whose key is registered, a result
+recorded with
+the envelope columns set and no valid signature, if it passes every check the
+database makes itself. That is one run per stolen credential, never
+`verdictsTrusted: true` (the constraint stands), and the page does not show
+it as checked. A compromised backend is worse than a leaked password: see the
+threat model.
+
+**What the owner would approve separately, later:** giving the role a login
+and a password on a hosted database; putting that in the backend's hosted
+environment; the hosted migration; the database's logging settings; a pooled
+connection for the backend, if it is hosted where direct connections are not
+kept. None of that is in this stage.
+
+## Database changes
+
+Two migrations, each with an undo in `supabase/undo` that refuses to run while
+its tables hold rows. Nothing is applied to a hosted database.
+
+| Object | What | Who may use it |
+|---|---|---|
+| Schema `worker_api` | Holds every function below. Not among the schemas the data interface serves (`supabase/config.toml` lists `public` only) | Usage: `run_dispatcher` from the first migration (D1); `worker_gateway` added by the second (D3) |
+| Role `worker_gateway` | Made `nologin`, `noinherit`, with no table right, and left so by the migration. A local script gives it `login` and a local password, on the local stack only | The backend |
+| Role `envelope_recorder` | `nologin`. Owns `submit_signed_result`. Holds the only right to insert the envelope columns | Nothing logs in as it |
+| `public.run_dispatches` | One row a run: project, origin, the two times, snapshots, sets. Never changed | Members read |
+| `private.run_worker_credentials` | Hash, used time; `public_key` (unique) and `claimed_at`, null until the claim | No one directly |
+| `public.run_failures` | One row a run: fixed reason, time. Never changed | Members read |
+| `run_results`, new columns | `envelope`, `envelope_public_key`, `result_bytes_sha256`, `envelope_checked_at`, `envelope_checked_by`. All null or all set (a check) | `ingestion`'s insert right is narrowed to the old columns, so `ingest_run_result` cannot set them |
+| `run_ingest_rejections.reason` | The check gains the reasons above | As today |
+| `worker_api.dispatch_run(run, expected)` | Stores the dispatch, issues the credential | `run_dispatcher` |
+| `public.issue_run_ingest_token` | One line more: refuses a dispatched run | As today |
+| `worker_api.register_run_key`, `submit_signed_result`, `report_run_ended_in_error` | Each takes the run and the credential first | `worker_gateway` only |
+
+Every `worker_api` function is `security definer` with
+`set search_path = pg_catalog, pg_temp`, and writes every name with its
+schema. `dispatch_run`, `register_run_key` and `report_run_ended_in_error` are
+owned by `ingestion`, which is given the rights on the new tables that they
+need and no more. `submit_signed_result` is owned by `envelope_recorder`.
+Every new function is revoked from `public`, `anon`, `authenticated` and
+`service_role`. Each migration's pull request updates the lists in
+`tests/db/security.test.ts`, which already names every function's callers and
+owners. `run_results_not_trusted_yet` and
+`run_results_approved_checks_not_trusted` are not touched. There is no table
+of keys of its own: a member sees a run's key on its result row.
+
+## Engine changes
+
+`signedEnvelopeText`, `signResultEnvelope`, `ResultEnvelope` and
+`ENVELOPE_REFUSALS` are used as they are. `envelopeProblems` stays the
+engine's statement of every check and is not what the dashboard runs: the
+database makes the checks after the signature. So that the SQL and the
+engine's second half cannot drift apart, D3 runs the kit's refusal vectors
+against the database function. What must change:
+
+1. **Move the envelope into a module of its own** (`remote/envelope.ts`),
+   exported again from `approved-verdict.ts`. No behaviour changes. Reason:
+   the module imports the check runner and the browser library.
+2. **Give the first half of `envelopeProblems` a name**: shape, key and
+   signature, as a function it then calls itself. No behaviour changes.
+   Reason: the backend checks exactly that and must not write it again.
+3. **An envelope kit**, built and pinned as the approval kit is
+   (`packages/agent/scripts/build-approval-kit.mts`), with vectors: a fixed
+   key, an envelope, its signed text, and each refusal.
+4. **`run-remote` makes the key and signs**, behind a switch that is off by
+   default: `run-key.pub` at the start, `envelope.json` beside `result.json`
+   at the end, over the bytes just written.
+5. **The engine decides which evidence travels**, under limits of its own,
+   and signs exactly that list.
+
+## Dashboard changes
+
+- `src/lib/envelope/`: the carried kit, held to its pinned hash by a test, and
+  a pure function from (envelope, key) to `stands`, `malformed` or
+  `signature`. The route and the page both use it.
+- `src/lib/worker-gateway/`: the one place that opens the gateway connection.
+  Its address is a new server-only variable, added to `FORBIDDEN_IN_PREVIEW`
+  (`src/lib/data/mode.ts`) in the pull request that adds it. Unset, the three
+  routes answer 404.
+- `src/app/api/worker/runs/[runId]/{key,result,ended}/route.ts`. The
+  framework's own guide in `node_modules/next/dist/docs` is read before any of
+  this is written.
+- `scripts/ingest-local-run.mjs` keeps serving stub runs. A new local script
+  dispatches, runs the engine, registers and submits, on the local stack only.
+  The engine gets its ids and snapshots from its request file, as now. The
+  credential stays in the script.
+- The run's page. **Wording**, in neutral colour, never a tick, never the
+  words "verified", "trusted" or "passed":
+  - "Signature checked. This result was signed with the key registered for
+    this run. This says where the result came from. It does not say the
+    result is correct, and it is not trusted as a verdict."
+  - "A signature was recorded for this result and does not check out." (the
+    stored signature does not verify when the page looks)
+  - "No signature. This result was submitted with the run's token."
+  - "Ended in error: the engine stopped before it could write a result." (one
+    sentence per fixed reason). "This run has no verdict."
+  - "No result arrived in time. This run has no verdict."
+
+  A run that ended in error is shown today as "not completed"
+  (`src/lib/data/progress.ts`). A test holds that the word "Failed" never
+  appears for such a run: a missing observation is never a failure. The
+  existing "not trusted" wording on the verdict stays exactly as it is.
+- **Deferred: a list of refused attempts.** The rows are written and a member
+  can read them through row-level security. Nothing depends on a screen.
+
+## What this proves and does not
+
+It proves that the result stored is, byte for byte when it was stored, one
+signed with the key that the first presenter of the run's credential
+registered, for that run and the snapshots, sets and origin declared at
+dispatch, and that the stored evidence is what was signed.
+
+It does not prove:
+
+- that the first presenter was the worker. Whoever gets the credential before
+  the claim is the worker, as far as the server can tell;
+- that the dispatcher was honest. Whoever can dispatch can make a result of
+  their own read "Signature checked", in any workspace;
+- that the backend is honest: it both checks and shows;
+- that the worker was not taken over. A page that owns the engine signs what
+  it likes;
+- that the result is correct;
+- that the declared sets are what the owner approved, until something issues
+  statements and stores their hashes in one transaction;
+- that the stored result is still the signed bytes, except through the
+  database function and the triggers that forbid a change.
+
+## What stays disabled
+
+- `verdictsTrusted: true` is refused by the table, as today. No migration here
+  touches `run_results_not_trusted_yet`, nor the engine's `trusted: false`.
+- "Signature checked" raises no verdict and is read by no rule. Activation is
+  stage 9, after the review of stage 8, and needs the owner's explicit
+  approval.
+- No hosted migration, no deployment, no production credential.
+
+## Stages of implementation
+
+Six pull requests, each reviewed on its own. `npm run db:start` is the local
+Supabase stack (PostgreSQL 17, `supabase/config.toml`), and CI runs the same.
+No new test needs the data interface:
+every new function is called over a direct connection, and that no key can
+reach one is tested with `has_function_privilege` in `tests/db`.
+
+| # | Repository | Pull request | Waits for question 1? |
+|---|---|---|---|
+| E1 | engine | The envelope in its own module; the named signature check; the kit and its vectors | No |
+| E2 | engine | `run-remote` makes the key and signs, behind a switch; which evidence travels | No |
+| D1 | dashboard | Migration: `worker_api` (usage to `run_dispatcher` only), `run_dispatches`, the credential, `dispatch_run`; the token and the dispatch exclude one another; the logging check | No |
+| D2 | dashboard | The carried kit, the pure signature check, the wording and its tests. No database, no route | No |
+| D3 | dashboard | Migration: `worker_gateway` and its usage of `worker_api`, the claim, the error report, the envelope columns, the narrowed insert right, `submit_signed_result`; the kit's refusal vectors run against that function | **Yes** |
+| D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | **Yes** |
+
+E1, E2, D1 and D2 are built first. A credential and a dispatch record are
+needed under every option. **D3 and D4 do not start until the owner has
+answered question 1.** CI already checks the engine out at a pinned commit, so
+D4 needs no new credential there.
+
+## The negative suite
+
+Each is a named test. Each must end refused with the reason given, store
+nothing, and leave the run and the credential as they were.
+
+- **Credential:** none; wrong; another run's; expired; a key offered past
+  the claim limit;
+  a huge `max_minutes` (still ends in 24 hours); used after an error report;
+  an ingestion token presented as one.
+- **Key:** a second key for a run; another run's key; not 32 bytes; no
+  credential; a finished run; a result before any key; verified with a key
+  that is not the run's.
+- **Envelope:** none; malformed; signed with another key; one byte of the
+  result changed; the result written with other spacing; another run,
+  workspace or project named; other snapshots or sets than dispatched, one
+  more, one fewer; evidence missing, extra, altered, or not named by the
+  result; another run's envelope replayed.
+- **Result:** names another run, workspace, project, snapshot or origin; the
+  environment's address changed after dispatch (held to the stored origin);
+  approved sets differ from those dispatched; format 1 for a run dispatched
+  with sets; claims trust with a valid envelope (refused by the table);
+  prepared; not UTF-8; holds a null character (both `invalid_result`, never an
+  error).
+- **Replay:** the same result again (`already_accepted`, nothing written,
+  with the used credential); another result with the used credential
+  (`result_conflict`); a result after an error report (`expired_credential`);
+  an error report after a result (`run_closed`); both at once (one wins, the
+  other is refused).
+- **The path:** each worker function is denied to `anon`, `authenticated`,
+  `service_role` and `run_dispatcher`; `worker_api` is not served by the data
+  interface; `ingestion` cannot insert an envelope column; `worker_gateway`
+  reads no table; a token and a dispatch exclude one another;
+  `ingest_run_result` refuses an envelope run; an envelope column cannot be
+  set half.
+- **Dispatch:** a snapshot of another workspace or project, with another
+  hash, or whose approval was withdrawn; an origin that is not the
+  environment's; a set for a snapshot not listed.
+- **Ended in error:** a reason not in the list; free text; twice; past
+  `expires_at`. Accepted, as positive cases: with no key before `claim_by`,
+  and with no key after it.
+- **What the backend found:** a fourth word; a null; `stands` with a null
+  envelope (each `envelope_malformed`); a key that is not Ed25519.
+- **Evidence lists:** arrays of unequal length; a reference twice; a result
+  entry with a `body` of its own and travelling bytes.
+- **Logs:** the handlers, run against each refusal above, write neither the
+  credential, the key, the envelope nor the body; the database's settings
+  write no parameter.
+- **The page:** a row whose stored signature does not verify is not shown as
+  checked; "Failed" is not shown for a run that ended in error.
+- **Known residual, shown:** a result that names another run's evidence ids.
+  The test records what happens today.
+
+And the positive cases: a run with no sets; a run with sets and a format 2
+result; ids written in upper case; evidence of several pieces, one without
+bytes; the same key registered twice.
+
+## Open questions for the owner
+
+1. **A second credential in the backend.** The backend's own database role
+   (option (a)) is a new credential, and it ends the rule that the dashboard
+   holds one key. Whether to have it is the owner's to decide. It is
+   recommended, for the reasons under "Where verification happens"; the
+   alternative that needs no credential is (c), with what it loses.
+   *Blocked until answered:* D3 and D4. Neither starts before the answer.
+   *Not blocked:* E1, E2, D1 and D2, which are built first.
+2. **Is a per-run credential handed over at dispatch the identity meant?** It
+   is short-lived and narrow, but it is not something a worker holds before
+   the run. A standing identity for each worker, which the dispatcher names
+   and the claim must prove, would close the race before the claim. It needs
+   a register of workers and a credential that outlives a run. *Blocked:*
+   nothing in this stage. The review of stage 8 should not conclude without
+   the answer.
+3. **Who dispatches.** Nothing does. This stage is tested with a local script
+   acting as `run_dispatcher`, and a holder of that role can do everything.
+   Is the dispatcher, and the issuing of binding statements with it, a stage
+   of its own before stage 8? *Blocked:* the claim "the sets are what the
+   owner approved". *Not blocked:* everything here.
+4. **The token path for remote runs.** Once dispatch exists, should every
+   `remote` and `repository` run need an envelope, and the token be left to
+   stub runs? *Blocked:* nothing now.
+5. **A re-check that nobody schedules.** The first draft had a script that
+   checked stored signatures again, and nobody to run it. This draft has the
+   page check each time it shows a row, which answers that for what a person
+   sees. What remains: whether a sweep of every stored row is also wanted
+   before stage 9. *Blocked:* nothing now.
+6. **A worker that says nothing is shown, not recorded.** The page says "No
+   result arrived in time"; the database keeps no record that the run ended,
+   which is less than the standing rule asks. Is that enough until a
+   dispatcher exists to record it? *Blocked:* nothing.
+
+**Defaults the owner may change, to be confirmed before anything is hosted.**
+These are not questions, and D1 is built with them as constants: five minutes
+from dispatch to register a key; a credential's life of `max_minutes` plus 20
+minutes, never more than 24 hours (the token's bound today; the run form
+allows 120 minutes at most, so about two and a half hours would also do).
