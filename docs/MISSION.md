@@ -436,6 +436,22 @@ the dashboard changes of the table above; it was not gone through item by item f
   an approver to turn missing network evidence or abandoned reads into a Failed verdict. Uncertainty remains
   Unverified." So the approver is given no way to list reads a page may give up so that such a page can be
   reported failed: the conservative rule under "A limit on reporting failures" above stands.
+- **Decided, 1 December 2026. Three statements for testing the dashboard with the engine.** In the owner's
+  words: "I approve dogfooding statements 1, 2 and 8 exactly as written in docs/DOGFOODING.md." As written in
+  that file of the dashboard repository (at its main, commit bae9863), under their own numbers there:
+  statement 1, "The results page of the prepared run Checkout loyalty points shows 2 requirements as
+  verified."; statement 2, "The results page of the prepared run Checkout loyalty points shows 1 requirement
+  as unverified."; statement 8, "The overview of the prepared workspace shows 8 requirements as verified."
+  With the approval, in the owner's words: "Preserve the exact wording and expected behaviour of statements 1,
+  2 and 8. Do not treat the remaining six statements as approved. Use ReleaseProof to test its own dashboard
+  as soon as the necessary execution path is ready. Record any unsupported checks honestly as Unverified.
+  Continue conventional tests and independent security reviews. Keep trusted verdicts disabled." And:
+  "Prioritise connecting the real control plane, dispatcher and worker so these approved dashboard tests can
+  execute end to end. Do not apply hosted database migrations or incur new costs without my approval."
+  What this is and is not: the wording of three statements is approved. Statements 3, 4, 5, 6, 7 and 9 of that
+  file are still proposals. No check has been written for the three from this approval yet (an earlier trial
+  used wordings and checks nobody had approved); a check for each still has to be proposed and approved on the
+  approval screen, by its rules; nothing has been run with them; nothing is trusted.
 - Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
   rule). Still open.
 - **Decided in principle, 1 December 2026. How a person's data is erased.** In the owner's words: "Design
@@ -485,8 +501,9 @@ review was made. Each is open. None is answered here, and no answer is assumed:
   cannot compute it.
 - Whether a withdrawal after dispatch, of a check's approval or of the criteria text's, voids a result.
   Today nothing stored changes, and the page shows the withdrawal with its date.
-- The nine statements proposed for testing the dashboard with the engine (dashboard `docs/DOGFOODING.md`)
-  await approval of their exact wording, one by one. None is approved and none is used.
+- Of the nine statements proposed for testing the dashboard with the engine (dashboard `docs/DOGFOODING.md`),
+  three were approved by the owner on 1 December 2026 (statements 1, 2 and 8: see the decision above). The
+  other six (3, 4, 5, 6, 7 and 9) await approval of their exact wording, one by one, and are not used.
 - Confirmation that the dashboard's migrations `20261203000100` and `20261203000200` have not been applied to
   any hosted database. They were changed in place (dashboard #35, and `20261203000100` again in #37), so a
   database that took the earlier text would keep the earlier schema under the same version. The files say of
