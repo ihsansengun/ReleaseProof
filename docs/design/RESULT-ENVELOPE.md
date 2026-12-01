@@ -1,13 +1,17 @@
 # Design: the result envelope, the server's half
 
-Status: **design, with its first two stages written.** Stage E1 (the engine:
-the envelope in a module of its own, the signature check by name, the kit and
-its vectors) and stage E2 (the engine: `run-remote` makes the run's key and
-signs, behind a switch that is off by default) are written; see "Engine
-changes". Nothing else here is implemented, and nothing in the dashboard. Trusted verdicts stay
-disabled. Nothing here is applied to a hosted database, deployed, or given a
-production credential. It was reviewed independently twice, and this text is
-the revision after the second review.
+Status: **design, with all six of its stages merged.** In the engine: stage
+E1 (the envelope in a module of its own, the signature check by name, the kit
+and its vectors; pull request 91, commit 3c85a53) and stage E2 (`run-remote`
+makes the run's key and signs, behind a switch that is off by default; pull
+request 92, commit c66a752). In the dashboard: D1 (pull request 30, commit
+6b48bba), D3 (pull request 31, commit e5727bb), and D2 with D4 (pull request
+32, commit d8eb57d). See "Stages of implementation", and "What was settled in
+building" for where the building differs from the words below. Trusted
+verdicts stay disabled. Nothing here is applied to a hosted database,
+deployed, or given a production credential. The design was reviewed
+independently twice, and its text is the revision after the second review,
+with the record of what was built added on 1 December 2026.
 
 This note is stage 7 of [TRUSTED-BINDING.md](TRUSTED-BINDING.md) ("Result
 authenticity" and "Stages"). The engine's half exists
@@ -45,6 +49,8 @@ Standing rules that bind this design:
   decision needs. Several parts of the first draft were cut for that reason.
 
 ## What exists today
+
+This section says what stood before the stages of this note were built.
 
 Engine (`packages/agent/src/remote/envelope.ts`; what signs is beside it in
 `envelope-signing.ts`. Until stage E1 both stood in `approved-verdict.ts`):
@@ -184,11 +190,11 @@ What each side checks of a key:
   spare bits set). Anything else is `invalid_key`. It cannot tell whether the
   32 bytes are a point of the curve.
 - **The backend checks its point, when the key is offered.** The key route
-  asks the kit (`isRunPublicKeyText`) before it calls
-  `register_run_key`, and on a no it registers nothing: the refusal is
-  `invalid_key`. How that refusal is written down (the database function
-  records its own refusals; this one is found before it is called) is settled
-  with the key route, in D4. A
+  asks the kit (`isRunPublicKeyText`) before
+  it registers a key, and on a no it registers nothing: the refusal is
+  `invalid_key`. As built (D4), the key route writes that refusal down by
+  calling `register_run_key` with a null key: the database then checks the
+  credential, registers nothing, and answers `invalid_key`. A
   worker cannot register an arbitrary 32 bytes as its key. The kit refuses a
   key when its y is written a second way (not below the
   field's prime), when the bytes are no point of the curve, and when the
@@ -402,6 +408,8 @@ run to `failed`, writes `public.run_failures` and uses the credential up.
 - A report for a run that has a result is refused as `run_closed`.
 - A result after a report meets a used credential at step 4 and is refused as
   `expired_credential`, which the worker sees as `invalid_credential` (401).
+- As built: the same report again, with the run's credential and the reason
+  already recorded, is answered `already_recorded` and writes nothing.
 
 **A worker that says nothing is deferred.** No function sets such a run to
 `failed`: it would have no caller and nothing to schedule it. `expires_at` is
@@ -449,8 +457,18 @@ submission is the likely slow statement), `log_parameter_max_length`,
 extensions. The token path has the same exposure today.
 
 - A test in `tests/db` reads those settings on the local stack and fails if
-  one would write a parameter.
+  one would write a parameter, with the one exception below.
 - The same list is part of what the owner approves before anything is hosted.
+
+**Known on the local Supabase stack.**
+
+- `auto_explain.log_min_duration = 10s`, with no limit on the length of a
+  parameter. A statement that takes longer than ten seconds would be logged
+  with its parameters: a credential, a result's bytes. This is on the list
+  the owner approves before anything is hosted.
+- Roles of the platform that are members of `pg_read_all_data` can read every
+  table, the hashes of credentials among them. They read no credential: none
+  is stored.
 
 ## Where verification happens, and with what credential
 
@@ -466,7 +484,9 @@ PostgreSQL cannot verify Ed25519, with or without `pgcrypto`. The choices:
 | pgsodium | Ed25519 verified inside the database | No credential, atomic | Not in a plain PostgreSQL (checked on version 16). Whether the local stack's PostgreSQL 17 image carries it is not verified. Reported as being retired by the vendor (not verified). The backend would not be the component |
 
 **Recommendation: (a), with two rules that shrink what the secret is worth.**
-It is a recommendation. The decision is the owner's: see open question 1.
+It is a recommendation. The decision is the owner's: see open question 1,
+which the owner answered on 1 December 2026 with (a), as a narrow database
+role.
 
 1. *Two keys.* Every function the role may call also demands the run's worker
    credential.
@@ -639,8 +659,8 @@ cautious way:
   `signature`. The route and the page both use it.
 - `src/lib/worker-gateway/`: the one place that opens the gateway connection.
   Its address is a new server-only variable, added to `FORBIDDEN_IN_PREVIEW`
-  (`src/lib/data/mode.ts`) in the pull request that adds it. Unset, the three
-  routes answer 404.
+  (`src/lib/data/mode.ts`) in the pull request that adds it. As built: unset,
+  the three routes answer 503; in preview they answer 404.
 - `src/app/api/worker/runs/[runId]/{key,result,ended}/route.ts`. The
   framework's own guide in `node_modules/next/dist/docs` is read before any of
   this is written.
@@ -650,12 +670,16 @@ cautious way:
   credential stays in the script.
 - The run's page. **Wording**, in neutral colour, never a tick, never the
   words "verified", "trusted" or "passed":
-  - "Signature checked. This result was signed with the key registered for
-    this run. This says where the result came from. It does not say the
-    result is correct, and it is not trusted as a verdict."
+  - "Signature checked", and under it: "The signature stored with this
+    result verifies with the key stored for this run, and names this run. It
+    was checked again just now. The database recorded it only after matching
+    the key, the run and the approved checks." (the wording as built). A
+    sentence follows that says this is where the result came from, not that
+    the result is correct, and not a verdict.
   - "A signature was recorded for this result and does not check out." (the
     stored signature does not verify when the page looks)
-  - "No signature. This result was submitted with the run's token."
+  - As built, a result with no envelope (one submitted with the run's token)
+    shows nothing new: the page is as it was for such a result.
   - "Ended in error: the engine stopped before it could write a result." (one
     sentence per fixed reason). "This run has no verdict."
   - "No result arrived in time. This run has no verdict."
@@ -666,6 +690,29 @@ cautious way:
   existing "not trusted" wording on the verdict stays exactly as it is.
 - **Deferred: a list of refused attempts.** The rows are written and a member
   can read them through row-level security. Nothing depends on a screen.
+
+## What was settled in building
+
+Where the building settled something this note left open, or differs from its
+words. Each is also noted at its place above, where the note spoke of it.
+
+- **A key the kit refuses.** The key route records it by calling
+  `register_run_key` with a null key. The database then checks the
+  credential, registers nothing, and answers `invalid_key`.
+- **No gateway address.** The three routes answer 503, not 404. In preview
+  they answer 404.
+- **Very large and very small numbers.** The worker path refuses a result
+  that holds a number of 1e40 or more, or one that is not zero and smaller
+  than 1e-40. (A database writes a number out in full, so a few bytes
+  submitted could be stored as a very long text.) The token path is not
+  changed: see "Still open for the owner" below.
+- **An error report sent again.** The identical report is answered
+  `already_recorded`.
+- **Waiting.** A worker function waits at most 5 seconds for a row that
+  another holds.
+- **A body that is slow to arrive.** The route answers 408, `body_timeout`.
+- **The page's wording.** As quoted under "Dashboard changes". A result with
+  no envelope shows nothing new.
 
 ## What this proves and does not
 
@@ -706,18 +753,19 @@ No new test needs the data interface:
 every new function is called over a direct connection, and that no key can
 reach one is tested with `has_function_privilege` in `tests/db`.
 
-| # | Repository | Pull request | Waits for question 1? |
-|---|---|---|---|
-| E1 | engine | The envelope in its own module; the named signature check; the kit and its vectors | No |
-| E2 | engine | `run-remote` makes the key and signs, behind a switch; which evidence travels | No |
-| D1 | dashboard | Migration: `worker_api` (usage to `run_dispatcher` only), `run_dispatches`, the credential, `dispatch_run`; the token and the dispatch exclude one another; the logging check | No |
-| D2 | dashboard | The carried kit, the pure signature check, the wording and its tests. No database, no route | No |
-| D3 | dashboard | Migration: `worker_gateway` and its usage of `worker_api`, the claim, the error report, the envelope columns, the narrowed insert right, `submit_signed_result`; the kit's refusal vectors run against that function | **Yes** |
-| D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | **Yes** |
+| # | Repository | Pull request | Waits for question 1? | State |
+|---|---|---|---|---|
+| E1 | engine | The envelope in its own module; the named signature check; the kit and its vectors | No | merged (engine pull request 91, commit 3c85a53) |
+| E2 | engine | `run-remote` makes the key and signs, behind a switch; which evidence travels | No | merged (engine pull request 92, commit c66a752) |
+| D1 | dashboard | Migration: `worker_api` (usage to `run_dispatcher` only), `run_dispatches`, the credential, `dispatch_run`; the token and the dispatch exclude one another; the logging check | No | merged (dashboard pull request 30, commit 6b48bba) |
+| D2 | dashboard | The carried kit, the pure signature check, the wording and its tests. No database, no route | No | merged with D4 (dashboard pull request 32, commit d8eb57d) |
+| D3 | dashboard | Migration: `worker_gateway` and its usage of `worker_api`, the claim, the error report, the envelope columns, the narrowed insert right, `submit_signed_result`; the kit's refusal vectors run against that function | Yes. Answered 1 December 2026 | merged (dashboard pull request 31, commit e5727bb) |
+| D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | Yes. Answered 1 December 2026 | merged with D2 (dashboard pull request 32, commit d8eb57d) |
 
-E1, E2, D1 and D2 are built first. A credential and a dispatch record are
-needed under every option. **D3 and D4 do not start until the owner has
-answered question 1.** CI already checks the engine out at a pinned commit, so
+A credential and a dispatch record are needed under every option, so E1, E2
+and D1 did not wait. D3 and D4 were to wait for the owner's answer to question
+1, which came on 1 December 2026 ("Open questions for the owner"). All six
+stages are merged; D2 was merged in one pull request with D4. CI already checks the engine out at a pinned commit, so
 D4 needs no new credential there.
 
 ## The negative suite
@@ -783,7 +831,12 @@ bytes; the same key registered twice.
 
 ## Open questions for the owner
 
-1. **A second credential in the backend.** The backend's own database role
+1. **Answered, 1 December 2026: "Narrow database role".** The backend gets a
+   database login of its own that can call a handful of worker functions and
+   read no table. It is not a service-role key. The Ed25519 signature is
+   kept. It is one new secret in the backend, a local value for now. Nothing
+   is hosted without separate approval. The question as it was put:
+   **A second credential in the backend.** The backend's own database role
    (option (a)) is a new credential, and it ends the rule that the dashboard
    holds one key. Whether to have it is the owner's to decide. It is
    recommended, for the reasons under "Where verification happens"; the
@@ -814,6 +867,15 @@ bytes; the same key registered twice.
    result arrived in time"; the database keeps no record that the run ended,
    which is less than the standing rule asks. Is that enough until a
    dispatcher exists to record it? *Blocked:* nothing.
+
+**Still open for the owner, found in building.**
+
+- A worker that goes silent leaves its run `queued` or `running`, with no
+  record that it failed. This is question 6, unchanged by the building.
+- Whether the existing token path should refuse very large and very small
+  numbers, as the worker path does. It has the same expansion of a number
+  into a long text as before. It was left unchanged, to preserve the format
+  it supports.
 
 **Defaults the owner may change, to be confirmed before anything is hosted.**
 These are not questions, and D1 is built with them as constants: five minutes

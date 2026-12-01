@@ -3,7 +3,7 @@ import { parse as parseYaml } from "yaml";
 import type { AuthorityInputs } from "./ingest/context.ts";
 import { AUTHORITY_FILE, readProtectedRef, sameAsRevision } from "./protected.ts";
 import { Authority, NO_AUTHORITY } from "./sources.ts";
-import { mkdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -21,7 +21,7 @@ import { headline } from "./report/readiness.ts";
 import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
-import { remoteResult } from "./remote/result.ts";
+import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
 import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";
 import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
 import { loadRemoteRequest, RemoteRequestRefused } from "./remote/request.ts";
@@ -64,7 +64,9 @@ const USAGE = `Usage:
         written to envelope.json beside result.json. It shows the result was
         not altered after it was signed with that key. It does not make the
         result trusted, and nothing here contacts a server. It needs an
-        output directory that holds no run-key.pub and no envelope.json yet
+        output directory that holds no run-key.pub and no envelope.json yet:
+        one that holds either is refused before the run is claimed, so the
+        same run can still be started with another directory
         Exit status: 0 when a result was written, whatever its verdict
         (failed and errored included: read the verdict from result.json);
         2 when the run was refused or nothing could be written, or, with
@@ -283,6 +285,20 @@ async function main(): Promise<number> {
         console.error("The output directory could not be created.");
         return 2;
       }
+      // Whether the run signs its result: only when asked for by name. Off, the run writes what it always wrote.
+      const signResult = values["sign-result"] === true;
+      // A run that signs needs an output directory that holds no key and no signed statement yet. Looked for
+      // here, before the run is claimed, so that a directory that was used before does not use the run up. The
+      // run looks again as it starts. Refused in the same fixed words.
+      if (signResult) {
+        for (const name of [RUN_KEY_FILE, SIGNED_ENVELOPE_FILE]) {
+          const there = await lstat(path.join(values.out!, name)).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT");
+          if (there) {
+            console.error(new RunKeyNotWritten().message);
+            return 2;
+          }
+        }
+      }
       // One reading of the time for every check of a signature below, so that none stands at one and falls at the next.
       const now = new Date();
       // The statements of approved checks are checked before the run is claimed: one that does not stand refuses
@@ -295,8 +311,6 @@ async function main(): Promise<number> {
       });
       // And again for the run as it starts: the sets a run carries out are the ones checked against that very run.
       const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);
-      // Whether the run signs its result: only when asked for by name. Off, the run writes what it always wrote.
-      const signResult = values["sign-result"] === true;
       const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });
       // What is printed may end up in a log that leaves the machine, so it says only what the result itself says:
       // no reason a scenario gave, which can repeat a recording's or a page's words.

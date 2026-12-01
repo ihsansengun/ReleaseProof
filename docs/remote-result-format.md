@@ -227,7 +227,11 @@ A reader must not show a signed result as verified, trusted or passed.
 - **A signed run needs a fresh output directory.** If `run-key.pub` or
   `envelope.json` is already there, the run refuses before it carries
   anything out (exit 2): a key or an envelope left by another run could be
-  taken for this run's.
+  taken for this run's. The command looks for the two names before it claims
+  the run, so a directory that was used before does not use the run up: the
+  same run can still be started with another directory. The run looks again
+  as it starts, in the same fixed words; a refusal there, or a key that
+  cannot be written, comes after the claim, and the run is then used up.
 - The key signs for one run and once. The run's ids, snapshots and signed
   sets are fixed when the key is made, and it signs one envelope.
 
@@ -540,8 +544,9 @@ may be uploaded, stored elsewhere or shown: `result.json` and the `step-N`
 pictures it names. Anything that carries a run's output off the machine must
 take its list from there and nowhere else.
 
-For a run that signed its result, the caller hands over the envelope as read
-from `envelope.json`: `filesThatMayLeave(result, { signed: envelope })`. The
+For a run that signed its result, the caller hands over the envelope:
+`filesThatMayLeave(result, { signed: envelope })`. `envelope` is the object
+parsed from the text of `envelope.json`, never the file's text itself. The
 list is then `result.json`, **only the pictures the envelope names** in its
 `evidence` (each by the `id` the result gives it), `envelope.json` and
 `run-key.pub`. A picture the result names and the envelope does not was not
@@ -549,7 +554,18 @@ signed, and is not listed: a server refuses a signed result that arrives
 with a picture that was not signed. The last two files must leave for a
 server to check the signature. They hold hashes, the run's ids and a public
 key, and no text of a page. The function reads which pictures the envelope
-names and checks nothing of it. Without `signed` the list is what it was.
+names and checks nothing of it: the caller checks the envelope against the
+result first.
+
+Without `signed` (the key absent, or `undefined`) the list is what it was.
+With a `signed` that is no envelope (`null`, as after a parse that failed;
+the file's text; `true`; an object with no `evidence` list) the function
+throws `SignedStatementNotRead`, in fixed words, and gives no list: a caller
+that believes it is sending a signed result is never handed the list of an
+unsigned one. A caller treats a list that does not include `envelope.json`
+as "not signed", and sends nothing as signed from it. A piece of the
+envelope with no `reference`, or a result entry whose `id` is not text,
+names no picture.
 
 - **A remote run records no browser trace and takes no picture at a
   comparison.** Both would hold what the page showed with nothing covered,

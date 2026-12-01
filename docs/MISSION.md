@@ -55,9 +55,12 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Trusted checks, stage 5: the pages | In the dashboard: a criteria document's page (its text by revision, an owner's approval and its withdrawal, proposed checks and a new proposal) and a proposed check's page. On the latter an owner marks which other text governs the requirement (nothing is marked for them: not by the proposal, not by a link), reads the engine's own text of what would be approved for exactly those marks, and ticks each affirmation and each question by itself; a changed mark takes the text and the form away until the check is shown again. The server works out everything that is stored. No run reads any of it | merged (dashboard #25, #26, #27) |
 | Trusted checks, stage 6: the result format | Result format version 2: version 1 with the approved checks of the run beside it (each by the hash of its exact binding, with its outcome and fixed reason; the sets by their hashes; what they come to), saying of itself that it is not trusted, never raising or lowering the verdict, and written only in the shape the engine's own counting gives, consistent with itself (the bindings are not in it, so it does not show that a hash is real: that is the envelope's work). A run record has a place for it | merged (#87) |
 | Trusted checks: a run carries its approved checks out | A remote run that is given the signed sets of its approved checks carries each check out after its scenarios, in the browser that can reach nothing but the target (no other browser is tried: without it a check is Unverified), counts them over the signed sets and reports them in format version 2, untrusted, beside a verdict they neither raise nor lower. It carries out only sets that came out of the engine's own check of the signed statements for that run, under a key that run was authorised with, from one frozen copy of the list it was handed (that those keys are the control plane's is for whoever names them: for the command, its file of keys). Checks not started within the run's time limit are Unverified, not carried out. A run whose checks cannot all be carried out or counted writes an explicit errored result with a fixed, safe reason (the owner's decision of 1 December 2026): checks whose records stand keep what they came to, a real failure too; a check that was not carried out, or whose record could not be counted, is Unverified, not carried out. The result also carries a fixed code for such a run (`erroredBecause`). A run that is given no sets writes what it wrote before, byte for byte. Nothing gives a run signed sets but the `run-remote` command, when it is handed binding statements signed by a trusted key (`--approved-checks`): no worker and no control plane does | this change; not yet reviewed independently |
-| Result envelope, stage E1: its own module, the signature check, the kit | The envelope a result is signed in stands in a module of its own that loads no browser (`envelope.ts`; what signs is apart, in `envelope-signing.ts`). The signature check has a name (shape, key, signature: `stands`, `malformed` or `signature`), and the engine's whole check is written in terms of it. An envelope kit, built into one file and pinned as the approval kit is, hands a server that check and the signed text and nothing that signs, with 116 vectors signed by test keys (what stands, and a case of every refusal; the forms of an id, the sequence and limits of the lists, and each way a key as text is refused for its point) that hold the built file, the engine and, later, the dashboard's database together. No run makes a key or signs anything; nothing is trusted | this change |
-| Result envelope, stage E2: a run signs its result | Behind a switch that is off unless given (`run-remote --sign-result`; off, the command writes byte for byte what it wrote before and makes no key), a remote run makes an Ed25519 key of its own, writes the public half to `run-key.pub` before it carries anything out, and when its result is written signs an envelope (`envelope.json`) over the bytes of `result.json` as they are on disk, the run's ids, snapshots and signed sets, and each picture that travels (a picture that is missing, a link or outside the run's directory is left out, never signed as if present). Record, result and envelope are written together or not at all. The private half stays in one module's memory and is in no file or output. The engine contacts no server and holds no credential; whoever starts the run registers the key. An envelope shows that a result was not altered after it was signed with the run's key, and nothing more: nothing checks one yet, and nothing is trusted for it | this change |
-| Trusted verification, the rest | The dashboard's ingestion of format version 2 (still refusing trust) and its rendering, untrusted (the rest of stage 6); the signed result envelope's other half (stage 7); independent review of the whole (stage 8); activation (stage 9, the owner's) | not started |
+| Result envelope, stage E1: its own module, the signature check, the kit | The envelope a result is signed in stands in a module of its own that loads no browser (`envelope.ts`; what signs is apart, in `envelope-signing.ts`). The signature check has a name (shape, key, signature: `stands`, `malformed` or `signature`), and the engine's whole check is written in terms of it. An envelope kit, built into one file and pinned as the approval kit is, hands a server that check and the signed text and nothing that signs, with 116 vectors signed by test keys (what stands, and a case of every refusal; the forms of an id, the sequence and limits of the lists, and each way a key as text is refused for its point) that hold the built file, the engine and, later, the dashboard's database together. No run makes a key or signs anything; nothing is trusted | merged (#91, commit 3c85a53) |
+| Result envelope, stage E2: a run signs its result | Behind a switch that is off unless given (`run-remote --sign-result`; off, the command writes byte for byte what it wrote before and makes no key), a remote run makes an Ed25519 key of its own, writes the public half to `run-key.pub` before it carries anything out, and when its result is written signs an envelope (`envelope.json`) over the bytes of `result.json` as they are on disk, the run's ids, snapshots and signed sets, and each picture that travels (a picture that is missing, a link or outside the run's directory is left out, never signed as if present). Record, result and envelope are written together or not at all. The private half stays in one module's memory and is in no file or output. The engine contacts no server and holds no credential; whoever starts the run registers the key. An envelope shows that a result was not altered after it was signed with the run's key, and nothing more: nothing checks one yet, and nothing is trusted for it | merged (#92, commit c66a752) |
+| Result envelope, stage D1, in the dashboard | A migration on the local database: a schema for the worker's functions that the data interface does not serve, a record of each dispatch (project, origin, the two times, snapshots, sets), a credential for the run's worker issued at dispatch, and a check of what the database would log. Applied to no hosted database | merged (dashboard #30, commit 6b48bba) |
+| Result envelope, stage D3, in the dashboard | A migration on the local database: the backend's own role, which reads no table, and the worker functions it alone may call (registering a run's key, reporting that a run ended in error, recording a signed result), with the engine's refusal vectors run against the database. Applied to no hosted database | merged (dashboard #31, commit e5727bb) |
+| Result envelope, stages D2 and D4, in the dashboard | The dashboard carries the engine's envelope kit, held to its pinned hash; the worker's three routes (key, result, ended) reach the database through the backend's own connection; and the run's page checks a stored signature again each time it shows the result and says "Signature checked" only if it verifies. Local only; nothing is trusted for it | merged (dashboard #32, commit d8eb57d) |
+| Trusted verification, the rest | The dashboard's ingestion of format version 2 (still refusing trust) and its rendering, untrusted (the rest of stage 6); the signed result envelope's other half (stage 7); independent review of the whole (stage 8); activation (stage 9, the owner's) | stage 6 and stage 7 merged (rows above; nothing applied to a hosted database, nothing trusted); stage 8 not started; stage 9 is the owner's |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -216,8 +219,9 @@ plane and no customer's run does.
    review of this change.
 4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
    and a named server component that alone may record that an envelope was verified. The owner decided the
-   component on 1 December 2026 (below): the dashboard's backend. Not built. Until then an envelope shows that
-   a result was not altered, not where it came from.
+   component on 1 December 2026 (below): the dashboard's backend. Built and merged in both repositories on
+   1 December 2026 (the rows of the table above), for a local database only: no migration is applied to a
+   hosted database, no worker is hosted, and no result is trusted for it.
 5. **An independent review of the whole**, with the exact change that activation would make (stage 8).
 6. **Activation** (stage 9): the owner's, explicitly, first for the synthetic shop on a development database.
 7. **The customer workflow** on the protected path: reading a ticket and planning tests need a paid model,
@@ -284,12 +288,19 @@ plane and no customer's run does.
   coverage information and mark unexecuted checks Unverified. If the engine cannot safely produce its result,
   the control plane should still record that the run ended in error." Built in the engine with the change
   that first gives a run approved checks (`docs/remote-result-format.md`, "A run whose approved checks could
-  not be carried out or counted"). Not built: the control plane's own record that a run ended in error when
-  the engine wrote no result at all.
+  not be carried out or counted"). The control plane's own record that a run ended in error when the engine wrote no result is built
+  (dashboard #31 and #32: a worker reports it with the run's credential). Not built: a record for a worker that
+  goes silent, which is open for the owner.
 - **Decided, 1 December 2026. The server component for result authenticity.** In the owner's words: "Use the
   dashboard backend/control plane as the authoritative server component. I approve implementing worker
   authentication and run-bound signing-key registration." Local first. No production credentials, no
-  deployment and no hosting cost without separate approval. Not built.
+  deployment and no hosting cost without separate approval. Built and merged, for a local database only
+  (dashboard #30, #31, #32; engine #91, #92).
+- **Decided, 1 December 2026. The backend's credential for result authenticity.** The owner chose "Narrow
+  database role": the backend gets a database login of its own that can call a handful of worker functions
+  and read no table. It is not a service-role key. The Ed25519 signature is kept. It is one new secret in the
+  backend, a local value for now. Nothing is hosted without separate approval. Built on the local database
+  (dashboard #31, #32).
 - **Decided, 1 December 2026. Missing evidence never becomes a failure.** In the owner's words: "Never allow
   an approver to turn missing network evidence or abandoned reads into a Failed verdict. Uncertainty remains
   Unverified." So the approver is given no way to list reads a page may give up so that such a page can be
@@ -312,3 +323,17 @@ plane and no customer's run does.
 - A budget for paid model calls, when the workflow needs them.
 - The Fly.io token for the approved hosting test.
 - Branch protection: make `test` and `isolation` required checks on `main` (recommended, not yet set).
+
+Open for the owner as of 1 December 2026, after the result envelope's stages were merged:
+
+- A worker that goes silent leaves its run queued or running, with no record that it failed
+  (`docs/design/RESULT-ENVELOPE.md`, question 6).
+- Whether the existing token path should refuse very large and very small numbers, as the worker path now
+  does. It has the same expansion of a number into a long text as before, and was left unchanged to preserve
+  the format it supports.
+- The demonstration against the deliberately faulty shop reports Unverified, not Failed. So detection of a
+  genuine defect as Failed is not yet demonstrated.
+- Applying migrations to a hosted database.
+- A budget for paid model calls.
+- Hosted execution.
+- Activation of trusted verdicts.
