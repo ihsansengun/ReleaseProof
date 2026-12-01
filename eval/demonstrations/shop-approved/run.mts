@@ -212,6 +212,7 @@ const lines = [
   "  The signing key is this script's own: a stand-in for the control plane, made for this run and gone with it. It proves nothing about who signed.",
   "  How each statement is checked (which element is read, the steps, the times) was written by the demonstration's author.",
   "  It is shown in the script. No person approved it through the approval screen.",
+  "  The stand-in also gave the affirmations an approver gives (that the statement means equals; that nothing else in the text governs it).",
   "",
   `Signatures: the criteria approval and the statement for ${bindings.length} approved checks were accepted by the engine against the stand-in key, for this run.`,
   `The run wrote a result of format version ${stated.formatVersion}${kept ? `, kept in ${path.join(outDir, "result.json")}` : " (read, then removed with its temporary directory)"}.`,

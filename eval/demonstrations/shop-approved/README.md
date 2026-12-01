@@ -74,7 +74,8 @@ directory, which is removed at the end. To keep them, name a directory: `OUT=/so
 It needs a machine that lets an ordinary user make namespaces (see `docs/design/NETWORK-CHECKPOINT.md`). It
 ends with a non-zero status if the envelope of the unaltered result does not stand, or an altered or moved one
 does; and, with the reasons printed, if a signature or the run is refused (the script stops there). A check
-that is unverified or failed is not an error status. A browser that cannot be isolated is not one either: each
+that is unverified or failed is not an error status. A result written as errored, with no approved checks in
+it, is not an error status either. A browser that cannot be isolated is not one either: each
 check is then unverified (`browser-not-had`), and the rest goes on.
 
 For the faulty shop, apply `../shop-protected/deliberate-bug.patch` to a copy of `apps/shop`, build and start
@@ -108,11 +109,13 @@ envelope checks came out as above.
 
 What this means, plainly:
 
-- **The fault is noticed, and it is not reported as Failed.** The subtotal check saw another value than the
-  approved one in every final reading, and the statement is no longer verified. It is unverified and not
+- **Another value than the approved one was seen, and it is not reported as Failed.** The subtotal check saw
+  another value than the approved one in every final reading, and the statement is no longer verified. This
+  run does not establish that what was seen is the fault. It is unverified and not
   failed because of one rule: a check in which any page gave up a read of its own never ends failed
   (`read-given-up`). The shop's framework starts to load pages ahead for its links and cancels those loads
-  itself, on every page. The engine cannot tell such a cancelled load from a page that stopped waiting for its
+  itself, on every page (seen in the earlier demonstration, `../shop-protected`: 30 to 40 reads given up per
+  check on the shop as it is; this run's result does not carry that count). The engine cannot tell such a cancelled load from a page that stopped waiting for its
   own numbers, and something not observed is never reported as a failure. The owner decided on 1 December 2026:
   "Never allow an approver to turn missing network evidence or abandoned reads into a Failed verdict.
   Uncertainty remains Unverified."
@@ -145,6 +148,10 @@ What this means, plainly:
   check under the present rules (nothing on a page witnesses the payment besides the balance itself; see
   `../shop-protected/README.md`). "Every approved check verified" never means "all criteria hold".
 - **A fault in the shop is not reported as Failed here**, only as unverified, for the reason given above.
+- **No defect is detected here.** The owner asked for "detection of genuine defects where the evidence
+  supports them". This demonstration reports no defect as failed on the faulty shop, so that part of the
+  instruction is not met by this demonstration. A failed outcome is shown only by the engine's own tests,
+  against a stand-in application.
 - **The value actually read is not shown.** The run's result does not carry it (for example 49.97 on the faulty
   shop): it says only that another value than the approved one was seen, so this demonstration cannot print
   it. The older script, `../shop-protected`, does print its readings.

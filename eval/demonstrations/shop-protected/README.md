@@ -1,7 +1,7 @@
 # The synthetic shop on the protected path: a demonstration
 
-**Status: an engineering trial. The fixture below is not approved by the owner as an authoritative
-example, and nothing here is a trusted result.** Trusted verdicts are disabled. This is run by hand; no run of
+**Status: an engineering trial. The fixture below (its checks, and F2's wording) is not approved by the
+owner; F1's text is one of the two statements approved on 1 December 2026. Nothing here is a trusted result.** Trusted verdicts are disabled. This is run by hand; no run of
 the product uses it.
 
 **Since 1 December 2026** the owner has approved two statements for the synthetic demonstration, and ruled on

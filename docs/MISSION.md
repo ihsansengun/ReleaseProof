@@ -259,7 +259,8 @@ plane and no customer's run does.
   deliberate fault, both unverified and neither failed (`read-given-up` for the subtotal, with another value
   seen; `condition-not-met` for the points). Not trusted. The owner approved the statements; how each is
   checked (the element read, the steps, the times) was written by the demonstration's author and approved by
-  nobody through the approval screen. The earlier script (`eval/demonstrations/shop-protected`) still carries
+  nobody through the approval screen. It is signed with the script's own stand-in key; the stand-in also gave
+  the approver's affirmations. The earlier script (`eval/demonstrations/shop-protected`) still carries
   the earlier wording of statement 2 ("49 potential loyalty points"), which is not the approved statement.
 - **Decided, 1 December 2026. Whether a draft's marks may be shown to an approver as a proposal.** In the
   owner's words: "AI may suggest governing-text selections, but a human must explicitly review and approve
