@@ -453,20 +453,26 @@ the dashboard changes of the table above; it was not gone through item by item f
   approval screen, by its rules; nothing has been run with them; nothing is trusted.
   The approval is not recorded here as an answer to the open question below of whether a prepared sample may
   show a plain "Passed" and "Verified": that is still the owner's to rule.
-- **Decided, 1 December 2026. How a run of approved checks is started, signed and carried out, for the
-  prototype.** Four questions were put to the owner, each with two options, and the owner chose the first of
-  each. The options as they were put:
+- **Decided, 1 December 2026. How a run of approved checks is started, signed and carried out.** (The
+  second, third and fourth questions were put "for the prototype"; the first was not.) Four questions were put to the owner through a multiple-choice form, each with two options.
+  In each, the first option was marked "(Recommended)" by the one who put the questions, and the owner chose
+  that one in all four. The owner selected options and wrote no words of their own; the labels below are
+  quoted without that mark, and what follows each label is a paraphrase of the option's description as it was
+  put:
   - Who may start a run of approved checks: "Workspace owner". A signed-in owner of the workspace starts a
     run for their own project in the dashboard; the backend dispatches on their behalf and the database checks
-    that they own that workspace. (Not chosen: an operator's tool only.)
+    that they own that workspace, so that no one can dispatch for a workspace they do not own. (Not chosen: an
+    operator's tool only.)
   - Where the key lives that signs what the engine is handed: "Dashboard backend". The backend holds one
     signing key as a new secret, a local value for now and nothing hosted; at dispatch it checks each stored
     approval again with the engine's rules and signs exactly those checks. (Not chosen: keep the stand-in.)
-  - How a worker shows who it is: "Per-run secret, stated limit". Today's design is kept for the prototype,
-    and the limit is stated on reports and in this record: where a result came from rests on whoever received
-    the run's secret. (Not chosen: an enrolled worker identity, which is still needed before a result could
+  - How a worker shows who it is: "Per-run secret, stated limit". Today's design is kept for the prototype (each
+    run gets a one-time secret at dispatch and the worker makes its own signing key), and the limit is to be
+    stated plainly on reports and is stated here: where a result came from rests on whoever received the run's
+    secret. (Not chosen: an enrolled worker identity, which is still needed before a result could
     be trusted.)
-  - Where the worker runs: "Local machine, no cost". A local process beside the dashboard and the database;
+  - Where the worker runs: "Local machine, no cost". A local process beside the dashboard and the database (the
+    owner's machine, or CI);
     no hosting, no new cost, nothing applied to a hosted database. (Not chosen: hosted on Fly.io.)
   None of this is built at the time of writing. None of it turns trust on, and none of it is approval to host
   anything, to apply a migration to a hosted database or to spend money.
