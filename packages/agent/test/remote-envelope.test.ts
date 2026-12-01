@@ -440,7 +440,21 @@ test("the vectors cover every sentence an envelope is refused in, every word of 
     if (vector.engineOnly) assert.match(vector.note ?? "", /database cannot hold/, vector.name);
   }
   assert.equal(vectors.filter((vector) => vector.engineOnly).length, 1);
-  assert.deepEqual(Object.keys(file.markers).sort(), ["engineOnly", "problemsWithStandInKey"]);
+  assert.deepEqual(Object.keys(file.markers).sort(), ["databaseAnswersFirst", "engineOnly", "keyRefusedForPoint", "problemsWithStandInKey"]);
+  // What a database can hold: from 1 to 40 stored snapshots, and no stored set for a snapshot that is not among them.
+  for (const vector of vectors.filter((entry) => !entry.engineOnly)) {
+    assert.ok(vector.stored.snapshots.length >= 1 && vector.stored.snapshots.length <= 40, vector.name);
+    assert.ok(vector.stored.bindingSets.length <= 40, vector.name);
+    for (const set of vector.stored.bindingSets) assert.ok(vector.stored.snapshots.some((entry) => entry.id === set.snapshotId), vector.name);
+  }
+  // A key refused for its point and not for its form: marked on exactly those, by a statement of the form made here.
+  const formOfAKey = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+  for (const vector of vectors) assert.equal(vector.keyRefusedForPoint, formOfAKey.test(vector.publicKey) && !vector.expected.keyAccepted ? true : undefined, vector.name);
+  assert.equal(vectors.filter((vector) => vector.keyRefusedForPoint).length, 17);
+  assert.equal(vectors.filter((vector) => vector.problemsWithStandInKey && !vector.keyRefusedForPoint).length, 6);
+  // Where a database answers first for a reason of its own: the one vector checked with a key that is not this run's.
+  for (const vector of vectors) assert.equal(vector.databaseAnswersFirst, vector.publicKey === testKeys.other && vector.expected.found === "stands" ? "unexpected_key" : undefined, vector.name);
+  assert.equal(vectors.filter((vector) => vector.databaseAnswersFirst).length, 1);
   // A key that is no key: the whole check's answer was worked out with a stand-in, and the vector says so. Every
   // way a key as text is refused has a vector: its spelling, a point of small order in each of the fourteen ways
   // it is written, a y written twice, and bytes that are no point.
@@ -525,7 +539,7 @@ test("the envelope is used by no run: only the kit hands part of it on, what sig
   const handed = readFileSync(kit, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => line.trim() !== "");
   for (const line of handed) assert.match(line, /^export (type )?\{[^}]*\} from "\.\/envelope\.ts";$/, line);
   assert.deepEqual(handed, [
-    'export { checkEnvelopeSignature, checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, isRunPublicKeyText, ResultEnvelope, signedEnvelopeText } from "./envelope.ts";',
+    'export { checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, isRunPublicKeyText, ResultEnvelope, signedEnvelopeText } from "./envelope.ts";',
     'export type { EnvelopeSignatureFinding, EnvelopeStatement } from "./envelope.ts";',
   ]);
   // And the kit is itself used by nothing.

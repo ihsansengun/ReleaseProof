@@ -26,7 +26,7 @@ test("the built kit is these exact bytes: a change of what it carries is seen, a
 });
 
 /** What the kit hands on, and no more. A name added here is a decision about what a server is given. */
-const HANDED = ["ENVELOPE_REFUSALS", "ResultEnvelope", "checkEnvelopeSignature", "checkEnvelopeSignatureWithKeyText", "isRunPublicKeyText", "signedEnvelopeText"];
+const HANDED = ["ENVELOPE_REFUSALS", "ResultEnvelope", "checkEnvelopeSignatureWithKeyText", "isRunPublicKeyText", "signedEnvelopeText"];
 
 test("the built kit carries the signature check and nothing that signs: it hands on these names, reaches for the schema library and node:crypto, and for nothing else", async () => {
   await buildEnvelopeKit(file);
@@ -72,11 +72,10 @@ test("the built kit's signature check answers, and never throws, whatever it is 
   const vectors = JSON.parse(readFileSync(new URL("./vectors/envelope-v1.json", import.meta.url), "utf8")) as { vectors: EnvelopeVector[] };
   const { envelope, publicKey } = vectors.vectors[0]!;
   const key = { malformed: { found: "malformed", refusal: kit.ENVELOPE_REFUSALS.key } };
-  for (const wrong of [undefined, null, publicKey, {}, { type: "public", asymmetricKeyType: "ed25519" }, generateKeyPairSync("ed25519").privateKey, generateKeyPairSync("x25519").publicKey]) {
-    assert.deepEqual(kit.checkEnvelopeSignature(envelope, wrong), key.malformed);
-  }
-  for (const wrong of [undefined, null, 7, {}, generateKeyPairSync("ed25519").publicKey]) assert.deepEqual(kit.checkEnvelopeSignatureWithKeyText(envelope, wrong), key.malformed);
+  for (const wrong of [undefined, null, 7, {}, { type: "public", asymmetricKeyType: "ed25519" }, generateKeyPairSync("ed25519").publicKey, generateKeyPairSync("ed25519").privateKey, generateKeyPairSync("x25519").publicKey]) assert.deepEqual(kit.checkEnvelopeSignatureWithKeyText(envelope, wrong), key.malformed);
   assert.equal(kit.checkEnvelopeSignatureWithKeyText(envelope, publicKey).found, "stands");
+  // The form of the check that takes a key object asks nothing of the key's point, and is not handed on.
+  assert.equal(kit.checkEnvelopeSignature, undefined);
   // Whether a key may be registered: yes for a key, no for everything else, whatever it is.
   assert.equal(kit.isRunPublicKeyText(publicKey), true);
   const throwing = new Proxy({}, { get: () => { throw new Error("no"); } });

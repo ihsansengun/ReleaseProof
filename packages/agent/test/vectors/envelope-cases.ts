@@ -67,11 +67,21 @@ export type EnvelopeVector = {
   /**
    * Present, and true, where `publicKey` is no key. The engine's whole check takes a key object, and there is none
    * to hand it here, so `expected.problems` was worked out with a stand-in: a key that is not a public one. It is
-   * what the whole check says of any key that is refused. A database never holds such a key as a run's: it is
-   * refused when it is registered. `expected.found` and `expected.refusal` need no stand-in: they are the
+   * what the whole check says of any key that is refused. The backend refuses such a key when it is offered
+   * for a run; a check of form alone refuses only those not marked `keyRefusedForPoint`. `expected.found` and `expected.refusal` need no stand-in: they are the
    * signature check's answer for `publicKey` as it is written.
    */
   problemsWithStandInKey?: true;
+  /**
+   * Present, and true, where `publicKey` has the form of a key (the one spelling of 32 bytes in base64url) and is
+   * refused for its point. A check of form alone lets such a key through; the backend refuses it.
+   */
+  keyRefusedForPoint?: true;
+  /**
+   * Present where a database refuses for a reason of its own before it reaches what `expected.problems` states:
+   * the reason it gives. `expected.problems` is the engine's answer with `publicKey` taken as the run's key.
+   */
+  databaseAnswersFirst?: "unexpected_key";
   /** Something a reader must know of this case. */
   note?: string;
 };
@@ -127,7 +137,9 @@ const PICTURE: Piece = { reference: "0a1b2c3d-0000-4000-8000-000000000001", byte
 const TRACE: Piece = { reference: "0a1b2c3d-0000-4000-8000-000000000002", bytes: Buffer.from("trace", "utf8") };
 const EXTRA: Piece = { reference: "0a1b2c3d-0000-4000-8000-000000000003", bytes: Buffer.from("x", "utf8") };
 
-type Given = { name: string; envelope: unknown; publicKey?: string; stored?: Partial<Stored>; result?: Buffer; evidence?: Piece[]; engineOnly?: true; note?: string };
+type Given = { name: string; envelope: unknown; publicKey?: string; stored?: Partial<Stored>; result?: Buffer; evidence?: Piece[]; engineOnly?: true; databaseAnswersFirst?: "unexpected_key"; note?: string };
+/** The form of a key: the one spelling of 32 bytes in base64url. */
+const hasTheFormOfAKey = (text: string) => /^[A-Za-z0-9_-]{43}$/.test(text) && Buffer.from(text, "base64url").length === 32 && Buffer.from(text, "base64url").toString("base64url") === text;
 
 /** The id of this run with one character of it changed: `at` is the place in the text. */
 const idWith = (at: number, char: string, id = RUN.runId) => `${id.slice(0, at)}${char}${id.slice(at + 1)}`;
@@ -264,13 +276,13 @@ function cases(): Given[] {
     { name: "run: stored for another run", envelope, stored: { runId: OTHER_RUN } },
     { name: "run: stored for another workspace", envelope, stored: { workspaceId: RUN.projectId } },
     { name: "run: stored for another project", envelope, stored: { projectId: RUN.workspaceId } },
-    { name: "run: another run's envelope, replayed with that run's own key", envelope: signedBy(OTHER_KEY.privateKey, { runId: OTHER_RUN }), publicKey: OTHER_KEY.publicKey, note: "The signature stands with the other run's key. A server refuses that key first, because it is not the key registered for this run." },
+    { name: "run: another run's envelope, replayed with that run's own key", envelope: signedBy(OTHER_KEY.privateKey, { runId: OTHER_RUN }), publicKey: OTHER_KEY.publicKey, databaseAnswersFirst: "unexpected_key", note: "The signature stands with the other run's key. A server refuses that key first, because it is not the key registered for this run." },
     // ---- snapshots
     { name: "snapshots: one fewer stored", envelope, stored: { snapshots: [RUN.snapshots[1]!] } },
     { name: "snapshots: one more stored", envelope, stored: { snapshots: [...RUN.snapshots, { id: "terms-r2", sha256: "9".repeat(64) }] } },
-    { name: "snapshots: none stored", envelope, stored: { snapshots: [] } },
+    { name: "snapshots: the same two ids stored, each with another hash", envelope, stored: { snapshots: RUN.snapshots.map((entry, index) => ({ ...entry, sha256: String(index + 5).repeat(64) })) } },
     { name: "snapshots: another hash stored", envelope, stored: { snapshots: [RUN.snapshots[0]!, { ...RUN.snapshots[1]!, sha256: "7".repeat(64) }] } },
-    { name: "snapshots: another id stored", envelope, stored: { snapshots: [RUN.snapshots[0]!, { ...RUN.snapshots[1]!, id: "rules-r4" }] } },
+    { name: "snapshots: another id stored", envelope, stored: { snapshots: [{ ...RUN.snapshots[0]!, id: "limits-r2" }, RUN.snapshots[1]!] } },
     // ---- sets
     { name: "sets: none stored", envelope, stored: { bindingSets: [] } },
     { name: "sets: one more stored", envelope, stored: { bindingSets: [...RUN.bindingSets, { snapshotId: "limits-r1", bindingsSha256: "a".repeat(64) }] } },
@@ -294,7 +306,7 @@ function cases(): Given[] {
     { name: "evidence altered: two pieces under each other's reference", envelope, evidence: [{ reference: PICTURE.reference, bytes: TRACE.bytes }, { reference: TRACE.reference, bytes: PICTURE.bytes }] },
     { name: "evidence altered: a piece stored empty", envelope, evidence: [PICTURE, { reference: TRACE.reference, bytes: Buffer.alloc(0) }] },
     // ---- more than one thing at once: every sentence, in its sequence
-    { name: "several: another run, other snapshots, other sets, another result and altered evidence", envelope, stored: { runId: OTHER_RUN, snapshots: [], bindingSets: [] }, result: Buffer.from("{}\n", "utf8"), evidence: [PICTURE, { reference: TRACE.reference, bytes: PICTURE.bytes }] },
+    { name: "several: another run, other snapshots, other sets, another result and altered evidence", envelope, stored: { runId: OTHER_RUN, snapshots: [{ id: "terms-r2", sha256: "9".repeat(64) }], bindingSets: [] }, result: Buffer.from("{}\n", "utf8"), evidence: [PICTURE, { reference: TRACE.reference, bytes: PICTURE.bytes }] },
     { name: "several: another result and a piece of evidence missing", envelope, result: Buffer.from("{}\n", "utf8"), evidence: [TRACE] },
   ];
 }
@@ -305,7 +317,7 @@ function cases(): Given[] {
  */
 const NO_KEY = RUN_KEY.privateKey;
 
-export function envelopeVectors(): { envelopeVersion: number; testKeys: { note: string; run: string; other: string }; markers: { engineOnly: string; problemsWithStandInKey: string }; vectors: EnvelopeVector[] } {
+export function envelopeVectors(): { envelopeVersion: number; testKeys: { note: string; run: string; other: string }; markers: { engineOnly: string; problemsWithStandInKey: string; keyRefusedForPoint: string; databaseAnswersFirst: string }; vectors: EnvelopeVector[] } {
   const vectors = cases().map((given): EnvelopeVector => {
     const publicKey = given.publicKey ?? RUN_KEY.publicKey;
     const stored = { ...RUN, ...given.stored };
@@ -335,6 +347,8 @@ export function envelopeVectors(): { envelopeVersion: number; testKeys: { note: 
       expected: { keyAccepted: isRunPublicKeyText(publicKey), found: finding.found, refusal: finding.found === "stands" ? null : finding.refusal, problems },
       ...(given.engineOnly === undefined ? {} : { engineOnly: given.engineOnly }),
       ...(runKey === undefined ? { problemsWithStandInKey: true as const } : {}),
+      ...(runKey === undefined && hasTheFormOfAKey(publicKey) ? { keyRefusedForPoint: true as const } : {}),
+      ...(given.databaseAnswersFirst === undefined ? {} : { databaseAnswersFirst: given.databaseAnswersFirst }),
       ...(given.note === undefined ? {} : { note: given.note }),
     };
   });
@@ -343,7 +357,9 @@ export function envelopeVectors(): { envelopeVersion: number; testKeys: { note: 
     testKeys: { note: "TEST keys, the public halves. Each private half is made from a sentence written in test/vectors/envelope-cases.ts. They are no credential and nothing may trust them.", run: RUN_KEY.publicKey, other: OTHER_KEY.publicKey },
     markers: {
       engineOnly: "What the server stored in this vector is something a database cannot hold (ids not in lower case). It states the engine's rule, that ids are compared as they are written. What checks a database against this file skips every vector that has it.",
-      problemsWithStandInKey: "publicKey is no key here, so expected.problems was worked out by handing the engine's whole check a stand-in (a key that is not a public one). A database never holds such a key as a run's. expected.found and expected.refusal are the signature check's answer for publicKey as written.",
+      problemsWithStandInKey: "publicKey is no key here, so expected.problems was worked out by handing the engine's whole check a stand-in (a key that is not a public one). expected.keyAccepted, expected.found and expected.refusal are the answers for publicKey as written. The backend refuses such a key when it is offered for a run. Where keyRefusedForPoint is absent, a check of the key's form refuses it too.",
+      keyRefusedForPoint: "publicKey has the form of a key (the one spelling of 32 bytes in base64url) and is refused for the point those bytes are: its y is written a second way, the bytes are no point of the curve, or the point is of small order. A check of form alone lets it through, so a database that checks form only would hold it; the backend refuses it when it is offered, and again when a result is submitted.",
+      databaseAnswersFirst: "The reason a database gives for this vector before it reaches what expected.problems states. expected.problems is the engine's answer with publicKey taken as the run's key; a database is given the run's registered key as well, and refuses on that first.",
     },
     vectors,
   };

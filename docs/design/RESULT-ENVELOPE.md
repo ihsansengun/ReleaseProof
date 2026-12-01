@@ -190,9 +190,10 @@ What each side checks of a key:
   key when its y is written a second way (not below the
   field's prime), when the bytes are no point of the curve, and when the
   point is one of the eight of small order (in each of the fourteen ways 32
-  bytes can be read as one). Under such a key anyone could write a signature
-  that verifies; for the neutral point one fixed signature verifies every
-  message.
+  bytes can be read as one). Under a key of small order anyone could write a
+  signature that verifies; for the neutral point one fixed signature verifies
+  every message. (Under bytes that are no point nothing verifies, and a y
+  written a second way is refused so that one text is one key.)
 - **The second line is at submission.** `checkEnvelopeSignatureWithKeyText`
   refuses the same keys, as the engine's `key` refusal. Were such a key in a
   row all the same (the database, which checks form only, would hold it), no
@@ -531,10 +532,17 @@ database makes the checks after the signature. So that the SQL and the
 engine's second half cannot drift apart, D3 runs the kit's refusal vectors
 against the database function. It skips every vector marked
 `engineOnly: true`: what the server stored in such a vector is something a
-database cannot hold. A vector marked `problemsWithStandInKey: true` has a
-key that is no key; its `expected.problems` was worked out with a stand-in,
-and a database never holds such a key as one the backend verified with. What
-must change:
+database cannot hold. Every other vector stores from 1 to 40 snapshots and
+no set for a snapshot that is not among them. The harness writes the
+dispatch rows directly: the snapshot ids of the vectors are not UUIDs, so
+they do not go through `dispatch_run`. A vector marked
+`problemsWithStandInKey: true` has a key that is no key; its
+`expected.problems` was worked out with a stand-in. Of those, the ones marked
+`keyRefusedForPoint: true` have the form of a key, so a check of form alone
+would hold them; the backend refuses them at registration. A vector marked
+`databaseAnswersFirst` names the reason a database gives before it reaches
+the engine's list (`unexpected_key`, for an envelope checked with a key that
+is not the run's). What must change:
 
 1. **Move the envelope into a module of its own** (`remote/envelope.ts`),
    exported again from `approved-verdict.ts`. No behaviour changes. Reason:
@@ -572,7 +580,8 @@ withdrawn: the database follows the engine.)
 **A key as text is refused for its point** (`isRunPublicKeyText`, which the
 key route asks at registration, and `checkEnvelopeSignatureWithKeyText`; see
 "Key registration"). Each vector states whether its key may be registered
-(`expected.keyAccepted`). `checkEnvelopeSignature`, which takes a key
+(`expected.keyAccepted`). The kit does not hand on `checkEnvelopeSignature`:
+a server has only the forms that check the point. `checkEnvelopeSignature`, which takes a key
 object, and `envelopeProblems` ask nothing of the point, as before. The
 vectors hold each refused way of writing a key, and the forms of an id (which
 are the schema library's rule: the kit's built file leaves the library

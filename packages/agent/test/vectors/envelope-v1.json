@@ -7,7 +7,9 @@
   },
   "markers": {
     "engineOnly": "What the server stored in this vector is something a database cannot hold (ids not in lower case). It states the engine's rule, that ids are compared as they are written. What checks a database against this file skips every vector that has it.",
-    "problemsWithStandInKey": "publicKey is no key here, so expected.problems was worked out by handing the engine's whole check a stand-in (a key that is not a public one). A database never holds such a key as a run's. expected.found and expected.refusal are the signature check's answer for publicKey as written."
+    "problemsWithStandInKey": "publicKey is no key here, so expected.problems was worked out by handing the engine's whole check a stand-in (a key that is not a public one). expected.keyAccepted, expected.found and expected.refusal are the answers for publicKey as written. The backend refuses such a key when it is offered for a run. Where keyRefusedForPoint is absent, a check of the key's form refuses it too.",
+    "keyRefusedForPoint": "publicKey has the form of a key (the one spelling of 32 bytes in base64url) and is refused for the point those bytes are: its y is written a second way, the bytes are no point of the curve, or the point is of small order. A check of form alone lets it through, so a database that checks form only would hold it; the backend refuses it when it is offered, and again when a result is submitted.",
+    "databaseAnswersFirst": "The reason a database gives for this vector before it reaches what expected.problems states. expected.problems is the engine's answer with publicKey taken as the run's key; a database is given the run's registered key as well, and refuses on that first."
   },
   "vectors": [
     {
@@ -30367,6 +30369,7 @@
         ]
       },
       "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true,
       "note": "Were this key let through, this signature would verify for every message, and any envelope would stand for a run that registered it. A key as text is refused for its point. (A key object handed to the engine's own check is not asked about its point.)"
     },
     {
@@ -30447,7 +30450,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: the neutral point with y written as p + 1",
@@ -30527,7 +30531,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: the neutral point with y written as p + 1 and the bit for x set",
@@ -30607,7 +30612,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: the point of order 2 (y = p - 1)",
@@ -30687,7 +30693,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: the point of order 2 with the bit for x set",
@@ -30767,7 +30774,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: a point of order 4 (y = 0)",
@@ -30847,7 +30855,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: the other point of order 4 (y = 0, the bit for x set)",
@@ -30927,7 +30936,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: a point of order 4 with y written as p",
@@ -31007,7 +31017,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: the other point of order 4 with y written as p",
@@ -31087,7 +31098,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: a point of order 8",
@@ -31167,7 +31179,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: a point of order 8, the bit for x set",
@@ -31247,7 +31260,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: a point of order 8, the other y",
@@ -31327,7 +31341,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order: a point of order 8, the other y, the bit for x set",
@@ -31407,7 +31422,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: of small order (the neutral point), with an envelope signed by the run's key",
@@ -31487,7 +31503,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: a point of the curve with its y written a second way (3 as p + 3)",
@@ -31567,7 +31584,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "key: 32 bytes that are no point of the curve (y = 2)",
@@ -31647,7 +31665,8 @@
           "the run's registered key is not an Ed25519 public key"
         ]
       },
-      "problemsWithStandInKey": true
+      "problemsWithStandInKey": true,
+      "keyRefusedForPoint": true
     },
     {
       "name": "signature: signed with another key",
@@ -33137,6 +33156,7 @@
           "the envelope is for another run, workspace or project"
         ]
       },
+      "databaseAnswersFirst": "unexpected_key",
       "note": "The signature stands with the other run's key. A server refuses that key first, because it is not the key registered for this run."
     },
     {
@@ -33298,7 +33318,7 @@
       }
     },
     {
-      "name": "snapshots: none stored",
+      "name": "snapshots: the same two ids stored, each with another hash",
       "envelope": {
         "envelopeVersion": 1,
         "runId": "a0000000-0000-4000-8000-000000000401",
@@ -33338,7 +33358,16 @@
         "runId": "a0000000-0000-4000-8000-000000000401",
         "workspaceId": "a0000000-0000-4000-8000-00000000000a",
         "projectId": "a0000000-0000-4000-8000-000000000101",
-        "snapshots": [],
+        "snapshots": [
+          {
+            "id": "limits-r1",
+            "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+          },
+          {
+            "id": "rules-r3",
+            "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+          }
+        ],
         "bindingSets": [
           {
             "snapshotId": "rules-r3",
@@ -33489,11 +33518,11 @@
         "projectId": "a0000000-0000-4000-8000-000000000101",
         "snapshots": [
           {
-            "id": "limits-r1",
+            "id": "limits-r2",
             "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
           },
           {
-            "id": "rules-r4",
+            "id": "rules-r3",
             "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
           }
         ],
@@ -35011,7 +35040,12 @@
         "runId": "b0000000-0000-4000-8000-000000000402",
         "workspaceId": "a0000000-0000-4000-8000-00000000000a",
         "projectId": "a0000000-0000-4000-8000-000000000101",
-        "snapshots": [],
+        "snapshots": [
+          {
+            "id": "terms-r2",
+            "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+          }
+        ],
         "bindingSets": []
       },
       "result": "e30K",

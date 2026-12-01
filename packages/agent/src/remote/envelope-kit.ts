@@ -18,10 +18,11 @@
  * When a key is offered for a run, a server asks `isRunPublicKeyText` and stores the key only on a yes. When a
  * result arrives it calls `checkEnvelopeSignatureWithKeyText`, with the run's key as the text it stores. That check refuses
  * a key for its spelling and for its point (another spelling, bytes that are no point, a weak point: see `runPublicKeyOf` in envelope.ts).
- * `checkEnvelopeSignature` takes a key object and asks nothing of its point. None of the three throws.
+ * Neither throws. The engine has a form of the check that takes a key object and asks nothing of its point
+ * (`checkEnvelopeSignature`). It is NOT handed on: a server has only the form that checks the point.
  *
  * Nothing here signs: a server never signs a result, and what signs one is not handed on. Nothing here gives a
  * verdict, makes a key or reads a private one. It is used by no run and by no source file of the engine.
  */
-export { checkEnvelopeSignature, checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, isRunPublicKeyText, ResultEnvelope, signedEnvelopeText } from "./envelope.ts";
+export { checkEnvelopeSignatureWithKeyText, ENVELOPE_REFUSALS, isRunPublicKeyText, ResultEnvelope, signedEnvelopeText } from "./envelope.ts";
 export type { EnvelopeSignatureFinding, EnvelopeStatement } from "./envelope.ts";
