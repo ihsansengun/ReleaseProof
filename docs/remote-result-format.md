@@ -151,7 +151,7 @@ may carry. Then:
 | `endedEarly.reason` | The same fixed sentence, unless the run had already reached its time limit, which is then kept. |
 | `executionStatus` | `ended early`, or `nothing executed` if no scenario ran. |
 | `erroredBecause` | `approved-checks-not-carried-out`, or `approved-checks-not-reported` in the version-1 case below. A fixed code, so that a reader need not match a sentence. |
-| `approvedChecks` | Every check of the signed sets. A check that was carried out to its end keeps what it came to, as counted: `verified`, `failed` or `unverified` with its reason. If carrying a check out threw, that check and every check after it has no record and is `unverified` with the reason `not-carried-out`. If the records cannot be counted together, they are counted one by one: each that stands is kept (a real failure is not lost because of another record), and a check whose record does not stand has none, and is `unverified` with the reason `not-carried-out`. `trusted` is `false`, as always. |
+| `approvedChecks` | Every check of the signed sets. A check that was carried out to its end keeps what it came to, as counted: `verified`, `failed` or `unverified` with its reason. If carrying a check out threw, that check and every check after it has no record and is `unverified` with the reason `not-carried-out`. If the records cannot be counted together, they are counted one by one: two records that name one check are both left out, and of the rest each that stands is kept (a real failure is not lost because of another record), and a check whose record does not stand has none, and is `unverified` with the reason `not-carried-out`. `trusted` is `false`, as always. |
 | `coverage`, `requirements`, `steps` | Unchanged: what the scenarios that ran found. |
 
 The fixed sentences. Nothing of what went wrong, of a page, of a path or of
@@ -166,10 +166,11 @@ a binding is in them, or anywhere else in the file:
   out or counted, and could not be reported. This result does not list
   them."
 
-The version-1 case cannot arise from a list of sets a run accepted: sets
-that cannot be counted together are refused before the run starts. The
-result writer still gives it for a record whose block cannot be carried,
-whoever built that record. A reader of version 1 must therefore know that
+A run does not accept a list of sets that would lead there: sets that
+cannot be counted together, or that hold more checks than a result carries
+(500), are refused before the run starts, so of a list a run accepts every
+check can be listed. The result writer still gives the version-1 result for
+a record whose block cannot be carried, whoever built that record. A reader of version 1 must therefore know that
 `verdict: "errored"` with `erroredBecause: "approved-checks-not-reported"`
 is a run that had approved checks and lists none.
 

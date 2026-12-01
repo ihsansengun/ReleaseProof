@@ -465,8 +465,6 @@ test("what counts the approved checks is used by the run that carries them out, 
     'export type ApprovedChecksError = "approved-checks-not-carried-out" | "approved-checks-not-reported";',
     "readonly approvedChecks?: ApprovedChecks;",
     "readonly erroredBecause?: ApprovedChecksError;",
-    // Before a run starts: the sets alone must be something that can be counted.
-    "approvedChecksOf(sets, []);",
     // The one place anything is counted: over the signed sets, and held to what a result may carry.
     "function countable(sets: ApprovedSets, records: readonly CheckRecord[]): ApprovedChecks | undefined {",
     "return approvedChecksForResult(approvedChecksOf(sets, records));",

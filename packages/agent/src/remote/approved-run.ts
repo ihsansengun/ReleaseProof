@@ -18,7 +18,8 @@
  *     the signed statements, for this run, under a key the run itself was
  *     authorised with (`isSignedSetFor`). That is asked before the run
  *     starts, of one frozen copy of the list the run was handed, and asked
- *     again of each set at the moment it is carried out. A list the counting
+ *     again of each set at the moment it is carried out (a set that then is
+ *     not the run's ends the carrying out, as a check that throws does). A list the counting
  *     would refuse (one set twice, two sets for one snapshot) is refused
  *     before the run starts too, so that nothing is carried out twice.
  *   - A check is carried out against the criteria text its set is for: the
@@ -39,7 +40,9 @@
  *     that threw has no record, and neither has any check after it: each is
  *     unverified, as not carried out. No word of what was thrown is kept.
  *   - If what was recorded cannot be counted as a whole, the records are
- *     counted one by one, in the sequence they were made. A record that
+ *     counted one by one, in the sequence they were made. Two records that
+ *     name one check are both left out first: which is the check's cannot
+ *     be known. A record that
  *     stands with the signed sets and the records kept before it is kept, so
  *     that what its check came to (a failure too) is reported. A record that
  *     does not is left out: its check then has no record and is unverified,
@@ -86,7 +89,8 @@ export function heldSets(given: unknown, run: OwnRun): { readonly sets: Approved
     if (!Array.isArray(given)) return { refused: ["what was handed to the run as its signed sets of approved checks is not a list"] };
     const sets: ApprovedSets = Object.freeze(Array.from(given as ApprovedSets));
     if (!sets.every((set) => isSignedSetFor(set, run))) return { refused: ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"] };
-    approvedChecksOf(sets, []);
+    // Held to what a result can carry, too: of a list a run accepts, something can always be reported.
+    if (countable(sets, []) === undefined) return { refused: ["the sets of approved checks handed to the run cannot be read or counted together"] };
     return { sets };
   } catch {
     return { refused: ["the sets of approved checks handed to the run cannot be read or counted together"] };
@@ -131,7 +135,11 @@ export async function carryOutApprovedChecks(of: {
     const carryOut = of.carryOut ?? carryOutProtectedCheck;
     carrying: for (const set of of.sets) {
       // Asked again, of this very set, now: what is carried out is what was signed for this run, or nothing is.
-      if (!isSignedSetFor(set, of.run)) return { erroredBecause: "approved-checks-not-reported", reachedLimit };
+      if (!isSignedSetFor(set, of.run)) {
+        // Nothing of it is carried out, and nothing after it. What was recorded before stands, as when a check throws.
+        threw = true;
+        break carrying;
+      }
       // The text a check is carried out against is the run's own snapshot of that id and that hash, or none.
       const snapshot = of.snapshots.find((candidate) => candidate.id === set.snapshotId && candidate.sha256 === set.snapshotSha256);
       if (snapshot === undefined) continue;
@@ -165,8 +173,20 @@ export async function carryOutApprovedChecks(of: {
   // The records cannot be counted together. One by one, then: each that stands with the sets and with those kept
   // before it is kept, and what its check came to is reported; one that does not is left out, and its check has
   // no record. Nothing of a record that is left out is read further or reported.
+  // First, though: where two records name one check, which of them is the check's cannot be known, and neither
+  // stands. (Otherwise the one made first would, and a record that says verified could put out one that says failed.)
+  const named = records.map((record) => {
+    try {
+      return typeof record.bindingSha256 === "string" ? record.bindingSha256 : undefined;
+    } catch {
+      return undefined;
+    }
+  });
   const kept: CheckRecord[] = [];
-  for (const record of records) if (countable(of.sets, [...kept, record]) !== undefined) kept.push(record);
+  records.forEach((record, index) => {
+    const twice = named[index] !== undefined && named.indexOf(named[index]) !== named.lastIndexOf(named[index]);
+    if (!twice && countable(of.sets, [...kept, record]) !== undefined) kept.push(record);
+  });
   const approvedChecks = countable(of.sets, kept);
   return approvedChecks === undefined ? { erroredBecause: "approved-checks-not-reported", reachedLimit } : { approvedChecks, erroredBecause: "approved-checks-not-carried-out", reachedLimit };
 }

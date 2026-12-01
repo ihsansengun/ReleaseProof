@@ -525,7 +525,9 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     "export function heldSets(given: unknown, run: OwnRun): { readonly sets: ApprovedSets } | { readonly refused: string[] } {",
     'if (!sets.every((set) => isSignedSetFor(set, run))) return { refused: ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"] };',
     // Asked a second time, of each set, at the moment it is carried out.
-    'if (!isSignedSetFor(set, of.run)) return { erroredBecause: "approved-checks-not-reported", reachedLimit };',
+    "if (!isSignedSetFor(set, of.run)) {",
+    // (Not a binding's hash worked out here: the field of that name in a check's record, read to find two records for one check.)
+    'return typeof record.bindingSha256 === "string" ? record.bindingSha256 : undefined;',
   ]);
   // The run asks, before anything starts, whether what it was handed are such sets, and refuses if not.
   assert.deepEqual(named(path.join("remote", "run.ts")), [
