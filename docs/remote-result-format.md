@@ -95,8 +95,10 @@ What a reader must hold to:
   without the block (below). The block does not carry the bindings, so
   nothing in it shows that a hash is the hash of a real binding or set: that
   is what the signed envelope and the sets stored at dispatch are for. A run
-  can sign an envelope when asked to ("A signed result", below); nothing
-  stores sets at dispatch yet, and nothing checks an envelope.
+  can sign an envelope when asked to ("A signed result", below). The
+  dashboard stores what a run was dispatched with, its sets among them, and
+  checks an envelope, on a local database only: nothing is hosted, and
+  nothing is trusted for it.
 
 ### How a run carries its approved checks out
 
@@ -200,8 +202,10 @@ the runner's reasons, a browser that could not be had, and the time limit.
 `run-remote --sign-result` has the run make a key of its own and sign its
 result with it. The switch is off unless it is given, and with it off the
 command writes exactly what it wrote before and makes no key. This is stage
-E2 of [design/RESULT-ENVELOPE.md](design/RESULT-ENVELOPE.md). **Nothing
-checks an envelope yet**: no server, no dashboard. The engine contacts no
+E2 of [design/RESULT-ENVELOPE.md](design/RESULT-ENVELOPE.md). **An envelope
+is checked by the dashboard only, on a local database**: it stores what a run
+was dispatched with, registers a run's key and checks an envelope. Nothing is
+hosted, and nothing is trusted for it. The engine contacts no
 server and holds no credential, with the switch on or off.
 
 **What the envelope shows, and all it shows:** that `result.json`, and each
@@ -242,7 +246,8 @@ nothing and cannot know whether its key was registered. The control process
 reads the file as soon as it is there and registers the key with the server
 before it submits anything; a server takes a key before it takes a result,
 and refuses a result signed with a key that was never registered for the
-run. Until a server exists, nothing registers a key.
+run. The dashboard's backend does this on a local database only; no hosted
+server exists, and nothing in the engine registers a key.
 
 ### The envelope
 

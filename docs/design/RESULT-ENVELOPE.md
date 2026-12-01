@@ -1,6 +1,8 @@
 # Design: the result envelope, the server's half
 
-Status: **design, with all six of its stages merged.** In the engine: stage
+Status: **design, with all six of its stages merged, but for one part of D4:
+the local end-to-end script that runs the engine is not merged (see "What was
+settled in building").** In the engine: stage
 E1 (the envelope in a module of its own, the signature check by name, the kit
 and its vectors; pull request 91, commit 3c85a53) and stage E2 (`run-remote`
 makes the run's key and signs, behind a switch that is off by default; pull
@@ -414,7 +416,8 @@ run to `failed`, writes `public.run_failures` and uses the credential up.
 **A worker that says nothing is deferred.** No function sets such a run to
 `failed`: it would have no caller and nothing to schedule it. `expires_at` is
 kept in `run_dispatches`, and the page says "No result arrived in time" for a
-run past it with no result. What it gives: the page states a fact it can read,
+run past it with no result. (That wording is not built: as built, the page
+shows nothing for a worker that says nothing.) What it gives, as designed: the page states a fact it can read,
 no verdict is made up, and a late result is refused by the expired credential.
 What it does not give: a record. The run stays `queued` or `running` in the
 database. **This narrows the owner's rule "the control plane should still
@@ -657,7 +660,7 @@ cautious way:
 - `src/lib/envelope/`: the carried kit, held to its pinned hash by a test, and
   a pure function from (envelope, key) to `stands`, `malformed` or
   `signature`. The route and the page both use it.
-- `src/lib/worker-gateway/`: the one place that opens the gateway connection.
+- `src/lib/worker/gateway.ts` (designed as `src/lib/worker-gateway/`): the one place that opens the gateway connection.
   Its address is a new server-only variable, added to `FORBIDDEN_IN_PREVIEW`
   (`src/lib/data/mode.ts`) in the pull request that adds it. As built: unset,
   the three routes answer 503; in preview they answer 404.
@@ -666,6 +669,9 @@ cautious way:
   this is written.
 - `scripts/ingest-local-run.mjs` keeps serving stub runs. A new local script
   dispatches, runs the engine, registers and submits, on the local stack only.
+  (Not merged: it is proposed in dashboard pull request 33,
+  `scripts/integration-demo/`, not merged at the time of writing. The merged
+  routes are tested with a stand-in worker.)
   The engine gets its ids and snapshots from its request file, as now. The
   credential stays in the script.
 - The run's page. **Wording**, in neutral colour, never a tick, never the
@@ -682,7 +688,8 @@ cautious way:
     shows nothing new: the page is as it was for such a result.
   - "Ended in error: the engine stopped before it could write a result." (one
     sentence per fixed reason). "This run has no verdict."
-  - "No result arrived in time. This run has no verdict."
+  - "No result arrived in time. This run has no verdict." (Not built: the
+    page shows nothing for a worker that says nothing.)
 
   A run that ended in error is shown today as "not completed"
   (`src/lib/data/progress.ts`). A test holds that the word "Failed" never
@@ -703,7 +710,7 @@ words. Each is also noted at its place above, where the note spoke of it.
   they answer 404.
 - **Very large and very small numbers.** The worker path refuses a result
   that holds a number of 1e40 or more, or one that is not zero and smaller
-  than 1e-40. (A database writes a number out in full, so a few bytes
+  than 1e-40, in either sign. (A database writes a number out in full, so a few bytes
   submitted could be stored as a very long text.) The token path is not
   changed: see "Still open for the owner" below.
 - **An error report sent again.** The identical report is answered
@@ -713,6 +720,16 @@ words. Each is also noted at its place above, where the note spoke of it.
 - **A body that is slow to arrive.** The route answers 408, `body_timeout`.
 - **The page's wording.** As quoted under "Dashboard changes". A result with
   no envelope shows nothing new.
+- **A worker that says nothing.** The wording "No result arrived in time" is
+  not built. The page shows nothing for such a run. Question 6 stays open for
+  the owner.
+- **The local end-to-end script.** The script that dispatches, runs the
+  engine, registers and submits is not in the dashboard's main. It is
+  proposed in dashboard pull request 33 (`scripts/integration-demo/`), not
+  merged at the time of writing. The merged routes are tested with a stand-in
+  worker, not the engine.
+- **The gateway's place.** `src/lib/worker/gateway.ts`, not
+  `src/lib/worker-gateway/`.
 
 ## What this proves and does not
 
@@ -760,12 +777,13 @@ reach one is tested with `has_function_privilege` in `tests/db`.
 | D1 | dashboard | Migration: `worker_api` (usage to `run_dispatcher` only), `run_dispatches`, the credential, `dispatch_run`; the token and the dispatch exclude one another; the logging check | No | merged (dashboard pull request 30, commit 6b48bba) |
 | D2 | dashboard | The carried kit, the pure signature check, the wording and its tests. No database, no route | No | merged with D4 (dashboard pull request 32, commit d8eb57d) |
 | D3 | dashboard | Migration: `worker_gateway` and its usage of `worker_api`, the claim, the error report, the envelope columns, the narrowed insert right, `submit_signed_result`; the kit's refusal vectors run against that function | Yes. Answered 1 December 2026 | merged (dashboard pull request 31, commit e5727bb) |
-| D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | Yes. Answered 1 December 2026 | merged with D2 (dashboard pull request 32, commit d8eb57d) |
+| D4 | dashboard | The gateway connection, the three routes, the page reading the new columns, the local end-to-end script | Yes. Answered 1 December 2026 | merged with D2 (dashboard pull request 32, commit d8eb57d), except the local end-to-end script that runs the engine: proposed in dashboard pull request 33 (`scripts/integration-demo/`), not merged at the time of writing. The merged routes are tested with a stand-in worker |
 
 A credential and a dispatch record are needed under every option, so E1, E2
 and D1 did not wait. D3 and D4 were to wait for the owner's answer to question
 1, which came on 1 December 2026 ("Open questions for the owner"). All six
-stages are merged; D2 was merged in one pull request with D4. CI already checks the engine out at a pinned commit, so
+stages are merged, but for D4's local end-to-end script (see its row); D2 was
+merged in one pull request with D4. CI already checks the engine out at a pinned commit, so
 D4 needs no new credential there.
 
 ## The negative suite
@@ -863,7 +881,9 @@ bytes; the same key registered twice.
    page check each time it shows a row, which answers that for what a person
    sees. What remains: whether a sweep of every stored row is also wanted
    before stage 9. *Blocked:* nothing now.
-6. **A worker that says nothing is shown, not recorded.** The page says "No
+6. **A worker that says nothing is shown, not recorded.** (As built it is
+   not shown either: the wording below is not built, and the page shows
+   nothing for such a run. The question stays open.) The page says "No
    result arrived in time"; the database keeps no record that the run ended,
    which is less than the standing rule asks. Is that enough until a
    dispatcher exists to record it? *Blocked:* nothing.
@@ -871,7 +891,8 @@ bytes; the same key registered twice.
 **Still open for the owner, found in building.**
 
 - A worker that goes silent leaves its run `queued` or `running`, with no
-  record that it failed. This is question 6, unchanged by the building.
+  record that it failed, and the page shows nothing for it. This is question
+  6, still open.
 - Whether the existing token path should refuse very large and very small
   numbers, as the worker path does. It has the same expansion of a number
   into a long text as before. It was left unchanged, to preserve the format

@@ -963,7 +963,9 @@ test("one module makes a run's key and signs, the run alone uses it, the command
   // What cannot be asked about, for any reason but that it is not there, counts as there.
   assert.deepEqual(lines(runner, /const there = /), ['const there = (name: string) => lstat(at(name)).then(() => true, (error: { code?: string }) => (error?.code === "ENOENT" ? false : true));']);
   assert.deepEqual(lines(key, /asked|= of;/), ["let asked = false;", "const again = asked;", "asked = true;", 'if (again) throw new Error("asked twice");', "const { result, outDir } = of;"]);
-  // The command looks for a key or an envelope already there before it claims the run.
+  // The command looks for a key or an envelope already there before it claims the run, and what it cannot ask
+  // about, for any reason but that it is not there, counts as there.
+  assert.deepEqual(lines(path.join(src, "cli.ts"), /const there = /), ['const there = await lstat(path.join(values.out!, name)).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT");']);
   const command = without(path.join(src, "cli.ts"));
   assert.ok(command.indexOf("for (const name of [RUN_KEY_FILE, SIGNED_ENVELOPE_FILE]) {") > 0 && command.indexOf("for (const name of [RUN_KEY_FILE, SIGNED_ENVELOPE_FILE]) {") < command.indexOf("const startable = authoriseForExecution("));
   // The command: the switch is a flag that is false unless given, read as exactly true, and handed on only then.
