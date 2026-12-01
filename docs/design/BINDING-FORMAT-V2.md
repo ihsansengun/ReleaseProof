@@ -877,7 +877,7 @@ must cover are written.
    version 2 binding stands only if it was made under this engine's
    template and safeguard versions and the hash it carries is the hash of
    the text this engine renders for it. Called by nothing; nothing carries
-   a version 2 binding out. **3b (in review):** the engine's own list of
+   a version 2 binding out. **3b (done, #81):** the engine's own list of
    questions for a binding, and that the confirmations signed are exactly
    that list. Built twice. The first building had the engine look for what
    governs a quote (the lines beside it, what introduces it, the headings
@@ -1069,7 +1069,7 @@ must cover are written.
 5. Dashboard and control plane: the approval experience above (with stage 5
    of RPAI-33), whose renderer passes the engine's vectors.
 
-   *First part (in review): the approval kit.* The rules for what an
+   *First part (done, #84): the approval kit.* The rules for what an
    approver is asked and shown (the plain-text rules, the safeguard, the
    questions, the template) are some thousand lines, and a second writing of
    them in the dashboard would differ from the first sooner or later. A
@@ -1101,6 +1101,18 @@ must cover are written.
    space, fonts): that is for the screens' own stage.
    What remains of this stage is in the dashboard: carrying the file, the
    screens, and (with stage 5 of RPAI-33) what is stored and signed.
+
+   *The words asked (in review).* `wordsAsked` hands out the fixed words of
+   the two affirmations and of each question for a binding's value. They are
+   the sentences the template writes into the text that is approved, and a
+   test holds that, for every vector that is asked and not refused, each
+   stands in that text in its place;
+   so a screen asks in the engine's words without reading them back out of
+   the text. And `questionsOf` refuses, in words of its own, a text that
+   raises more questions than a binding can carry confirmations of (40).
+   Before, such a text was asked about and could then never stand as a
+   binding; no binding that stood before is refused now, so the safeguard
+   version is unchanged.
 
 **Format version 2 is not final until stage 4 has been reviewed.** No
 version 2 approval is stored before that, so that no field is fixed before

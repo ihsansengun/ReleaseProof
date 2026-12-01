@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { wordsAsked } from "../src/remote/binding-v2.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { buildApprovalKit } from "../scripts/build-approval-kit.mts";
 import type { ApprovalVector } from "./vectors/approval-cases.ts";
@@ -25,7 +26,7 @@ test("the built kit is these exact bytes: a change of the rules it carries is se
 });
 
 /** What the kit hands on, and no more. A name added here is a decision about what a control plane is given. */
-const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "bindingV2Sha256", "bindingsV2Sha256", "confirmationProblems", "interpretationOf", "questionsOf", "sha256Hex"];
+const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "bindingV2Sha256", "bindingsV2Sha256", "confirmationProblems", "interpretationOf", "questionsOf", "sha256Hex", "wordsAsked"];
 
 test("the built kit carries nothing but the rules: it hands on these names, reaches for the schema library and a hash, and for nothing else", async () => {
   await buildApprovalKit(file);
@@ -62,5 +63,6 @@ test("the built kit gives the engine's answers for every approval vector", async
     const whole = kit.BindingV2.parse({ ...confirmed, interpretationSha256: rendered.sha256 });
     assert.equal(kit.bindingV2Sha256(whole), vector.bindingSha256, vector.name);
     assert.deepEqual(kit.FORMAT_2.problems(whole, vector.criteria), [], vector.name);
+    assert.deepEqual(kit.wordsAsked(whole), wordsAsked(whole), vector.name);
   }
 });

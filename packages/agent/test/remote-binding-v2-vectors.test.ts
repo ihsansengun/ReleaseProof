@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { BindingV2, bindingV2Sha256, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION } from "../src/remote/binding-v2.ts";
+import { BindingV2, bindingV2Sha256, CONFIRMATION_CODES, FORMAT_2, interpretationOf, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, wordsAsked } from "../src/remote/binding-v2.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { SAFEGUARD_VERSION } from "../src/remote/safeguard.ts";
 import { approvalVectors, approvalVectorsFile, approvalVectorsText, type ApprovalVector } from "./vectors/approval-cases.ts";
@@ -74,4 +74,59 @@ test("the vectors cover both answers: questions asked (none, and several) and re
   // And every code of a question is asked somewhere.
   const codes = new Set(asked.flatMap((vector) => (vector.questions.ok ? vector.questions.questions.map((question) => question.code) : [])));
   assert.deepEqual([...codes].sort(), ["condition-established", "not-a-rate", "whole-statement"]);
+});
+
+test("the words an approver is asked in are the very sentences of the text that is approved, each in its place", () => {
+  const file = JSON.parse(written) as { vectors: ApprovalVector[] };
+  let questions = 0;
+  for (const vector of file.vectors) {
+    if (!vector.questions.ok || !vector.interpretation) continue;
+    const asked = vector.questions.questions;
+    const binding = BindingV2.parse({ ...(vector.draft as object), confirmations: asked, interpretationSha256: vector.interpretation.sha256 });
+    const words = wordsAsked(binding);
+    const text = vector.interpretation.text;
+    // Each affirmation: its code in brackets on one line, its words on the next, under its own heading.
+    assert.ok(text.includes(`\nWHAT YOU AFFIRMED\n(${words.affirmed.code})\n${words.affirmed.words}\n`), vector.name);
+    const governs = text.slice(text.indexOf("\nWHAT GOVERNS THIS REQUIREMENT\n"), text.indexOf("\nWHAT IS CHECKED\n"));
+    assert.ok(governs.endsWith(`\n(${words.nothingElse.code})\n${words.nothingElse.words}\n`), vector.name);
+    // Each question that is asked: its code and its words on its own line of what was confirmed.
+    assert.deepEqual(Object.keys(words.questions).sort(), [...CONFIRMATION_CODES].sort());
+    asked.forEach((question, index) => {
+      questions += 1;
+      const line = `\nQuestion ${index + 1} of ${asked.length} (${question.code}): ${words.questions[question.code as keyof typeof words.questions]}\n`;
+      assert.ok(text.includes(line), `${vector.name}: ${question.code}`);
+    });
+    // The words are of this binding's value and of nothing else of it: a binding that differs in everything but
+    // its value is asked in the same words.
+    assert.deepEqual(wordsAsked(BindingV2.parse({ ...binding, id: "another", drawing: { within: 9 }, confirmations: [] })), words, vector.name);
+  }
+  assert.ok(questions >= 10);
+});
+
+test("a text that raises more questions than a binding can carry is refused in words of its own, and one that raises exactly as many is asked them", () => {
+  const { vectors } = JSON.parse(written) as { vectors: ApprovalVector[] };
+  const of = (conditions: number) => {
+    const quoted = `${"If a ".repeat(conditions - 1)}If the balance is 100.`;
+    const criteria = `${quoted}\n`;
+    const at = quoted.indexOf("100");
+    const draft = BindingV2.parse({ ...(vectors[0]!.draft as object), snapshotSha256: sha256Hex(criteria), quote: { start: 0, end: quoted.length }, expected: { start: at, end: at + 3, value: "100" } });
+    return { asked: questionsOf(draft, criteria), draft, criteria };
+  };
+  const most = of(40);
+  assert.ok(most.asked.ok);
+  assert.equal(most.asked.questions.length, 40);
+  // Those forty can be carried: the binding parses with them.
+  assert.equal(BindingV2.safeParse({ ...most.draft, confirmations: most.asked.questions }).success, true);
+  const over = of(41);
+  assert.deepEqual(over.asked, { ok: false, refusals: [QUESTION_REFUSALS.tooManyQuestions] });
+  // And it stands as no binding, whatever it carries.
+  assert.ok(FORMAT_2.problems(over.draft, over.criteria).length > 0);
+  // What refuses a wording outright is said first: a text with too many questions and a bound is refused for the
+  // bound, and not for how many questions it would raise.
+  const quoted = `${"If a ".repeat(45)}If the balance is at least 100.`;
+  const criteria = `${quoted}\n`;
+  const at = quoted.indexOf("100");
+  const both = questionsOf(BindingV2.parse({ ...(vectors[0]!.draft as object), snapshotSha256: sha256Hex(criteria), quote: { start: 0, end: quoted.length }, expected: { start: at, end: at + 3, value: "100" } }), criteria);
+  assert.ok(!both.ok);
+  assert.ok(both.refusals.length > 0 && !both.refusals.includes(QUESTION_REFUSALS.tooManyQuestions), both.refusals.join("; "));
 });
