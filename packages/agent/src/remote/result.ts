@@ -8,6 +8,11 @@
  * is additional. Fields can be added without a new version. A reader that
  * does not know a field leaves it alone.
  *
+ * One field is not added so: the approved checks of a run. A result that
+ * carries them is format version 2 (version 1 with that field beside the
+ * rest), because a reader that left that field alone would show the run as
+ * one that had no approved checks. No run writes version 2 yet.
+ *
  * Two things are kept apart throughout, because they are different facts:
  *
  *   OBSERVED  what the comparisons that were made showed. A comparison that
@@ -32,10 +37,17 @@ import path from "node:path";
 import { ENDPOINT_NOT_RECORDED, endpointOfPath, isEndpoint, MOST_COUNTED, plainAmount, trustedRoutes, type EvidenceRoute } from "../execute/kept.ts";
 import { assess, type RequirementStatus } from "../report/readiness.ts";
 import type { ScenarioResult, Verdict } from "../schema.ts";
+import { approvedChecksForResult, type ApprovedChecks } from "./approved-verdict.ts";
 import type { RemoteRun } from "./run.ts";
 
-/** The result contract's format version this file follows. */
+/** The result contract's format version this file follows when the run was given no approved checks. */
 export const REMOTE_RESULT_FORMAT_VERSION = 1;
+/**
+ * The format version of a result that carries the approved checks of its run (`approvedChecks`). It is version
+ * 1 with that one field more, under another number so that a reader which does not know the field refuses the
+ * file and does not show it as if the run had no approved checks.
+ */
+export const REMOTE_RESULT_FORMAT_VERSION_2 = 2;
 /** The version of the additional fields below. Raised when one of them changes meaning. */
 export const REMOTE_RESULT_SCHEMA = 1;
 
@@ -48,7 +60,8 @@ export type ExecutionStatus = "completed" | "ended early" | "nothing executed";
 export type Telemetry = "collected" | "not collected";
 
 export type RemoteResult = {
-  formatVersion: 1;
+  /** 2 exactly when `approvedChecks` is present. */
+  formatVersion: 1 | 2;
   runId: string;
   /** The engine's verdict on the run. Never "passed" while `verdictsTrusted` is false. */
   verdict: Verdict;
@@ -67,6 +80,13 @@ export type RemoteResult = {
   };
   executionStatus: ExecutionStatus;
   endedEarly?: { reason: string };
+  /**
+   * Format version 2 only. What the approved checks of the run came to, counted over the signed sets: each
+   * check by the hash of its exact binding, with its outcome and, where it says nothing, one fixed reason; the
+   * sets by their hashes; and what they come to together. It says `trusted: false`, always, for now: it is an
+   * observation, it never raises or lowers `verdict`, and `all-verified` is not a pass.
+   */
+  approvedChecks?: ApprovedChecks;
   /** What produced this file. */
   producer: { name: "releaseproof-engine"; resultSchema: number; kind: "remote-run"; executionMode: RemoteRun["executionMode"] };
   workspaceId: string;
@@ -384,14 +404,19 @@ export function remoteResult(run: RemoteRun): RemoteResult {
               ? "At least one scenario could not go on."
               : "Not everything planned was run and compared, or not every approved requirement was compared and matched.";
 
+  // The approved checks, if the run was given any: held to what the engine's own counting gives, or the result
+  // is not written at all. They stand beside the verdict, which is worked out above without them.
+  const approvedChecks = run.approvedChecks === undefined ? undefined : approvedChecksForResult(run.approvedChecks);
+
   return {
-    formatVersion: REMOTE_RESULT_FORMAT_VERSION,
+    formatVersion: approvedChecks === undefined ? REMOTE_RESULT_FORMAT_VERSION : REMOTE_RESULT_FORMAT_VERSION_2,
     runId: run.runId,
     verdict,
     verdictsTrusted: trusted,
     verdictBasis: { observed, reason: clip(reason, 600), ...(verdict !== observed ? { notTrustedBecause: NOT_TRUSTED } : {}) },
     executionStatus: executed.length === 0 ? "nothing executed" : run.endedEarly ? "ended early" : "completed",
     ...(run.endedEarly ? { endedEarly: run.endedEarly } : {}),
+    ...(approvedChecks === undefined ? {} : { approvedChecks }),
     producer: { name: "releaseproof-engine", resultSchema: REMOTE_RESULT_SCHEMA, kind: "remote-run", executionMode: run.executionMode },
     workspaceId: run.workspaceId,
     projectId: run.projectId,

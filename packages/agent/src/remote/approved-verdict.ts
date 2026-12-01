@@ -3,9 +3,13 @@
  * its result in. Design: docs/design/TRUSTED-BINDING.md, "What a run's verdict
  * is" and "Result authenticity" (stages 6 and 7, the engine's side).
  *
- * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported; a remote run reports `verdictsTrusted: false` exactly as
- * before, and what is worked out here says of itself that it is not trusted.
+ * NO RUN COUNTS ANYTHING HERE YET. A remote run is given no signed sets and
+ * carries out no approved check, so its record holds no approved checks and
+ * its result is format version 1, exactly as before. The result writer
+ * (result.ts) can carry what is counted here, as format version 2, and holds
+ * it to `approvedChecksForResult` first. A remote run reports
+ * `verdictsTrusted: false` either way, and what is worked out here says of
+ * itself that it is not trusted.
  *
  * Two things, both pure:
  *   - the standing of each approved check and of the run, counted over THE
@@ -124,6 +128,9 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
       const first = set.formatVersion === BINDING_FORMAT_VERSION;
       const hash = first ? bindingSha256(binding as unknown as Binding) : bindingV2Sha256(binding as unknown as BindingV2);
       if (known.has(hash)) throw new ApprovedChecksRefused("one binding stands in two places");
+      // One name, one binding, across every set of the run: a result names a check by it. (What authorises the
+      // sets refuses this too; it is held here again, for whatever is handed over.)
+      if ([...known.values()].some((other) => other.binding.id === binding.id)) throw new ApprovedChecksRefused("two bindings have one name");
       known.set(hash, { snapshotId: set.snapshotId, binding, first });
     }
   }
@@ -154,6 +161,17 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
       return { ...base, outcome: record.outcome, ...(record.reason === undefined ? {} : { reason: record.reason }), contradictionSeen: record.contradictionSeen };
     })
     .sort((a, b) => byCodeUnit(a.snapshotId, b.snapshotId) || byCodeUnit(a.bindingId, b.bindingId));
+  return comeTo(
+    [...sets].map((set) => ({ snapshotId: set.snapshotId, snapshotSha256: set.snapshotSha256, bindingsSha256: set.bindingsSha256, bindingFormatVersion: set.formatVersion, bindingCount: set.bindings.length })).sort((a, b) => byCodeUnit(a.snapshotId, b.snapshotId)),
+    checks,
+  );
+}
+
+/**
+ * What a list of approved checks comes to. The one place where the counts and the standing are worked out, and
+ * the one place where it is written that none of it is trusted.
+ */
+function comeTo(sets: ApprovedChecks["sets"], checks: readonly ApprovedCheck[]): ApprovedChecks {
   const count = (outcome: ApprovedCheck["outcome"]) => checks.filter((check) => check.outcome === outcome).length;
   const counts = { total: checks.length, verified: count("verified"), failed: count("failed"), unverified: count("unverified") };
   const standing = counts.failed > 0 ? "some-failed" : counts.total > 0 && counts.verified === counts.total ? "all-verified" : "unverified";
@@ -161,10 +179,104 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
     version: 1,
     trusted: false,
     standing,
-    sets: [...sets].map((set) => ({ snapshotId: set.snapshotId, snapshotSha256: set.snapshotSha256, bindingsSha256: set.bindingsSha256, bindingFormatVersion: set.formatVersion, bindingCount: set.bindings.length })).sort((a, b) => byCodeUnit(a.snapshotId, b.snapshotId)),
+    sets,
     checks,
     counts,
   };
+}
+
+// ---- what a result carries of it ---------------------------------------------
+
+const Hash = z.string().regex(/^[0-9a-f]{64}$/);
+const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+const FormatVersion = z.union([z.literal(BINDING_FORMAT_VERSION), z.literal(BINDING_FORMAT_VERSION_2)]);
+/** The most approved checks one result carries. More is refused, not cut: a result says of every check what it came to, or nothing. */
+export const MAX_CHECKS_IN_A_RESULT = 500;
+
+/** The shape of what `approvedChecksOf` gives, as a result carries it. Nothing else may stand in it. */
+const ApprovedChecksShape = z.strictObject({
+  version: z.literal(1),
+  trusted: z.literal(false),
+  standing: z.enum(["all-verified", "some-failed", "unverified"]),
+  sets: z.array(z.strictObject({ snapshotId: Id, snapshotSha256: Hash, bindingsSha256: Hash, bindingFormatVersion: FormatVersion, bindingCount: z.number().int().min(0).max(MAX_CHECKS_IN_A_RESULT) })).max(MAX_CHECKS_IN_A_RESULT),
+  checks: z
+    .array(
+      z.strictObject({
+        snapshotId: Id,
+        bindingId: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/),
+        bindingSha256: Hash,
+        bindingFormatVersion: FormatVersion,
+        outcome: z.enum(["verified", "failed", "unverified"]),
+        reason: z.enum([...UNVERIFIED_REASONS, NOT_CARRIED_OUT] as [string, ...string[]]).optional(),
+        contradictionSeen: z.boolean(),
+      }),
+    )
+    .max(MAX_CHECKS_IN_A_RESULT),
+  counts: z.strictObject({ total: z.number().int().min(0), verified: z.number().int().min(0), failed: z.number().int().min(0), unverified: z.number().int().min(0) }),
+});
+
+/**
+ * What a result may carry as the approved checks of its run: something of the shape `approvedChecksOf` gives,
+ * that is consistent with itself, whoever built the record it stands in. A copy is given back, made from what
+ * was read, so that what was judged here is what is written.
+ *
+ * What this cannot hold: that a hash is the hash of a binding or of a set. The bindings are not here, so a
+ * block with hashes of nothing real passes. And `approvedChecksOf`, handed sets that were never authorised
+ * (an id or a hash that is not one), can give something this refuses: that fails closed.
+ *
+ * Refused (the whole, never a part): anything that is not that shape; anything that says it is trusted; counts
+ * or a standing that are not what the checks listed come to; a check of a snapshot with no set, of another
+ * format than its set, listed twice, or out of sequence; a set whose count is not the number of its checks; an
+ * outcome and a reason that do not fit; a failure that saw no contradiction; two checks of one name; two
+ * sets of one hash; an empty set whose hash is not the hash of nothing.
+ */
+export function approvedChecksForResult(given: unknown): ApprovedChecks {
+  const refuse = (why: string): never => {
+    throw new ApprovedChecksRefused(`what was handed over as the approved checks of a run cannot be carried by a result: ${why}`);
+  };
+  const shaped = ApprovedChecksShape.safeParse(given);
+  if (!shaped.success) return refuse("it is not what the engine counts");
+  const read = shaped.data;
+  const sets = new Map(read.sets.map((set) => [set.snapshotId, set]));
+  if (sets.size !== read.sets.length) refuse("there are two sets for one snapshot");
+  if (read.sets.some((set, index) => index > 0 && byCodeUnit(read.sets[index - 1].snapshotId, set.snapshotId) >= 0)) refuse("its sets are not in sequence");
+  if (new Set(read.checks.map((check) => check.bindingSha256)).size !== read.checks.length) refuse("one check is listed twice");
+  if (new Set(read.checks.map((check) => check.bindingId)).size !== read.checks.length) refuse("two checks have one name");
+  // A set that holds nothing has the hash of nothing, and no two sets that hold something have one hash: a
+  // binding names its snapshot, so the same bindings cannot stand in two sets.
+  const held = read.sets.filter((set) => set.bindingCount > 0).map((set) => set.bindingsSha256);
+  if (new Set(held).size !== held.length) refuse("two sets have one hash");
+  for (const set of read.sets) if (set.bindingCount === 0 && set.bindingsSha256 !== (set.bindingFormatVersion === BINDING_FORMAT_VERSION ? bindingsSha256([]) : bindingsV2Sha256([]))) refuse("a set that holds nothing does not have the hash of nothing");
+  read.checks.forEach((check, index) => {
+    const set = sets.get(check.snapshotId);
+    if (!set || set.bindingFormatVersion !== check.bindingFormatVersion) refuse("a check is of no set listed");
+    if ((check.outcome === "unverified") !== (check.reason !== undefined)) refuse("an outcome and its reason do not fit");
+    if (check.outcome === "failed" && !check.contradictionSeen) refuse("a failure saw no contradiction");
+    // Version 1 is not carried out by this engine: such a check says so, or that it was not carried out, and nothing else.
+    if (check.bindingFormatVersion === BINDING_FORMAT_VERSION && (check.outcome !== "unverified" || (check.reason !== "version-1-not-carried-out" && check.reason !== NOT_CARRIED_OUT) || check.contradictionSeen)) refuse("a check of the first format says it was carried out");
+    if (check.bindingFormatVersion !== BINDING_FORMAT_VERSION && check.reason === "version-1-not-carried-out") refuse("an outcome and its reason do not fit");
+    if (check.reason === NOT_CARRIED_OUT && check.contradictionSeen) refuse("a check that was not carried out saw nothing");
+    const before = read.checks[index - 1];
+    if (before && (byCodeUnit(before.snapshotId, check.snapshotId) || byCodeUnit(before.bindingId, check.bindingId)) > 0) refuse("its checks are not in sequence");
+  });
+  for (const set of read.sets) if (read.checks.filter((check) => check.snapshotId === set.snapshotId).length !== set.bindingCount) refuse("a set does not list as many checks as it holds");
+  // Made again from what was read, and counted again: what is written is what these checks come to.
+  const stated = comeTo(
+    read.sets.map((set) => ({ snapshotId: set.snapshotId, snapshotSha256: set.snapshotSha256, bindingsSha256: set.bindingsSha256, bindingFormatVersion: set.bindingFormatVersion, bindingCount: set.bindingCount })),
+    read.checks.map((check) => ({
+      snapshotId: check.snapshotId,
+      bindingId: check.bindingId,
+      bindingSha256: check.bindingSha256,
+      bindingFormatVersion: check.bindingFormatVersion,
+      outcome: check.outcome,
+      ...(check.reason === undefined ? {} : { reason: check.reason as ApprovedCheckReason }),
+      contradictionSeen: check.contradictionSeen,
+    })),
+  );
+  const { counts } = stated;
+  if (counts.total !== read.counts.total || counts.verified !== read.counts.verified || counts.failed !== read.counts.failed || counts.unverified !== read.counts.unverified) refuse("its counts are not those of its checks");
+  if (stated.standing !== read.standing) refuse("its standing is not what its checks come to");
+  return stated;
 }
 
 // ---- the envelope a result is signed in -----------------------------------------

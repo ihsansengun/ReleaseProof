@@ -34,6 +34,7 @@ import { validatePlan } from "../validate.ts";
 import { isStartable, type AuthoritativeSnapshot, type StartableRun } from "./authority.ts";
 import { RemoteRequestRefused, type AdmittedRun } from "./request.ts";
 import { remoteResult, REMOTE_VIEWPORT } from "./result.ts";
+import type { ApprovedChecks } from "./approved-verdict.ts";
 
 /** The longest quote of approved text a requirement may carry. */
 const MAX_QUOTE = 600;
@@ -167,6 +168,12 @@ export type RemoteRun = {
   results: ScenarioResult[];
   /** Why the run stopped before running everything planned. Absent when it did not. */
   endedEarly?: { reason: string };
+  /**
+   * What the approved checks of the run came to, as `approvedChecksOf` counted them over the signed sets.
+   * Present only for a run that was given signed sets of approved checks. NO RUN SETS THIS YET: a remote run
+   * is not given such sets and carries out no approved check. It says of itself that it is not trusted.
+   */
+  approvedChecks?: ApprovedChecks;
   startedAt: string;
   durationMs: number;
 };

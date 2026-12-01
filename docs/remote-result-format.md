@@ -18,9 +18,15 @@ The file follows the result contract's **format version 1**: `formatVersion`,
 additional and versioned on its own by `producer.resultSchema` (now `1`).
 Adding a field needs no new version; changing what a field means does.
 
+A run that was given signed sets of approved checks writes **format version
+2**: version 1, field for field, with `approvedChecks` beside it (below). It
+has another number so that a reader which does not know the field refuses the
+file, and does not show the run as one that had no approved checks. **No run
+writes version 2 yet**: a remote run is not given such sets.
+
 | Field | Meaning |
 | --- | --- |
-| `formatVersion` | `1`. |
+| `formatVersion` | `1`, or `2` exactly when `approvedChecks` is present. |
 | `runId`, `workspaceId`, `projectId` | The run, as the approved request named it. |
 | `verdict` | The engine's verdict on the run: `passed`, `failed`, `errored`, `blocked` or `unverified`. |
 | `verdictsTrusted` | Whether `passed` and `verified` in this file are statements about the approved requirements. **`false` for every run for now.** |
@@ -41,6 +47,43 @@ Adding a field needs no new version; changing what a field means does.
 | `evidenceLimits.leftOut` | How many pictures, console entries and network entries the size limits left out. |
 | `evidence[]` | `{ id, label, mediaType, path, scenarioId }`: files the run wrote, by a path inside the output directory. `id` is in the form the result contract asks of an evidence id, and is the same for the same file of the same run. The file itself is not in `result.json`. |
 | `extensions` | For fields a later engine adds before they are part of this schema. |
+
+## Approved checks (format version 2)
+
+`approvedChecks` is what the approved checks of the run came to, counted over
+**the signed sets** and never over anything a plan lists
+(design: `docs/design/TRUSTED-BINDING.md`, "What a run's verdict is").
+
+| Field | Meaning |
+| --- | --- |
+| `version` | `1`. |
+| `trusted` | **`false`, always, for now.** Nothing in the engine can write another value. |
+| `standing` | `all-verified` (at least one check, and every one verified), `some-failed` (at least one failed) or `unverified` (anything else, an empty run included). |
+| `sets[]` | `{ snapshotId, snapshotSha256, bindingsSha256, bindingFormatVersion, bindingCount }`: each signed set, by its hashes. In the sequence of `snapshotId`. |
+| `checks[]` | `{ snapshotId, bindingId, bindingSha256, bindingFormatVersion, outcome, reason?, contradictionSeen }`. One for every binding of every set. `outcome` is `verified`, `failed` or `unverified`; `reason` is present exactly when it is `unverified`, and is one of the runner's fixed reasons or `not-carried-out`. In the sequence of `snapshotId`, then `bindingId`. |
+| `counts` | `{ total, verified, failed, unverified }`, of `checks`. |
+
+What a reader must hold to:
+
+- While `trusted` is false, all of this is an observation. `all-verified`
+  is **not** a pass and must never be shown as one, and `verified` on a check
+  is not a verified requirement. `verdict`, `verdictsTrusted`, `coverage` and
+  `requirements` are worked out without it and say what they said before.
+- `all-verified` means "all N approved checks verified". It does not mean
+  that all criteria hold: a sentence nobody bound is not checked.
+- A check is identified by `bindingSha256`, the hash of the exact binding it
+  rested on. The result carries no text of the requirement: what a check
+  rested on is shown from the stored binding with that hash, not from
+  whatever now has the same name.
+- `contradictionSeen` in a check that is `unverified` is "a contradiction
+  was seen, preconditions not established". It is not a failure.
+- The engine writes this block only in the shape its own counting gives, and
+  consistent with itself. A record whose block is anything else (it says it
+  is trusted, its counts or standing are not those of its checks, a check or
+  a name is listed twice or belongs to no set) writes no result at all. The
+  block does not carry the bindings, so nothing in it shows that a hash is
+  the hash of a real binding or set: that is what the signed envelope and
+  the sets stored at dispatch are for, and neither exists yet.
 
 ## Whose words are in it
 
