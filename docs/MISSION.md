@@ -50,8 +50,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Binding format V2, stage 4b | Signed sets of version 2 may be handed to the runner; version 1 is known and no longer carried out; the runner's suite, the protected path's suite and both demonstrations carry out version 2 | merged (#83) |
 | Binding format V2, stage 5, first part | The approval kit: the engine's own rules for what an approver is asked and shown, built into one file for the dashboard to carry, with a set of vectors (drafts, the questions or refusals, the rendered text and its hashes) that hold the file and the engine together. No screen, nothing stored, nothing signed | merged (#84) |
 | Binding format V2, stage 5, in the dashboard | The dashboard carries the kit (held to the engine's pinned hash and its 29 vectors) and lays out, for one proposed check, the engine's reasons for refusing it or the exact text to approve with the engine's questions. What governs a requirement, the affirmations and the answers are the approver's and are never taken from a draft. No page, nothing stored, nothing signed | merged (dashboard #21) |
-| Binding format V2, stage 5: the words asked | The kit hands on the fixed words of the two affirmations and of each question (the very sentences of the text that is approved), so that a screen asks in the engine's words. A text that raises more questions than a binding can carry (40) is refused in words of its own, where before it could be asked about and then never stand | in review |
-| Trusted verification, the rest | Binding format V2 stage 5; storing and approving bindings (dashboard and database); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
+| Binding format V2, stage 5: the words asked | The kit hands on the fixed words of the two affirmations and of each question (the very sentences of the text that is approved), so that a screen asks in the engine's words. A text that raises more questions than a binding can carry (40) is refused in words of its own, where before it could be asked about and then never stand | merged (#85; the dashboard takes it: dashboard #23) |
+| Trusted checks, stage 5: what is stored | In the dashboard's database: the criteria text as written, numbered and hashed by the database, with an owner's approval and its withdrawal; and proposed checks, an owner's approval of one (the check as approved, the text shown, what was affirmed and confirmed) and its withdrawal. The database holds what it can; the engine's rules are not in it, and what issues a statement for a run must check again. No run reads any of it, nothing is signed, and none of it is applied to a hosted database | merged (dashboard #22, #24) |
+| Trusted verification, the rest | The server-side step that proposes and approves a check with the engine's rules, and the screens (the rest of stage 5); the result format that carries the approved checks; the worker's credential and the server component for the envelope; review of the whole | not started |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -153,12 +154,13 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    signed result (done, #74).
 2. The protected path over https (done, #72: three parts together against stand-in applications; the shop
    itself has not been run over https).
-3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database); result format
-   version; the signed result envelope; independent review of the whole. Stage 9 (activation) is the owner's.
+3. TRUSTED-BINDING stages 5 to 8: store, propose and approve bindings (dashboard and database; of this, what
+   is stored is done: dashboard #22, #24); result format version; the signed result envelope; independent
+   review of the whole. Stage 9 (activation) is the owner's.
 4. BINDING-FORMAT-V2 stages 2 to 5: 2 to 4 are done (4b: #83). Of 5, the approval kit is done (#84), the
-   dashboard carries it (dashboard #21), and the kit's handing on of the fixed words of the affirmations and
-   questions is in review; the dashboard then takes the new kit. The screens follow, and with item 3 what is
-   stored and signed.
+   dashboard carries it (dashboard #21), the kit hands on the fixed words of the affirmations and questions
+   (#85), and the dashboard has taken that kit (dashboard #23). The screens follow, and with item 3 what is
+   signed.
 5. The customer workflow on the protected path: ticket and pull request in, GitHub Check and dashboard out.
 6. Product readiness: limits, costs, credentials handling.
 
@@ -180,15 +182,17 @@ page, so on the shop a wrong value is reported as "seen, unverified" and not as 
 fail, the approver would have to say which reads a page may give up (a field of the binding, format version
 2). Until the owner decides, the conservative rule stands.
 
-## What stands between this and a trusted result (29 November 2026)
+## What stands between this and a trusted result (29 November 2026; gate 2 as of 1 December)
 
 Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run uses any of the parts above.
 
 1. **The approval screens** (binding format version 2, stage 5). The engine's part up to there is done: 3b,
    4a, 4b (version 2 is what the runner carries out; version 1 is not carried out) and the approval kit.
 2. **Bindings stored, proposed and approved** in the dashboard and its database (TRUSTED-BINDING stage 5).
-   The database work has not been tried on this machine; the hosted database is not to be touched without
-   the owner's approval.
+   The tables exist (dashboard #22, #24) and are tested on a local database; the hosted database is not to
+   be touched without the owner's approval. Still to do: the server-side step that proposes and approves a
+   check with the engine's rules, and the screens. Whatever issues a signed statement for a run must check
+   what is stored with the engine's rules again: an owner can write a row without the dashboard.
 3. **A result that carries the approved checks** (a new result format version), the dashboard's ingestion of
    it, and its rendering, untrusted (stage 6). The engine's counting exists; the format does not.
 4. **The envelope's other half** (stage 7): a credential of the worker's own, registration of the run's key,
@@ -238,7 +242,12 @@ Nothing below is done; each is a gate. Trusted verdicts are disabled, and no run
   screen exists yet, and none that shows marks is built before the owner has decided.
 - Whether the approver signs what an act's request must carry (proposed in place of the withdrawn form-bound
   rule), and whether the approver may list reads a page may give up, so that such a page can be reported failed.
-
+- **How a person's data is erased** (new, 1 December 2026). A user who wrote a criteria revision, proposed a
+  check, approved or withdrew cannot be removed while the record stands, because the records are kept for
+  good. To be settled before real people use it; today every account is synthetic.
+- **Applying the new tables to a hosted database** (dashboard migrations of 1 December 2026): done only with
+  the owner's approval, given each time, whoever carries it out, as before. Not asked for yet: nothing uses
+  them.
 - Activation of trusted verdicts (never without explicit approval).
 - A budget for paid model calls, when the workflow needs them.
 - The Fly.io token for the approved hosting test.
