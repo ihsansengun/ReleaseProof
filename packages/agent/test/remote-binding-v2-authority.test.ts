@@ -1,5 +1,6 @@
 // Binding format version 2, stage 3 (first part): its hashes, and a statement that names it. A set of version 2
-// bindings can be found to be the set that was signed; nothing carries one out. Design: docs/design/BINDING-FORMAT-V2.md.
+// bindings can be found to be the set that was signed. (Nothing here carries one out: a remote run that is handed
+// such a set does, and remote-run-approved.test.ts holds that.) Design: docs/design/BINDING-FORMAT-V2.md.
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { test } from "node:test";

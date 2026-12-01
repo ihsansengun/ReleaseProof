@@ -21,18 +21,24 @@ Adding a field needs no new version; changing what a field means does.
 A run that was given signed sets of approved checks writes **format version
 2**: version 1, field for field, with `approvedChecks` beside it (below). It
 has another number so that a reader which does not know the field refuses the
-file, and does not show the run as one that had no approved checks. **No run
-writes version 2 yet**: a remote run is not given such sets.
+file, and does not show the run as one that had no approved checks. A run
+that was given no such sets writes version 1, byte for byte as before.
+
+**Who gives a run signed sets.** Only the `run-remote` command, when it is
+handed a file of binding statements (`--approved-checks`) that verify
+against the trusted keys for that run. No worker, no control plane and no
+hosted service does so yet. What such a run reports of its checks is not
+trusted (below).
 
 | Field | Meaning |
 | --- | --- |
 | `formatVersion` | `1`, or `2` exactly when `approvedChecks` is present. |
 | `runId`, `workspaceId`, `projectId` | The run, as the approved request named it. |
-| `verdict` | The engine's verdict on the run: `passed`, `failed`, `errored`, `blocked` or `unverified`. |
+| `verdict` | The engine's verdict on the run: `passed`, `failed`, `errored`, `blocked` or `unverified`. `errored`, whatever the comparisons showed, for a run whose approved checks could not be carried out or counted (below). |
 | `verdictsTrusted` | Whether `passed` and `verified` in this file are statements about the approved requirements. **`false` for every run for now.** |
-| `verdictBasis` | `observed`: what the comparisons alone give by the same rule. `reason`. `notTrustedBecause`: set when `verdict` differs from `observed`. |
+| `verdictBasis` | `observed`: what the comparisons alone give by the same rule. `reason`. `notTrustedBecause`: set when `verdict` differs from `observed`; in a run that ended in error it says that, in fixed words. |
 | `executionStatus` | `completed`, `ended early` or `nothing executed`. How far the run got. A separate fact from the verdict. |
-| `endedEarly.reason` | Present when the run stopped before doing everything planned. |
+| `endedEarly.reason` | Present when the run stopped before doing everything planned or approved: it reached its time limit (in its scenarios or in its approved checks), or it ended in error over its approved checks. |
 | `producer` | `{ name, resultSchema, kind: "remote-run", executionMode }`. |
 | `target`, `snapshots` | Where the run went, and the approved criteria snapshots it used, each with its hash and approver. |
 | `coverage` | Requirements by status, `observedOnly`, and scenarios planned, executed and not executed. |
@@ -80,10 +86,81 @@ What a reader must hold to:
 - The engine writes this block only in the shape its own counting gives, and
   consistent with itself. A record whose block is anything else (it says it
   is trusted, its counts or standing are not those of its checks, a check or
-  a name is listed twice or belongs to no set) writes no result at all. The
-  block does not carry the bindings, so nothing in it shows that a hash is
-  the hash of a real binding or set: that is what the signed envelope and
-  the sets stored at dispatch are for, and neither exists yet.
+  a name is listed twice or belongs to no set) gives an errored result
+  without the block (below). The block does not carry the bindings, so
+  nothing in it shows that a hash is the hash of a real binding or set: that
+  is what the signed envelope and the sets stored at dispatch are for, and
+  neither exists yet.
+
+### How a run carries its approved checks out
+
+After its recorded scenarios, one check after another, each by the engine
+itself in a browser that can reach nothing but the target
+(`docs/design/NETWORK-CHECKPOINT.md`). There is no other browser for an
+approved check: where that one cannot be had, the check is `unverified` with
+the reason `browser-not-had` and nothing is asked of the application.
+
+- The run carries out only sets that came out of the engine's own check of
+  the signed statements, for that very run. Anything else handed to it is
+  refused before the run starts.
+- A check is carried out against the criteria text its set is for: the run's
+  own snapshot of that id and hash.
+- A binding of format version 1 is never carried out. Its check is
+  `unverified` with the reason `version-1-not-carried-out`.
+- The run's time limit covers its checks. A check that was not started
+  because the limit was reached is `unverified` with the reason
+  `not-carried-out`, a check that is started is given no longer than what is
+  left, and the run says it ended early (`endedEarly`, and so
+  `verdictBasis.observed` is not `passed`).
+- A missing observation is never a failure: a check that was not carried
+  out, or was cut short, is `unverified`.
+
+### A run whose approved checks could not be carried out or counted
+
+The owner's decision of 1 December 2026: such a run still writes a result,
+and the result says explicitly that the run ended in error. It is never left
+out, no check that was not carried out is shown as verified or failed, and
+what a check that was carried out came to is not thrown away.
+
+Nothing in such a result is a pass: `verdict` is `errored`, no requirement
+is `verified` (`verdictsTrusted` is `false`), and a `verified` check in the
+block is an observation, as in any other run.
+
+This is the case when carrying a check out throws, when what was recorded
+cannot be counted over the signed sets, or when what was counted is not
+something a result may carry. Then:
+
+| Field | Value |
+| --- | --- |
+| `verdict` | `errored`, whatever the comparisons showed. |
+| `verdictBasis.observed` | What the comparisons alone showed, as in any other run. A mismatch stays `failed` here. |
+| `verdictBasis.reason` | One of the two fixed sentences below, then "The comparisons alone:" and the reason the comparisons give. |
+| `verdictBasis.notTrustedBecause` | Present when `verdict` differs from `observed`: "The run ended in error, so what the comparisons alone showed is not taken as its verdict." |
+| `endedEarly.reason` | The same fixed sentence, unless the run had already reached its time limit, which is then kept. |
+| `executionStatus` | `ended early`, or `nothing executed` if no scenario ran. |
+| `approvedChecks` | Every check of the signed sets. A check that was carried out to its end before the error keeps what it came to, as counted: `verified`, `failed` or `unverified` with its reason. The check in which the error arose, and every check after it, has no record and is `unverified` with the reason `not-carried-out`. If what was recorded cannot be counted at all, nothing in it is vouched for, and every check is `unverified` with the reason `not-carried-out`. `trusted` is `false`, as always. |
+| `coverage`, `requirements`, `steps` | Unchanged: what the scenarios that ran found. |
+
+The fixed sentences. Nothing of what went wrong, of a page, of a path or of
+a binding is in them, or anywhere else in the file:
+
+- With the checks listed (format version 2): "The run ended in error: not
+  all of its approved checks could be carried out or counted. A check that
+  was not carried out is reported as unverified, not carried out."
+- If not even that can be counted (the sets themselves are refused by the
+  counting): the result is **format version 1**, without `approvedChecks`,
+  and says "The run ended in error: its approved checks could not be carried
+  out or counted, and could not be reported. This result does not list
+  them."
+
+`remote-run.json` says the same with `erroredBecause`
+(`approved-checks-not-carried-out` or `approved-checks-not-reported`). Both
+files are made whole before either is written. If writing itself fails,
+neither is left behind, and the command ends with an error: recording that
+such a run ended in error is then the control plane's to do.
+
+Not an error, and reported as it is: a check that is `unverified` for any of
+the runner's reasons, a browser that could not be had, and the time limit.
 
 ## Whose words are in it
 
@@ -152,8 +229,9 @@ While `verdictsTrusted` is `false`:
   reason begins "Observed, not verified."
 - A mismatch (`failed`) and a blocked run are reported as they are. So would
   an application error (`errored`) be; a remote run does not yet produce that
-  verdict, which the pull-request path arrives at by running a scenario
-  twice.
+  verdict from its scenarios, which the pull-request path arrives at by
+  running a scenario twice. A remote run is `errored` in one case: its
+  approved checks could not be carried out or counted (above).
 
 A reader must not show a result with `verdictsTrusted: false` as "Passed" or
 "Ready for release", whatever else the file holds. Showing `verdict` as it is
@@ -161,7 +239,11 @@ already satisfies this.
 
 ## The run-level verdict
 
-First match wins: `failed`, `errored`, `blocked`, `unverified`, `passed`.
+A run that ended in error over its approved checks is `errored`, before
+anything else: what its comparisons showed, a mismatch included, is in
+`verdictBasis.observed`. Otherwise the approved checks never raise or lower
+the verdict, and for the comparisons the first match wins: `failed`,
+`errored`, `blocked`, `unverified`, `passed`.
 
 `passed` needs all of: the very scenarios planned ran, each once, and made
 every comparison planned; none is blocked in the plan and none was dropped

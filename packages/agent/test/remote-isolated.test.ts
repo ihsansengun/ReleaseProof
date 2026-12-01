@@ -1,5 +1,6 @@
-// RPAI-33: a browser that can reach nothing but the network checkpoint. Nothing here is used by a run or by the
-// check runner, and a test below holds a tripwire on that. Applications are made here; no model is involved.
+// RPAI-33: a browser that can reach nothing but the network checkpoint. One part of the engine uses it: the one
+// that carries an approved check out in it, for a remote run that was given signed sets. A test below holds a
+// tripwire on that. Applications are made here; no model is involved.
 //
 // Whether a network namespace can be made depends on the machine. Where it can, these tests show the browser
 // cannot get out. Where it cannot, they show that no browser is started, and say so.
@@ -730,10 +731,13 @@ describe("when the browser cannot be isolated, none is started", () => {
   });
 });
 
-test("the isolated browser is used by no run: only by the part that carries a check out in it, which no run calls", async () => {
+test("the isolated browser is used only by the part that carries a check out in it, which a remote run calls for the signed sets it is given", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const remote = path.join(root, "packages", "agent", "src", "remote");
-  const own = [path.join(remote, "isolated.ts"), path.join(remote, "isolated-inside.mjs"), path.join(remote, "isolated-confined.mjs"), path.join(root, "packages", "agent", "test", "remote-isolated.test.ts"), path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts"), path.join(remote, "protected-check.ts"), path.join(root, "packages", "agent", "test", "remote-protected-check.test.ts")];
+  const own = [path.join(remote, "isolated.ts"), path.join(remote, "isolated-inside.mjs"), path.join(remote, "isolated-confined.mjs"), path.join(root, "packages", "agent", "test", "remote-isolated.test.ts"), path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts"), path.join(remote, "protected-check.ts"), path.join(root, "packages", "agent", "test", "remote-protected-check.test.ts"),
+    // The test of a run that carries its approved checks out for real asks whether such a browser can be had here, and no more.
+    path.join(root, "packages", "agent", "test", "remote-protected-check-run.test.ts")];
+  assert.doesNotMatch(await readFile(own.at(-1)!, "utf8"), /launchIsolatedBrowser|IsolationRefused/);
   assert.ok(own.every((file) => existsSync(file)));
   let files = 0;
   for (const file of await readdir(root, { recursive: true })) {

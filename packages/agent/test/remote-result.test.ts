@@ -3,8 +3,8 @@
 // not trusted. Built from hand-made run records: no browser, no model.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ApprovedChecksRefused, type ApprovedChecks } from "../src/remote/approved-verdict.ts";
-import { evidenceIdOf, filesThatMayLeave, remoteResult, REMOTE_RESULT_FORMAT_VERSION, REMOTE_RESULT_FORMAT_VERSION_2 } from "../src/remote/result.ts";
+import type { ApprovedChecks } from "../src/remote/approved-verdict.ts";
+import { ERRORED_REASONS, evidenceIdOf, filesThatMayLeave, remoteResult, REMOTE_RESULT_FORMAT_VERSION, REMOTE_RESULT_FORMAT_VERSION_2 } from "../src/remote/result.ts";
 import { LEAKED_BEFORE, LEAKED_PATHS, SECRETS_BEFORE } from "./leaked-before.ts";
 
 const RUN_ID = "a0000000-0000-4000-8000-000000000410";
@@ -302,14 +302,84 @@ test("approved checks never raise or lower the verdict, and all of them verified
   assert.equal(all.coverage.requirements.verified, 0);
 });
 
-test("a record whose approved checks are not what the engine counts writes no result at all", () => {
+test("a record whose approved checks are not what the engine counts still gives a result: errored, of format version 1, saying they could not be reported", () => {
+  // (Until 1 December 2026 such a record gave no result at all. The owner decided otherwise: an explicit errored
+  // result with a safe reason, and nothing of the block that could not be carried.)
   const run = record([scenario("S1", "passed", 160)]);
+  const plain = remoteResult(run);
   const trusted = { ...approved(["verified"]), trusted: true } as unknown as ApprovedChecks;
   const inflated = { ...approved(["verified", "unverified"]), standing: "all-verified" } as ApprovedChecks;
   const extra = { ...approved(["verified"]), note: "<script>" } as unknown as ApprovedChecks;
   for (const approvedChecks of [trusted, inflated, extra, null as unknown as ApprovedChecks, "all-verified" as unknown as ApprovedChecks]) {
-    assert.throws(() => remoteResult({ ...run, approvedChecks }), ApprovedChecksRefused);
+    const result = remoteResult({ ...run, approvedChecks });
+    assert.equal(result.formatVersion, REMOTE_RESULT_FORMAT_VERSION);
+    assert.equal("approvedChecks" in result, false);
+    assert.equal(result.verdict, "errored");
+    assert.equal(result.verdictsTrusted, false);
+    // What the comparisons alone showed is still said, as an observation, and is not the verdict.
+    assert.deepEqual(result.verdictBasis, { observed: "passed", reason: `${ERRORED_REASONS.notReported} The comparisons alone: Every planned scenario ran and every comparison matched.`, notTrustedBecause: ERRORED_REASONS.observedNotTaken });
+    assert.equal(result.executionStatus, "ended early");
+    assert.deepEqual(result.endedEarly, { reason: ERRORED_REASONS.notReported });
+    assert.doesNotMatch(JSON.stringify(result), /<script>|all-verified|"trusted"/);
+    // Everything else is what the run without the block says.
+    const { verdict: _v, verdictBasis: _b, executionStatus: _s, endedEarly: _e, ...rest } = result;
+    const { verdict: _pv, verdictBasis: _pb, executionStatus: _ps, ...before } = plain;
+    assert.deepEqual(rest, before);
   }
+});
+
+test("a record that says its approved checks could not all be carried out gives an errored result, which carries each check as it was counted", () => {
+  const notCarriedOut = (count: number): ApprovedChecks => {
+    const block = approved(Array.from({ length: count }, () => "unverified" as const));
+    return { ...block, checks: block.checks.map((check) => ({ ...check, reason: "not-carried-out" as const })) };
+  };
+  for (const [results, observed, alone] of [
+    [[scenario("S1", "passed", 160)], "passed", "Every planned scenario ran and every comparison matched."],
+    [[scenario("S1", "failed", 60)], "failed", "At least one comparison did not match."],
+    [[scenario("S1", "blocked", null)], "blocked", "At least one scenario could not go on."],
+  ] as const) {
+    const run = record([...results]);
+    const carried = remoteResult({ ...run, approvedChecks: notCarriedOut(2), erroredBecause: "approved-checks-not-carried-out" });
+    assert.equal(carried.formatVersion, REMOTE_RESULT_FORMAT_VERSION_2);
+    assert.equal(carried.verdict, "errored");
+    assert.deepEqual(carried.verdictBasis, { observed, reason: `${ERRORED_REASONS.notCarriedOut} The comparisons alone: ${alone}`, notTrustedBecause: ERRORED_REASONS.observedNotTaken });
+    assert.deepEqual(carried.approvedChecks, notCarriedOut(2));
+    assert.deepEqual(carried.endedEarly, { reason: ERRORED_REASONS.notCarriedOut });
+    // The requirements and the coverage are those of the scenarios that ran, as they are without the error.
+    assert.deepEqual([carried.requirements, carried.coverage, carried.steps], [remoteResult(run).requirements, remoteResult(run).coverage, remoteResult(run).steps]);
+
+    // Checks that were carried out to their end before the error keep what they came to, verified or failed:
+    // the block is reported as counted and never changed. The run is errored all the same, and nothing is a pass.
+    for (const block of [approved(["verified", "unverified"]), approved(["failed"]), approved(["verified", "verified"]), approved(["unverified"])]) {
+      const kept = remoteResult({ ...run, approvedChecks: block, erroredBecause: "approved-checks-not-carried-out" });
+      assert.equal(kept.formatVersion, REMOTE_RESULT_FORMAT_VERSION_2);
+      assert.deepEqual(kept.approvedChecks, block);
+      assert.equal(kept.approvedChecks!.trusted, false);
+      assert.equal(kept.verdict, "errored");
+      assert.equal(kept.verdictsTrusted, false);
+      assert.equal(kept.coverage.requirements.verified, 0);
+      assert.equal(kept.verdictBasis.reason, `${ERRORED_REASONS.notCarriedOut} The comparisons alone: ${alone}`);
+      assert.equal(kept.verdictBasis.notTrustedBecause, ERRORED_REASONS.observedNotTaken);
+    }
+    // A block that cannot be carried is left out whole, errored record or not.
+    const refused = remoteResult({ ...run, approvedChecks: { ...approved(["verified"]), standing: "unverified" } as ApprovedChecks, erroredBecause: "approved-checks-not-carried-out" });
+    assert.equal(refused.formatVersion, REMOTE_RESULT_FORMAT_VERSION);
+    assert.equal("approvedChecks" in refused, false);
+    assert.ok(refused.verdictBasis.reason.startsWith(ERRORED_REASONS.notReported));
+    // Whatever the record gives as its reason, the words are the engine's: nothing of it is repeated.
+    const worded = remoteResult({ ...run, erroredBecause: "<b>the page said 149</b>" } as unknown as RemoteRun);
+    assert.equal(worded.verdict, "errored");
+    assert.doesNotMatch(JSON.stringify(worded), /149|<b>/);
+    assert.ok(worded.verdictBasis.reason.startsWith(ERRORED_REASONS.notReported));
+  }
+  // A run that had already reached its time limit keeps that as why it ended early; the error is its verdict.
+  const late = remoteResult({ ...record([scenario("S1", "passed", 160)]), endedEarly: { reason: "The run reached its limit of 1 minute." }, approvedChecks: notCarriedOut(1), erroredBecause: "approved-checks-not-carried-out" });
+  assert.deepEqual(late.endedEarly, { reason: "The run reached its limit of 1 minute." });
+  assert.equal(late.verdict, "errored");
+  assert.equal(late.verdictBasis.observed, "unverified");
+  assert.equal(late.verdictBasis.reason, `${ERRORED_REASONS.notCarriedOut} The comparisons alone: The run reached its limit of 1 minute. Not everything planned or approved was carried out.`);
+  // The fixed words hold nothing but the engine's own: no place for a path, a page or a check.
+  for (const words of Object.values(ERRORED_REASONS)) assert.match(words, /^[A-Za-z ,.:]+$/);
 });
 
 test("only the value true makes a result trusted", () => {

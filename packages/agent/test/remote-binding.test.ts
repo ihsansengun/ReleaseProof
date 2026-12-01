@@ -1,5 +1,6 @@
 // RPAI-33, stage 3: the signed statement that approves a set of bindings for one run, and the exact hash of a
-// set. These tests are about that check alone. Nothing here is used by a run, and a test below holds it so.
+// set. These tests are about that check alone. A run uses it only when it is handed binding statements, in the
+// lines a test below holds.
 // Keys are made here for the tests; no model and no browser is involved.
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
@@ -448,9 +449,9 @@ test("bindings are only ever for a snapshot whose own approval verified", () => 
   assert.match(refused({ statements: [statementFor(set, SNAP_A)], bindings: set }, unapproved), /no verified approval of its own/);
 });
 
-// ---- not used by any run -------------------------------------------------------
+// ---- used by a run only where it is handed signed sets ---------------------------
 
-test("nothing in the engine uses bindings yet: no other source file refers to the module or to what it exports, and nothing writes verdictsTrusted true", () => {
+test("bindings are used by a run in the lines held here and nowhere else: the command has the statements checked, the run carries out only sets that came out of that check, and nothing writes verdictsTrusted true", () => {
   const src = path.join(import.meta.dirname, "../src");
   const files: string[] = [];
   const walk = (dir: string) => {
@@ -461,16 +462,21 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
     }
   };
   walk(src);
-  // One file may: the check runner, which carries a binding out. No run uses the runner either, and
-  // remote-check.test.ts holds that.
-  // And the second format version of a binding, which is built on the first and is itself used by nothing.
-  // And what counts the approved checks of a run and signs a result, which reads bindings and is itself used by
-  // nothing: remote-approved-verdict.test.ts holds that.
+  // One file may: the check runner, which carries a binding out. remote-check.test.ts holds who uses the runner.
+  // And the second format version of a binding, which is built on the first.
+  // And what counts the approved checks of a run and signs a result, which reads bindings:
+  // remote-approved-verdict.test.ts holds who uses that.
+  // And, since a remote run can be handed the signed sets of its approved checks, three more, each held to the
+  // exact lines below: the command, which has the signed statements checked; what carries the approved checks
+  // of a run out, which asks of every set whether it came out of that check for this run; and the run, which
+  // names neither a binding nor a set in its code (only in its notes).
   // And the approval kit, which hands a control plane the rules for what an approver is asked and shown, and
   // nothing else: it only names what it hands on, holds no code of its own, and is itself used by nothing.
   const counting = path.join("remote", "approved-verdict.ts");
   const kit = path.join("remote", "approval-kit.ts");
-  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(kit));
+  const handedSets = ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "run.ts")];
+  const handsSets = (file: string) => handedSets.includes(path.relative(src, file));
+  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(kit) && !handsSets(file));
   assert.deepEqual(files.filter((file) => !file.endsWith(kit) && /approval-kit/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the approval kit");
   // The kit is statements that hand on and nothing else: no function, no value of its own, from three modules.
   // Which names it hands on is held exactly below: nothing that authorises a signed set, verifies a signature or
@@ -486,11 +492,11 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   // By the literal spellings of its name and of what it hands out: a guard against using it by accident, not
   // against a name put together from parts.
   const second = /binding-v2|BindingV2|wordsAsked|WordsAsked|bindingV2Problems|encodedV2|encodedFields|interpretationOf|INTERPRETATION_REFUSALS|CONFIRMATION_CODES|TEMPLATE_VERSION|BINDING_FORMAT_VERSION_2|bindingV2Sha256|bindingsV2Sha256|questionsOf|confirmationProblems|QUESTION_REFUSALS|plainLine|holdsMarkupBlocks|NOTHING_ELSE_GOVERNS|FORMAT_[12]|V2_REFUSALS|authoriseBindingsOfEitherVersion|authoriseBindingSets|SignedSetOf|BindingFormat|\bAFFIRMED\b|\bConfirmationCode\b|\bInterpretation(Refusal)?\b/;
-  // The check runner may carry out a version 2 binding handed to it directly (stage 4a), and for that takes three
-  // things from the second version's module and no more. It takes nothing that authorises a signed set: nothing
-  // hands it one.
+  // The check runner carries out a version 2 binding handed to it (stage 4a), and for that takes three
+  // things from the second version's module and no more. It takes nothing that authorises a signed set: it is
+  // handed a binding, by what carries the approved checks of a run out, and never a set.
   const runner = path.join("remote", "check.ts");
-  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && !file.endsWith(kit) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
+  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && !file.endsWith(kit) && !handsSets(file) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
   const runnerText = readFileSync(path.join(src, runner), "utf8");
   assert.deepEqual(runnerText.match(/^import .* from "\.\/binding-v2\.ts";$/gm), ['import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";']);
   // And in no other way: the module is named once in the runner, and none of its other names is there at all.
@@ -501,8 +507,34 @@ test("nothing in the engine uses bindings yet: no other source file refers to th
   // and by the names of what it exports.
   const refers = /binding(\.[cm]?[jt]s)?["'`]|["'`]bind["'`]|authoriseBindings|bindingsSha256|bindingSha256|bindingProblems|BindingApproval|BindingEvidence|SignedBindingSet|signedBindingStatement|FIXTURE_KEY_PLACEHOLDER|BINDING_(APPROVAL|FORMAT)_VERSION/;
   assert.deepEqual(others.filter((file) => refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
-  // Trust is written in one place, as the constant false, and true nowhere: comments are left out before looking.
   const code = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  // The three files that hand signed sets on, by every line of their code that names a binding, a set, or what
+  // authorises one. The command builds no set: it hands the file's contents to the check and what stood to the run.
+  const either = new RegExp(`${second.source}|${refers.source}|isSignedSetFor|setsRefused`);
+  const named = (name: string) => code(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => either.test(line));
+  assert.deepEqual(named("cli.ts"), [
+    'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
+    "if (checksEvidence !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
+    "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",
+  ]);
+  assert.deepEqual(named(path.join("remote", "approved-run.ts")), [
+    'import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";',
+    'import type { BindingV2 } from "./binding-v2.ts";',
+    "export type ApprovedSets = readonly SignedSetOf<Binding | BindingV2>[];",
+    "export function setsRefused(sets: unknown, request: Parameters<typeof isSignedSetFor>[1]): string[] {",
+    'return sets.every((set) => isSignedSetFor(set, request)) ? [] : ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"];',
+  ]);
+  // The run asks, before anything starts, whether what it was handed are such sets, and refuses if not.
+  assert.deepEqual(named(path.join("remote", "run.ts")), [
+    'import { carryOutApprovedChecks, setsRefused, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
+    "const refused = setsRefused(approvedSets, options.run.request);",
+  ]);
+  // What says a set came out of the check is written where the check is, and said yes to nowhere else.
+  const binding = code(path.join(src, "remote", "binding.ts"));
+  assert.equal((binding.match(/authorisedSets\.set\(/g) ?? []).length, 1, "a set is noted as authorised in one place");
+  assert.match(binding, /if \(reasons\.length > 0\) throw new RemoteRequestRefused\(reasons\);\n\s*\n?[^\n]*const forRun = runKeyOf\(request\);/, "a set is noted as authorised only after every refusal has had its turn");
+  assert.doesNotMatch(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts"))).map(code).join("\n"), /authorisedSets/);
+  // Trust is written in one place, as the constant false, and true nowhere: comments are left out before looking.
   const all = files.map(code).join("\n");
   assert.equal((all.match(/verdictsTrusted\s*:\s*true/g) ?? []).length, 0);
   assert.equal((all.match(/verdictsTrusted\s*=\s*true/g) ?? []).length, 0);

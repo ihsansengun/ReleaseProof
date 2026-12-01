@@ -3,13 +3,14 @@
  * its result in. Design: docs/design/TRUSTED-BINDING.md, "What a run's verdict
  * is" and "Result authenticity" (stages 6 and 7, the engine's side).
  *
- * NO RUN COUNTS ANYTHING HERE YET. A remote run is given no signed sets and
- * carries out no approved check, so its record holds no approved checks and
- * its result is format version 1, exactly as before. The result writer
- * (result.ts) can carry what is counted here, as format version 2, and holds
- * it to `approvedChecksForResult` first. A remote run reports
- * `verdictsTrusted: false` either way, and what is worked out here says of
- * itself that it is not trusted.
+ * A REMOTE RUN THAT IS GIVEN SIGNED SETS COUNTS ITS APPROVED CHECKS HERE
+ * (approved-run.ts carries them out and hands the records over), and its
+ * result carries what was counted, as format version 2, held to
+ * `approvedChecksForResult` first. A run that is given no signed sets counts
+ * nothing here: its record holds no approved checks and its result is format
+ * version 1, exactly as before. A remote run reports `verdictsTrusted: false`
+ * either way, and what is worked out here says of itself that it is not
+ * trusted. The envelope below is used by no run.
  *
  * Two things, both pure:
  *   - the standing of each approved check and of the run, counted over THE

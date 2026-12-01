@@ -5,10 +5,15 @@
 [design/TRUSTED-BINDING.md](design/TRUSTED-BINDING.md); this page says what
 of it exists, and what does not.
 
-**No run uses it.** Nothing calls `carryOutCheck` when a run starts, is
-carried out or is reported. A remote run reports `verdictsTrusted: false`
-exactly as before, and two tests hold that: no other source file refers to
-the runner, and no source file writes a trusted result.
+**One part of the engine calls it, and no run calls it directly.** The part
+that gives it a browser that can reach nothing but the target
+(`protected-check.ts`) calls `carryOutCheck`. Since 1 December 2026 a remote
+run that was given signed sets of approved checks calls that part for each
+check (`approved-run.ts`) and reports what the checks came to, untrusted,
+beside its verdict. A run that is given no signed sets calls none of it. A
+remote run reports `verdictsTrusted: false` exactly as before, and tests
+hold that: which source files refer to the runner, line by line, and that no
+source file writes a trusted result.
 
 ## Which bindings it carries out (since stage 4b of binding format 2)
 

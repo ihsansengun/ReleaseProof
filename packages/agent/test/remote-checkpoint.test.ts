@@ -1,5 +1,6 @@
-// RPAI-33: the network checkpoint, by itself. Nothing here is used by a run or by the check runner, and a test
-// below holds it so. Applications, certificates and keys are made here for the tests; no model is involved.
+// RPAI-33: the network checkpoint, by itself. One part of the engine uses it: the one that carries an approved
+// check out behind it, for a remote run that was given signed sets. A test below holds it so. Applications,
+// certificates and keys are made here for the tests; no model is involved.
 import assert from "node:assert/strict";
 import { X509Certificate, createPublicKey, generateKeyPairSync, createHash, type KeyObject } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -1139,13 +1140,13 @@ test("a socket path longer than one can be is refused in so many words, and noth
   }
 });
 
-// ---- used by nothing ----------------------------------------------------------------
+// ---- used in one place ----------------------------------------------------------------
 
-test("the checkpoint is used by no run: only by the part that carries a check out behind it, which no run calls", async () => {
+test("the checkpoint is used only by the part that carries a check out behind it, which a remote run calls for the signed sets it is given", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const source = path.join(root, "packages", "agent", "src", "remote", "checkpoint.ts");
   const tests = path.join(root, "packages", "agent", "test", "remote-checkpoint.test.ts");
-  // The part that carries a check out behind it uses it, and a tripwire of its own holds that part to being used by no run.
+  // The part that carries a check out behind it uses it, and a tripwire of its own holds that part to being called in one place.
   const beside = [path.join(path.dirname(source), "isolated.ts"), path.join(path.dirname(source), "isolated-inside.mjs"), path.join(path.dirname(tests), "remote-isolated.test.ts"), path.join(path.dirname(source), "protected-check.ts"), path.join(path.dirname(tests), "remote-protected-check.test.ts")];
   const text = await readFile(source, "utf8");
   const exported = [...text.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort();

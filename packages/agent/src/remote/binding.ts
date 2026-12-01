@@ -2,9 +2,12 @@
  * Approved checks ("bindings") and the signed statement that approves a set of
  * them for one run. Design: docs/design/TRUSTED-BINDING.md.
  *
- * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported, and no verdict depends on it. A remote run reports
- * `verdictsTrusted: false` exactly as before.
+ * USED BY A RUN ONLY WHEN IT IS HANDED BINDING STATEMENTS. The `run-remote`
+ * command, given a file of them, has them checked here before the run is
+ * claimed, and the run carries out only sets that came out of that check for
+ * it (`isSignedSetFor`). A run that is handed none uses nothing here. No
+ * verdict depends on it: a remote run reports `verdictsTrusted: false`
+ * exactly as before.
  *
  * What this file establishes, for a run whose criteria approvals have already
  * verified (`authority.ts`), is AUTHORITY over a set of bindings: that the
@@ -327,7 +330,8 @@ export const BindingEvidence = z.strictObject({
 export type SignedSetOf<B extends BindingBody> = {
   /**
    * The layout every binding of the set has. A set of version 2 that stands has not had the rules of carrying
-   * a check out applied to it (that format's stage 4): nothing may carry it out.
+   * a check out applied to it: the check runner applies them to each binding again when it carries it out.
+   * A set of version 1 is never carried out.
    */
   readonly formatVersion: number;
   readonly snapshotId: string;
@@ -530,5 +534,46 @@ export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknow
     });
   }
   if (reasons.length > 0) throw new RemoteRequestRefused(reasons);
+  // What stood is what is handed on: frozen all the way down, and noted as having come out of this check, for
+  // this run and no other.
+  const forRun = runKeyOf(request);
+  for (const set of sets) {
+    frozen(set);
+    authorisedSets.set(set, forRun);
+  }
   return sets.sort((x, y) => byCodeUnit(x.snapshotId, y.snapshotId));
+}
+
+/** The run a set was authorised for: its three ids and the hash of its scope (target, allowed hosts, limits, criteria). */
+type RunNamed = Pick<AuthorisedRun["request"], "runId" | "workspaceId" | "projectId" | "target" | "limits" | "criteria">;
+const runKeyOf = (request: RunNamed) => [request.runId, request.workspaceId, request.projectId, scopeSha256(request)].join("\n");
+
+/** Every set that came out of `authoriseBindingSets` in this process, with the run it was authorised for. */
+const authorisedSets = new WeakMap<object, string>();
+
+/** Plain data, frozen all the way down. A set holds nothing else: its bindings were read by their format's own shape. */
+function frozen(value: unknown): void {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const inner of Object.values(value)) frozen(inner);
+}
+
+/**
+ * Whether this exact object is a signed set that came out of `authoriseBindingSets` (or what is built on it) in
+ * this process, for the run this request names. A type can be cast, so whatever carries a set out asks this
+ * first: no cast or copy makes it say yes, and a set authorised for one run does not stand for another.
+ *
+ * What it cannot hold: that the keys the caller named as trusted were the control plane's, or that the run the
+ * set was checked against was itself authorised. The first is the caller's to see to; the second is asked of the
+ * run where it starts.
+ */
+export function isSignedSetFor(set: unknown, request: RunNamed): boolean {
+  if (typeof set !== "object" || set === null) return false;
+  const forRun = authorisedSets.get(set);
+  if (forRun === undefined) return false;
+  try {
+    return forRun === runKeyOf(request);
+  } catch {
+    return false;
+  }
 }

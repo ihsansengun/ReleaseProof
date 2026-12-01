@@ -631,7 +631,7 @@ verify the wrong thing with full standing.
 |---|---|
 | Engine, `remote/authority` | A second statement type, own domain line and version, own list. The existing statement and list are untouched |
 | Engine, new | The check runner: setup, steps, readings and outcomes as above. It shares the browser tools and shares no state with a plan's scenarios |
-| Engine, result | A new format version: per binding, its hash, outcome and fixed reason; the set hashes; the envelope. The current version is still what an untrusted run writes |
+| Engine, result | A new format version: per binding, its hash, outcome and fixed reason; the set hashes; the envelope. The current version is still what a run that is given no signed sets writes |
 | Dashboard database | Bindings and approvals per project and snapshot revision; per-run keys and issued set hashes; verified-envelope columns that only the verifying component can set |
 | Dashboard screens | Propose, review and approve bindings; show what a verified requirement rested on, by hash; show the criteria with bound sentences marked |
 | Control plane | Issues binding statements and records run keys. Until it exists, a local stand-in. By convention its key ids begin with a reserved prefix; the engine believes a key with that prefix only in a run started with the switch that allows a target on the same machine. The server refuses trust for a run whose stored environment is such a target unless a development setting is on, which no migration creates. The server judges this from what it stored about the run, never from what the result says about its own target |
@@ -639,7 +639,9 @@ verify the wrong thing with full standing.
 ## Stages
 
 Each is a small pull request with independent review. None changes what a
-run reports until the last.
+run reports until the last. (One exception since 1 December 2026, under 7:
+a run that is handed signed sets reports its approved checks, untrusted. A
+run that is handed none reports what it did before.)
 
 1. This note and its threat model, reviewed independently. No code.
 2. Dashboard: refuse, for a remote run, a result that leaves
@@ -658,7 +660,7 @@ run reports until the last.
 7. The result envelope: a worker credential separate from the run's token;
    registration of the run key with it; worker signing; server
    verification by a named component.
-   *The engine's side of 6 and 7 is written and used by nothing*
+   *The engine's side of 6 and 7 is written*
    (`packages/agent/src/remote/approved-verdict.ts`): the standing of each
    approved check and of the run, counted over the signed sets, which says
    of itself that it is not trusted; the exact text a worker signs; and the
@@ -666,7 +668,16 @@ run reports until the last.
    around it. *The result that carries them is written too* (format
    version 2, `docs/remote-result-format.md`): a run record has a place
    for what was counted, and the result writer carries it, held to the
-   counting's own shape. No run puts anything there yet. Not done: the
+   counting's own shape. *A remote run that is given signed sets carries
+   the checks out and reports them* (`approved-run.ts`, 1 December 2026):
+   after its scenarios, each check in the browser that can reach nothing
+   but the target, counted over the signed sets, untrusted, never raising
+   or lowering the verdict. A run whose checks cannot be carried out or
+   counted writes an explicit errored result (the owner's decision of 1
+   December 2026). Nothing gives a run signed sets yet but the
+   `run-remote` command, when it is handed binding statements signed by a
+   trusted key; a run that is given none reports what it did before. The
+   envelope is used by nothing. Not done: the
    dashboard's ingestion and rendering, the worker's own
    credential, the registration of the run's key, and the named server
    component that alone may record that an envelope was verified. Until a

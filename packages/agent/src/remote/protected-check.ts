@@ -4,9 +4,11 @@
  * by one, through the network checkpoint, where what it was not shown stops. Design: docs/design/NETWORK-CHECKPOINT.md,
  * "The three parts together".
  *
- * NOT USED BY ANY RUN. Nothing here is called when a run starts, is carried
- * out or is reported, and no verdict depends on it. A remote run reports
- * `verdictsTrusted: false` exactly as before. A test holds a tripwire on that.
+ * CALLED IN ONE PLACE: by what carries out the approved checks of a remote
+ * run that was given signed sets (approved-run.ts). A run that is given none
+ * calls nothing here. What a check comes to is reported beside the run's
+ * verdict, untrusted, and never raises or lowers it: a remote run reports
+ * `verdictsTrusted: false` exactly as before. A test holds a tripwire on both.
  *
  * It puts three parts together and adds one rule of its own:
  *   - the checkpoint (`checkpoint.ts`), opened for the target's origin alone;

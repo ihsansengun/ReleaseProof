@@ -1,6 +1,7 @@
 // What the approved checks of a run come to, and the envelope a result is signed in: the engine's side of stages
-// 6 and 7 of docs/design/TRUSTED-BINDING.md. No run counts anything with it yet: only the result writer refers to
-// it, to carry what a run record holds. A test below holds that, and that trust stays off.
+// 6 and 7 of docs/design/TRUSTED-BINDING.md. A remote run that is given signed sets counts its approved checks
+// with it, and the result writer carries what was counted; nothing uses the envelope. A test below holds every
+// line of the source that refers to any of it, and that trust stays off.
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -437,7 +438,7 @@ test("a result carries nothing that is not what the counting gives: the whole is
   assert.equal(approvedChecksForResult(shifting).standing, "some-failed");
 });
 
-test("no run counts anything here, only the result writer carries it, and nothing in the engine says a result is trusted", () => {
+test("what counts the approved checks is used by the run that carries them out, the record, the result writer and the command's printed counts; the envelope by nothing; and nothing in the engine says a result is trusted", () => {
   const src = path.join(import.meta.dirname, "../src");
   const files: string[] = [];
   const walk = (dir: string) => {
@@ -451,20 +452,50 @@ test("no run counts anything here, only the result writer carries it, and nothin
   const mine = path.join(src, "remote", "approved-verdict.ts");
   const refers = /approved-verdict|approvedChecks|ApprovedChecks|signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS|NOT_CARRIED_OUT/;
   const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  // Two files refer to it: the record of a run, which has a place for what was counted, and the result writer,
-  // which carries what the record holds. Every line of theirs that does is held here, exactly.
-  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), [path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
-  const lines = (name: string) => without(path.join(src, "remote", name)).split("\n").map((line) => line.trim()).filter((line) => refers.test(line));
-  // The record names the type and has the place. Nothing in it, or anywhere, puts anything there.
-  assert.deepEqual(lines("run.ts"), ['import type { ApprovedChecks } from "./approved-verdict.ts";', "approvedChecks?: ApprovedChecks;"]);
-  // The writer holds what the record has to the counting's own shape, and carries it under the second format version.
-  assert.deepEqual(lines("result.ts"), [
+  // Four files refer to it: what carries the approved checks of a run out and has them counted, the record of a
+  // run, which has a place for what was counted, the result writer, which carries what the record holds, and the
+  // command, which prints the counts of the result. Every line of theirs that does is held here, exactly.
+  assert.deepEqual(files.filter((file) => file !== mine && refers.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)).sort(), ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "result.ts"), path.join("remote", "run.ts")]);
+  const lines = (name: string) => without(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => refers.test(line));
+  // What carries the checks out counts them over the signed sets, with the records of the checks that were
+  // carried out to their end (or, if that pile is refused, with none), and hands on only what a result may carry. It builds no block of its own and reads none of the envelope.
+  assert.deepEqual(lines("remote/approved-run.ts"), [
+    'import { approvedChecksForResult, approvedChecksOf, type ApprovedChecks } from "./approved-verdict.ts";',
+    'export type ApprovedChecksError = "approved-checks-not-carried-out" | "approved-checks-not-reported";',
+    "readonly approvedChecks?: ApprovedChecks;",
+    "readonly erroredBecause?: ApprovedChecksError;",
+    "export async function carryOutApprovedChecks(of: {",
+    "const approvedChecks = approvedChecksForResult(approvedChecksOf(of.sets, records));",
+    'return threw ? { approvedChecks, erroredBecause: "approved-checks-not-carried-out", reachedLimit } : { approvedChecks, reachedLimit };',
+    'return { approvedChecks: approvedChecksForResult(approvedChecksOf(of.sets, [])), erroredBecause: "approved-checks-not-carried-out", reachedLimit };',
+  ]);
+  // The record names the type and has the place, and the run puts there what was handed back, as it is.
+  assert.deepEqual(lines("remote/run.ts"), [
+    'import type { ApprovedChecks } from "./approved-verdict.ts";',
+    'import { carryOutApprovedChecks, setsRefused, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
+    "approvedChecks?: ApprovedChecks;",
+    "erroredBecause?: ApprovedChecksError;",
+    ": await carryOutApprovedChecks({ sets: approvedSets, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });",
+    "...(approved?.approvedChecks ? { approvedChecks: approved.approvedChecks } : {}),",
+  ]);
+  // The writer holds what the record has to the counting's own shape, and carries it under the second format
+  // version; what it cannot carry makes the result an errored one without the block. It changes no check.
+  assert.deepEqual(lines("remote/result.ts"), [
     'import { approvedChecksForResult, type ApprovedChecks } from "./approved-verdict.ts";',
     "approvedChecks?: ApprovedChecks;",
-    "const approvedChecks = run.approvedChecks === undefined ? undefined : approvedChecksForResult(run.approvedChecks);",
+    "let approvedChecks: ApprovedChecks | undefined;",
+    "if (run.approvedChecks !== undefined) {",
+    "approvedChecks = approvedChecksForResult(run.approvedChecks);",
+    "const erroredReason = !errored ? undefined : approvedChecks === undefined ? ERRORED_REASONS.notReported : ERRORED_REASONS.notCarriedOut;",
+    '? `${run.endedEarly.reason} ${run.approvedChecks === undefined ? "Not everything planned was run." : "Not everything planned or approved was carried out."}`',
     "formatVersion: approvedChecks === undefined ? REMOTE_RESULT_FORMAT_VERSION : REMOTE_RESULT_FORMAT_VERSION_2,",
     "...(approvedChecks === undefined ? {} : { approvedChecks }),",
   ]);
+  // The command prints the counts the result states, and nothing else of the block.
+  assert.deepEqual(lines("cli.ts"), ["if (stated.approvedChecks !== undefined) {", "const { counts } = stated.approvedChecks;"]);
+  // Nothing in the source signs a result or checks an envelope: no run, and no command.
+  const envelope = /signResultEnvelope|envelopeProblems|signedEnvelopeText|ResultEnvelope|ENVELOPE_REFUSALS/;
+  assert.deepEqual(files.filter((file) => file !== mine && envelope.test(readFileSync(file, "utf8"))), []);
   const code = without(mine);
   assert.equal((code.match(/trusted: false,/g) ?? []).length, 1, "trust is written once, as the constant false");
   assert.doesNotMatch(code, /trusted\s*[:=]\s*true|verdictsTrusted/);

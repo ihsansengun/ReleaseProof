@@ -20,6 +20,7 @@ import { RecordedDriver } from "./drivers/recorded.ts";
 import { headline } from "./report/readiness.ts";
 import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
+import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
 import { remoteResult } from "./remote/result.ts";
 import { loadRemoteRecording, runRemote, unsupported } from "./remote/run.ts";
 import { loadRemoteRequest, RemoteRequestRefused } from "./remote/request.ts";
@@ -43,10 +44,17 @@ const USAGE = `Usage:
   releaseproof run-remote <request.json> --approvals <file> --authority-keys <file>
         --expect-run <id> --expect-workspace <id> --expect-project <id>
         --ledger <dir> --recording <file> --out <dir> [--target-manifest <file>]
+        [--approved-checks <file>]
         run an approved remote request against its target from a recording.
         The run is claimed in the ledger and starts once. No model is called.
         --allow-local-target accepts a target named "localhost", for a trial
         against an application on this machine
+        --approved-checks <file> hands the run the signed statements of its
+        approved checks ({ "statements": [...], "bindings": [...] }). Each must
+        verify against the trusted keys, for this run, or the run is refused
+        before it starts. The checks are carried out after the scenarios, in
+        a browser that can reach nothing but the target, and reported beside
+        them, not trusted as a verdict. Without it the run has none
   releaseproof check-remote-request <request.json> --integrity-only
         format, target and hashes only. Authority is NOT checked
 
@@ -179,6 +187,7 @@ async function main(): Promise<number> {
       "integrity-only": { type: "boolean", default: false },
       ledger: { type: "string" },
       "allow-local-target": { type: "boolean", default: false },
+      "approved-checks": { type: "string" },
       "target-manifest": { type: "string" },
       "expect-run": { type: "string" },
       "expect-workspace": { type: "string" },
@@ -221,6 +230,22 @@ async function main(): Promise<number> {
         console.error("The approvals file could not be read as JSON.");
         return 2;
       }
+      // The signed statements of approved checks for this run, if it was handed any: in a file of their own,
+      // beside the criteria approvals and never among them.
+      let checksEvidence: unknown;
+      if (values["approved-checks"] !== undefined) {
+        try {
+          checksEvidence = JSON.parse(await readFile(values["approved-checks"], "utf8")) as unknown;
+        } catch {
+          console.error("The approved checks file could not be read as JSON.");
+          return 2;
+        }
+        // A file that says nothing is not "no approved checks": a run that names a file is held to what is in it.
+        if (checksEvidence === undefined || checksEvidence === null) {
+          console.error("The approved checks file holds no statements.");
+          return 2;
+        }
+      }
       try {
         ledger = directoryLedger(values.ledger!);
       } catch (error) {
@@ -242,18 +267,38 @@ async function main(): Promise<number> {
         console.error("The output directory could not be created.");
         return 2;
       }
+      // One reading of the time for every check of a signature below, so that none stands at one and falls at the next.
+      const now = new Date();
+      // The statements of approved checks are checked before the run is claimed: one that does not stand refuses
+      // the run, with every reason, and uses nothing up. The run never starts without the checks it was handed.
+      if (checksEvidence !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);
       const startable = authoriseForExecution(admitted, evidence, trusted, {
         expected: { runId: values["expect-run"]!, workspaceId: values["expect-workspace"]!, projectId: values["expect-project"]! },
         ledger,
+        now,
       });
-      const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out! });
+      // And again for the run as it starts: the sets a run carries out are the ones checked against that very run.
+      const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);
+      const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }) });
       // What is printed may end up in a log that leaves the machine, so it says only what the result itself says:
       // no reason a scenario gave, which can repeat a recording's or a page's words.
       const stated = remoteResult(run);
       console.log(`${stated.title}: ${run.results.length} ${run.results.length === 1 ? "scenario" : "scenarios"} recorded, from a recording, with no model.`);
       run.results.forEach((result, index) => console.log(`  scenario ${index + 1}  ${result.verdict}`));
       if (stated.executionStatus === "ended early") console.log("Ended early.");
-      console.log(`Verdict: ${stated.verdict}${stated.verdict !== stated.verdictBasis.observed ? ` (the comparisons alone: ${stated.verdictBasis.observed}; not trusted as a verdict yet)` : ""}. ${stated.verdictBasis.reason}`);
+      // The approved checks, as the result counts them: numbers and the engine's fixed words, nothing of a page.
+      if (stated.approvedChecks !== undefined) {
+        const { counts } = stated.approvedChecks;
+        console.log(`Approved checks, counted over the signed sets: ${counts.total}. An observation, not trusted as a verdict.`);
+        console.log(`  approved checks verified    ${counts.verified}`);
+        console.log(`  approved checks failed      ${counts.failed}`);
+        console.log(`  approved checks unverified  ${counts.unverified}`);
+      }
+      console.log(
+        stated.verdict === "errored" && approvedSets !== undefined
+          ? `Verdict: ${stated.verdict} (the comparisons alone: ${stated.verdictBasis.observed}). ${stated.verdictBasis.reason}`
+          : `Verdict: ${stated.verdict}${stated.verdict !== stated.verdictBasis.observed ? ` (the comparisons alone: ${stated.verdictBasis.observed}; not trusted as a verdict yet)` : ""}. ${stated.verdictBasis.reason}`,
+      );
       console.log(`Written to ${path.join(values.out!, "result.json")}, with the working behind it in remote-run.json.`);
       return 0;
     } catch (error) {

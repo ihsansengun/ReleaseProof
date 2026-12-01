@@ -1,5 +1,5 @@
 // Binding format version 2, stage 2: the shape, the sequence its fields are hashed in, and the text an approver
-// is shown. Used by no run. Design: docs/design/BINDING-FORMAT-V2.md.
+// is shown. Used by a run only when it is handed binding statements. Design: docs/design/BINDING-FORMAT-V2.md.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

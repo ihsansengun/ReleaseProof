@@ -1,0 +1,698 @@
+// A remote run that is given the signed sets of its approved checks: it carries them out after its scenarios,
+// counts them over the signed sets and reports them beside the rest, in result format version 2, untrusted. A
+// run that is given none writes what it wrote before, byte for byte. And a run whose approved checks cannot be
+// carried out or counted still writes a result: errored, in fixed words (the owner's decision of 1 December 2026).
+//
+// No approved check is carried out in a browser here: what carries one out is stood in for, which only the
+// engine's own tests may do (a test below holds that), or the binding is of the first format, which is never
+// carried out. The one test that carries checks out for real is remote-protected-check-run.test.ts. No model.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { carryOutApprovedChecks, setsRefused, type ApprovedSets, type CarryOutOne } from "../src/remote/approved-run.ts";
+import { authoriseForExecution, memoryLedger, scopeSha256, signedStatement, type Approval, type StartableRun, type TrustedKeys } from "../src/remote/authority.ts";
+import { Binding, bindingSha256, bindingsSha256, isSignedSetFor, signedBindingStatement } from "../src/remote/binding.ts";
+import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
+import type { CheckRecord } from "../src/remote/check.ts";
+import { admitRemoteRun, RemoteRequestRefused, sha256Hex } from "../src/remote/request.ts";
+import { ERRORED_REASONS, type RemoteResult } from "../src/remote/result.ts";
+import { RemoteRecording, runRemote, type RemoteRun } from "../src/remote/run.ts";
+
+const RUN = "a0000000-0000-4000-8000-000000000431";
+const WORKSPACE = "a0000000-0000-4000-8000-00000000000a";
+const PROJECT = "a0000000-0000-4000-8000-000000000101";
+const EXPECTED = { runId: RUN, workspaceId: WORKSPACE, projectId: PROJECT };
+const KEY_ID = "control-plane-2026-11";
+const controlPlane = generateKeyPairSync("ed25519");
+const trusted: TrustedKeys = new Map([[KEY_ID, controlPlane.publicKey]]);
+const LOCAL = { allowLocalTarget: true };
+/** An address nothing answers at. A run whose recording holds no steps, and whose checks are stood in for, asks nothing of it. */
+const NOWHERE = "http://localhost:39417";
+
+// ---- the criteria: one snapshot the scenarios read, one the approved checks are for ----
+
+const RULES = { id: "checkout-rules-r3", content: "1. A first paid order adds 100 points plus one point per whole unit spent.\n2. After a first paid order of 60.00 the loyalty balance is 160.\n" };
+const QUOTE = "After a first paid order of 60.00 the loyalty balance is 160.";
+const JOURNEY = { id: "journey-r1", content: "100 is the value shown when the journey is done." };
+const snapshotOf = (of: { id: string; content: string }) => ({ ...of, sha256: sha256Hex(of.content), approvedBy: "owner-a@releaseproof.test", approvedAt: "2026-11-20T09:30:00Z" });
+
+function request(baseUrl: string, over: Record<string, unknown> = {}) {
+  return {
+    requestVersion: 1,
+    runId: RUN,
+    workspaceId: WORKSPACE,
+    projectId: PROJECT,
+    target: { baseUrl: `${baseUrl}/`, allowedHosts: [new URL(baseUrl).host] },
+    criteria: [snapshotOf(RULES), snapshotOf(JOURNEY)],
+    limits: { maxUsd: 0, maxScenarios: 5, maxMinutes: 10 },
+    ...over,
+  };
+}
+type Raw = ReturnType<typeof request>;
+const signed = (text: string) => sign(null, Buffer.from(text, "utf8"), controlPlane.privateKey).toString("base64url");
+const common = (raw: Raw, snapshot: { id: string; sha256: string }, now: Date) => ({
+  keyId: KEY_ID,
+  workspaceId: raw.workspaceId,
+  projectId: raw.projectId,
+  runId: raw.runId,
+  targetOrigin: new URL(raw.target.baseUrl).origin,
+  scopeSha256: scopeSha256(raw as never),
+  snapshotId: snapshot.id,
+  snapshotSha256: snapshot.sha256,
+  issuedAt: new Date(now.getTime() - 60_000).toISOString(),
+  expiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
+});
+const approvalsFor = (raw: Raw, now: Date): Approval[] =>
+  raw.criteria.map((snapshot) => {
+    const statement = { approvalVersion: 1 as const, ...common(raw, snapshot, now), approvedBy: snapshot.approvedBy, approvedAt: snapshot.approvedAt };
+    return { ...statement, signature: signed(signedStatement(statement)) };
+  });
+
+// ---- approved checks, and the signed statement for a set of them -------------------
+
+const reading = (id: string) => ({ path: "/account", locator: { by: "testid" as const, value: id }, valueKind: "number" as const, unit: "plain" as const });
+const body = (id: string) => ({
+  id,
+  snapshotId: JOURNEY.id,
+  snapshotSha256: sha256Hex(JOURNEY.content),
+  quote: { start: 0, end: JOURNEY.content.length },
+  locale: "en-GB",
+  timezone: "Europe/London",
+  background: [],
+  tolerated: [],
+  settling: { within: 1, readings: 3 },
+  setup: { kind: "fresh-browser" },
+  steps: [{ kind: "see", reading: reading("count"), expected: { from: "literal", value: "0" } }],
+  observation: reading("balance"),
+  expected: { start: 0, end: 3, value: "100" },
+});
+/** A check of the second format, with the hash of the text this engine renders for it, as an approver would have signed it. */
+function two(id: string): BindingV2 {
+  const made = BindingV2.parse({ formatVersion: 2, ...body(id), comparison: { operator: "equals" }, affirmed: "equals-not-bound-not-change", governing: { spans: [], nothingElse: "nothing-else-governs" }, confirmations: [], safeguardVersion: 1, drawing: { within: 1 }, templateVersion: 1, interpretationSha256: "0".repeat(64) });
+  const rendered = interpretationOf(made, JOURNEY.content);
+  assert.ok(rendered.ok);
+  return BindingV2.parse({ ...made, interpretationSha256: rendered.sha256 });
+}
+/** A check of the first format, which this engine knows and does not carry out. */
+const one = (id: string) => Binding.parse({ formatVersion: 1, ...body(id) });
+function evidenceFor(raw: Raw, bindings: (Binding | BindingV2)[], now: Date, version: 1 | 2 = 2) {
+  const sorted = [...bindings].sort((x, y) => (x.id < y.id ? -1 : 1));
+  const statement = {
+    bindingApprovalVersion: 1 as const,
+    ...common(raw, snapshotOf(JOURNEY), now),
+    bindingFormatVersion: version,
+    bindingCount: sorted.length,
+    bindingsSha256: version === 1 ? bindingsSha256(sorted as Binding[]) : bindingsV2Sha256(sorted as BindingV2[]),
+    approvedBy: "owner-a@releaseproof.test",
+    approvedAt: "2026-11-21T10:00:00Z",
+  };
+  return { statements: [{ ...statement, signature: signed(signedBindingStatement(statement)) }], bindings };
+}
+
+/** A run that may start, and the signed sets for it: both out of the engine's own checks of the signatures. */
+function authorised(bindings: (Binding | BindingV2)[] | undefined, over: Record<string, unknown> = {}, baseUrl = NOWHERE, version: 1 | 2 = 2): { run: StartableRun; sets: ApprovedSets } {
+  const now = new Date();
+  const raw = request(baseUrl, over);
+  const run = authoriseForExecution(admitRemoteRun(raw, now, LOCAL), approvalsFor(raw, now), trusted, { expected: { ...EXPECTED, ...(typeof over.runId === "string" ? { runId: over.runId } : {}) }, ledger: memoryLedger(), now });
+  return { run, sets: bindings === undefined ? [] : authoriseBindingsOfEitherVersion(run, evidenceFor(raw, bindings, now, version), trusted, now) };
+}
+
+// ---- a recording --------------------------------------------------------------------
+
+const STEPS = [
+  { tool: "navigate", input: { path: "/account" }, ok: true, summary: "recorded" },
+  { tool: "check", input: { assertionId: "A1", target: { source: "page", by: "testid", value: "loyalty-balance" } }, ok: true, summary: "recorded" },
+  { tool: "finish", input: { outcome: "completed", reason: "All assertions checked." }, ok: true, summary: "recorded" },
+];
+/** One planned scenario. Without steps it is recorded as not executed, and no browser is started. */
+const recording = (steps: Record<string, unknown[]> = {}): RemoteRecording =>
+  RemoteRecording.parse({
+    recordingVersion: 1,
+    analysis: { featureSummary: "Loyalty points at checkout.", requirements: [{ id: "R1", text: QUOTE, kind: "documented", sourceId: RULES.id, quote: QUOTE, relation: "none", relatedRequirementId: "" }], ambiguities: [], risks: [], supersessions: [], contradictions: [] },
+    plan: {
+      scenarios: [
+        {
+          id: "S1",
+          title: "Loyalty balance after a first paid order",
+          basis: "requirement",
+          requirementIds: ["R1"],
+          riskIds: [],
+          intent: "Read the loyalty balance on the account page.",
+          setup: "",
+          fixtures: [],
+          observations: [],
+          status: "runnable",
+          blockedReason: "",
+          ambiguityIds: [],
+          assertions: [{ id: "A1", description: "Loyalty balance after the first paid order", kind: "number_equals", expectedNumber: 160, expectedText: null, expectedFormula: null, unit: "plain", requirementId: "R1", alsoVerifies: [] }],
+        },
+      ],
+    },
+    steps,
+  });
+const out = () => mkdtempSync(path.join(tmpdir(), "rp-approved-run-"));
+const written = (dir: string) => ({ result: JSON.parse(readFileSync(path.join(dir, "result.json"), "utf8")) as RemoteResult, record: JSON.parse(readFileSync(path.join(dir, "remote-run.json"), "utf8")) as RemoteRun, text: readFileSync(path.join(dir, "result.json"), "utf8") + readFileSync(path.join(dir, "remote-run.json"), "utf8") });
+
+/** What a stand-in for the function that carries a check out says a check came to. */
+const record = (binding: Binding | BindingV2, outcome: CheckRecord["outcome"], more: Partial<CheckRecord> = {}): CheckRecord => ({
+  bindingId: binding.id,
+  bindingSha256: binding.formatVersion === 1 ? bindingSha256(binding as Binding) : bindingV2Sha256(binding as BindingV2),
+  outcome,
+  ...(outcome === "unverified" ? { reason: "condition-not-met" as const } : {}),
+  contradictionSeen: outcome === "failed",
+  finalReadings: [],
+  stepsDone: 1,
+  writesCounted: 0,
+  readsGivenUp: 0,
+  requestsSeen: 3,
+  durationMs: 10,
+  ...more,
+});
+/** A stand-in that answers by the name of the check, and keeps what it was asked. */
+function standIn(outcomes: Record<string, CheckRecord["outcome"]>): { standInForCheck: CarryOutOne; asked: Parameters<CarryOutOne>[0][] } {
+  const asked: Parameters<CarryOutOne>[0][] = [];
+  return { asked, standInForCheck: async (options) => (asked.push(options), record(options.binding, outcomes[options.binding.id] ?? "unverified")) };
+}
+/** A clock that stands still: a run without executed scenarios then writes the same bytes every time. */
+const still = () => Date.parse("2026-12-01T12:00:00Z");
+
+// ---- (a) a run that is given no signed sets is what it was -------------------------
+
+test("a run that is given no signed sets writes exactly what it wrote before this engine could carry approved checks out", async () => {
+  // The bytes of both files for this very run, taken from the engine as it was before the change (commit ec178f8).
+  const BEFORE = { result: "3961c33eef53bac7d52ae53d8bea601ecaa3ec8f596b9e99a91543c5d1637f84", record: "1990716e3a0b95d8e4c8257894ef048fb16a188f3a45f98e627db935fe68a3b0" };
+  const dir = out();
+  const run = await runRemote({ run: authorised(undefined).run, recording: recording(), outDir: dir, now: still });
+  const sha = (name: string) => createHash("sha256").update(readFileSync(path.join(dir, name))).digest("hex");
+  assert.deepEqual({ result: sha("result.json"), record: sha("remote-run.json") }, BEFORE);
+  assert.equal("approvedChecks" in run || "erroredBecause" in run, false);
+  const { result } = written(dir);
+  assert.equal(result.formatVersion, 1);
+  assert.equal("approvedChecks" in result, false);
+
+  // And the same run given an empty list of sets: version 2, with an empty block, and every other field the same.
+  const withNone = out();
+  await runRemote({ run: authorised(undefined).run, recording: recording(), outDir: withNone, now: still, approvedSets: [] });
+  const { approvedChecks, formatVersion, ...rest } = written(withNone).result;
+  const { formatVersion: _one, ...plain } = result;
+  assert.equal(formatVersion, 2);
+  assert.deepEqual(approvedChecks, { version: 1, trusted: false, standing: "unverified", sets: [], checks: [], counts: { total: 0, verified: 0, failed: 0, unverified: 0 } });
+  assert.deepEqual(rest, plain);
+});
+
+// ---- (b) a run that is given signed sets ----------------------------------------------
+
+test("a run that is given signed sets carries each check out, counts them over the sets and writes format version 2, untrusted, with its verdict unchanged", async () => {
+  const [a, b, c] = [two("a-verified"), two("b-failed"), two("c-says-nothing")];
+  const { run, sets } = authorised([c, a, b]);
+  const stood = standIn({ "a-verified": "verified", "b-failed": "failed", "c-says-nothing": "unverified" });
+  const dir = out();
+  const record = await runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets }, stood);
+  const { result } = written(dir);
+  assert.equal(result.formatVersion, 2);
+  assert.equal(result.approvedChecks!.trusted, false);
+  assert.equal(result.approvedChecks!.standing, "some-failed");
+  assert.deepEqual(result.approvedChecks!.counts, { total: 3, verified: 1, failed: 1, unverified: 1 });
+  assert.deepEqual(result.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome, check.reason, check.bindingSha256, check.bindingFormatVersion]), [
+    ["a-verified", "verified", undefined, bindingV2Sha256(a), 2],
+    ["b-failed", "failed", undefined, bindingV2Sha256(b), 2],
+    ["c-says-nothing", "unverified", "condition-not-met", bindingV2Sha256(c), 2],
+  ]);
+  assert.deepEqual(result.approvedChecks!.sets, [{ snapshotId: JOURNEY.id, snapshotSha256: sha256Hex(JOURNEY.content), bindingsSha256: bindingsV2Sha256([a, b, c]), bindingFormatVersion: 2, bindingCount: 3 }]);
+  assert.deepEqual(record.approvedChecks, result.approvedChecks);
+  assert.equal(record.verdictsTrusted, false);
+  assert.equal(result.verdictsTrusted, false);
+
+  // Each check was handed the run's approved target, the run's id, its own binding and the text its set is for,
+  // and a time that cannot pass the run's limit.
+  assert.deepEqual(stood.asked.map((asked) => asked.binding.id), ["a-verified", "b-failed", "c-says-nothing"]);
+  for (const asked of stood.asked) {
+    assert.equal(asked.baseUrl, `${NOWHERE}/`);
+    assert.equal(asked.runId, RUN);
+    assert.equal(asked.criteria, JOURNEY.content);
+    assert.ok(typeof asked.limitMs === "number" && asked.limitMs >= 1 && asked.limitMs <= 10 * 60_000);
+    assert.equal("applicationAuthorities" in asked, false);
+    assert.equal("browser" in asked || "released" in asked, false, "a run names no browser of its own for a check");
+  }
+
+  // The checks stand beside the scenarios: the same run without them says the same of everything else.
+  const plain = out();
+  await runRemote({ run: authorised(undefined).run, recording: recording(), outDir: plain, now: still });
+  const { approvedChecks: _carried, formatVersion: _two, ...rest } = result;
+  const { formatVersion: _one, ...without } = written(plain).result;
+  assert.deepEqual(rest, without);
+  assert.equal(result.verdict, "unverified");
+});
+
+test("every approved check verified is not a pass, and what a run is told about authorities is handed on as it is", async () => {
+  const [a, b] = [two("a"), two("b")];
+  const { run, sets } = authorised([a, b]);
+  const stood = standIn({ a: "verified", b: "verified" });
+  const dir = out();
+  await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets, applicationAuthorities: "an authority" }, stood);
+  const { result, text } = written(dir);
+  assert.equal(result.approvedChecks!.standing, "all-verified");
+  assert.equal(result.approvedChecks!.trusted, false);
+  assert.notEqual(result.verdict, "passed");
+  assert.equal(result.verdictsTrusted, false);
+  assert.equal(result.coverage.requirements.verified, 0);
+  assert.doesNotMatch(text, /"(trusted|verdictsTrusted)":\s*true/);
+  assert.deepEqual(stood.asked.map((asked) => asked.applicationAuthorities), ["an authority", "an authority"]);
+});
+
+// ---- (c) the time limit ---------------------------------------------------------------
+
+test("a check that is not started because the run reached its time limit is not carried out, and the run says it ended early", async () => {
+  const [a, b, c] = [two("a"), two("b"), two("c")];
+  const { run, sets } = authorised([a, b, c], { limits: { maxUsd: 0, maxScenarios: 5, maxMinutes: 1 } });
+  let clock = Date.parse("2026-12-01T12:00:00Z");
+  const asked: Parameters<CarryOutOne>[0][] = [];
+  // The first check takes fifty seconds of the run's minute, and the second the rest.
+  const standInForCheck: CarryOutOne = async (options) => {
+    asked.push(options);
+    clock += 50_000;
+    return record(options.binding, "verified");
+  };
+  const dir = out();
+  const made = await runRemote({ run, recording: recording(), outDir: dir, now: () => clock, approvedSets: sets }, { standInForCheck });
+  assert.deepEqual(asked.map((options) => options.binding.id), ["a", "b"]);
+  // No check is given longer than what is left of the run.
+  assert.ok(asked[0]!.limitMs! <= 60_000);
+  assert.equal(asked[1]!.limitMs, 10_000);
+  const { result } = written(dir);
+  assert.deepEqual(result.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome, check.reason]), [["a", "verified", undefined], ["b", "verified", undefined], ["c", "unverified", "not-carried-out"]]);
+  assert.equal(result.approvedChecks!.standing, "unverified");
+  assert.deepEqual(made.endedEarly, { reason: "The run reached its limit of 1 minute." });
+  assert.deepEqual(result.endedEarly, { reason: "The run reached its limit of 1 minute." });
+  assert.equal(result.verdictBasis.reason, "The run reached its limit of 1 minute. Not everything planned or approved was carried out.");
+  // The limit is no error: the run says what it found.
+  assert.equal(result.verdict, "unverified");
+  assert.equal("erroredBecause" in made, false);
+});
+
+test("a run whose time was already used up by its scenarios starts no check", async () => {
+  const { run, sets } = authorised([two("a")], { limits: { maxUsd: 0, maxScenarios: 5, maxMinutes: 1 } });
+  let clock = Date.parse("2026-12-01T12:00:00Z");
+  const stood = standIn({ a: "verified" });
+  const dir = out();
+  await runRemote({ run, recording: recording(), outDir: dir, now: () => (clock += 40_000), approvedSets: sets }, stood);
+  assert.equal(stood.asked.length, 0);
+  const { result } = written(dir);
+  assert.deepEqual(result.approvedChecks!.checks.map((check) => [check.outcome, check.reason]), [["unverified", "not-carried-out"]]);
+  assert.match(result.endedEarly!.reason, /limit of 1 minute/);
+});
+
+// ---- (d) approved checks that cannot be carried out or counted: an errored result ----
+
+const SECRET = "SECRET-7c1f at /home/worker/.keys/run.pem: <b>page said: total 149</b>";
+/** `kept`: what the checks that were carried out to their end before the error came to, by name. Every other check was not carried out. */
+const erroredAsNotCarriedOut = (dir: string, ids: string[], observed = "unverified", kept: Record<string, "verified" | "failed"> = {}) => {
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".json")).sort(), ["remote-run.json", "result.json"]);
+  const { result, record, text } = written(dir);
+  assert.equal(result.verdict, "errored");
+  assert.equal(result.formatVersion, 2);
+  assert.equal(result.verdictBasis.observed, observed);
+  assert.ok(result.verdictBasis.reason.startsWith(`${ERRORED_REASONS.notCarriedOut} The comparisons alone: `));
+  assert.equal(result.verdictBasis.notTrustedBecause, ERRORED_REASONS.observedNotTaken);
+  assert.equal(result.executionStatus === "ended early" || result.executionStatus === "nothing executed", true);
+  assert.deepEqual(result.endedEarly, { reason: ERRORED_REASONS.notCarriedOut });
+  assert.deepEqual(result.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome, check.reason, check.contradictionSeen]), ids.map((id) => (kept[id] ? [id, kept[id], undefined, kept[id] === "failed"] : [id, "unverified", "not-carried-out", false])));
+  assert.equal(result.approvedChecks!.standing, Object.values(kept).includes("failed") ? "some-failed" : "unverified");
+  assert.equal(result.approvedChecks!.trusted, false);
+  // Nothing in an errored result reads as a pass.
+  assert.equal(result.coverage.requirements.verified, 0);
+  assert.equal(result.verdict !== result.verdictBasis.observed, "notTrustedBecause" in result.verdictBasis);
+  assert.equal(record.erroredBecause, "approved-checks-not-carried-out");
+  assert.deepEqual(record.approvedChecks, result.approvedChecks);
+  assert.equal(result.verdictsTrusted, false);
+  for (const part of ["SECRET", "7c1f", "run.pem", "/home/worker", "page said", "149"]) assert.equal(text.includes(part), false, `"${part}" is in what the run wrote`);
+  return { result, record };
+};
+
+test("when what carries a check out throws, the run still writes both files: errored, in fixed words, with what the checks before it came to kept, the one that threw and every one after it not carried out, and no word of what was thrown", async () => {
+  const [a, b, c] = [two("a"), two("b"), two("c")];
+  // The first check is carried out to its end, the second throws, the third is never started.
+  for (const first of ["verified", "failed"] as const) {
+    const { run, sets } = authorised([a, b, c]);
+    const asked: string[] = [];
+    const standInForCheck: CarryOutOne = async (options) => {
+      asked.push(options.binding.id);
+      if (asked.length === 2) throw new Error(SECRET);
+      return record(options.binding, first);
+    };
+    const dir = out();
+    const made = await runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets }, { standInForCheck });
+    const { result } = erroredAsNotCarriedOut(dir, ["a", "b", "c"], "unverified", { a: first });
+    assert.deepEqual(asked, ["a", "b"], "a check was started after one had thrown");
+    assert.equal(made.erroredBecause, "approved-checks-not-carried-out");
+    assert.deepEqual(result.approvedChecks!.counts, { total: 3, verified: first === "verified" ? 1 : 0, failed: first === "failed" ? 1 : 0, unverified: 2 });
+    assert.equal(result.approvedChecks!.checks[0]!.bindingSha256, bindingV2Sha256(a));
+  }
+  // The first check throws: nothing was carried out, whatever is thrown and however (something that is no error,
+  // something whose message throws on being read, something thrown before any promise is made).
+  const throwing: CarryOutOne[] = [
+    async () => { throw new Error(SECRET); },
+    async () => { throw SECRET; },
+    async () => { throw null; },
+    async () => { throw { get message(): string { throw new Error(SECRET); } }; },
+    () => { throw new Error(SECRET); },
+  ];
+  for (const standInForCheck of throwing) {
+    const again = out();
+    const next = authorised([a, b, c]);
+    await runRemote({ run: next.run, recording: recording(), outDir: again, now: still, approvedSets: next.sets }, { standInForCheck });
+    erroredAsNotCarriedOut(again, ["a", "b", "c"]);
+  }
+  // A throw after a record the counting refuses: the pile is refused whole, and nothing of it is reported.
+  const { run, sets } = authorised([a, b, c]);
+  let calls = 0;
+  const dir = out();
+  await runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets }, { standInForCheck: async () => { if (++calls === 2) throw new Error(SECRET); return record(two("nobody-approved-this"), "verified"); } });
+  erroredAsNotCarriedOut(dir, ["a", "b", "c"]);
+});
+
+test("when what was recorded cannot be counted, the run is errored in the same way, and nothing a record claimed is reported", async () => {
+  const [a, b] = [two("a"), two("b")];
+  const stranger = two("nobody-approved-this");
+  const refusedByTheCounting: ((binding: Binding | BindingV2) => unknown)[] = [
+    // A record for a check that is in no signed set.
+    () => record(stranger, "verified"),
+    // Two records for one check.
+    () => record(a, "verified"),
+    // An outcome nobody knows, a reason of free text, a failure that saw no contradiction.
+    (binding) => ({ ...record(binding, "verified"), outcome: "passed" }),
+    (binding) => ({ ...record(binding, "unverified"), reason: SECRET }),
+    (binding) => ({ ...record(binding, "failed"), contradictionSeen: false }),
+    // A record that is no record.
+    () => null,
+    () => SECRET,
+    () => ({ bindingId: SECRET, bindingSha256: SECRET, outcome: "verified", trusted: true, verdictsTrusted: true }),
+  ];
+  for (const answer of refusedByTheCounting) {
+    const { run, sets } = authorised([a, b]);
+    const dir = out();
+    await runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets }, { standInForCheck: (async (options: Parameters<CarryOutOne>[0]) => answer(options.binding)) as CarryOutOne });
+    const { result } = erroredAsNotCarriedOut(dir, ["a", "b"]);
+    assert.deepEqual(result.approvedChecks!.counts, { total: 2, verified: 0, failed: 0, unverified: 2 });
+  }
+});
+
+test("when not even the sets can be counted, the run writes an errored result of format version 1 that says the approved checks could not be reported", async () => {
+  const { run, sets } = authorised([two("a")]);
+  const stood = standIn({ a: "verified" });
+  const dir = out();
+  // The same signed set twice: each is the very object that was authorised, and two sets for one snapshot are no sets.
+  const made = await runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: [sets[0]!, sets[0]!] }, stood);
+  const { result, record, text } = written(dir);
+  assert.equal(result.formatVersion, 1);
+  assert.equal("approvedChecks" in result, false);
+  assert.equal(result.verdict, "errored");
+  assert.equal(result.verdictBasis.observed, "unverified");
+  assert.ok(result.verdictBasis.reason.startsWith(`${ERRORED_REASONS.notReported} The comparisons alone: `));
+  assert.deepEqual(result.endedEarly, { reason: ERRORED_REASONS.notReported });
+  assert.equal(made.erroredBecause, "approved-checks-not-reported");
+  assert.equal(record.erroredBecause, "approved-checks-not-reported");
+  assert.equal("approvedChecks" in record, false);
+  assert.doesNotMatch(text, /"(trusted|verdictsTrusted)":\s*true/);
+  // What the scenarios came to is still there, as it was.
+  const plain = out();
+  await runRemote({ run: authorised(undefined).run, recording: recording(), outDir: plain, now: still });
+  const before = written(plain).result;
+  assert.deepEqual([result.coverage, result.requirements, result.steps, result.summary], [before.coverage, before.requirements, before.steps, before.summary]);
+});
+
+/** A stand-in application: one page that shows a loyalty balance, as the scenarios of these runs read it. */
+async function app(balance: string, hits: string[] = []): Promise<{ baseUrl: string; server: Server }> {
+  const server = createServer((request, response) => {
+    hits.push(`${request.method} ${request.url}`);
+    response.setHeader("content-type", "text/html");
+    response.end(`<html><body><p>Loyalty balance <span data-testid="loyalty-balance">${balance}</span></p></body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { baseUrl: `http://localhost:${(server.address() as AddressInfo).port}`, server };
+}
+
+test("an errored run does not hide what its scenarios found: a mismatch stays observed as failed, with the requirement's own status, beside the errored verdict", async () => {
+  const { baseUrl, server } = await app("60");
+  try {
+    const { run, sets } = authorised([two("a")], {}, baseUrl);
+    const dir = out();
+    await runRemote({ run, recording: recording({ S1: STEPS }), outDir: dir, approvedSets: sets }, { standInForCheck: async () => { throw new Error(SECRET); } });
+    const { result } = erroredAsNotCarriedOut(dir, ["a"], "failed");
+    assert.equal(result.verdictBasis.reason, `${ERRORED_REASONS.notCarriedOut} The comparisons alone: At least one comparison did not match.`);
+    assert.equal(result.requirements[0]!.status, "failed");
+    assert.deepEqual([result.requirements[0]!.expected, result.requirements[0]!.observed], ["160", "60"]);
+    assert.deepEqual(result.coverage.scenarios, { planned: 1, executed: 1, notExecuted: 0 });
+    assert.equal(result.coverage.requirements.failed, 1);
+    assert.equal(result.executionStatus, "ended early");
+  } finally {
+    server.close();
+  }
+});
+
+// ---- (e) only sets that came out of the check of the signed statements, for this run ----
+
+test("a set that did not come out of the check of the signed statements for this run is refused before the run starts", async () => {
+  const { run, sets } = authorised([two("a")]);
+  const other = authorised([two("a")], { runId: "a0000000-0000-4000-8000-000000000432" });
+  const moreTime = authorised([two("a")], { limits: { maxUsd: 0, maxScenarios: 5, maxMinutes: 11 } });
+  const set = sets[0]!;
+  assert.equal(isSignedSetFor(set, run.request), true);
+  const handBuilt: unknown[] = [
+    // A copy, field for field; a copy of every field; the set as JSON gives it back.
+    [{ ...set }],
+    [structuredClone(set)],
+    [JSON.parse(JSON.stringify(set))],
+    // The real set, and one beside it that is not.
+    [set, { ...set, snapshotId: RULES.id }],
+    // A set that was authorised, for another run, or for this run with other limits.
+    other.sets,
+    moreTime.sets,
+    // Not sets, and not a list.
+    [null],
+    ["all-verified"],
+    set,
+    "all-verified",
+    null,
+    { length: 1, 0: set },
+  ];
+  for (const approvedSets of handBuilt) {
+    const stood = standIn({ a: "verified" });
+    const dir = out();
+    await assert.rejects(runRemote({ run, recording: recording(), outDir: dir, approvedSets: approvedSets as ApprovedSets }, stood), (error: unknown) => error instanceof RemoteRequestRefused && /approved checks/.test(error.message));
+    assert.equal(stood.asked.length, 0);
+    assert.deepEqual(readdirSync(dir), [], "a refused run wrote something");
+  }
+  assert.deepEqual(setsRefused(sets, run.request), []);
+  assert.equal(setsRefused(other.sets, run.request).length, 1);
+  // What was authorised cannot be changed afterwards: a set is frozen all the way down.
+  assert.throws(() => ((set.bindings[0] as { id: string }).id = "another"), TypeError);
+  assert.throws(() => (set.bindings as unknown[]).push(two("b")), TypeError);
+  assert.throws(() => ((set as { bindingsSha256: string }).bindingsSha256 = "0".repeat(64)), TypeError);
+  // And the run itself starts with the sets that are its own.
+  const dir = out();
+  await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets }, standIn({ a: "verified" }));
+  assert.equal(written(dir).result.formatVersion, 2);
+});
+
+// ---- (f) the first format is never carried out ---------------------------------------
+
+test("a binding of the first format is never carried out: the run's own function says so of it, and asks nothing of the application", async () => {
+  const hits: string[] = [];
+  const { baseUrl, server } = await app("160", hits);
+  try {
+    const old = one("old-check");
+    const { run, sets } = authorised([old], {}, baseUrl, 1);
+    const dir = out();
+    // No stand-in: this is what a run does. It needs no browser, because nothing of the first format is carried out.
+    await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets });
+    const { result } = written(dir);
+    assert.equal(result.formatVersion, 2);
+    assert.deepEqual(result.approvedChecks!.checks, [{ snapshotId: JOURNEY.id, bindingId: "old-check", bindingSha256: bindingSha256(old), bindingFormatVersion: 1, outcome: "unverified", reason: "version-1-not-carried-out", contradictionSeen: false }]);
+    assert.equal(result.approvedChecks!.standing, "unverified");
+    assert.deepEqual(hits, [], "the application was asked something");
+    assert.notEqual(result.verdict, "errored");
+
+    // And nothing can say otherwise of one: a record that it was verified is refused by the counting, whole.
+    const next = authorised([old], {}, baseUrl, 1);
+    const claimed = out();
+    await runRemote({ run: next.run, recording: recording(), outDir: claimed, approvedSets: next.sets }, { standInForCheck: async (options) => record(options.binding, "verified") });
+    const stated = written(claimed).result;
+    assert.equal(stated.verdict, "errored");
+    assert.deepEqual(stated.approvedChecks!.checks.map((check) => [check.outcome, check.reason]), [["unverified", "not-carried-out"]]);
+  } finally {
+    server.close();
+  }
+});
+
+// ---- (g) a set whose snapshot the run does not hold ------------------------------------
+
+test("the checks of a set whose criteria snapshot the run does not hold, by id and by hash, are not carried out", async () => {
+  const [a, b] = [two("a"), two("b")];
+  const { run, sets } = authorised([a, b]);
+  const of = { sets, baseUrl: `${NOWHERE}/`, runId: RUN, now: still, deadline: still() + 60_000 };
+  const held = { id: JOURNEY.id, sha256: sha256Hex(JOURNEY.content), content: JOURNEY.content };
+  // (A run cannot be handed such a set: a set stands only for a run whose criteria it was checked against. The
+  // rule is held here all the same, where the checks are carried out.)
+  for (const snapshots of [[], [{ ...held, id: "journey-r2" }], [{ ...held, sha256: "0".repeat(64) }], [snapshotOf(RULES)]]) {
+    const stood = standIn({ a: "verified", b: "verified" });
+    const outcome = await carryOutApprovedChecks({ ...of, snapshots, carryOut: stood.standInForCheck });
+    assert.equal(stood.asked.length, 0);
+    assert.deepEqual(outcome.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome, check.reason]), [["a", "unverified", "not-carried-out"], ["b", "unverified", "not-carried-out"]]);
+    assert.deepEqual([outcome.erroredBecause, outcome.reachedLimit], [undefined, false]);
+  }
+  const stood = standIn({ a: "verified", b: "verified" });
+  const outcome = await carryOutApprovedChecks({ ...of, snapshots: run.snapshots, carryOut: stood.standInForCheck });
+  assert.equal(stood.asked.length, 2);
+  assert.equal(outcome.approvedChecks!.standing, "all-verified");
+});
+
+// ---- (h) never passed, never trusted ---------------------------------------------------
+
+test("whatever is said of a check, no result of a run with approved checks is passed, and nothing in it says it is trusted", async () => {
+  const [a, b] = [two("a"), two("b")];
+  const answers: ((binding: Binding | BindingV2) => unknown)[] = [
+    (binding) => record(binding, "verified"),
+    (binding) => record(binding, "failed"),
+    (binding) => record(binding, "unverified"),
+    (binding) => ({ ...record(binding, "verified"), trusted: true, verdictsTrusted: true, verdict: "passed", standing: "all-verified" }),
+    (binding) => ({ ...record(binding, "verified"), outcome: "passed" }),
+    () => ({ version: 1, trusted: true, standing: "all-verified", sets: [], checks: [], counts: { total: 0, verified: 0, failed: 0, unverified: 0 } }),
+    () => true,
+    () => undefined,
+  ];
+  for (const answer of answers) {
+    const { run, sets } = authorised([a, b]);
+    const dir = out();
+    const made = await runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets }, { standInForCheck: (async (options: Parameters<CarryOutOne>[0]) => answer(options.binding)) as CarryOutOne });
+    const { result, record, text } = written(dir);
+    assert.notEqual(result.verdict, "passed");
+    assert.notEqual(result.verdictBasis.observed, "passed");
+    assert.equal(result.verdictsTrusted, false);
+    assert.equal(made.verdictsTrusted, false);
+    assert.equal(record.verdictsTrusted, false);
+    assert.equal(result.approvedChecks!.trusted, false);
+    assert.equal(result.coverage.requirements.verified, 0);
+    assert.doesNotMatch(text, /"(trusted|verdictsTrusted)":\s*true|"passed"/);
+    // A check is said to be verified or failed only where the engine's own counting took the record for it.
+    if (result.verdict === "errored") assert.deepEqual(result.approvedChecks!.counts, { total: 2, verified: 0, failed: 0, unverified: 2 });
+  }
+});
+
+// ---- the command -----------------------------------------------------------------------
+
+test("the command hands a run its signed statements of approved checks, refuses the run before it is claimed when one does not stand, and prints only counts", async () => {
+  const dir = out();
+  const cli = path.resolve(import.meta.dirname, "../src/cli.ts");
+  const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? "" };
+  const now = new Date();
+  const raw = request(NOWHERE);
+  const file = (name: string, value: unknown) => (writeFileSync(path.join(dir, name), typeof value === "string" ? value : JSON.stringify(value)), path.join(dir, name));
+  const ledger = mkdtempSync(path.join(tmpdir(), "rp-ledger-"));
+  // Of the first format: known, signed, and never carried out, so that this needs no browser.
+  const evidence = evidenceFor(raw, [one("old-check")], now, 1);
+  const args = (outDir: string, checks?: string) => [
+    "--import", "tsx", cli, "run-remote", file("request.json", raw),
+    "--approvals", file("approvals.json", approvalsFor(raw, now)),
+    "--authority-keys", file("keys.json", { keys: [{ keyId: KEY_ID, publicKeyPem: controlPlane.publicKey.export({ type: "spki", format: "pem" }).toString() }] }),
+    "--expect-run", RUN, "--expect-workspace", WORKSPACE, "--expect-project", PROJECT,
+    "--ledger", ledger, "--recording", file("recording.json", recording()), "--out", outDir, "--allow-local-target",
+    ...(checks === undefined ? [] : ["--approved-checks", checks]),
+  ];
+  const exec = (argv: string[]) =>
+    promisify(execFile)(process.execPath, argv, { env, cwd: path.resolve(import.meta.dirname, "..") }).then(
+      (done) => ({ code: 0, text: done.stdout + done.stderr }),
+      (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, text: error.stdout + error.stderr }),
+    );
+
+  // A statement whose signature does not verify, one signed by a key nobody trusts for it, a file that is not
+  // statements, and a file that cannot be read: each refuses the run, and none claims it.
+  const forged = { ...evidence, statements: [{ ...evidence.statements[0]!, approvedBy: "someone-else@releaseproof.test" }] };
+  const refusals: [string, RegExp][] = [
+    [file("forged.json", forged), /signature that does not verify/],
+    [file("more.json", { ...evidence, bindings: [...evidence.bindings, one("another")] }), /covers 1 binding, and 2 were presented/],
+    [file("list.json", []), /not a list of statements and a list of bindings/],
+    [file("null.json", "null"), /holds no statements/],
+    [file("broken.json", "{"), /could not be read as JSON/],
+    [path.join(dir, "missing.json"), /could not be read as JSON/],
+  ];
+  for (const [index, [checks, said]] of refusals.entries()) {
+    const refused = await exec(args(path.join(dir, `refused-${index}`), checks));
+    assert.equal(refused.code, 2, refused.text);
+    assert.match(refused.text, said);
+    assert.ok(!existsSync(path.join(dir, `refused-${index}`, "result.json")) && !existsSync(path.join(dir, `refused-${index}`, "remote-run.json")));
+  }
+  assert.deepEqual(readdirSync(ledger), [], "a refused run was claimed");
+
+  const done = await exec(args(path.join(dir, "out-1"), file("checks.json", evidence)));
+  assert.equal(done.code, 0, done.text);
+  assert.match(done.text, /^Approved checks, counted over the signed sets: 1\. An observation, not trusted as a verdict\.$/m);
+  assert.match(done.text, /^ {2}approved checks verified {4}0$/m);
+  assert.match(done.text, /^ {2}approved checks failed {6}0$/m);
+  assert.match(done.text, /^ {2}approved checks unverified {2}1$/m);
+  assert.match(done.text, /^Verdict: unverified\./m);
+  assert.doesNotMatch(done.text, /old-check|journey|value shown/, "what is printed names a check or repeats approved text");
+  const { result } = written(path.join(dir, "out-1"));
+  assert.equal(result.formatVersion, 2);
+  assert.deepEqual(result.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome, check.reason]), [["old-check", "unverified", "version-1-not-carried-out"]]);
+
+  // The run started once: the same statements do not start it again.
+  const again = await exec(args(path.join(dir, "out-2"), file("checks.json", evidence)));
+  assert.equal(again.code, 2, again.text);
+  assert.match(again.text, /already been started once/);
+});
+
+// ---- who may stand in for what carries a check out --------------------------------------
+
+test("only the engine's tests stand in for what carries a check out: every call of runRemote in the source has one argument, and nothing there writes a trusted result", () => {
+  const src = path.join(import.meta.dirname, "../src");
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const file = path.join(dir, name);
+      if (statSync(file).isDirectory()) walk(file);
+      else if (/\.[cm]?[jt]sx?$/.test(file)) files.push(file);
+    }
+  };
+  walk(src);
+  const without = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const lines = (file: string, of: RegExp) => without(file).split("\n").map((line) => line.trim()).filter((line) => of.test(line));
+  const runner = path.join(src, "remote", "run.ts");
+  const carrying = path.join(src, "remote", "approved-run.ts");
+  // The second argument of `runRemote`, by every name it has: in the run itself and nowhere else.
+  const hooks = /forTestsOnly|RemoteRunTestHooks|standInForCheck/;
+  assert.deepEqual(files.filter((file) => hooks.test(without(file))).map((file) => path.relative(src, file)), [path.join("remote", "run.ts")]);
+  assert.deepEqual(lines(runner, hooks), [
+    "export type RemoteRunTestHooks = { standInForCheck?: CarryOutOne };",
+    "export async function runRemote(options: RemoteRunOptions, forTestsOnly?: RemoteRunTestHooks): Promise<RemoteRun> {",
+    ": await carryOutApprovedChecks({ sets: approvedSets, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });",
+  ]);
+  // `runRemote` is called in one place in the source, by the command, with its options and nothing after them.
+  const calls = files.flatMap((file) => lines(file, /\brunRemote\(/).filter((line) => !line.startsWith("export async function runRemote(")).map((line) => [path.relative(src, file), line]));
+  assert.deepEqual(calls, [["cli.ts", "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }) });"]]);
+  // What carries the checks of a run out is called in one place, by the run; and where it is told what to carry
+  // a check out with, it uses the engine's own function unless it is told otherwise, which only the line above does.
+  assert.deepEqual(files.flatMap((file) => lines(file, /\bcarryOutApprovedChecks\(/).map((line) => path.relative(src, file))), [path.join("remote", "approved-run.ts"), path.join("remote", "run.ts")]);
+  assert.deepEqual(lines(carrying, /\bcarryOut\b/), ["readonly carryOut?: CarryOutOne;", "const carryOut = of.carryOut ?? carryOutProtectedCheck;", "await carryOut({"]);
+  // The command reads the statements of approved checks from a file of their own and has them checked twice:
+  // before the run is claimed, and for the run as it starts. It builds no set itself.
+  assert.deepEqual(lines(path.join(src, "cli.ts"), /authoriseBindingsOfEitherVersion|approvedSets/), [
+    'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
+    "if (checksEvidence !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
+    "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",
+    "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }) });",
+    "stated.verdict === \"errored\" && approvedSets !== undefined",
+  ]);
+  // Trust stays off: nothing in the source writes it on, and the run's record says false in one place.
+  const all = files.map(without).join("\n");
+  assert.doesNotMatch(all, /verdictsTrusted\s*[:=]\s*true|\btrusted\s*[:=]\s*true/);
+  assert.equal((without(runner).match(/verdictsTrusted: false,/g) ?? []).length, 1);
+  assert.doesNotMatch(without(carrying), /trusted|writeFile|console\./);
+});

@@ -1,6 +1,6 @@
 // Runs as the FIRST process of a process namespace and a mount namespace made for one browser, started by
 // `isolated-inside.mjs` through `unshare`, inside the network namespace that program has already made sure of.
-// Plain JavaScript, run by node itself. NOT USED BY ANY RUN: see isolated.ts.
+// Plain JavaScript, run by node itself. Used only where an approved check is carried out: see isolated.ts.
 //
 // It gives the browser a view of the machine with next to nothing in it, and only then starts the browser:
 //   - files: a new, empty root. Into it go, read-only, the system's programs and libraries, the fonts, and the

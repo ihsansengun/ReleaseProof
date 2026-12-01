@@ -1,6 +1,7 @@
 // RPAI-33 part c1: an approved check carried out in the browser that can reach nothing but the target, with what
 // it sends held by the engine and let go through the network checkpoint. Stand-in applications made here, on
-// this machine; no model. Nothing here is used by a run, and a test below holds a tripwire on that.
+// this machine; no model. One part of the engine calls it, for the approved checks of a remote run that was given
+// signed sets, and a test below holds a tripwire on that.
 //
 // Whether such a browser can be had depends on the machine. Where it can, these tests carry checks out in it.
 // Where it cannot, they show that the check says nothing and asks nothing of the application.
@@ -890,9 +891,9 @@ test("anything refused, anything that failed on the way, and anything forwarded 
   assert.ok((UNVERIFIED_REASONS as readonly string[]).includes("request-not-accounted") && (UNVERIFIED_REASONS as readonly string[]).includes("browser-not-had"));
 });
 
-// ---- used by nothing -----------------------------------------------------------
+// ---- called in one place -------------------------------------------------------
 
-test("the protected check is used by nothing: no run calls it, and nothing here writes a trusted result", async () => {
+test("the protected check is called in one place, for the approved checks of a run that was given signed sets, and nothing here writes a trusted result", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const source = path.join(root, "packages", "agent", "src", "remote", "protected-check.ts");
   const text = await readFile(source, "utf8");
@@ -913,8 +914,23 @@ test("the protected check is used by nothing: no run calls it, and nothing here 
     const demonstrations = [path.join("eval", "demonstrations", "shop-protected", "run.mts"), path.join("eval", "demonstrations", "shop-approved", "run.mts")];
     const isDemonstration = demonstrations.includes(file);
     const names = ["remote-protected-check.test.ts", "remote-check.test.ts", "remote-checkpoint.test.ts", "remote-isolated.test.ts", path.join(".github", "workflows", "tests.yml")];
+    // And by the one part of the engine that calls it: what carries out the approved checks of a remote run that
+    // was given signed sets. Every line of its code that names it is held below. Its tests name it: one to hold
+    // that line, one (run with this file, where a browser can be had) by its own name.
+    const carrying = path.join("packages", "agent", "src", "remote", "approved-run.ts");
+    const ofTheRun = [carrying, path.join("packages", "agent", "test", "remote-run-approved.test.ts"), path.join("packages", "agent", "test", "remote-protected-check-run.test.ts")];
+    if (file === carrying) {
+      assert.deepEqual(body.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
+        'import { carryOutProtectedCheck, type ProtectedCheckOptions } from "./protected-check.ts";',
+        "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;",
+        'readonly applicationAuthorities?: ProtectedCheckOptions["applicationAuthorities"];',
+        "const carryOut = of.carryOut ?? carryOutProtectedCheck;",
+      ]);
+    }
     // The demonstration is that one file, by its whole path, and no other of its name.
-    if (full !== source && !isDemonstration && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
+    if (full !== source && !isDemonstration && !ofTheRun.includes(file) && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
+    // The tests of the run do not call it themselves: the run does.
+    if (ofTheRun.slice(1).includes(file)) assert.doesNotMatch(body, /carryOutProtectedCheck\(|\bimport\b[^;]*protected-check/, `${file} uses the protected check`);
     // Nothing refers to the demonstration in its turn: no code, no workflow, no script of a package runs it.
     if (!isDemonstration && !names.slice(0, 2).some((name) => file.endsWith(name))) assert.doesNotMatch(body, /shop-protected|shop-approved|demonstrations[\\/]/, `${file} refers to the demonstration`);
     // And the demonstration only prints: it writes nothing, and says nothing of a trusted result.

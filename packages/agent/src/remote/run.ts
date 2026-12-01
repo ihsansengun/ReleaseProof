@@ -21,9 +21,16 @@
  * one. Both are the recording's. A result from a recording is therefore
  * evidence of what the application showed, not a verdict on the criteria, and
  * the record says which it is (`executionMode`).
+ *
+ * A run that is also given the signed sets of approved checks for it carries
+ * those checks out after its scenarios (approved-run.ts) and reports what they
+ * came to beside the rest, in result format version 2. That is an observation
+ * too: it says of itself that it is not trusted, and it never raises or lowers
+ * what the comparisons gave. A run that is given none does none of this and
+ * writes what it wrote before.
  */
 import { trustedRoutes, type EvidenceRoute } from "../execute/kept.ts";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { attribute } from "../analyse.ts";
@@ -35,6 +42,7 @@ import { isStartable, type AuthoritativeSnapshot, type StartableRun } from "./au
 import { RemoteRequestRefused, type AdmittedRun } from "./request.ts";
 import { remoteResult, REMOTE_VIEWPORT } from "./result.ts";
 import type { ApprovedChecks } from "./approved-verdict.ts";
+import { carryOutApprovedChecks, setsRefused, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
 
 /** The longest quote of approved text a requirement may carry. */
 const MAX_QUOTE = 600;
@@ -170,10 +178,16 @@ export type RemoteRun = {
   endedEarly?: { reason: string };
   /**
    * What the approved checks of the run came to, as `approvedChecksOf` counted them over the signed sets.
-   * Present only for a run that was given signed sets of approved checks. NO RUN SETS THIS YET: a remote run
-   * is not given such sets and carries out no approved check. It says of itself that it is not trusted.
+   * Present only for a run that was given signed sets of approved checks (an empty list of them too), and then
+   * always, unless nothing could be counted (`erroredBecause`). It says of itself that it is not trusted.
    */
   approvedChecks?: ApprovedChecks;
+  /**
+   * Present when the run ended in error because its approved checks could not be carried out or counted. Then
+   * `approvedChecks`, if present, holds what the checks carried out before the error came to, and says of every other that it was not carried out. The result's verdict is
+   * `errored`, in the engine's fixed words; nothing of what went wrong is kept, here or there.
+   */
+  erroredBecause?: ApprovedChecksError;
   startedAt: string;
   durationMs: number;
 };
@@ -186,7 +200,30 @@ export type RemoteRunOptions = {
   outDir: string;
   /** The clock, for tests. */
   now?: () => number;
+  /**
+   * The signed sets of approved checks for this run: exactly what `authoriseBindingsOfEitherVersion` returned
+   * for it, the very objects. Anything else (a set built by hand, a copy, a set authorised for another run) is
+   * refused before the run starts. Given, even as an empty list, the run carries the checks out after its
+   * scenarios and writes result format version 2. Absent, the run is what it was before.
+   */
+  approvedSets?: ApprovedSets;
+  /**
+   * Authorities the application's certificate is verified against while an approved check is carried out, in
+   * place of the ones this machine trusts (approved-run.ts hands it on as it is). For an application whose certificate
+   * comes from an authority of its owner's, and for tests. It can only narrow whom the application is taken to be.
+   */
+  applicationAuthorities?: Parameters<CarryOutOne>[0]["applicationAuthorities"];
 };
+
+/**
+ * FOR THE ENGINE'S OWN TESTS ONLY. What carries out one approved check, in place of the one function a run
+ * uses (named in approved-run.ts: the browser that can reach nothing but the target). Whatever is given here
+ * decides what a check is said to have come to, so nothing but a test of the engine may give it: it is a second
+ * argument of `runRemote`, not part of its options, the command does not pass it, and a test
+ * (remote-run-approved.test.ts) holds every call of `runRemote` in the engine's source to one argument. What it
+ * returns is still counted by the engine's own rules, and cannot make a result trusted.
+ */
+export type RemoteRunTestHooks = { standInForCheck?: CarryOutOne };
 
 const notExecuted = (scenario: Plan["scenarios"][number]["scenario"], baseUrl: string, reason: string, at: number): ScenarioResult => ({
   scenarioId: scenario.id,
@@ -207,10 +244,16 @@ const notExecuted = (scenario: Plan["scenarios"][number]["scenario"], baseUrl: s
  * Runs a startable remote run from a recording and writes `remote-run.json`
  * and one directory per scenario into `outDir`. Calls no model.
  */
-export async function runRemote(options: RemoteRunOptions): Promise<RemoteRun> {
+export async function runRemote(options: RemoteRunOptions, forTestsOnly?: RemoteRunTestHooks): Promise<RemoteRun> {
   // A type can be cast. This asks whether the object really came out of the authority check.
   if (!isStartable(options.run)) {
     throw new RemoteRequestRefused(["this run was not authorised to start"]);
+  }
+  // And whether each set of approved checks really came out of the check of the signed statements, for this run.
+  const approvedSets = options.approvedSets;
+  if (approvedSets !== undefined) {
+    const refused = setsRefused(approvedSets, options.run.request);
+    if (refused.length > 0) throw new RemoteRequestRefused(refused);
   }
   // Checked here as well as by the command, so that no caller can skip either.
   const cannot = unsupported(options.run);
@@ -293,6 +336,14 @@ export async function runRemote(options: RemoteRunOptions): Promise<RemoteRun> {
     results.push({ ...result, evidence: { ...result.evidence, dir: path.posix.join("scenarios", scenario.id) } });
   }
 
+  // The approved checks, if the run was given signed sets: after the scenarios, one after another, within what
+  // is left of the run's time. They stand beside the scenarios and change nothing of what those found.
+  const approved =
+    approvedSets === undefined
+      ? undefined
+      : await carryOutApprovedChecks({ sets: approvedSets, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });
+  if (approved?.reachedLimit) endedEarly ??= { reason: limitReached };
+
   const run: RemoteRun = {
     recordVersion: 1,
     runId: request.runId,
@@ -316,11 +367,24 @@ export async function runRemote(options: RemoteRunOptions): Promise<RemoteRun> {
     planProblems: checked.problems,
     results,
     ...(endedEarly ? { endedEarly } : {}),
+    ...(approved?.approvedChecks ? { approvedChecks: approved.approvedChecks } : {}),
+    ...(approved?.erroredBecause ? { erroredBecause: approved.erroredBecause } : {}),
     startedAt: new Date(started).toISOString(),
     durationMs: now() - started,
   };
-  await writeFile(path.join(options.outDir, "remote-run.json"), `${JSON.stringify(run, null, 2)}\n`);
-  // The result: what the run found, in the format a control plane reads. The record above is the working behind it.
-  await writeFile(path.join(options.outDir, "result.json"), `${JSON.stringify(remoteResult(run), null, 2)}\n`);
+  // Both files are made whole before either is written: nothing that can be found wrong with the record or the
+  // result is found between the two. The result is what the run found, in the format a control plane reads; the
+  // record is the working behind it.
+  const files = [
+    ["remote-run.json", `${JSON.stringify(run, null, 2)}\n`],
+    ["result.json", `${JSON.stringify(remoteResult(run), null, 2)}\n`],
+  ] as const;
+  try {
+    for (const [name, text] of files) await writeFile(path.join(options.outDir, name), text);
+  } catch (error) {
+    // Only writing itself failed. One file without the other says less than neither: both are taken away.
+    for (const [name] of files) await rm(path.join(options.outDir, name), { force: true }).catch(() => {});
+    throw error;
+  }
   return run;
 }

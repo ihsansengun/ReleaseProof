@@ -1,5 +1,5 @@
 // Runs INSIDE the network namespace made for one browser, started by `isolated.ts` through `unshare`. Plain
-// JavaScript, run by node itself. NOT USED BY ANY RUN: see isolated.ts.
+// JavaScript, run by node itself. Used only where an approved check is carried out: see isolated.ts.
 //
 // It raises the loopback interface, makes sure that is the only interface there is, opens the one door (a
 // listener on the loopback that hands every connection to the checkpoint's socket outside), goes through the
