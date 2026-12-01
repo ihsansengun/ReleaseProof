@@ -537,18 +537,26 @@ export const SIGNED_ENVELOPE_FILE = "envelope.json";
  * stays on the machine. A remote run records no browser trace and takes no
  * uncovered picture at a comparison, so there is none of either to leave.
  *
- * Of a run that signed its result (`signed`, which only the caller that ran
- * it so can say; off unless it is exactly `true`), two files more, after the
- * rest: the signed statement of the result, and the public half of the run's
- * key, which a server must be given to check the signature. Each holds
- * hashes, ids of the run and a key's public half, and no text of a page. The
- * private half is in no file. Without `signed` the list is what it was.
+ * Of a run that signed its result, the caller hands over the signed statement
+ * as it reads in `envelope.json` (`signed`), and the list is another one: the
+ * result; of the pictures, ONLY those the statement names in its `evidence`,
+ * each by the id the result gives it (a picture the run did not sign, because
+ * it was not there, was a link or was over a limit, is not listed: a server
+ * refuses a signed result that comes with a picture that was not signed); then
+ * the signed statement, and the public half of the run's key, which a server
+ * must be given to check the signature. Those two hold hashes, ids of the run
+ * and a key's public half, and no text of a page. The private half is in no
+ * file. This reads which pictures the statement names and checks nothing of
+ * it. Without `signed`, or with something that is no such statement, the list
+ * is what it was.
  */
-export function filesThatMayLeave(result: RemoteResult, of: { signed?: boolean } = {}): string[] {
+export function filesThatMayLeave(result: RemoteResult, of: { signed?: { readonly evidence: readonly { readonly reference: string }[] } } = {}): string[] {
   const named = Array.isArray(result?.evidence) ? result.evidence : [];
-  return [
-    "result.json",
-    ...named.map((entry) => entry?.path).filter((file): file is string => typeof file === "string" && /^scenarios\/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/step-\d{1,3}\.(png|jpg)$/.test(file)),
-    ...(of?.signed === true ? [SIGNED_ENVELOPE_FILE, RUN_KEY_FILE] : []),
-  ];
+  const pictured = named.filter((entry) => typeof entry?.path === "string" && /^scenarios\/[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/step-\d{1,3}\.(png|jpg)$/.test(entry.path));
+  const signed = of?.signed !== null && typeof of?.signed === "object" && Array.isArray(of.signed.evidence) ? of.signed.evidence : undefined;
+  if (signed === undefined) return ["result.json", ...pictured.map((entry) => entry.path)];
+  // Only what was signed, and only where the id names one entry of the result.
+  const references = new Set(signed.map((piece) => piece?.reference));
+  const travelling = pictured.filter((entry) => references.has(entry.id) && named.filter((other) => other?.id === entry.id).length === 1);
+  return ["result.json", ...travelling.map((entry) => entry.path), SIGNED_ENVELOPE_FILE, RUN_KEY_FILE];
 }

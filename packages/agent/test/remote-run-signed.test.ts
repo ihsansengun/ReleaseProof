@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import crypto, { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
@@ -42,6 +43,13 @@ const reallyMake = crypto.generateKeyPairSync as (type: string, options?: unknow
   handedOut = undefined;
   return swap === undefined ? pair : swap(pair);
 };
+syncBuiltinESMExports();
+
+// And every file given its name, in the sequence it happened: a run writes each of its files under another name
+// first, so the sequence of these is the sequence in which the files of a run come to be there.
+const givenNames: string[] = [];
+const reallyRename = fsPromises.rename;
+(fsPromises as { rename: unknown }).rename = (from: string, to: string) => reallyRename(from, to).then((done) => (givenNames.push(String(to)), done));
 syncBuiltinESMExports();
 
 const RUN = "a0000000-0000-4000-8000-000000000431";
@@ -170,6 +178,8 @@ const recording = (steps: Record<string, unknown[]> = {}): RemoteRecording =>
     steps,
   });
 const out = () => mkdtempSync(path.join(tmpdir(), "rp-signed-run-"));
+/** The run a key is made for, as these tests' run is: its ids and snapshots, and no signed set. */
+const BOUND = { ...EXPECTED, snapshots: DISPATCHED_SNAPSHOTS, bindingSets: [] as { snapshotId: string; bindingsSha256: string }[] };
 /** What a stand-in for the function that carries an approved check out says a check came to. */
 type Recorded = Awaited<ReturnType<CarryOutOne>>;
 const record = (binding: Binding | BindingV2, outcome: Recorded["outcome"]): Recorded => ({
@@ -284,10 +294,9 @@ test("a run that is not told to sign writes exactly what it wrote before and mak
   // What may leave: the list as it was, and then the envelope and the public half of the key, only where the caller says the run signed.
   assert.deepEqual(filesThatMayLeave(result), ["result.json"]);
   assert.deepEqual(filesThatMayLeave(result, {}), ["result.json"]);
-  assert.deepEqual(filesThatMayLeave(result, { signed: false }), ["result.json"]);
-  assert.deepEqual(filesThatMayLeave(result, { signed: "yes" as never }), ["result.json"]);
-  assert.deepEqual(filesThatMayLeave(result, { signed: true }), ["result.json", "envelope.json", "run-key.pub"]);
-  for (const file of filesThatMayLeave(result, { signed: true })) assert.ok(existsSync(path.join(dir, file)), file);
+  for (const noEnvelope of [undefined, null, false, true, "yes", {}, { evidence: "none" }]) assert.deepEqual(filesThatMayLeave(result, { signed: noEnvelope as never }), ["result.json"], String(noEnvelope));
+  assert.deepEqual(filesThatMayLeave(result, { signed: envelope }), ["result.json", "envelope.json", "run-key.pub"]);
+  for (const file of filesThatMayLeave(result, { signed: envelope })) assert.ok(existsSync(path.join(dir, file)), file);
   // Held against anything else than this run, a server refuses it.
   assert.deepEqual(problems({ stored: { runId: "a0000000-0000-4000-8000-000000000432" } }), [ENVELOPE_REFUSALS.run]);
   assert.deepEqual(problems({ stored: { snapshots: DISPATCHED_SNAPSHOTS.slice(0, 1) } }), [ENVELOPE_REFUSALS.snapshots]);
@@ -376,7 +385,9 @@ test("the public half of the key is written before any scenario or check is carr
   assert.notEqual(first.envelope.signature, second.envelope.signature);
   // One run's envelope does not stand under another run's key, though both are for the same run id here.
   assert.equal(checkEnvelopeSignatureWithKeyText(first.envelope, second.key).found, "signature");
-  assert.equal(makeRunKey().publicKey === makeRunKey().publicKey, false);
+  assert.equal(makeRunKey(BOUND).publicKey === makeRunKey(BOUND).publicKey, false);
+  // The files came to be there in this sequence: the key first, the envelope last, after the record and the result.
+  for (const of of [dir, other]) assert.deepEqual(givenNames.filter((name) => path.dirname(name) === of).map((name) => path.basename(name)), ["run-key.pub", "remote-run.json", "result.json", "envelope.json"]);
 });
 
 test("the private half of the run's key is in no file the run wrote, in any spelling, and cannot be had from what holds the key", async () => {
@@ -396,7 +407,7 @@ test("the private half of the run's key is in no file the run wrote, in any spel
   assert.throws(() => holdsNoPrivateKey("a file that holds it", Buffer.from(privateKey.export({ format: "pem", type: "pkcs8" }) as string), privateKey));
   // What a run holds of its key: the public half and a way to sign. Nothing of it is the private half, and it cannot be given one.
   const before = madeHere.length;
-  const key = makeRunKey();
+  const key = makeRunKey(BOUND);
   assert.deepEqual(Object.keys(key).sort(), ["envelopeFor", "publicKey"]);
   assert.ok(Object.isFrozen(key));
   holdsNoPrivateKey("what a run holds of its key", Buffer.from(JSON.stringify(key) + String(key.envelopeFor) + key.publicKey), madeHere[before]!.privateKey);
@@ -406,7 +417,7 @@ test("the private half of the run's key is in no file the run wrote, in any spel
 // ---- all of them, or none ----------------------------------------------------------------
 
 test("if the record, the result or the envelope cannot be written, none of the three is left, and what is said names no place on the machine", async () => {
-  for (const inTheWay of ["result.json", "remote-run.json", "envelope.json", ".result.json.unfinished", ".remote-run.json.unfinished", ".envelope.json.unfinished"]) {
+  for (const inTheWay of ["result.json", "remote-run.json", ".result.json.unfinished", ".remote-run.json.unfinished", ".envelope.json.unfinished"]) {
     const { run, sets } = authorised([two("a")]);
     const dir = out();
     // Something that is no file stands where one of the three is to be written.
@@ -424,15 +435,25 @@ test("if the record, the result or the envelope cannot be written, none of the t
 });
 
 test("a run that cannot write the public half of its key carries nothing out, and one whose envelope would not stand leaves no result", async () => {
-  for (const inTheWay of ["run-key.pub", ".run-key.pub.unfinished"]) {
+  // Something that is no file where the key is to be written; or a key, or an envelope, already there, as a file,
+  // as a directory or as a link that leads nowhere: a run that signs needs a directory that holds neither yet.
+  const ways: [string, (file: string) => void][] = [
+    ["run-key.pub", (file) => (mkdirSync(file), writeFileSync(path.join(file, "kept"), ""))],
+    [".run-key.pub.unfinished", (file) => (mkdirSync(file), writeFileSync(path.join(file, "kept"), ""))],
+    ["run-key.pub", (file) => writeFileSync(file, "A".repeat(43))],
+    ["envelope.json", (file) => writeFileSync(file, "{}")],
+    ["envelope.json", (file) => mkdirSync(file)],
+    ["run-key.pub", (file) => symlinkSync(path.join(file, "nowhere"), file)],
+    ["envelope.json", (file) => symlinkSync(path.join(file, "nowhere"), file)],
+  ];
+  for (const [inTheWay, put] of ways) {
     const { run, sets } = authorised([two("a")]);
     const dir = out();
-    mkdirSync(path.join(dir, inTheWay));
-    writeFileSync(path.join(dir, inTheWay, "kept"), "");
+    put(path.join(dir, inTheWay));
     const asked: string[] = [];
     await assert.rejects(runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets, signResult: true }, { standInForCheck: async (options) => (asked.push(options.binding.id), record(options.binding, "verified")) }), (error: unknown) => {
       assert.ok(error instanceof RunKeyNotWritten, inTheWay);
-      assert.equal(error.message, "The run's public key could not be made or written to the output directory. Nothing of the run was carried out.");
+      assert.equal(error.message, "The run's public key could not be made or written to the output directory, which must hold no key and no envelope yet. Nothing of the run was carried out.");
       return true;
     });
     assert.deepEqual(asked, [], "a check was carried out by a run that had not written its key");
@@ -452,8 +473,43 @@ test("a run that cannot write the public half of its key carries nothing out, an
   assert.deepEqual(readdirSync(dir), ["run-key.pub"]);
   // And a key that would not read back as itself is never handed out.
   handedOut = (pair) => ({ privateKey: pair.privateKey, publicKey: reallyMake("x25519").publicKey });
-  assert.throws(() => makeRunKey());
+  assert.throws(() => makeRunKey(BOUND));
   handedOut = undefined;
+});
+
+test("neither of the two files a signed run adds is written through a link at its temporary name", async () => {
+  for (const name of [".run-key.pub.unfinished", ".envelope.json.unfinished"]) {
+    const { run, sets } = authorised([two("a")]);
+    const dir = out();
+    const outside = path.join(mkdtempSync(path.join(tmpdir(), "rp-outside-")), "kept");
+    writeFileSync(outside, "what is outside the run's directory");
+    symlinkSync(outside, path.join(dir, name));
+    await runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets, signResult: true }, { standInForCheck: async (options) => record(options.binding, "verified") });
+    assert.equal(readFileSync(outside, "utf8"), "what is outside the run's directory", `${name}: a file outside the directory was written`);
+    assert.deepEqual(readdirSync(dir).sort(), ["envelope.json", "remote-run.json", "result.json", "run-key.pub"]);
+    for (const file of readdirSync(dir)) assert.ok(statSync(path.join(dir, file)).isFile() && !lstatSync(path.join(dir, file)).isSymbolicLink(), file);
+    held(dir, { bindingSets: [{ snapshotId: JOURNEY.id, bindingsSha256: bindingsV2Sha256([two("a")]) }] });
+  }
+});
+
+test("a key signs for the run it was made for, once: what it is asked to sign names no run, and a second asking is refused", async () => {
+  const dir = out();
+  const result = Buffer.from("{}\n", "utf8");
+  const sets = [{ snapshotId: JOURNEY.id, bindingsSha256: "3".repeat(64) }];
+  const given = { ...EXPECTED, snapshots: [...DISPATCHED_SNAPSHOTS], bindingSets: sets };
+  const key = makeRunKey(given);
+  // Changed after the key was made, and handed over where the result is: neither reaches what is signed.
+  given.runId = "a0000000-0000-4000-8000-000000000432";
+  given.snapshots.pop();
+  sets[0]!.bindingsSha256 = "4".repeat(64);
+  const envelope = JSON.parse(await key.envelopeFor({ result, outDir: dir, runId: "a0000000-0000-4000-8000-000000000433", bindingSets: [] } as never)) as ResultEnvelope;
+  assert.deepEqual(envelopeProblems(envelope, { ...EXPECTED, snapshots: DISPATCHED_SNAPSHOTS, bindingSets: [{ snapshotId: JOURNEY.id, bindingsSha256: "3".repeat(64) }], runKey: runPublicKeyOf(key.publicKey)! }, result, new Map()), []);
+  // Asked again, for the same bytes or others: refused, in the fixed words.
+  for (const again of [result, Buffer.from("{ }\n", "utf8")]) await assert.rejects(key.envelopeFor({ result: again, outDir: dir }), RemoteResultNotSigned);
+  // And a key whose one asking could not be answered is used up too.
+  const spent = makeRunKey(BOUND);
+  await assert.rejects(spent.envelopeFor({ result: Buffer.from("not a result"), outDir: dir }), RemoteResultNotSigned);
+  await assert.rejects(spent.envelopeFor({ result, outDir: dir }), RemoteResultNotSigned);
 });
 
 // ---- which evidence travels -----------------------------------------------------------------
@@ -510,9 +566,13 @@ test("a picture travels, and is signed, only if it is there as a plain file insi
     ],
   };
   const result = Buffer.from(`${JSON.stringify(stated, null, 2)}\n`, "utf8");
-  const of = { ...EXPECTED, snapshots: DISPATCHED_SNAPSHOTS, bindingSets: [], result, outDir: dir };
-  const key = makeRunKey();
-  const envelope = JSON.parse(await key.envelopeFor(of)) as ResultEnvelope;
+  const of = { result, outDir: dir };
+  // A key signs once, so each envelope here is signed with a key of its own.
+  const signedWith = async (asked: { result: Buffer; outDir: string }, run: Parameters<typeof makeRunKey>[0] = BOUND) => {
+    const made = makeRunKey(run);
+    return { key: made, envelope: JSON.parse(await made.envelopeFor(asked)) as ResultEnvelope };
+  };
+  const { key, envelope } = await signedWith(of);
   const travelled = new Map([[id("S1-1"), PNG], [id("S1-2"), Buffer.concat([PNG, Buffer.from("another")])], [id("S4-3"), Buffer.alloc(EVIDENCE_LIMITS.bytesEach, 7)]]);
   assert.deepEqual(envelope.evidence, [...travelled].map(([reference, bytes]) => ({ reference, sha256: sha256(bytes) })).sort((x, y) => (x.reference < y.reference ? -1 : 1)));
   const stored = { ...EXPECTED, snapshots: DISPATCHED_SNAPSHOTS, bindingSets: [], runKey: runPublicKeyOf(key.publicKey)! };
@@ -527,12 +587,17 @@ test("a picture travels, and is signed, only if it is there as a plain file insi
   assert.deepEqual(envelopeProblems(envelope, stored, result, new Map([...travelled].slice(1))), [ENVELOPE_REFUSALS.evidenceMissing]);
   // The hash is of the bytes as they are on disk when the envelope is made: changed on disk, signed again, another hash.
   put("scenarios/S1/step-1.png", changed);
-  const later = JSON.parse(await key.envelopeFor(of)) as ResultEnvelope;
+  const later = (await signedWith(of)).envelope;
   assert.equal(later.evidence.find((signed) => signed.reference === id("S1-1"))!.sha256, sha256(changed));
   // The run's directory may itself be reached by a link: what is held to is where it really is.
   const linked = path.join(outside, "the-run");
   symlinkSync(dir, linked);
-  assert.deepEqual((JSON.parse(await key.envelopeFor({ ...of, outDir: linked })) as ResultEnvelope).evidence, later.evidence);
+  assert.deepEqual((await signedWith({ ...of, outDir: linked })).envelope.evidence, later.evidence);
+  // What may leave of a signed run is the result, the pictures its envelope names and no other, the envelope and the key.
+  assert.deepEqual(filesThatMayLeave(stated as never, { signed: later }), ["result.json", "scenarios/S1/step-1.png", "scenarios/S1/step-2.png", "scenarios/S4/step-3.png", "envelope.json", "run-key.pub"]);
+  assert.deepEqual(filesThatMayLeave(stated as never, { signed: { evidence: [] } }), ["result.json", "envelope.json", "run-key.pub"]);
+  // An envelope that names what the result does not, or an id the result gives twice, adds no file.
+  assert.deepEqual(filesThatMayLeave(stated as never, { signed: { evidence: [{ reference: id("S5-2") }, { reference: id("twice") }, { reference: id("nobody") }, null as never] } }), ["result.json", "envelope.json", "run-key.pub"]);
 
   // The most that travels together: pieces are taken in the result's sequence, one that would pass the total is
   // left out, and a smaller one after it still travels.
@@ -544,12 +609,13 @@ test("a picture travels, and is signed, only if it is there as a plain file insi
   mkdirSync(path.join(many, "scenarios", "S1"), { recursive: true });
   names.forEach((name, index) => writeFileSync(path.join(many, name), index === names.length - 1 ? small : Buffer.alloc(EVIDENCE_LIMITS.bytesEach, index + 1)));
   const full = Buffer.from(JSON.stringify({ evidence: names.map((name, index) => entry(`many-${index + 1}`, name)) }), "utf8");
-  const signedMany = JSON.parse(await key.envelopeFor({ ...of, result: full, outDir: many })) as ResultEnvelope;
+  const signedMany = (await signedWith({ result: full, outDir: many })).envelope;
   assert.deepEqual(signedMany.evidence.map((signed) => signed.reference).sort(), [...names.slice(0, pieces), names[names.length - 1]!].map((name) => id(`many-${names.indexOf(name) + 1}`)).sort());
 
   // What cannot be signed at all is said in fixed words, with nothing of the result or of this machine in them.
-  for (const bad of [{ ...of, result: Buffer.from("not a result") }, { ...of, runId: "not-a-run" }, { ...of, outDir: path.join(dir, "not-there") }, { ...of, result: "text" as never }, { ...of, snapshots: [{ id: "a b", sha256: "0".repeat(64) }] }]) {
-    await assert.rejects(key.envelopeFor(bad), (error: unknown) => error instanceof RemoteResultNotSigned && error.message === "The run's result could not be signed. No record, result or envelope was left in the output directory." && error.stack?.includes("not-there") !== true);
+  const bad: [{ result: Buffer; outDir: string }, Parameters<typeof makeRunKey>[0]][] = [[{ ...of, result: Buffer.from("not a result") }, BOUND], [of, { ...BOUND, runId: "not-a-run" }], [{ ...of, outDir: path.join(dir, "not-there") }, BOUND], [{ ...of, result: "text" as never }, BOUND], [of, { ...BOUND, snapshots: [{ id: "a b", sha256: "0".repeat(64) }] }]];
+  for (const [asked, run] of bad) {
+    await assert.rejects(signedWith(asked, run), (error: unknown) => error instanceof RemoteResultNotSigned && error.message === "The run's result could not be signed. No record, result or envelope was left in the output directory." && error.stack?.includes("not-there") !== true);
   }
 });
 
@@ -583,7 +649,7 @@ test("a run that took pictures signs each one it names as it is on disk; a pictu
       assert.ok(bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
       assert.equal(envelope.evidence.find((signed) => signed.reference === entry.id)!.sha256, sha256(bytes));
     }
-    assert.deepEqual(filesThatMayLeave(result, { signed: true }), ["result.json", ...result.evidence.map((entry) => entry.path), "envelope.json", "run-key.pub"]);
+    assert.deepEqual(filesThatMayLeave(result, { signed: envelope }), ["result.json", ...result.evidence.map((entry) => entry.path), "envelope.json", "run-key.pub"]);
     // One byte of one picture changed after the run.
     const [reference, bytes] = [...evidence][0]!;
     const changed = Buffer.from(bytes);
@@ -608,6 +674,16 @@ test("a run that took pictures signs each one it names as it is on disk; a pictu
     assert.ok(missing !== undefined, "the result does not name the picture that was taken away");
     const signed = held(dirs.oneGone, { bindingSets: [{ snapshotId: JOURNEY.id, bindingsSha256: bindingsV2Sha256([two("a")]) }] });
     assert.deepEqual(signed.envelope.evidence.map((piece) => piece.reference), after.evidence.filter((entry) => entry !== missing).map((entry) => entry.id).sort());
+    // What may leave of this run does not list the picture that was not signed, and every file it lists is there.
+    // A submitter that takes its pictures from that list, each under the id the result gives it, hands a server
+    // exactly what was signed: the whole check stands. With the unsigned list it would not.
+    const leaving = filesThatMayLeave(after, { signed: signed.envelope });
+    assert.deepEqual(leaving, ["result.json", ...after.evidence.filter((entry) => entry !== missing).map((entry) => entry.path), "envelope.json", "run-key.pub"]);
+    for (const file of leaving) assert.ok(existsSync(path.join(dirs.oneGone, file)), file);
+    const sent = (files: string[]) => new Map(after.evidence.filter((entry) => files.includes(entry.path)).map((entry) => [entry.id, existsSync(path.join(dirs.oneGone, entry.path)) ? readFileSync(path.join(dirs.oneGone, entry.path)) : Buffer.alloc(0)]));
+    assert.deepEqual(signed.problems({ evidence: sent(leaving) }), []);
+    assert.ok(filesThatMayLeave(after).includes(missing.path));
+    assert.deepEqual(signed.problems({ evidence: sent(filesThatMayLeave(after)) }), [ENVELOPE_REFUSALS.evidenceMissing]);
   } finally {
     server.close();
   }
@@ -687,7 +763,7 @@ test("the command signs only when asked by name, prints nothing of the key, and 
   mkdirSync(path.join(blocked, RUN_KEY_FILE, "kept"), { recursive: true });
   const refused = await exec(args(THIRD, blocked, ["--sign-result"]));
   assert.equal(refused.code, 2, refused.text);
-  assert.match(refused.text, /^The run's public key could not be made or written to the output directory\. Nothing of the run was carried out\.$/m);
+  assert.match(refused.text, /^The run's public key could not be made or written to the output directory, which must hold no key and no envelope yet\. Nothing of the run was carried out\.$/m);
   assert.equal(refused.text.includes(dir), false);
   assert.deepEqual(readdirSync(blocked), [RUN_KEY_FILE]);
 });
@@ -757,9 +833,10 @@ test("one module makes a run's key and signs, the run alone uses it, the command
     ["cli.ts", 'import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";'],
     ["cli.ts", "if (error instanceof RemoteRunNotWritten || error instanceof RunKeyNotWritten || error instanceof RemoteResultNotSigned) {"],
     [path.join("remote", "run.ts"), 'import { makeRunKey, RemoteResultNotSigned, RunKeyNotWritten, type RunKey } from "./run-key.ts";'],
-    [path.join("remote", "run.ts"), "runKey = makeRunKey();"],
+    [path.join("remote", "run.ts"), "if ((await there(RUN_KEY_FILE)) || (await there(SIGNED_ENVELOPE_FILE))) throw new RunKeyNotWritten();"],
+    [path.join("remote", "run.ts"), "runKey = makeRunKey({ runId: request.runId, workspaceId: request.workspaceId, projectId: request.projectId, snapshots: snapshots.map((snapshot) => ({ id: snapshot.id, sha256: snapshot.sha256 })), bindingSets });"],
     [path.join("remote", "run.ts"), "throw new RunKeyNotWritten();"],
-    [path.join("remote", "run.ts"), "const statement = await runKey.envelopeFor({ runId: request.runId, workspaceId: request.workspaceId, projectId: request.projectId, snapshots: snapshots.map((snapshot) => ({ id: snapshot.id, sha256: snapshot.sha256 })), bindingSets, result: written, outDir: options.outDir });"],
+    [path.join("remote", "run.ts"), "const statement = await runKey.envelopeFor({ result: written, outDir: options.outDir });"],
     [path.join("remote", "run.ts"), "throw error instanceof RemoteResultNotSigned ? new RemoteResultNotSigned() : new RemoteRunNotWritten();"],
   ]);
   // The run signs only where it is told to, by exactly `true`; what it signs are the bytes read back from the
@@ -768,7 +845,7 @@ test("one module makes a run's key and signs, the run alone uses it, the command
   assert.deepEqual(lines(runner, /const written|written\.equals|result: written/), [
     'const written = await readFile(unfinished("result.json"));',
     'if (!written.equals(Buffer.from(files[1]![1], "utf8"))) throw new RemoteRunNotWritten();',
-    "const statement = await runKey.envelopeFor({ runId: request.runId, workspaceId: request.workspaceId, projectId: request.projectId, snapshots: snapshots.map((snapshot) => ({ id: snapshot.id, sha256: snapshot.sha256 })), bindingSets, result: written, outDir: options.outDir });",
+    "const statement = await runKey.envelopeFor({ result: written, outDir: options.outDir });",
   ]);
   assert.equal((without(runner).match(/verdictsTrusted: false,/g) ?? []).length, 1);
   // The command: the switch is a flag that is false unless given, read as exactly true, and handed on only then.

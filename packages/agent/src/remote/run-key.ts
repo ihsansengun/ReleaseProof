@@ -12,10 +12,12 @@
  *     not written to any file, not printed, not read from a file or from the
  *     environment, and gone when the process ends. What comes out is the
  *     public half, as the one text a server registers (the 32 bytes in
- *     base64url), and a function that signs.
- *   - That function signs one envelope: over the very bytes of the result it
- *     is handed, the run's ids, snapshots and signed sets, and each piece of
- *     evidence that travels. It reads which evidence the result names from
+ *     base64url), and a function that signs. The run's ids, snapshots and
+ *     signed sets are fixed when the key is made: the key signs for that run
+ *     and no other.
+ *   - That function signs ONE envelope, and then never again: over the very
+ *     bytes of the result it is handed, what was fixed when the key was
+ *     made, and each piece of evidence that travels. It reads which evidence the result names from
  *     those same bytes, so that every reference it signs is an evidence id of
  *     the result that is signed.
  *
@@ -54,7 +56,7 @@ export const EVIDENCE_LIMITS = { bytesEach: 500_000, bytesTogether: 3_600_000, p
 /** The run was told to sign its result and could not make or write its key. Fixed words: no place on this machine is in them. */
 export class RunKeyNotWritten extends Error {
   constructor() {
-    super("The run's public key could not be made or written to the output directory. Nothing of the run was carried out.");
+    super("The run's public key could not be made or written to the output directory, which must hold no key and no envelope yet. Nothing of the run was carried out.");
     this.name = "RunKeyNotWritten";
   }
 }
@@ -72,11 +74,12 @@ export type RunKey = {
   /** The public half: the 32 bytes of an Ed25519 public key in base64url, as a server registers and stores it. */
   readonly publicKey: string;
   /**
-   * The envelope for a result, as the text of `envelope.json`. `result` is the very bytes written as
+   * The envelope for the run's result, as the text of `envelope.json`. `result` is the very bytes written as
    * `result.json`. `outDir` is the run's output directory, where the evidence the result names is looked for.
-   * Throws `RemoteResultNotSigned`, in fixed words, if no envelope that stands can be made.
+   * Once only: a key signs one envelope, whether or not that one could be made. Throws `RemoteResultNotSigned`,
+   * in fixed words, if no envelope that stands can be made, and whenever it is asked a second time.
    */
-  readonly envelopeFor: (of: Omit<Signed, "evidence"> & { readonly outDir: string }) => Promise<string>;
+  readonly envelopeFor: (of: { readonly result: Buffer; readonly outDir: string }) => Promise<string>;
 };
 
 /** What is signed: the run's ids, snapshots and signed sets, the result's bytes and the evidence that travels. */
@@ -136,10 +139,20 @@ async function evidenceThatTravels(result: Buffer, outDir: string): Promise<{ re
 }
 
 /**
- * Makes the key of one run. Each call makes another key. The private half
- * stays in what this returns and cannot be had from it.
+ * Makes the key of one run: the run whose ids, snapshots and signed sets are
+ * given here, of which this takes a copy of its own. Each call makes another
+ * key. The private half stays in what this returns and cannot be had from it.
  */
-export function makeRunKey(): RunKey {
+export function makeRunKey(run: Omit<Signed, "result" | "evidence">): RunKey {
+  const bound = {
+    runId: run.runId,
+    workspaceId: run.workspaceId,
+    projectId: run.projectId,
+    // Each entry copied: what signs takes from an entry only the two fields an envelope holds of it.
+    snapshots: run.snapshots.map((entry) => ({ ...entry })),
+    bindingSets: run.bindingSets.map((entry) => ({ ...entry })),
+  };
+  let asked = false;
   const pair = generateKeyPairSync("ed25519");
   const publicKey = String(pair.publicKey.export({ format: "jwk" }).x);
   // Held to the one spelling a server reads: a key that would not be read back as this one is not handed out.
@@ -147,9 +160,13 @@ export function makeRunKey(): RunKey {
   const sign = (of: Signed) => signResultEnvelope(of, pair.privateKey);
   return Object.freeze({
     publicKey,
-    envelopeFor: async ({ outDir, ...of }: Parameters<RunKey["envelopeFor"]>[0]) => {
+    envelopeFor: async ({ result, outDir }: Parameters<RunKey["envelopeFor"]>[0]) => {
+      // Noted before anything is signed: whatever comes of this call, there is no second.
+      const again = asked;
+      asked = true;
       try {
-        const envelope = sign({ ...of, evidence: await evidenceThatTravels(of.result, outDir) });
+        if (again) throw new Error("asked twice");
+        const envelope = sign({ ...bound, result, evidence: await evidenceThatTravels(result, outDir) });
         // Checked as a server's backend checks it, with the key as it was written out, before it is handed on.
         if (checkEnvelopeSignatureWithKeyText(envelope, publicKey).found !== "stands") throw new Error("not signed");
         return `${JSON.stringify(envelope, null, 2)}\n`;

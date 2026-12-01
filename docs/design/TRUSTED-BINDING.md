@@ -679,7 +679,8 @@ run that is handed none reports what it did before.)
    December 2026). Nothing gives a run signed sets yet but the
    `run-remote` command, when it is handed binding statements signed by a
    trusted key; a run that is given none reports what it did before. The
-   envelope is used by no run (a kit hands a server its signature check,
+   envelope is used by no run unless it is told to sign its result (stage
+   E2 of RESULT-ENVELOPE.md; a kit hands a server its signature check,
    with vectors: stage E1 of RESULT-ENVELOPE.md). Not done: the
    dashboard's ingestion and rendering, the worker's own
    credential, the registration of the run's key, and the named server

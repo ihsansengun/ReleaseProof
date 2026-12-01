@@ -48,7 +48,7 @@
  * trusted for it: `verdictsTrusted` stays false.
  */
 import { trustedRoutes, type EvidenceRoute } from "../execute/kept.ts";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { attribute } from "../analyse.ts";
@@ -349,12 +349,23 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   // public half out: whoever started the run registers it with a server, which takes a key before it takes a
   // result. The file is written under another name and then given its own, so that it is never there half
   // written. The run waits for nothing: it cannot know whether its key was registered. Only the public half is
-  // ever held here (run-key.ts keeps the other).
+  // ever held here (run-key.ts keeps the other). What the key signs for is fixed now: this run's ids and
+  // snapshots, and the run's own frozen copy of the signed sets it was authorised with (none, if it was given none).
+  // A run that signs needs an output directory that holds no key and no signed statement yet: one left there by
+  // another run could be taken for this run's. And neither of the two files this adds is written through a link
+  // at its temporary name: that name is cleared first, and the file is made new there or not at all.
+  const there = (name: string) => lstat(at(name)).then(() => true, (error: { code?: string }) => (error?.code === "ENOENT" ? false : true));
+  const writeNew = async (name: string, text: string) => {
+    await rm(unfinished(name), { force: true });
+    await writeFile(unfinished(name), text, { flag: "wx" });
+  };
   let runKey: RunKey | undefined;
   if (options.signResult === true) {
     try {
-      runKey = makeRunKey();
-      await writeFile(unfinished(RUN_KEY_FILE), runKey.publicKey);
+      if ((await there(RUN_KEY_FILE)) || (await there(SIGNED_ENVELOPE_FILE))) throw new RunKeyNotWritten();
+      const bindingSets = (approvedSets ?? []).map((set) => ({ snapshotId: set.snapshotId, bindingsSha256: set.bindingsSha256 }));
+      runKey = makeRunKey({ runId: request.runId, workspaceId: request.workspaceId, projectId: request.projectId, snapshots: snapshots.map((snapshot) => ({ id: snapshot.id, sha256: snapshot.sha256 })), bindingSets });
+      await writeNew(RUN_KEY_FILE, runKey.publicKey);
       await rename(unfinished(RUN_KEY_FILE), at(RUN_KEY_FILE));
     } catch {
       await rm(unfinished(RUN_KEY_FILE), { force: true }).catch(() => {});
@@ -451,14 +462,13 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
     for (const [name, text] of files) await writeFile(unfinished(name), text);
     if (runKey !== undefined) {
       // What is signed is the result as it is on disk: the bytes just written are read back, held to the bytes
-      // that were meant, and signed. Giving the file its own name below changes none of them. The sets named are
-      // the run's own frozen copy of the signed sets it was authorised with (none, if it was given none); the
-      // pictures that travel are read from the same bytes that are signed (run-key.ts).
+      // that were meant, and signed. Giving the file its own name below changes none of them. The run, its
+      // snapshots and its sets were fixed when the key was made; the pictures that travel are read from the same
+      // bytes that are signed (run-key.ts).
       const written = await readFile(unfinished("result.json"));
       if (!written.equals(Buffer.from(files[1]![1], "utf8"))) throw new RemoteRunNotWritten();
-      const bindingSets = (approvedSets ?? []).map((set) => ({ snapshotId: set.snapshotId, bindingsSha256: set.bindingsSha256 }));
-      const statement = await runKey.envelopeFor({ runId: request.runId, workspaceId: request.workspaceId, projectId: request.projectId, snapshots: snapshots.map((snapshot) => ({ id: snapshot.id, sha256: snapshot.sha256 })), bindingSets, result: written, outDir: options.outDir });
-      await writeFile(unfinished(SIGNED_ENVELOPE_FILE), statement);
+      const statement = await runKey.envelopeFor({ result: written, outDir: options.outDir });
+      await writeNew(SIGNED_ENVELOPE_FILE, statement);
     }
     // The signed statement is given its name last: where it is there, the record and the result are too.
     for (const name of names) await rename(unfinished(name), at(name));

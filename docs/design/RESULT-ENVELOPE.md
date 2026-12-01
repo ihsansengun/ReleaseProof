@@ -628,6 +628,9 @@ cautious way:
   exits 2 in fixed words. Reporting that to the server is the control
   process's, and is not built.
 - `run-key.pub` holds the key's 43 characters and no line break.
+- *A key signs for one run, once*, and a signed run needs an output directory
+  that holds no key and no envelope yet. Of the files of such a run, only
+  the pictures the envelope names may leave with it.
 
 ## Dashboard changes
 

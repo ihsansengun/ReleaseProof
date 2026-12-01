@@ -224,6 +224,12 @@ A reader must not show a signed result as verified, trusted or passed.
   nothing else. This is the form a server registers and stores
   (`runPublicKeyOf` in `envelope.ts` reads it). The file is written under
   another name and then given its own, so it is never there half written.
+- **A signed run needs a fresh output directory.** If `run-key.pub` or
+  `envelope.json` is already there, the run refuses before it carries
+  anything out (exit 2): a key or an envelope left by another run could be
+  taken for this run's.
+- The key signs for one run and once. The run's ids, snapshots and signed
+  sets are fixed when the key is made, and it signs one envelope.
 
 **The hand-over.** The engine cannot register its key: the worker's
 credential is held by the control process outside the run machine and never
@@ -259,6 +265,9 @@ end. It holds, and its signature covers (`signedEnvelopeText`):
   own, the envelope last. If any cannot be written, or the result cannot be
   signed, none of the three is left, and the command says so in fixed words.
   `run-key.pub` stays: it holds a public key and says nothing of the run.
+- Neither `run-key.pub` nor `envelope.json` is written through a link at
+  its temporary name: that name is cleared and the file is made new there.
+  (`result.json` and `remote-run.json` are written as they were before.)
 - Before it writes the envelope the run checks it as a server's backend
   would, with the key as written to `run-key.pub`. One that does not stand
   is not written.
@@ -276,7 +285,9 @@ A picture the result names that is not such a file (missing, a link, under
 a linked directory, too large) **is left out of the envelope**. It is not
 signed as if it were there, nothing outside the output directory is read,
 and the result is signed all the same. The result still names it; a reader
-tells which pictures were signed by the envelope's `evidence` list. An id
+tells which pictures were signed by the envelope's `evidence` list, and
+`filesThatMayLeave(result, { signed: envelope })` lists only those ("What
+stays on the machine"). An id
 the result gives to two entries travels under neither. The hash is of the
 bytes on disk when the envelope is made, so a picture changed after that no
 longer matches.
@@ -529,11 +540,16 @@ may be uploaded, stored elsewhere or shown: `result.json` and the `step-N`
 pictures it names. Anything that carries a run's output off the machine must
 take its list from there and nowhere else.
 
-For a run that signed its result, the caller says so:
-`filesThatMayLeave(result, { signed: true })` lists `envelope.json` and
-`run-key.pub` after the rest. Both must leave for a server to check the
-signature. They hold hashes, the run's ids and a public key, and no text of
-a page. Without `signed: true` the list is what it was.
+For a run that signed its result, the caller hands over the envelope as read
+from `envelope.json`: `filesThatMayLeave(result, { signed: envelope })`. The
+list is then `result.json`, **only the pictures the envelope names** in its
+`evidence` (each by the `id` the result gives it), `envelope.json` and
+`run-key.pub`. A picture the result names and the envelope does not was not
+signed, and is not listed: a server refuses a signed result that arrives
+with a picture that was not signed. The last two files must leave for a
+server to check the signature. They hold hashes, the run's ids and a public
+key, and no text of a page. The function reads which pictures the envelope
+names and checks nothing of it. Without `signed` the list is what it was.
 
 - **A remote run records no browser trace and takes no picture at a
   comparison.** Both would hold what the page showed with nothing covered,

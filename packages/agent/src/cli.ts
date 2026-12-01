@@ -63,7 +63,8 @@ const USAGE = `Usage:
         half never leaves this process. The signed statement of the result is
         written to envelope.json beside result.json. It shows the result was
         not altered after it was signed with that key. It does not make the
-        result trusted, and nothing here contacts a server
+        result trusted, and nothing here contacts a server. It needs an
+        output directory that holds no run-key.pub and no envelope.json yet
         Exit status: 0 when a result was written, whatever its verdict
         (failed and errored included: read the verdict from result.json);
         2 when the run was refused or nothing could be written, or, with
