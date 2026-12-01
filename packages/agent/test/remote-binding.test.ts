@@ -479,9 +479,15 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   const envelopes = [path.join("remote", "envelope.ts"), path.join("remote", "envelope-signing.ts")];
   const envelope = (file: string) => envelopes.some((name) => file.endsWith(name));
   const kit = path.join("remote", "approval-kit.ts");
+  // And the issuer kit, which hands a control plane the texts of the two signed statements and the engine's own
+  // acceptance of them, to ask before it dispatches a run. It has the statements checked and keeps no set: every
+  // line of its code that names a binding, a set or what authorises one is held below, and it is itself used by
+  // nothing. (remote-issuer-kit.test.ts holds the file that is built from it: that it signs nothing and reads no file.)
+  const issuer = path.join("remote", "issuer-kit.ts");
   const handedSets = ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "run.ts")];
   const handsSets = (file: string) => handedSets.includes(path.relative(src, file));
-  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !envelope(file) && !file.endsWith(kit) && !handsSets(file));
+  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !envelope(file) && !file.endsWith(kit) && !file.endsWith(issuer) && !handsSets(file));
+  assert.deepEqual(files.filter((file) => !file.endsWith(issuer) && /issuer-kit|checkIssued|ISSUER_REFUSALS/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the issuer kit");
   assert.deepEqual(files.filter((file) => !file.endsWith(kit) && /approval-kit/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the approval kit");
   // The kit is statements that hand on and nothing else: no function, no value of its own, from three modules.
   // Which names it hands on is held exactly below: nothing that authorises a signed set, verifies a signature or
@@ -501,7 +507,7 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // things from the second version's module and no more. It takes nothing that authorises a signed set: it is
   // handed a binding, by what carries the approved checks of a run out, and never a set.
   const runner = path.join("remote", "check.ts");
-  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && !file.endsWith(kit) && !handsSets(file) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
+  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && !file.endsWith(kit) && !file.endsWith(issuer) && !handsSets(file) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
   const runnerText = readFileSync(path.join(src, runner), "utf8");
   assert.deepEqual(runnerText.match(/^import .* from "\.\/binding-v2\.ts";$/gm), ['import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";']);
   // And in no other way: the module is named once in the runner, and none of its other names is there at all.
@@ -541,6 +547,16 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     // (Not a binding's hash worked out here: the field of that name in a check's record, read to find two records for one check.)
     'return typeof record.bindingSha256 === "string" ? record.bindingSha256 : undefined;',
   ]);
+  // The issuer kit hands on the statement of a set, its version, and what a set of version 2 is named and hashed
+  // by; and it has the statements checked as the command first does, on a run that was only checked and never
+  // made startable. What the check returns it drops: no set leaves it, and it asks `isSignedSetFor` of nothing.
+  assert.deepEqual(named(issuer), [
+    'import { authoriseBindingsOfEitherVersion } from "./binding-v2.ts";',
+    'export { BindingApproval, BINDING_APPROVAL_VERSION, signedBindingStatement } from "./binding.ts";',
+    'export { BINDING_FORMAT_VERSION_2, BindingV2, bindingsV2Sha256 } from "./binding-v2.ts";',
+    "authoriseBindingsOfEitherVersion(authorised, checksRead, trusted, at);",
+  ]);
+  assert.doesNotMatch(code(path.join(src, issuer)), /authoriseForExecution|Ledger|loadTrustedKeys|loadRemoteRequest|node:fs|\bsign\b|createPrivateKey|verdictsTrusted/);
   // The run asks, before anything starts, whether what it was handed are such sets, and refuses if not. And a run
   // that signs its result (stage E2 of docs/design/RESULT-ENVELOPE.md) names each of those sets in what it signs,
   // by its snapshot and its hash as the set itself holds them: it reads the one field and works nothing out.

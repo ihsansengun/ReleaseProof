@@ -133,7 +133,16 @@ const TrustedKeysFile = z.strictObject({
 
 /** Reads the file of trusted public keys. Only Ed25519 public keys are accepted. */
 export async function loadTrustedKeys(file: string): Promise<TrustedKeys> {
-  const parsed = TrustedKeysFile.parse(JSON.parse(await readFile(file, "utf8")));
+  return trustedKeysOf(JSON.parse(await readFile(file, "utf8")));
+}
+
+/**
+ * The trusted keys a keys file holds, from what the file says once it is read as JSON: every rule of
+ * `loadTrustedKeys` but the reading of the file. For a caller that holds the file's content and no file
+ * (the issuer kit, which reads nothing from a disk).
+ */
+export function trustedKeysOf(content: unknown): TrustedKeys {
+  const parsed = TrustedKeysFile.parse(content);
   const keys = new Map<string, KeyObject>();
   for (const { keyId, publicKeyPem } of parsed.keys) {
     // A private key would be read as its public half. It has no place here: the engine never holds one.
