@@ -575,7 +575,8 @@ the dashboard changes of the table above; it was not gone through item by item f
   them.
 - Activation of trusted verdicts (never without explicit approval).
 - A budget for paid model calls, when the workflow needs them.
-- The Fly.io token for the approved hosting test.
+- The Fly.io hosting test: whether the owner's "No Fly.io spending is authorised" (2 December 2026) withdraws
+  the earlier $0.50 approval; if it stands, the token for it.
 - Branch protection: make `test` and `isolation` required checks on `main` (recommended, not yet set).
 
 Open for the owner as of 1 December 2026, after the result envelope's stages were merged and the end-to-end

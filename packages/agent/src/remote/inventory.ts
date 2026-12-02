@@ -200,10 +200,12 @@ export function listable(locator: InventoryLocator): boolean {
  * and only from a text node that is both:
  *   - not inside anything that holds something other than words a person reads on the page: a script, a style,
  *     a template, a `noscript`, a field of any kind (`input`, `textarea`, `select`, `option`, `datalist`,
- *     anything `contenteditable`, anything with the role of a field), a frame, an object, the head; nor inside
+ *     anything `contenteditable` or made editable by style (`-webkit-user-modify`), anything of a page in
+ *     `designMode`, anything with the role of a field), a frame, an object, the head; nor inside
  *     anything marked `hidden` or `aria-hidden`; and
  *   - drawn: it has a box of its own with a width and a height, on the page and not off its top or left edge;
- *     it is visible; the browser itself says its element is drawn (what a closed `details` holds is not); and
+ *     it is visible; its colour and text fill are not transparent, by their alpha, in any notation; the browser
+ *     itself says its element is drawn (what a closed `details` holds is not); and
  *     no element above it is not displayed, has no opacity, is clipped, or is cut down to a point with its
  *     overflow hidden (the usual way to keep text for screen readers only).
  * Text directly in a closed `details`, other than in its own summary, is not taken either. Besides text nodes,
@@ -263,7 +265,8 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   const none = (colour) => {
     const text = String(colour || "").trim();
     if (text === "transparent") return true;
-    const slash = /\\/\\s*([-+0-9.e]+)(%?)\\s*\\)$/i.exec(text);
+    // Whatever stands after the slash: an alpha that is no number (the keyword "none" draws nothing) is taken for none.
+    const slash = /\\/\\s*([^\\s\\/()%]+)(%?)\\s*\\)$/i.exec(text);
     const comma = /^rgba?\\(\\s*[^,()]+,[^,()]+,[^,()]+,\\s*([-+0-9.e]+)(%?)\\s*\\)$/i.exec(text);
     const found = slash || comma;
     if (!found) return false;
