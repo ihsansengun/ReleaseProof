@@ -6,12 +6,12 @@
 // inventories are written by hand, in the shape the engine's inventory of pages writes. All data is synthetic.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputSha256, DraftInventory, FixtureProposer, NOT_PROPOSED_REASONS, RulesProposer, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
+import { CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputSha256, DraftInventory, FixtureProposer, NOT_PROPOSED_REASONS, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
 import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, questionsOf } from "../src/remote/binding-v2.ts";
 import { assembled, INVENTORY_LIMITS, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -184,7 +184,7 @@ const storeByHand = (id: string, statement: string, value: string, steps: unknow
   };
 };
 
-test("recorded suggestions for the store's two statements would be the journeys written by hand, with the setup taken from what was offered, and wait for the values only their author stated", async () => {
+test("recorded suggestions for the store's two statements would be the journeys written by hand, with the setup taken from what was offered, and wait for a person to approve the journey and the values only their author stated", async () => {
   const subtotal = { ...SUBTOTAL, valueKind: "amount", unit: "currency-units" };
   const points = { ...POINTS, valueKind: "number", unit: "plain" };
   const seen = (reading: unknown, value: string) => ({ kind: "see", reading, expected: { from: "literal", value } });
@@ -201,15 +201,26 @@ test("recorded suggestions for the store's two statements would be the journeys 
       [{ line: 7, reason: "unsupported-step", note: "It needs a paid purchase, which no step here can make." }],
     ),
   );
-  // The values seen before the second item is added (24 and 24.99) are stated nowhere in the criteria text: they are
-  // the reply's own, so neither journey is a proposal. What each would be is the journey written by hand.
-  assert.deepEqual(set.proposals, []);
-  assert.deepEqual(set.needsConditionValue.map((one) => one.conditions.map(({ step, suggestedValue }) => [step, suggestedValue])), [[[7, "24.99"], [8, "24"]], [[7, "24"], [8, "24.99"]]]);
-  assert.deepEqual(set.needsConditionValue.map((one) => one.bindingIfConfirmed), [
+  // Each signs in, adds an item and types a quantity: a journey nobody approved, so neither is a proposal. The values
+  // seen before the second item is added (24 and 24.99) are stated nowhere in the criteria text: they are the
+  // reply's own, and listed with it. What each would be is the journey written by hand.
+  assert.deepEqual([set.proposals, set.needsConditionValue], [[], []]);
+  assert.deepEqual(set.needsJourneyApproval.map((one) => one.kind), ["needs-journey-approval-not-a-proposal", "needs-journey-approval-not-a-proposal"]);
+  assert.deepEqual(set.needsJourneyApproval[0]!.journey.map((one) => [one.step, one.kind, one.kind === "fill" ? one.value : one.expects]), [
+    [2, "fill", { from: "fixture", field: "email" }],
+    [3, "fill", { from: "fixture", field: "password" }],
+    [4, "act", { write: "one", method: "POST", path: "/login" }],
+    [6, "act", { write: "one", method: "POST", path: "/" }],
+    [10, "fill", { from: "literal", suggestedText: "2", standing: "unverified suggestion of the proposer, not from the criteria" }],
+    [11, "act", { write: "one", method: "POST", path: "/cart" }],
+  ]);
+  assert.ok(set.needsJourneyApproval.every((one) => one.journey.every((step) => step.standing === "a step of a journey the proposer suggests: nobody has approved it")));
+  assert.deepEqual(set.needsJourneyApproval.map((one) => one.conditions.map(({ step, suggestedValue }) => [step, suggestedValue])), [[[7, "24.99"], [8, "24"]], [[7, "24"], [8, "24.99"]]]);
+  assert.deepEqual(set.needsJourneyApproval.map((one) => one.bindingIfApproved), [
     storeByHand("cart-subtotal-two-totes", S1, "49.98", [...signIn, ...addTote, seen(subtotal, "24.99"), seen(points, "24"), ...twoTotes, seen(points, "49")], subtotal),
     storeByHand("cart-points-two-totes", S2, "49", [...signIn, ...addTote, seen(points, "24"), seen(subtotal, "24.99"), ...twoTotes, seen(subtotal, "49.98")], points),
   ]);
-  for (const one of set.needsConditionValue) approvable(one.bindingIfConfirmed, STORE);
+  for (const one of set.needsJourneyApproval) approvable(one.bindingIfApproved, STORE);
   // The heading states no number, which code says; the original requirement is left as the proposer left it.
   assert.deepEqual(set.notProposed.map(({ line, reason, by }) => ({ line, reason, by })), [{ line: 1, reason: "no-number", by: "code" }, { line: 7, reason: "unsupported-step", by: "proposer" }]);
   assert.deepEqual(set.rejected, []);
@@ -411,13 +422,43 @@ test("a condition's value of the proposer's own keeps a draft out of the proposa
   // One own value among several conditions is enough to keep it out.
   const mixed = await drafted(input, recorded([sound(1, { steps: [{ kind: "see", ...CLOSED, value: { from: "line", line: 3, number: 1 } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] })]));
   assert.deepEqual([mixed.proposals, mixed.needsConditionValue.map((one) => one.conditions.map((condition) => condition.step))], [[], [[2]]]);
-  // The other ruling, should it be made: with a proposer's own value in the list, the same reply is a proposal.
-  const other = await drafted(input, recorded([own]), { conditionValuesThatStand: ["quote", "line", "literal"] });
-  assert.deepEqual([other.proposals.map((one) => one.line), other.needsConditionValue], [[1], []]);
-  assert.deepEqual(other.proposals[0]!.binding, now.needsConditionValue[0]!.bindingIfConfirmed);
+  // Each says what it is, so that nothing can take it for a proposal.
+  assert.deepEqual(now.needsConditionValue.map((one) => one.kind), ["needs-condition-value-not-a-proposal"]);
+  // The list is the one place, and nothing a caller passes or does changes it: there is no option for the other ruling.
+  assert.ok(Object.isFrozen(CONDITION_VALUES_THAT_STAND));
+  assert.throws(() => (CONDITION_VALUES_THAT_STAND as ConditionValueSource[]).push("literal"));
+  const asked = await drafted(input, recorded([own]), { conditionValuesThatStand: ["quote", "line", "literal"] } as never);
+  assert.deepEqual([asked.proposals, asked.needsConditionValue.map((one) => one.line)], [[], [1]]);
   // And one that waits takes no place among the proposals: the most asked for is counted in proposals only.
   const capped = await drafted({ ...input, maxProposals: 1 }, recorded([own, other3]));
   assert.deepEqual([capped.proposals.map((one) => one.line), capped.needsConditionValue.map((one) => one.line), capped.rejected], [[3], [1], []]);
+});
+
+test("a draft that types or presses anything is no proposal, whatever values it takes from the text: it waits for a person to approve the journey, with the text it would type said to be its own", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  const stated = { kind: "see", ...CLOSED, value: { from: "line", line: 3, number: 1 } };
+  // A code of its own typed into a field, and a press that writes: every value it reads is the criteria text's.
+  // (Its readings are the ones the runner asks of a write: the observation's and another, each seen before it with
+  // one value and after it with another.)
+  const typed = sound(1, { steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 3, number: 1 } }, stated, { kind: "open", path: "/summary" }, { kind: "fill", path: "/summary", locator: role("textbox", "Search"), value: { from: "literal", text: "SAVE50" } }, { kind: "act", path: "/summary", locator: role("button", "Refresh"), expects: { write: "one", method: "POST", path: "/summary" } }, { kind: "see", ...CLOSED, value: { from: "quote", number: 1 } }] });
+  // A press that is said to write nothing is a step of a journey all the same.
+  const pressed = sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }, { kind: "open", path: "/summary" }, { kind: "act", path: "/summary", locator: role("button", "Refresh"), expects: { write: "none" } }, { kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] });
+  const set = await drafted(input, recorded([typed, pressed]));
+  assert.deepEqual(set.rejected, []);
+  assert.deepEqual([set.proposals, set.needsConditionValue], [[], []]);
+  assert.deepEqual(set.needsJourneyApproval.map(({ kind, line, conditions }) => ({ kind, line, conditions })), [
+    { kind: "needs-journey-approval-not-a-proposal", line: 1, conditions: [] },
+    { kind: "needs-journey-approval-not-a-proposal", line: 3, conditions: [] },
+  ]);
+  assert.deepEqual(set.needsJourneyApproval[0]!.journey, [
+    { step: 4, kind: "fill", path: "/summary", locator: role("textbox", "Search"), value: { from: "literal", suggestedText: "SAVE50", standing: "unverified suggestion of the proposer, not from the criteria" }, standing: "a step of a journey the proposer suggests: nobody has approved it" },
+    { step: 5, kind: "act", path: "/summary", locator: role("button", "Refresh"), expects: { write: "one", method: "POST", path: "/summary" }, standing: "a step of a journey the proposer suggests: nobody has approved it" },
+  ]);
+  assert.deepEqual(set.needsJourneyApproval[1]!.journey.map((one) => [one.step, one.kind]), [[3, "act"]]);
+  // And nothing waiting is counted among the proposals asked for.
+  const plain3 = sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] });
+  const one = await drafted({ ...input, maxProposals: 1 }, recorded([typed, plain3]));
+  assert.deepEqual([one.proposals.map((kept) => kept.line), one.needsJourneyApproval.map((kept) => kept.line), one.rejected], [[3], [1], []]);
 });
 
 test("a draft the runner would refuse to carry out is not kept, for the runner's own reason", async () => {
@@ -570,11 +611,11 @@ test("every line with text has a draft, a reason, or a proposal that was not kep
   for (const [index, reply] of replies.entries()) {
     const set = await drafted(input, new FixtureProposer(reply));
     assert.equal(set.lines, withText.length);
-    const accounted = new Set([...set.proposals.map((one) => one.line), ...set.needsConditionValue.map((one) => one.line), ...set.notProposed.map((one) => one.line), ...set.rejected.flatMap((one) => (one.line === undefined ? [] : [one.line]))]);
+    const accounted = new Set([...set.proposals.map((one) => one.line), ...set.needsConditionValue.map((one) => one.line), ...set.needsJourneyApproval.map((one) => one.line), ...set.notProposed.map((one) => one.line), ...set.rejected.flatMap((one) => (one.line === undefined ? [] : [one.line]))]);
     assert.deepEqual([...accounted].sort((a, b) => a - b), withText, `reply ${index + 1}`);
     // A line is never both drafted and said to have no draft, and each reason is one of the list.
     for (const one of set.notProposed) {
-      assert.ok(![...set.proposals, ...set.needsConditionValue].some((kept) => kept.line === one.line), `reply ${index + 1}, line ${one.line}`);
+      assert.ok(![...set.proposals, ...set.needsConditionValue, ...set.needsJourneyApproval].some((kept) => kept.line === one.line), `reply ${index + 1}, line ${one.line}`);
       assert.ok((NOT_PROPOSED_REASONS as readonly string[]).includes(one.reason));
     }
     assert.equal(new Set(set.notProposed.map((one) => one.line)).size, set.notProposed.length);
@@ -789,11 +830,13 @@ test("the command writes a set of suggestions from files, prints counts and hash
     assert.equal(rules.status, 0, rules.stderr);
     const set = JSON.parse(readFileSync(out, "utf8")) as DraftSet;
     assert.equal(set.kind, "suggestions-not-approved");
+    // A set holds an application's words: it is its owner's to read alone.
+    if (process.platform !== "win32") assert.equal(statSync(out).mode & 0o777, 0o600);
     assert.deepEqual(set.proposals.map((one) => ({ ...one.binding, id: "" })), DOGFOOD_BY_HAND.slice(0, 2).map((one) => ({ ...one, id: "" })));
     assert.equal(set.inputSha256, draftInputSha256(inputOf(DOGFOOD, dogfoodInventory, { maxProposals: DRAFT_LIMITS.proposals })));
     // What is printed: that these are suggestions, four counts and three hashes. No word of the criteria, no path, no element.
     assert.match(rules.stdout, /They are suggestions: nothing here is approved, nothing is evidence, and no check was carried out\./);
-    assert.match(rules.stdout, /lines with text\s+3\n\s+suggested\s+2\n\s+waiting for a condition's value\s+0 [^\n]*\n\s+not suggested\s+1\n\s+not kept\s+0\n/);
+    assert.match(rules.stdout, /lines with text\s+3\n\s+suggested\s+2\n\s+waiting for a condition's value\s+0 [^\n]*\n\s+waiting for a journey's approval\s+0 [^\n]*\n\s+not suggested\s+1\n\s+not kept\s+0\n/);
     assert.ok(rules.stdout.includes(sha256Hex(DOGFOOD)) && rules.stdout.includes(dogfoodInventory.sha256) && rules.stdout.includes(set.inputSha256));
     for (const word of ["Checkout", "requirements", "count-verified", "/overview", "/runs", "Rules, no model"]) assert.ok(!`${rules.stdout}${rules.stderr}`.includes(word), word);
 
@@ -810,7 +853,7 @@ test("the command writes a set of suggestions from files, prints counts and hash
     const replayed = cli(...common, "--proposer", "fixture", "--fixture", file("reply.json", JSON.stringify(reply)), "--out", second);
     assert.equal(replayed.status, 0, replayed.stderr);
     assert.match(replayed.stdout, /from recorded suggestions, no live model\./);
-    assert.match(replayed.stdout, /suggested\s+1\n\s+waiting for a condition's value\s+0 [^\n]*\n\s+not suggested\s+1\n\s+not kept\s+1\n/);
+    assert.match(replayed.stdout, /suggested\s+1\n\s+waiting for a condition's value\s+0 [^\n]*\n\s+waiting for a journey's approval\s+0 [^\n]*\n\s+not suggested\s+1\n\s+not kept\s+1\n/);
     assert.ok(!`${replayed.stdout}${replayed.stderr}`.includes("evil.example") && !replayed.stdout.includes("smuggled-words"));
     const replayedSet = JSON.parse(readFileSync(second, "utf8")) as DraftSet;
     assert.deepEqual(replayedSet.proposals.map((one) => one.binding), [DOGFOOD_BY_HAND[0]]);

@@ -76,7 +76,7 @@ export type ConditionValueSource = "quote" | "line" | "literal";
  * or independently observed runtime state; the AI never invents one): a draft that rests on one is listed apart
  * (`needsConditionValue`), for a person to confirm or replace, so that nothing can take a guess for knowledge.
  */
-export const CONDITION_VALUES_THAT_STAND: readonly ConditionValueSource[] = ["quote", "line"];
+export const CONDITION_VALUES_THAT_STAND: readonly ConditionValueSource[] = Object.freeze(["quote", "line"] as const);
 /** What is said of a value of the proposer's own, wherever one is listed. */
 export const PROPOSERS_OWN_VALUE = "unverified suggestion of the proposer, not from the criteria";
 
@@ -263,6 +263,8 @@ export type Drafted = {
  * has to state each such value first.
  */
 export type NeedsConditionValue = {
+  /** Always this: what it is, so that nothing can take it for a proposal. */
+  kind: "needs-condition-value-not-a-proposal";
   line: number;
   id: string;
   /** Each condition whose value is the proposer's own: where it is read, and what the proposer suggested. */
@@ -273,11 +275,39 @@ export type NeedsConditionValue = {
   questions: ConfirmationCode[];
   notes: string[];
 };
+/** What is said of a step that types or presses, wherever one is listed. */
+export const JOURNEY_NOT_APPROVED = "a step of a journey the proposer suggests: nobody has approved it";
+/** One step of a draft that types into a field or presses something, as it is put before a person. */
+export type JourneyStep =
+  | { step: number; kind: "fill"; path: string; locator: Record<string, unknown>; value: { from: "fixture"; field: string } | { from: "literal"; suggestedText: string; standing: typeof PROPOSERS_OWN_VALUE }; standing: typeof JOURNEY_NOT_APPROVED }
+  | { step: number; kind: "act"; path: string; locator: Record<string, unknown>; expects: { write: "none" } | { write: "one"; method: string; path: string }; standing: typeof JOURNEY_NOT_APPROVED };
+/**
+ * A draft that would stand but that it types into a field or presses something before it reads: a journey. By
+ * the owner's ruling of 2 December 2026, drafting covers at first pages reached directly, with no journey before
+ * them, and a journey comes only from a setup a person has explicitly approved; the proposer never invents a
+ * credential, a permission or a business expectation. So it is NOT a proposal and must not be put before an
+ * approver as one: each step it lists, and each text it would type, is the proposer's suggestion, for a person
+ * to approve or replace. Any condition's value of the proposer's own is listed with it, as for
+ * `NeedsConditionValue`.
+ */
+export type NeedsJourneyApproval = {
+  /** Always this: what it is, so that nothing can take it for a proposal. */
+  kind: "needs-journey-approval-not-a-proposal";
+  line: number;
+  id: string;
+  /** Every step that types or presses, in the sequence of the draft. */
+  journey: JourneyStep[];
+  /** Each condition whose value is the proposer's own, as `NeedsConditionValue` lists them. It may be empty. */
+  conditions: NeedsConditionValue["conditions"];
+  /** The binding as it would be if a person approved every step listed and confirmed every value. Until then it is no draft. */
+  bindingIfApproved: Record<string, unknown>;
+  rationale: string;
+  questions: ConfirmationCode[];
+  notes: string[];
+};
 export type DraftOptions = {
   /** How long the proposer is waited for, each time it is asked, in milliseconds. */
   timeoutMs?: number;
-  /** For tests of the other ruling only. Left out, it is `CONDITION_VALUES_THAT_STAND`, and the command never gives it. */
-  conditionValuesThatStand?: readonly ConditionValueSource[];
 };
 export type DraftSet = {
   /** Always this: a set of suggestions. Nothing in it is approved and nothing in it is evidence. */
@@ -285,6 +315,8 @@ export type DraftSet = {
   proposals: Drafted[];
   /** Not proposals: each waits for a condition's value from someone who knows it. */
   needsConditionValue: NeedsConditionValue[];
+  /** Not proposals: each types or presses something first, and waits for a person to approve that journey. */
+  needsJourneyApproval: NeedsJourneyApproval[];
   notProposed: NotProposed[];
   rejected: Rejected[];
   /** What was wrong with a reply as a whole, in fixed words. */
@@ -292,7 +324,7 @@ export type DraftSet = {
   proposer: { kind: Proposer["kind"]; label: string; paid: false };
   /** How often the proposer was handed back what was not kept: never more than once. */
   repairRounds: 0 | 1;
-  /** The lines of the criteria text that hold text, counted. Each is in one of the four lists above. */
+  /** The lines of the criteria text that hold text, counted. Each is in one of the five lists above. */
   lines: number;
   inputSha256: string;
 };
@@ -518,8 +550,8 @@ const SECRET_WORDS = /pass(word|phrase)?|secret|token|api[-_]?key|credential/i;
 
 const locatorKey = (locator: ListedLocator) => JSON.stringify(locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name]);
 
-type Context = { stands: readonly ConditionValueSource[]; input: DraftInput; lines: CriteriaLine[]; byLine: Map<number, CriteriaLine>; pages: Map<string, Map<string, Listed>> };
-type Kept = Drafted & { id: string; at: number; ownValues: NeedsConditionValue["conditions"] };
+type Context = { input: DraftInput; lines: CriteriaLine[]; byLine: Map<number, CriteriaLine>; pages: Map<string, Map<string, Listed>> };
+type Kept = Drafted & { id: string; at: number; ownValues: NeedsConditionValue["conditions"]; journey: JourneyStep[] };
 type Judged = { kept?: Kept; rejected?: Rejected };
 
 /** Builds the binding a proposal stands for, and keeps it or says why not. Every word of a reason is this file's or the engine's. */
@@ -547,6 +579,7 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   const reasons: string[] = [];
   const notes: string[] = [];
   const ownValues: NeedsConditionValue["conditions"] = [];
+  const journey: JourneyStep[] = [];
   if (!seenText(proposal.rationale) || /[\n\r]/.test(proposal.rationale)) reasons.push(WHY.rationale);
   if (proposal.number === undefined && quoted.numbers.length > 1) reasons.push(WHY.whichNumber);
   const expected = quoted.numbers[(proposal.number ?? 1) - 1];
@@ -595,15 +628,18 @@ function judged(entry: unknown, index: number, context: Context): Judged {
         if (step.value.from === "literal") {
           const words = `${step.locator.by === "testid" ? step.locator.value : step.locator.name} ${listed?.nearbyText ?? ""}`;
           if (listed?.secretField === true || SECRET_WORDS.test(words)) reasons.push(WHY.secretLiteral(what));
+          journey.push({ step: at + 1, kind: "fill", path: step.path, locator: { ...step.locator }, value: { from: "literal", suggestedText: step.value.text, standing: PROPOSERS_OWN_VALUE }, standing: JOURNEY_NOT_APPROVED });
           return { kind: "fill", path: step.path, locator: step.locator, value: { from: "literal", text: step.value.text } };
         }
         if (!fields.includes(step.value.field)) reasons.push(WHY.noField(what));
+        journey.push({ step: at + 1, kind: "fill", path: step.path, locator: { ...step.locator }, value: { from: "fixture", field: step.value.field }, standing: JOURNEY_NOT_APPROVED });
         return { kind: "fill", path: step.path, locator: step.locator, value: { from: "fixture", field: step.value.field } };
       }
       case "act": {
         const listed = element(what, step.path, step.locator);
         if (listed !== undefined && listed.kind !== "button" && listed.kind !== "link") reasons.push(WHY.notPressed(what));
         if (step.expects.write === "one" && !context.pages.has(step.expects.path)) reasons.push(WHY.offPage(`${what}, for the write it expects,`));
+        journey.push({ step: at + 1, kind: "act", path: step.path, locator: { ...step.locator }, expects: step.expects.write === "one" ? { write: "one", method: step.expects.method, path: step.expects.path } : { write: "none" }, standing: JOURNEY_NOT_APPROVED });
         return { kind: "act", path: step.path, locator: step.locator, expects: step.expects.write === "one" ? { write: "one", method: step.expects.method, path: step.expects.path } : { write: "none" } };
       }
       case "see": {
@@ -623,7 +659,7 @@ function judged(entry: unknown, index: number, context: Context): Judged {
           value = { from: "literal", value: number?.value ?? "" };
         } else {
           notes.push(`The value of the condition in step ${at + 1} is the proposer's own. It is not from the criteria text, and nothing here holds it against anything: what a page shows is not in an inventory.`);
-          if (!context.stands.includes("literal")) ownValues.push({ step: at + 1, path: step.path, locator: { ...step.locator }, suggestedValue: step.value.value, standing: PROPOSERS_OWN_VALUE });
+          if (!CONDITION_VALUES_THAT_STAND.includes("literal")) ownValues.push({ step: at + 1, path: step.path, locator: { ...step.locator }, suggestedValue: step.value.value, standing: PROPOSERS_OWN_VALUE });
           value = { from: "literal", value: step.value.value };
         }
         return { kind: "see", reading: read, expected: value };
@@ -645,7 +681,7 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   };
   const found = screened(binding, context.input.criteria.text);
   if (!found.ok) return rejected(found.reasons);
-  return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions: found.questions, notes, ownValues } };
+  return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions: found.questions, notes, ownValues, journey } };
 }
 
 type Round = { kept: Kept[]; rejected: Rejected[]; said: Map<number, NotProposed>; problems: string[] };
@@ -765,18 +801,15 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   if (paid !== false) return { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked here"] };
 
   let timeoutMs: unknown;
-  let standing: unknown;
   try {
-    ({ timeoutMs, conditionValuesThatStand: standing } = options);
+    ({ timeoutMs } = options);
   } catch {
     return { refused: "input-not-accepted", problems: ["how drafts were asked for could not be read"] };
   }
   if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DRAFT_LIMITS.mostAnswerMs)) return { refused: "input-not-accepted", problems: [`the time a proposer is waited for must be a whole number of milliseconds, from 1 to ${DRAFT_LIMITS.mostAnswerMs}`] };
   const waited = (timeoutMs as number | undefined) ?? DRAFT_LIMITS.answerMs;
-  const stands = Array.isArray(standing) ? (["quote", "line", "literal"] as const).filter((source) => standing.includes(source)) : CONDITION_VALUES_THAT_STAND;
 
   const context: Context = {
-    stands,
     input: frozen(read.input),
     lines: read.lines,
     byLine: new Map(read.lines.map((line) => [line.line, line])),
@@ -826,15 +859,17 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   // One sequence, whatever sequence a reply had: by line, by the place of the expected value, by name.
   const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   kept.sort((a, b) => a.line - b.line || a.at - b.at || byName(a.id, b.id));
-  // What rests on a value of the proposer's own is no proposal: it is listed apart, and takes no place among the proposals.
-  const waiting = kept.filter((one) => one.ownValues.length > 0);
-  kept = kept.filter((one) => one.ownValues.length === 0);
+  // What types or presses anything is no proposal, nor is what rests on a value of the proposer's own: each is
+  // listed apart, a journey before anything else, and takes no place among the proposals.
+  const journeys = kept.filter((one) => one.journey.length > 0);
+  const waiting = kept.filter((one) => one.journey.length === 0 && one.ownValues.length > 0);
+  kept = kept.filter((one) => one.journey.length === 0 && one.ownValues.length === 0);
   const most = Math.min(context.input.maxProposals, DRAFT_LIMITS.proposals);
   for (const over of kept.slice(most)) rejected.push({ id: over.id, line: over.line, reasons: [WHY.overCap] });
   kept = kept.slice(0, most);
   rejected.sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || byName(a.id, b.id));
 
-  const drafted = new Set([...kept, ...waiting].map((one) => one.line));
+  const drafted = new Set([...kept, ...waiting, ...journeys].map((one) => one.line));
   const refused = new Set(rejected.flatMap((one) => (one.line === undefined ? [] : [one.line])));
   const notProposed: NotProposed[] = [];
   for (const line of context.lines) {
@@ -848,7 +883,8 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   return {
     kind: "suggestions-not-approved",
     proposals: kept.map(({ line, binding, rationale, questions, notes }) => ({ line, binding, rationale, questions, notes })),
-    needsConditionValue: waiting.map(({ line, id, ownValues, binding, rationale, questions, notes }) => ({ line, id, conditions: ownValues, bindingIfConfirmed: binding, rationale, questions, notes })),
+    needsConditionValue: waiting.map(({ line, id, ownValues, binding, rationale, questions, notes }) => ({ kind: "needs-condition-value-not-a-proposal" as const, line, id, conditions: ownValues, bindingIfConfirmed: binding, rationale, questions, notes })),
+    needsJourneyApproval: journeys.map(({ line, id, journey, ownValues, binding, rationale, questions, notes }) => ({ kind: "needs-journey-approval-not-a-proposal" as const, line, id, journey, conditions: ownValues, bindingIfApproved: binding, rationale, questions, notes })),
     notProposed,
     rejected,
     replyProblems: problems,

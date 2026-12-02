@@ -94,11 +94,14 @@ over.
 
 ## Every line is accounted for
 
-Every line of the criteria text that holds text is in one of four lists:
+Every line of the criteria text that holds text is in one of five lists:
 
 - `proposals`: it has at least one draft;
 - `needsConditionValue`: a proposal for it would stand but for a value only
   the proposer states (below). These are not proposals;
+- `needsJourneyApproval`: a proposal for it would stand but that it types
+  into a field or presses something before it reads (below). These are not
+  proposals either;
 - `notProposed`: it has none, with a reason and who gave it;
 - `rejected`: a proposal named it and was not kept.
 
@@ -175,10 +178,39 @@ each such condition (the step, the page, the element, and the value the
 proposer suggested, marked "unverified suggestion of the proposer, not from
 the criteria"), and the binding as it would be if someone who knows the page
 confirmed every such value (`bindingIfConfirmed`). It is not a draft, and
-whatever reads a draft set must not put it before an approver as one. One
-list in the code says which sources let a draft stand
-(`CONDITION_VALUES_THAT_STAND`, now `quote` and `line`); the ruling, either
-way, is a change of that one line.
+whatever reads a draft set must not put it before an approver as one: each
+entry says so in its `kind` (`needs-condition-value-not-a-proposal`). One
+frozen list in the code says which sources let a draft stand
+(`CONDITION_VALUES_THAT_STAND`, `quote` and `line`). No caller can change
+it: there is no option for it, and the command takes none.
+
+### Journeys wait for a person
+
+By the owner's second ruling, drafting covers at first pages that are
+reached directly, and a journey comes only from a setup a person has
+explicitly approved; the AI does not invent credentials, permissions or
+business expectations. A draft with any `fill` or `act` step is therefore
+not a proposal, whatever its values: it goes into `needsJourneyApproval`
+(`kind` `needs-journey-approval-not-a-proposal`), even when every value it
+reads is the criteria text's. Its entry lists every step that types or
+presses, marked "a step of a journey the proposer suggests: nobody has
+approved it": for a `fill`, the setup's field it types, or the text the
+proposer would type, marked as the proposer's own; for an `act`, the write
+it expects. Any condition's value of the proposer's own is listed with it,
+and `bindingIfApproved` is the check as it would be if a person approved
+every step and confirmed every value. A draft that types into a field for a
+secret a text of its own is refused outright, as before.
+
+### What an approver still judges
+
+Code checks that every element a draft names is in the inventory and is of
+the kind its step needs, and the engine's rules check the wording. Neither
+can tell whether the element a proposer paired with a number is the one the
+statement is about: two counts of one page are both numbers. Which element a
+line is read in, and which element a condition is seen in, is the
+proposer's choice and the approver's to judge. A `rationale` is the
+proposer's own words; it is kept as the proposer gave it (one line of plain
+text, within a length) and establishes nothing.
 
 The checks written by hand so far all use literals their author read off the
 page (a neighbouring count of 1, 2 or 6; a subtotal of 24.99 before a second
@@ -186,8 +218,10 @@ item is added). Two of the three dogfooding conditions happen to be numbers
 another statement states, and are reached by the second source. The third
 is stated nowhere. Replayed as recorded suggestions with their literals, all
 three dogfooding checks and both journeys of the synthetic shop therefore
-come out in `needsConditionValue`: what each would be is the check written
-by hand, field by field, and none is a proposal.
+come out apart: the dogfooding checks in `needsConditionValue`, and the
+shop's journeys, which sign in and add an item, in `needsJourneyApproval`.
+What each would be is the check written by hand, field by field, and none is
+a proposal.
 
 ## The two proposers that cost nothing
 
@@ -272,10 +306,13 @@ Both questions this module had left open were ruled on by the owner on
    requirements, signed configuration or independently observed runtime
    state. The AI may propose a value but never invents one. Today the first
    source is built (`quote` and `line`); a value of the proposer's own stays
-   in `needsConditionValue` for a person to confirm or replace.
+   in `needsConditionValue` (or with a journey in `needsJourneyApproval`)
+   for a person to confirm or replace.
 2. **Pages that need a state to show their elements.** AI drafting starts
    with pages that need no prior journey. Multi-page tests come later,
    through setup journeys that a person approves explicitly; the AI does not
    invent credentials, permissions or business expectations. The synthetic
    shop's signed-in cart and loyalty-points journey is the first such
-   journey to build, after the first demonstration works.
+   journey to build, after the first demonstration works. Until a way for a
+   person to approve a journey is built, any draft with a step that types or
+   presses is listed in `needsJourneyApproval` and is never a proposal.

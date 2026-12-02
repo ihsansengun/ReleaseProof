@@ -103,11 +103,16 @@ const USAGE = `Usage:
         What is written is a set of SUGGESTIONS: nothing in it is approved,
         nothing in it is evidence, and no check is carried out. A proposer
         says which line could be read where; the engine builds each check
-        itself, takes every value from the criteria text, and keeps only what
-        its own rules for approval have nothing against and what names
-        nothing outside the inventory. No model is called and nothing is sent
-        anywhere: "rules" chooses elements by their words, and "fixture"
-        replays suggestions recorded earlier in --fixture <file>
+        itself, takes each expected value from the criteria text, and keeps
+        only what its own rules for approval have nothing against and what
+        names nothing outside the inventory. A check whose condition rests on
+        a value only the proposer states, or that types into a field or
+        presses anything (a journey), is not a suggestion: it is listed apart,
+        with each such value and step marked as the proposer's own, for a
+        person to confirm, approve or replace. No model is called and nothing
+        is sent anywhere: "rules" chooses elements by their words, and
+        "fixture" replays suggestions recorded earlier in --fixture <file>.
+        The file must not exist yet, and is made readable by its owner alone
         --revision is the id of the criteria revision the checks are for
         --setups <file> lists the setups the application offers
         ([{ "name", "method", "path", "body", "fields" }]); without it a
@@ -531,7 +536,7 @@ async function main(): Promise<number> {
       return 2;
     }
     try {
-      await writeFile(out, `${JSON.stringify(set, null, 2)}\n`, { flag: "wx" });
+      await writeFile(out, `${JSON.stringify(set, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     } catch {
       console.error("The set could not be written. Nothing is written over a file that is there.");
       return 2;
@@ -541,6 +546,7 @@ async function main(): Promise<number> {
     console.log(`  lines with text    ${set.lines}`);
     console.log(`  suggested          ${set.proposals.length}`);
     console.log(`  waiting for a condition's value  ${set.needsConditionValue.length}  (not suggestions: a value only the proposer states is taken for nothing)`);
+    console.log(`  waiting for a journey's approval ${set.needsJourneyApproval.length}  (not suggestions: what is typed or pressed is approved by a person, never by the proposer)`);
     console.log(`  not suggested      ${set.notProposed.length}`);
     console.log(`  not kept           ${set.rejected.length}`);
     if (set.replyProblems.length > 0) console.log(`  the proposer's reply was not read whole (${set.replyProblems.length} ${set.replyProblems.length === 1 ? "reason" : "reasons"}, in the file)`);
