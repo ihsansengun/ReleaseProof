@@ -76,7 +76,8 @@ const USAGE = `Usage:
   releaseproof check-remote-request <request.json> --integrity-only
         format, target and hashes only. Authority is NOT checked
   releaseproof inventory --target <origin> --paths </,/account,...> --out <file>
-        [--max-pages <n>] [--max-elements <n>] [--allow-local-target]
+        [--max-pages <n>] [--max-elements <n>] [--max-seconds <n>]
+        [--allow-local-target]
         list what could be read and operated on the given pages of a target:
         for drafting approved checks from, later. Only the paths given are
         opened, each with a plain read; nothing is pressed, typed or sent. It
@@ -87,7 +88,11 @@ const USAGE = `Usage:
         evidence and establishes nothing
         --allow-local-target accepts a target named "localhost", for a trial
         against an application on this machine
-        The file must not exist yet: nothing is written over
+        --max-seconds <n> is the most time the whole inventory may take
+        (default and most: 300). A page whose turn comes after that is not
+        opened, and says so in the file
+        The file must not exist yet: nothing is written over. It is made
+        readable by its owner alone
         Exit status: 0 when an inventory was written (pages that could not be
         taken say why in it); 2 when it was refused or could not be written
 
@@ -230,6 +235,7 @@ async function main(): Promise<number> {
       paths: { type: "string" },
       "max-pages": { type: "string" },
       "max-elements": { type: "string" },
+      "max-seconds": { type: "string" },
     },
   });
   const [command, scenarioFile] = positionals;
@@ -391,7 +397,7 @@ async function main(): Promise<number> {
       return 2;
     }
     if (local) console.log("A target on this machine is allowed for this inventory. This is for trials here only.");
-    const inventory = await inventoryPages({ target: values.target!, paths: values.paths!.split(","), maxPages: count(values["max-pages"], INVENTORY_LIMITS.pages), maxElementsPerPage: count(values["max-elements"], INVENTORY_LIMITS.elementsPerPage), allowLocalTarget: local });
+    const inventory = await inventoryPages({ target: values.target!, paths: values.paths!.split(","), maxPages: count(values["max-pages"], INVENTORY_LIMITS.pages), maxElementsPerPage: count(values["max-elements"], INVENTORY_LIMITS.elementsPerPage), ...(values["max-seconds"] === undefined ? {} : { maxSeconds: count(values["max-seconds"], 0) }), allowLocalTarget: local });
     if ("refused" in inventory) {
       // The engine's fixed words, and its own sentences about what was asked for: nothing of a page, and no path.
       if (inventory.refused === "input-not-accepted") console.error(`The inventory was refused:\n${inventory.problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
@@ -399,14 +405,14 @@ async function main(): Promise<number> {
       return 2;
     }
     try {
-      await writeFile(out, `${JSON.stringify(inventory, null, 2)}\n`, { flag: "wx" });
+      await writeFile(out, `${JSON.stringify(inventory, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     } catch {
       console.error("The inventory could not be written. Nothing is written over a file that is there.");
       return 2;
     }
     // What is printed may end up in a log that leaves the machine: numbers and the engine's fixed words, no path and nothing of a page.
     console.log(`Inventory of ${inventory.pages.length} ${inventory.pages.length === 1 ? "page" : "pages"}, taken with no model. It is not evidence and establishes nothing.`);
-    inventory.pages.forEach((page, index) => console.log(`  page ${index + 1}  ${page.notTaken !== undefined ? `not taken (${page.notTaken})` : `${page.elements.length} listed${page.truncated ? ", cut at a limit" : ""}`}`));
+    inventory.pages.forEach((page, index) => console.log(`  page ${index + 1}  ${page.notTaken !== undefined ? page.notReached === true ? "not reached (the time for the whole inventory was over)" : `not taken (${page.notTaken})` : `${page.elements.length} listed${page.truncated ? ", cut at a limit" : ""}`}`));
     console.log(`sha256 ${inventory.sha256}`);
     console.log(`Written to ${out}.`);
     return 0;

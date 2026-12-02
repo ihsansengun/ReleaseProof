@@ -208,7 +208,7 @@ export async function carryOutProtectedCheck({ applicationAuthorities, ...option
 export type ProtectedRefusal = IsolationRefusal | "browser-not-had";
 
 /** One page read behind the checkpoint: what `look` made of it, or the reason nothing of it was taken. */
-export type ProtectedPage<T> = { readonly taken: T; readonly otherHostBlocked: boolean } | { readonly stopped: UnverifiedReason };
+export type ProtectedPage<T> = { readonly taken: T; readonly otherHostBlocked: boolean } | { readonly stopped: UnverifiedReason; readonly notReached?: true };
 
 /**
  * Opens given pages of the target for looking at, and nothing else, in the same browser an approved check is
@@ -221,14 +221,21 @@ export type ProtectedPage<T> = { readonly taken: T; readonly otherHostBlocked: b
  * Each page is held to the rule a check is held to. It is opened by the runner as a check with no `act` opens
  * one (check.ts, `lookAtPage`), in a browser context of its own, and when it is closed what the checkpoint
  * counted since the page before is held against what the runner saw, by `notAccounted`: a page with anything
- * refused, failed or unaccounted for gives nothing. (For the last page the browser is ended first, as for a
- * check. Something the browser sends late for one page is counted against the next: that can only take a page
- * away, never let one through.)
+ * refused, failed or unaccounted for gives nothing. (For the last page that is opened the browser is ended
+ * first, as for a check. For the others it is not: something the browser sends late for one page, as the page is
+ * left, is counted against the next. So a page that tried something as it was left can be taken, and the page
+ * after it stopped in its place. Nothing reaches the application either way, and no page is let through that a
+ * count stands against: the count only falls on the wrong one of two.)
+ *
+ * All the pages together have `totalLimitMs`, the starting of the browser included. A page that would be opened
+ * when that time is over is not opened: it is given back as stopped for time and `notReached`. A page under way
+ * then has only what is left of the time.
  */
 export async function readPagesProtected<T>(
-  options: { readonly baseUrl: string; readonly paths: readonly string[]; readonly pageLimitMs: number; readonly applicationAuthorities?: ProtectedCheckOptions["applicationAuthorities"] },
+  options: { readonly baseUrl: string; readonly paths: readonly string[]; readonly pageLimitMs: number; readonly totalLimitMs: number; readonly applicationAuthorities?: ProtectedCheckOptions["applicationAuthorities"] },
   look: (page: PageLooked) => Promise<T>,
 ): Promise<{ readonly refused: ProtectedRefusal } | { readonly pages: readonly ProtectedPage<T>[] }> {
+  const until = performance.now() + (Number.isFinite(options.totalLimitMs) ? Math.max(0, options.totalLimitMs) : 0);
   const held = protectedBrowser(options.baseUrl, options.applicationAuthorities);
   try {
     let browser: Browser;
@@ -241,15 +248,29 @@ export async function readPagesProtected<T>(
     if (checkpoint === undefined) return { refused: "browser-not-had" };
     const pages: ProtectedPage<T>[] = [];
     let before: NetworkCounts = { ...checkpoint.counts() };
-    for (const [index, path] of options.paths.entries()) {
-      const looked = await lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs: options.pageLimitMs }, look);
-      if (index === options.paths.length - 1) await held.endBrowser();
+    /** The page that was looked at last, until what was counted for it is held against what was seen. */
+    let last: Awaited<ReturnType<typeof lookAtPage<T>>> | undefined;
+    const account = () => {
+      if (last === undefined) return;
       const after: NetworkCounts = { ...checkpoint.counts() };
       const during = Object.fromEntries(CHECKPOINT_OUTCOMES.map((outcome) => [outcome, after[outcome] - before[outcome]])) as NetworkCounts;
       before = after;
-      const why = looked.stopped ?? notAccounted(during, looked.requestsSeen);
-      pages.push(why !== undefined ? { stopped: why } : { taken: looked.taken as T, otherHostBlocked: looked.otherHostBlocked });
+      const why = last.stopped ?? notAccounted(during, last.requestsSeen);
+      pages.push(why !== undefined ? { stopped: why } : { taken: last.taken as T, otherHostBlocked: last.otherHostBlocked });
+      last = undefined;
+    };
+    let reached = 0;
+    for (const path of options.paths) {
+      const left = until - performance.now();
+      if (!(left > 0)) break;
+      account();
+      last = await lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs: Math.min(options.pageLimitMs, left) }, look);
+      reached += 1;
     }
+    // The last page that was opened: the browser is ended first, so that what was counted by then is all there will be.
+    await held.endBrowser();
+    account();
+    for (let index = reached; index < options.paths.length; index++) pages.push({ stopped: "time-ran-out", notReached: true });
     return { pages };
   } finally {
     await held.started();

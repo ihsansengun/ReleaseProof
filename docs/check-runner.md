@@ -567,31 +567,83 @@ was looked at, and a page can say anything.
   So is one that is answered with an error, sends the browser on, has an
   error of its own or never comes to rest. A request to another host is
   blocked, as for a check; the page is still read, and its entry says it was
-  kept from something (`otherHostBlocked`). Other pages of the same
-  inventory are not affected: each is opened in a browser context of its
-  own.
+  kept from something (`otherHostBlocked`). Each page is opened in a browser
+  context of its own, and what one page does is not held against another,
+  with one exception: what was refused on the way is counted when a page
+  has been closed, and something a page sends late, as it is left, can be
+  counted after that. It is then held against the page that follows, which
+  gives nothing in its place. Nothing reaches the application either way;
+  the count only falls on the wrong one of two pages. (For the last page
+  opened the browser is ended before the count, so nothing comes late.)
 - An element is listed only if a locator of the two kinds a binding may use
   (a test id, or a role and an accessible name) finds exactly one element on
   the page by the runner's own finder, hidden ones counted, and that element
   is the very one described. Elements under a locator that finds several
   are left out and counted (`skippedAmbiguous`), and so are fields, buttons
   and links that no such locator finds (`skippedUnaddressable`).
-- The page's text is data. It is read in a world of the engine's own, which
-  the page's script cannot reach; it is cut to a length; characters that are
-  not seen or that change the direction of reading are taken out, by the
-  rule for criteria text; and **every number is written as `#`**, one sign
-  however long the number was. Of an element that shows a number or an
-  amount, its own text is not kept at all. What a field holds is never read.
-  This is so that nothing can later choose an element because it happened to
-  show the expected value.
-- A locator has to be kept as it is to find its element, so it cannot have
-  its digits written as `#`. An element whose locators all hold a digit is
-  left out and counted (`skippedWithDigits`); a locator that holds an unseen
-  character is not listed either.
+- The page's text is data, and is taken by one rule about where a text
+  stands. Text is taken only from text nodes, read in a world of the
+  engine's own which the page's script cannot reach, and only from a text
+  node that is both:
+  - not inside anything that holds something other than words a person
+    reads on the page: a script, a style, a template, a `noscript`, a field
+    of any kind (`input`, `textarea`, `select`, `option`, `datalist`,
+    anything `contenteditable`, anything with the role of a field), a frame,
+    an object, the head; nor inside anything marked `hidden` or
+    `aria-hidden`; and
+  - drawn: it has a box with a width and a height, on the page and not off
+    its top or left edge; it is visible; the browser says its element is
+    drawn (what a closed `details` holds is not); and nothing above it is
+    not displayed, has no opacity, has transparent text, is clipped, or is
+    cut down to a point with its overflow hidden.
+
+  So **what a field holds is never read**: no property of a field is asked
+  for, and a field's text is not taken. Nor is inline data of a script, a
+  comment, or text kept for screen readers only. The same rule makes an
+  element's own words, its label, what stands before it, its row, its
+  column and the heading above it. Tests hold each case, and that a marker
+  put in every such place is nowhere in the inventory.
+- What is taken is then cut to a length; characters that are not seen or
+  that change the direction of reading are taken out, by the rule for
+  criteria text; **a word that looks like a key or a token is dropped
+  whole**; and **every number is written as `#`**, one sign however long
+  the number was and whatever its sign. The page's title is treated the
+  same. Of an element that shows a number or an amount, its own text is not
+  kept at all. This is so that nothing can later choose an element because
+  it happened to show the expected value, and so that a secret a page shows
+  is less likely to be carried on.
+  - "A number" is: every character Unicode calls a number (digits of any
+    script, the Roman numeral characters, superscripts, fractions, circled
+    numbers), the Han numerals (plain and financial), and a run of those
+    with the marks that group them, with a sign before it. **A number
+    written in words ("twelve") or in Latin letters ("VIII") is not taken
+    for one and stays as it is.**
+  - "A word that looks like a key or a token" is: eight characters or more
+    with a letter and a numeral in it; twenty or more of letters, digits
+    and `+ / _ = . ~ -` with upper and lower case mixed; or more than
+    sixty-four characters. It is a plain rule and a conservative one. It
+    drops some ordinary words (a long name in camel case, "COVID-19"), and
+    it does not know a secret that reads like a word.
+- A locator has to be kept letter for letter to find its element, so
+  nothing can be written over in it. An element is left out and counted if
+  its only locator holds a number (`skippedWithDigits`), or holds a
+  character that is not seen, a word that looks like a token, or more than
+  a short length (64 characters for a test id, 80 for a name;
+  `skippedUnaddressable`). An element whose accessible name would come from
+  what a field holds or from text that is not drawn is not listed either:
+  the name is put together from drawn words only, and listed only if the
+  runner's finder finds the element by exactly that name.
+  **A locator that is listed is still the page's own words**: a test id or
+  a name is whatever the page's author wrote there.
 - There are limits on pages (20), elements of a page (200), the length of
-  each text, the size of the whole, and the time a page may take (the
-  runner's own limits). A page that was cut says `truncated`. More paths
-  than the limit is refused: no page is left out without a word.
+  each text, the size of the whole, the time a page may take (the runner's
+  own limits, a minute at most) and the time of the whole (five minutes,
+  or less with `--max-seconds`). A page that was cut says `truncated`. A
+  page whose turn came after the time of the whole was over is not opened:
+  it says `notTaken: "time-ran-out"` and `notReached`. More paths than the
+  limit is refused: no page is left out without a word.
+- The file is created for its owner alone (mode 0600), and never over a
+  file that is there.
 
 **Limits to know about.**
 
@@ -604,6 +656,18 @@ was looked at, and a page can say anything.
   in a less common way is not found by its guess, and is counted as
   unaddressable although a locator for it may exist.
 - Elements inside frames or shadow trees are not listed.
+- What is "drawn" is judged from the page's layout and styles. Text in the
+  colour of what is behind it, or under something else, is taken as drawn.
+  Text a page shows on purpose is taken, whatever it is: a page that prints
+  a secret as ordinary words has it in the inventory, unless it looks like
+  a token.
+- A form answers for a property with whatever field of its own bears that
+  name. The inventory's own reading does not ask elements for their
+  properties, so such a page is read; an element inside a form whose
+  "parent" is one of its fields has no place that can be told and is left
+  out (`truncated`). Two names, `getAttribute` and `hasAttribute`, stop the
+  finder itself, which is the browser library's: such a page is not taken
+  (`engine-error`), as a check on it would say nothing.
 - Pages are opened with nothing stored and no setup: a page that needs a
   signed-in session shows what it shows without one. They are opened with
   the browser's own language and time zone, not with a binding's.

@@ -936,7 +936,7 @@ test("the protected check is called in one place, for the approved checks of a r
       assert.deepEqual(body.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
         'import { readPagesProtected, type ProtectedRefusal } from "./protected-check.ts";',
         'export type InventoryRefused = { refused: "input-not-accepted"; problems: string[] } | { refused: ProtectedRefusal };',
-        "const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs }, (page) => takePage(page, input.maxElementsPerPage));",
+        "const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs, totalLimitMs }, (page) => takePage(page, input.maxElementsPerPage));",
       ]);
     }
     // The demonstration is that one file, by its whole path, and no other of its name.

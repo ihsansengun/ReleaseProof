@@ -49,6 +49,8 @@ export const INVENTORY_LIMITS = {
   collectMs: 3_000,
   /** Outside the page: how long the handed-back elements are asked after, one by one, before the page is cut there. */
   listMs: CHECK_LIMITS.actionMs * 2,
+  /** All the pages of one inventory together, the starting of the browser included, unless the caller asks for less. Never more. */
+  totalMs: 300_000,
   /** One page, from its opening to its closing: the runner's own limits for an action and for coming to rest, twice and four times. */
   pageMs: CHECK_LIMITS.actionMs * 2 + CHECK_LIMITS.restMs * 4,
 } as const;
@@ -76,7 +78,12 @@ export type InventoryPage = {
   elements: InventoryElement[];
   /** True when more was there than is listed: a limit on elements, on size or on time cut it. */
   truncated: boolean;
-  /** Elements left out, counted: a locator that finds more than one element; a locator that holds a digit; a field, button or link no locator of the two kinds finds. */
+  /**
+   * Elements left out, counted. Ambiguous: a locator that finds more than one element. With digits: its only
+   * locator holds a number. Unaddressable: a field, button or link no locator of the two kinds finds by words
+   * that are drawn on the page (one whose name comes from what a field holds or from hidden text is among
+   * them), or an element whose only locator is too long or holds a word that looks like a token.
+   */
   skippedAmbiguous: number;
   skippedWithDigits: number;
   skippedUnaddressable: number;
@@ -84,6 +91,8 @@ export type InventoryPage = {
   otherHostBlocked: boolean;
   /** Present when nothing of the page was taken: the reason, in the words a check that stopped there would give. */
   notTaken?: UnverifiedReason;
+  /** Present, with `notTaken: "time-ran-out"`, when the page was never opened: the time for the whole inventory was over before its turn. */
+  notReached?: true;
 };
 
 export type PageInventory = { origin: string; pages: InventoryPage[]; sha256: string };
@@ -98,6 +107,8 @@ export type InventoryOptions = {
   paths: string[];
   maxPages: number;
   maxElementsPerPage: number;
+  /** The most time the whole inventory may take, in seconds. Left out, or more than the limit, it is the limit (`INVENTORY_LIMITS.totalMs`). */
+  maxSeconds?: number;
   /** Accepts a target named "localhost", for a trial against an application on this machine. Nothing else on this machine is accepted. */
   allowLocalTarget?: boolean;
 };
@@ -107,125 +118,284 @@ export type InventoryOptions = {
 const UNSEEN_EVERYWHERE = new RegExp(UNSEEN_IN_TEXT.source, "gu");
 const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const LONE_HALVES = new RegExp(LONE_HALF.source, "g");
-/** A number as a page may write it: digits of any script and any other numeral, with the marks that group them or part them. */
-const NUMBERS = /\p{N}+(?:[.,'   ]\p{N}+)*/gu;
-const HOLDS_NUMBER = /\p{N}/u;
+/**
+ * What this file takes for a number, and writes as `#`:
+ *   - every character Unicode calls a number: decimal digits of any script, letter numerals (the Roman numeral
+ *     characters, Hangzhou numerals) and other numerals (superscripts, fractions, circled numbers);
+ *   - the Han numerals, plain and financial, and the two pictures of a number that are not numbers to Unicode;
+ *   - a run of those with the marks that group them or part them, and a sign standing before it, as one number.
+ * It does NOT take a number written in words ("twelve", "douze") or in Latin letters ("VIII") for one: those
+ * stay as they are. docs/check-runner.md says so.
+ */
+const NUMERAL = String.raw`[\p{N}〇一二三四五六七八九十百千万萬億亿兆零壹貳贰參叁肆伍陸陆柒捌玖拾佰仟两兩\u{1f51f}\u{1f4af}]`;
+const NUMBERS = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])[-+−])?${NUMERAL}+(?:[.,'   ]${NUMERAL}+)*`, "gu");
+const HOLDS_NUMBER = new RegExp(NUMERAL, "u");
+const ANY_NUMERAL = new RegExp(NUMERAL, "gu");
+
+/**
+ * Whether a word (text with no space in it) looks like a key, a token or an identifier a machine made, and not
+ * like a word a person reads. Conservative, by three plain rules; it takes some ordinary words with it:
+ *   - eight characters or more with a letter and a numeral both in it ("sk-ab12cd34ef", a hash, a UUID);
+ *   - twenty characters or more of letters, digits and `+ / _ = . ~ -` only, with upper and lower case mixed
+ *     (the look of base64; a long name in camel case is taken with it);
+ *   - more than sixty-four characters of anything.
+ * A word is judged in the pieces that quotes, brackets, commas and colons part it into, and is dropped whole
+ * from a page's text if any piece is such; a locator that holds one is not listed.
+ */
+export function tokenLike(word: string): boolean {
+  if (word.length > 64) return true;
+  // Judged piece by piece, without what stands around a piece or parts it from the next: a quote, a bracket, a comma, a colon.
+  return word.split(/["'`,;:(){}[\]<>]+/u).some((piece) => {
+    const letters = piece.replace(ANY_NUMERAL, "");
+    if (piece.length >= 8 && /\p{L}/u.test(letters) && HOLDS_NUMBER.test(piece)) return true;
+    return piece.length >= 20 && /^[A-Za-z0-9+/_=.~-]+$/.test(piece) && /[a-z]/.test(piece) && /[A-Z]/.test(piece);
+  });
+}
 
 /**
  * A text of a page as this file keeps one: well-formed, on one line, with nothing in it that is not seen or
- * that changes the direction it is read in, every number written as one `#` (however long the number was),
- * and no longer than `most`. Anything that is not text is no text.
+ * that changes the direction it is read in, without any word that looks like a key or a token, every number
+ * written as one `#` (however long the number was, and whatever its sign), and no longer than `most`. Anything
+ * that is not text is no text.
  */
 export function pageText(text: unknown, most: number): string {
   if (typeof text !== "string") return "";
   // No more is worked on than could matter: a page's text can be any length.
-  const worked = text.slice(0, most * 16).replace(LONE_HALVES, "").replace(/[\t\n\r]/g, " ").replace(UNSEEN_EVERYWHERE, "");
-  // Unseen characters go first, so that digits one of them stood between are one number.
-  const masked = worked.normalize("NFKC").replace(UNSEEN_EVERYWHERE, "").replace(NUMBERS, "#").replace(/\s+/g, " ").trim();
+  const seen = (held: string) => held.replace(LONE_HALVES, "").replace(/[\t\n\r]/g, " ").replace(UNSEEN_EVERYWHERE, "");
+  // Unseen characters go first, so that digits one of them stood between are one number, and a token is one word.
+  const words = (held: string) => held.split(/\s+/u).filter((word) => !tokenLike(word)).join(" ");
+  // Numbers are written as signs before the text is brought to one form and again after: the one form turns a
+  // Roman numeral character into letters, and a circled number into digits.
+  const once = words(seen(text.slice(0, most * 16))).replace(NUMBERS, "#");
+  const masked = words(seen(once.normalize("NFKC"))).replace(NUMBERS, "#").replace(/\s+/g, " ").trim();
   return masked.slice(0, most).replace(/[\ud800-\udbff]$/, "").trim();
 }
 
-/** Whether a locator can be listed as it is: no number in it, and nothing that is not seen. (Its shape is that of a locator of an approved check, and is asked of the runner.) */
-function listable(locator: InventoryLocator): boolean {
+/** The longest a locator's text may be to be listed. A binding allows more; what a page names its elements by is short. */
+const LOCATOR_LENGTH = { testid: 64, name: 80 } as const;
+
+/**
+ * Whether a locator can be listed as it is. A locator has to be kept letter for letter to find its element, so
+ * nothing can be taken out of it or written over: one that holds a number, a character that is not seen, a word
+ * that looks like a key or a token, or more than a short length, is not listed at all. (Its shape is that of a
+ * locator of an approved check, and is asked of the runner.) What is listed is still the page's own words.
+ */
+export function listable(locator: InventoryLocator): boolean {
   const texts = locator.by === "testid" ? [locator.value] : [locator.role, locator.name];
-  return texts.every((text) => !HOLDS_NUMBER.test(text) && !HOLDS_NUMBER.test(text.normalize("NFKC")) && !UNSEEN_IN_TEXT.test(text) && !LONE_HALF.test(text) && !/[\t\n\r]/.test(text) && text === text.trim() && text !== "");
+  if ((locator.by === "testid" ? locator.value.length > LOCATOR_LENGTH.testid : locator.name.length > LOCATOR_LENGTH.name)) return false;
+  return texts.every((text) => !HOLDS_NUMBER.test(text) && !HOLDS_NUMBER.test(text.normalize("NFKC")) && !UNSEEN_IN_TEXT.test(text) && !LONE_HALF.test(text) && !/[\t\n\r]/.test(text) && text === text.trim() && text !== "" && !text.split(/\s+/u).some(tokenLike));
 }
 
 // ---- what is asked of the page ---------------------------------------------------
 
 /**
  * Run on the document, in a world of the engine's own (`PageLooked.ask`). It reads and does nothing else: no
- * event is sent, nothing is focused, scrolled or changed, and what a field holds is never read. It hands back
- * the elements a locator might name, in the document's own sequence: fields, buttons, links, anything with a
- * role stated, and anything with an attribute that might be a test id (which attribute is one is the finder's
- * to say, not this function's). Elements with no box are passed over: they can be neither read nor operated.
+ * event is sent, nothing is focused, scrolled or changed. It hands back the elements a locator might name, in
+ * the document's own sequence: fields, buttons, links, anything with a role stated, and anything with an
+ * attribute that might be a test id (which attribute is one is the finder's to say, not this function's).
+ * Elements with no box are passed over: they can be neither read nor operated.
+ *
+ * WHAT IT TAKES AS WORDS OF THE PAGE. One function, `words`, makes every text that is handed back (an element's
+ * own words, a label, what stands before it, a row, a column, a heading). It takes text from TEXT NODES only,
+ * and only from a text node that is both:
+ *   - not inside anything that holds something other than words a person reads on the page: a script, a style,
+ *     a template, a `noscript`, a field of any kind (`input`, `textarea`, `select`, `option`, `datalist`,
+ *     anything `contenteditable`, anything with the role of a field), a frame, an object, the head; nor inside
+ *     anything marked `hidden` or `aria-hidden`; and
+ *   - drawn: it has a box of its own with a width and a height, on the page and not off its top or left edge;
+ *     it is visible; the browser itself says its element is drawn (what a closed `details` holds is not); and
+ *     no element above it is not displayed, has no opacity, is clipped, or is cut down to a point with its
+ *     overflow hidden (the usual way to keep text for screen readers only).
+ * So what a field holds is never read: not by a property (none is asked for) and not as text (a field's text
+ * nodes are not taken). Comments and processing instructions are not text nodes. This is a rule about where
+ * text is, not a list of things known to hold secrets: text of a kind nobody thought of is taken only if it is
+ * drawn on the page as words. It does not know what a person can in fact read: text in the colour of what is
+ * behind it, or under something else, is taken.
+ *
+ * NOTHING IS ASKED OF A NODE BY ITS OWN PROPERTIES. A form or a document answers for a property with whatever
+ * element bears that name (`<input name="getAttribute">`). Every question is put through the method or the
+ * getter of the browser's own prototype.
  *
  * `valuePlace` repeats the runner's rule for a place a value is shown (not a heading, a label or a field). It
- * is a copy, for a hint: whether a check may read an element is decided by the runner when a check is carried out.
+ * is a copy, for a hint: whether a check may read an element is decided by the runner when a check is carried
+ * out. `read` is the element's text as the runner would read it, asked for only to tell a number from words;
+ * it is handed back to be looked at and is kept nowhere.
  */
 const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) {
   const began = performance.now();
-  const out = { title: String(document.title || "").slice(0, 2000), candidates: [], more: false };
-  const HEAD = "h1, h2, h3, h4, h5, h6, legend, caption, [role=heading]";
-  const text = (node, most, fromEnd) => {
-    const held = node && node.textContent;
-    if (typeof held !== "string") return "";
-    return (fromEnd ? held.slice(-most * 4) : held.slice(0, most * 4)).replace(/\\s+/g, " ").trim().slice(fromEnd ? -most : 0, fromEnd ? undefined : most);
+  const getter = (proto, name) => { const found = Object.getOwnPropertyDescriptor(proto, name).get; return (node) => found.call(node); };
+  const method = (proto, name) => { const found = proto[name]; return (node, ...values) => found.apply(node, values); };
+  const doc = this;
+  const parentOf = getter(Node.prototype, "parentNode");
+  const parentElementOf = getter(Node.prototype, "parentElement");
+  const previousOf = getter(Node.prototype, "previousSibling");
+  const typeOf = getter(Node.prototype, "nodeType");
+  const dataOf = getter(CharacterData.prototype, "data");
+  const tagOf = getter(Element.prototype, "localName");
+  const attributesOf = getter(Element.prototype, "attributes");
+  const previousElementOf = getter(Element.prototype, "previousElementSibling");
+  const firstElementOf = getter(Element.prototype, "firstElementChild");
+  const childrenOf = getter(Element.prototype, "children");
+  const hostOf = getter(ShadowRoot.prototype, "host");
+  const attr = method(Element.prototype, "getAttribute");
+  const has = method(Element.prototype, "hasAttribute");
+  const matches = method(Element.prototype, "matches");
+  const closest = method(Element.prototype, "closest");
+  const all = method(Element.prototype, "querySelectorAll");
+  const boxOf = method(Element.prototype, "getBoundingClientRect");
+  const shownTextOf = getter(HTMLElement.prototype, "innerText");
+  const allInDocument = method(Document.prototype, "querySelectorAll");
+  const byId = method(Document.prototype, "getElementById");
+  const walkerOf = method(Document.prototype, "createTreeWalker");
+  const rangeOf = method(Document.prototype, "createRange");
+  const titleOf = getter(Document.prototype, "title");
+  const rootOf = getter(Document.prototype, "documentElement");
+  const styleOf = (el) => getComputedStyle(el);
+  const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton", "checkbox", "radio", "switch", "slider", "listbox"];
+  const NOT_WORDS = "script, style, noscript, template, textarea, select, datalist, option, optgroup, input, iframe, object, embed, canvas, audio, video, head, title, [hidden], [aria-hidden=true i], [contenteditable]:not([contenteditable=false i]), " + FIELD_ROLES.concat(["option"]).map((role) => "[role~=" + role + " i]").join(", ");
+  const none = (colour) => { const m = /^rgba?\\(([^)]*)\\)$/.exec(colour); if (!m) return false; const parts = m[1].split(/[,\\/ ]+/).filter(Boolean); return parts.length > 3 && parseFloat(parts[3]) === 0; };
+  // The browser's own answer to whether an element is drawn at all, which knows of what no style of the element's own says (what a closed "details" holds).
+  const asked = Element.prototype.checkVisibility;
+  const visible = (el) => { try { return !asked || asked.call(el, { contentVisibilityAuto: false, opacityProperty: true, visibilityProperty: true }) === true; } catch (error) { return false; } };
+  const judged = new Map();
+  // Whether text that stands directly in an element is words of the page that are drawn, as far as the element and everything above it says.
+  const shown = (el) => {
+    const steps = [];
+    let answer = true;
+    for (let at = el; at; ) {
+      if (judged.has(at)) { answer = judged.get(at); break; }
+      if (steps.length >= 5000) { answer = false; break; }
+      steps.push(at);
+      let here = false;
+      try {
+        if (!matches(at, NOT_WORDS)) {
+          const style = styleOf(at);
+          const box = boxOf(at);
+          const cut = /hidden|clip/.test(style.overflowX + " " + style.overflowY) && (box.width <= 1 || box.height <= 1);
+          here = style.display !== "none" && style.visibility === "visible" && style.contentVisibility !== "hidden" && !(Number(style.opacity) <= 0.01) && style.clipPath === "none" && (style.clip === "auto" || !style.clip) && !cut && !none(style.color);
+        }
+      } catch (error) { here = false; }
+      if (!here) { answer = false; break; }
+      const parent = parentOf(at);
+      at = parent && typeOf(parent) === 1 ? parent : parent && typeOf(parent) === 11 && parent instanceof ShadowRoot ? hostOf(parent) : null;
+    }
+    for (const step of steps) judged.set(step, answer);
+    return answer;
   };
-  const byIds = (ids) => (ids || "").split(/\\s+/).filter(Boolean).slice(0, 3).map((id) => text(document.getElementById(id), 200)).filter(Boolean).join(" ");
-  const near = (el) => {
+  const words = (node, most, fromEnd) => {
+    if (!node) return "";
+    let held = "";
+    const take = (textNode) => {
+      const data = dataOf(textNode);
+      if (!/\\S/.test(data)) { held += " "; return; }
+      const parent = parentElementOf(textNode);
+      if (!parent || !shown(parent) || !visible(parent)) return;
+      const range = rangeOf(doc);
+      range.selectNodeContents(textNode);
+      const rects = range.getClientRects();
+      let drawn = false;
+      for (let index = 0; index < rects.length && index < 8 && !drawn; index++) drawn = rects[index].width > 0 && rects[index].height > 0 && rects[index].right + scrollX > 0 && rects[index].bottom + scrollY > 0;
+      if (drawn) held += fromEnd ? data.slice(-most * 4) : data.slice(0, most * 4);
+    };
+    const kind = typeOf(node);
+    if (kind === 3) take(node);
+    else if (kind === 1) {
+      const walker = walkerOf(doc, node, NodeFilter.SHOW_TEXT);
+      for (let at = walker.nextNode(), count = 0; at && count < 400 && (fromEnd || held.length < most * 4); at = walker.nextNode(), count++) take(at);
+    }
+    const one = held.replace(/\\s+/g, " ").trim();
+    return fromEnd ? one.slice(-most) : one.slice(0, most);
+  };
+  const out = { title: String(titleOf(doc) || "").slice(0, 2000), candidates: [], more: false };
+  const HEAD = "h1, h2, h3, h4, h5, h6, legend, caption, [role=heading]";
+  const said = (el, name) => String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  const byIds = (ids) => String(ids || "").split(/\\s+/).filter(Boolean).slice(0, 3).map((id) => words(byId(doc, id), 200)).filter(Boolean).join(" ");
+  const labelsOf = (el) => {
+    const found = [];
+    const around = closest(el, "label");
+    if (around) found.push(around);
+    const id = attr(el, "id");
+    if (id) for (const label of Array.prototype.slice.call(allInDocument(doc, "label[for=" + JSON.stringify(String(id)) + "]"), 0, 2)) if (!found.includes(label)) found.push(label);
+    return found.slice(0, 2);
+  };
+  const near = (el, field) => {
     const parts = [];
-    const add = (said) => { const one = String(said || "").replace(/\\s+/g, " ").trim().slice(0, 200); if (one && parts.length < 6 && !parts.includes(one)) parts.push(one); };
-    add(byIds(el.getAttribute("aria-labelledby")));
-    add(el.getAttribute("aria-label"));
-    if (el.labels) for (const label of Array.prototype.slice.call(el.labels, 0, 2)) add(text(label, 200));
-    add(el.getAttribute("placeholder"));
-    add(el.getAttribute("title"));
-    let before = "";
+    const add = (text) => { const one = String(text || "").replace(/\\s+/g, " ").trim().slice(0, 200); if (one && parts.length < 6 && !parts.includes(one)) parts.push(one); };
+    add(byIds(attr(el, "aria-labelledby")));
+    add(said(el, "aria-label"));
+    if (field) for (const label of labelsOf(el)) add(words(label, 200));
+    add(said(el, "placeholder"));
+    add(said(el, "title"));
     // What stands just before it, on its own level: words, or an element that holds words and nothing else.
-    for (let at = el.previousSibling, hops = 0; at && hops < 3 && before === "" && !(at.nodeType === 1 && at.firstElementChild); at = at.previousSibling, hops++) before = text(at, 80, true);
+    let before = "";
+    for (let at = previousOf(el), hops = 0; at && hops < 3 && before === "" && !(typeOf(at) === 1 && firstElementOf(at)); at = previousOf(at), hops++) before = words(at, 80, true);
     add(before);
-    const cell = el.closest("td, dd");
-    if (cell && cell.localName === "dd" && cell.previousElementSibling) add(text(cell.previousElementSibling, 120));
-    if (cell && cell.localName === "td") {
-      const row = cell.parentElement;
-      if (row && row.cells && row.cells[0] && row.cells[0] !== cell) add(text(row.cells[0], 120));
-      const table = cell.closest("table");
-      const header = table && table.tHead && table.tHead.rows[0] && table.tHead.rows[0].cells[cell.cellIndex];
-      if (header) add(text(header, 120));
+    const cell = closest(el, "td, dd");
+    if (cell && tagOf(cell) === "dd" && previousElementOf(cell)) add(words(previousElementOf(cell), 120));
+    if (cell && tagOf(cell) === "td") {
+      const row = closest(cell, "tr");
+      const cells = row ? childrenOf(row) : [];
+      if (cells[0] && cells[0] !== cell) add(words(cells[0], 120));
+      const table = closest(cell, "table");
+      const top = table ? all(table, "thead tr")[0] : null;
+      const header = top ? childrenOf(top)[Array.prototype.indexOf.call(cells, cell)] : null;
+      if (header) add(words(header, 120));
     }
     for (let at = el, steps = 0; at && steps < 200; steps++) {
-      const previous = at.previousElementSibling;
-      if (!previous) { at = at.parentElement; continue; }
+      const previous = previousElementOf(at);
+      if (!previous) { at = parentElementOf(at); continue; }
       at = previous;
-      if (previous.matches(HEAD)) { add(text(previous, 120)); break; }
-      const inside = previous.querySelectorAll(HEAD);
-      if (inside.length > 0) { add(text(inside[inside.length - 1], 120)); break; }
+      if (matches(previous, HEAD)) { add(words(previous, 120)); break; }
+      const inside = all(previous, HEAD);
+      if (inside.length > 0) { add(words(inside[inside.length - 1], 120)); break; }
     }
     return parts;
   };
   const PASSED = ["script", "style", "head", "meta", "link", "template", "noscript", "title", "base"];
   const PRESSED = ["button", "submit", "reset", "image"];
-  const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton", "checkbox", "radio", "switch", "slider", "listbox"];
   const BY_TYPE = { checkbox: "checkbox", radio: "radio", range: "slider", number: "spinbutton", search: "searchbox" };
   let visited = 0;
-  const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
+  const walker = walkerOf(doc, rootOf(doc), NodeFilter.SHOW_ELEMENT);
   for (let el = walker.currentNode; el; el = walker.nextNode()) {
     if (++visited > mostVisited || performance.now() - began > mostMs) { out.more = true; break; }
-    const tag = el.localName;
+    const tag = tagOf(el);
     if (PASSED.includes(tag)) continue;
-    const type = String(el.getAttribute("type") || "").toLowerCase();
+    const type = String(attr(el, "type") || "").toLowerCase();
     if (tag === "input" && type === "hidden") continue;
-    const stated = String(el.getAttribute("role") || "").trim().split(/\\s+/)[0].toLowerCase();
+    const stated = String(attr(el, "role") || "").trim().split(/\\s+/)[0].toLowerCase();
+    const edited = has(el, "contenteditable") && String(attr(el, "contenteditable")).toLowerCase() !== "false";
     let kind = "other";
     if (tag === "button" || (tag === "input" && PRESSED.includes(type)) || stated === "button") kind = "button";
-    else if (tag === "input" || tag === "textarea" || tag === "select" || FIELD_ROLES.includes(stated)) kind = "field";
-    else if ((tag === "a" && el.hasAttribute("href")) || stated === "link") kind = "link";
+    else if (tag === "input" || tag === "textarea" || tag === "select" || FIELD_ROLES.includes(stated) || edited) kind = "field";
+    else if ((tag === "a" && has(el, "href")) || stated === "link") kind = "link";
     const marks = [];
-    for (const attribute of Array.prototype.slice.call(el.attributes, 0, 40)) {
-      const mark = attribute.name.startsWith("data-") ? String(el.getAttribute(attribute.name) || "") : "";
+    for (const attribute of Array.prototype.slice.call(attributesOf(el), 0, 40)) {
+      const mark = attribute.name.startsWith("data-") ? String(attr(el, attribute.name) || "") : "";
       if (mark !== "" && mark.length <= 200 && marks.length < 4 && !marks.includes(mark)) marks.push(mark);
     }
     if (kind === "other" && marks.length === 0 && stated === "") continue;
-    const box = el.getBoundingClientRect();
+    const box = boxOf(el);
     if (!(box.width > 0 && box.height > 0)) continue;
     if (out.candidates.length >= mostCandidates) { out.more = true; break; }
+    let place;
+    try { place = pathOf(el); } catch (error) { out.more = true; continue; }
     let role = stated;
     if (!role) {
       if (kind === "button" || kind === "link") role = kind;
-      else if (tag === "select") role = el.multiple || el.size > 1 ? "listbox" : "combobox";
-      else if (tag === "textarea") role = "textbox";
-      else if (tag === "input") role = el.hasAttribute("list") ? "combobox" : (BY_TYPE[type] || "textbox");
+      else if (tag === "select") role = has(el, "multiple") || Number(attr(el, "size")) > 1 ? "listbox" : "combobox";
+      else if (tag === "textarea" || edited) role = "textbox";
+      else if (tag === "input") role = has(el, "list") ? "combobox" : (BY_TYPE[type] || "textbox");
     }
-    const field = tag === "input" || tag === "textarea" || tag === "select";
-    // What it holds as words of its own: never what a field holds.
-    const own = field ? (tag === "input" && PRESSED.includes(type) ? String(el.getAttribute("value") || el.getAttribute("alt") || "").slice(0, 200) : "") : text(el, 200);
-    let name = byIds(el.getAttribute("aria-labelledby")) || String(el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
-    if (!name && field && el.labels && el.labels.length > 0) name = Array.prototype.slice.call(el.labels, 0, 2).map((label) => text(label, 200)).join(" ");
-    if (!name) name = own || String(el.getAttribute("placeholder") || el.getAttribute("title") || "").replace(/\\s+/g, " ").trim();
-    const valuePlace = !el.closest("h1, h2, h3, h4, h5, h6, label, legend, caption, th, dt, summary, option, [role=heading]") && !el.closest("input, textarea, select, button, [contenteditable]");
-    const read = valuePlace && kind === "other" ? String(el.innerText || "").trim().slice(0, 64) : "";
-    out.candidates.push({ place: pathOf(el), kind, marks, role, name: name.slice(0, 200), secret: el.matches(secret), valuePlace, read, own, near: near(el) });
+    const field = kind === "field";
+    // What it holds as words of its own: of a field, nothing, whatever kind of field it is.
+    const own = field ? "" : tag === "input" ? String(attr(el, "value") || attr(el, "alt") || "").replace(/\\s+/g, " ").trim().slice(0, 200) : words(el, 200);
+    let name = byIds(attr(el, "aria-labelledby")) || said(el, "aria-label");
+    if (!name && field) name = labelsOf(el).map((label) => words(label, 200)).join(" ").trim();
+    if (!name) name = own || said(el, "placeholder") || said(el, "title");
+    const valuePlace = !closest(el, "h1, h2, h3, h4, h5, h6, label, legend, caption, th, dt, summary, option, [role=heading]") && !closest(el, "input, textarea, select, button, [contenteditable]");
+    let read = "";
+    if (valuePlace && kind === "other") { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }
+    out.candidates.push({ place, kind, marks, role, name: name.slice(0, 200), secret: matches(el, secret), valuePlace, read, own, near: near(el, field) });
   }
   return out;
 }`;
@@ -292,12 +462,15 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
     let chosen: InventoryLocator | undefined;
     let ambiguous = false;
     let withDigits = false;
+    let leftOut = false;
     for (const locator of tried) {
       const found = await page.finds(locator, candidate.place);
       if (found === "several") ambiguous = true;
       if (found !== "one-there") continue;
       if (!listable(locator)) {
-        withDigits = true;
+        // Found, and not to be written down: for a number in it, or for its length or a word that looks like a token.
+        if ((locator.by === "testid" ? [locator.value] : [locator.role, locator.name]).some((text) => HOLDS_NUMBER.test(text) || HOLDS_NUMBER.test(text.normalize("NFKC")))) withDigits = true;
+        else leftOut = true;
         continue;
       }
       chosen = locator;
@@ -309,7 +482,7 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
       taken.elements.push(describedAs(candidate, chosen));
     } else if (withDigits) taken.skippedWithDigits += 1;
     else if (ambiguous) taken.skippedAmbiguous += 1;
-    else if (candidate.kind !== "other") taken.skippedUnaddressable += 1;
+    else if (leftOut || candidate.kind !== "other") taken.skippedUnaddressable += 1;
   }
   return taken;
 }
@@ -318,7 +491,7 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
 
 const encodedLocator = (locator: InventoryLocator) => (locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name]);
 const encodedElement = (element: InventoryElement) => [encodedLocator(element.locator), element.kind, element.nearbyText, element.secretField];
-const encodedPage = (page: InventoryPage) => [page.path, page.title, page.elements.map(encodedElement), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null];
+const encodedPage = (page: InventoryPage) => [page.path, page.title, page.elements.map(encodedElement), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, page.notReached === true];
 
 /**
  * The hash of an inventory: of its origin and its pages, every field of every page and element in a fixed
@@ -402,6 +575,7 @@ export function inventoryInputProblems(options: InventoryOptions): { origin: str
   };
   const maxPages = whole(asked.maxPages, INVENTORY_LIMITS.pages, "the most pages");
   const maxElementsPerPage = whole(asked.maxElementsPerPage, INVENTORY_LIMITS.elementsPerPage, "the most elements of a page");
+  if (asked.maxSeconds !== undefined) whole(asked.maxSeconds, INVENTORY_LIMITS.totalMs / 1_000, "the most seconds");
   if (!Array.isArray(asked.paths) || asked.paths.length === 0) problems.push("no path is given");
   else {
     if (maxPages > 0 && asked.paths.length > maxPages) problems.push(`more paths are given than the most pages (${maxPages}): no page is left out without a word`);
@@ -423,7 +597,8 @@ export async function inventoryPages(options: InventoryOptions): Promise<PageInv
   const input = inventoryInputProblems(options);
   if ("problems" in input) return { refused: "input-not-accepted", problems: input.problems };
   const paths = [...options.paths];
-  const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs }, (page) => takePage(page, input.maxElementsPerPage));
+  const totalLimitMs = Math.min(INVENTORY_LIMITS.totalMs, (options.maxSeconds ?? Number.POSITIVE_INFINITY) * 1_000);
+  const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs, totalLimitMs }, (page) => takePage(page, input.maxElementsPerPage));
   if ("refused" in read) return { refused: read.refused };
   const nothing = { title: "", elements: [], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, otherHostBlocked: false };
   return assembled(
@@ -431,7 +606,8 @@ export async function inventoryPages(options: InventoryOptions): Promise<PageInv
     paths.map((path, index): InventoryPage => {
       const page = read.pages[index];
       if (page === undefined) return { path, ...nothing, notTaken: "engine-error" };
-      return "stopped" in page ? { path, ...nothing, notTaken: page.stopped } : { path, ...page.taken, otherHostBlocked: page.otherHostBlocked };
+      if ("stopped" in page) return { path, ...nothing, notTaken: page.stopped, ...(page.notReached === true ? { notReached: true as const } : {}) };
+      return { path, ...page.taken, otherHostBlocked: page.otherHostBlocked };
     }),
   );
 }

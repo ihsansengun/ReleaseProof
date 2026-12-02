@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, pageInventorySha256, pageText, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, "..", "src", "remote", "inventory.ts"), "utf8");
@@ -22,7 +22,13 @@ test("every number in a page's text is written as one sign, however it is spelle
   // The length of a number is not kept either: a short one and a long one read the same.
   assert.equal(pageText("Qty 2", 160), pageText("Qty 2000000", 160));
   // Digits of other scripts, wide digits, and numerals that are not digits.
-  assert.equal(pageText("١٢٣ and １２ and ③ and x² and Ⅷ", 160), "# and # and # and x# and VIII");
+  assert.equal(pageText("\u0661\u0662\u0663 and \uff11\uff12 and \u2462 and x\u00b2 and \u2167 and \u00bd", 160), "# and # and # and x# and # and #");
+  // Han numerals, plain and financial, and the pictures of a number.
+  assert.equal(pageText("\u4e00\u4e07\u4e8c\u5343\u4e09\u767e\u56db\u5341\u4e94 \u5143 and \u58f9\u4f70 and \u3007 and \u{1f51f} and \u{1f4af}", 160), "# \u5143 and # and # and # and #");
+  // A sign that stands before a number goes with it: whether a balance is below nothing is part of what it shows.
+  assert.equal(pageText("Balance -5 and +7 and \u22123.50 and a-b and well-known", 160), "Balance # and # and # and a-b and well-known");
+  // A number written in words, or in Latin letters, is not taken for one. The documentation says so.
+  assert.equal(pageText("twelve items, chapter VIII", 160), "twelve items, chapter VIII");
   // A number written with a space or an apostrophe between its groups is one number.
   assert.equal(pageText("1 284 and 1'284 and 1 284", 160), "# and # and #");
   for (const text of ["7319", "0", "-5", "1,284.56", "१२"]) assert.doesNotMatch(pageText(text, 160), /\p{N}/u, text);
@@ -42,10 +48,31 @@ test("characters that are not seen, or that change the direction of reading, are
 });
 
 test("a text is cut to its length, and a cut never leaves half a character", () => {
-  assert.equal(pageText("x".repeat(5_000), 160).length, 160);
-  const cut = pageText(`${"x".repeat(159)}😀`, 160);
-  assert.equal(cut, "x".repeat(159));
-  assert.equal(pageText("y".repeat(1_000_000), 40).length, 40);
+  assert.equal(pageText("word ".repeat(1_000), 160).length, 159);
+  const cut = pageText(`${"xyz ".repeat(39)}xyz\ud83d\ude00`, 160);
+  assert.equal(cut, `${"xyz ".repeat(39)}xyz`);
+  assert.equal(pageText("ab ".repeat(400_000), 40).length, 40);
+});
+
+test("a word that looks like a key or a token is dropped whole from a page's text, not written with signs in it", () => {
+  for (const token of ["sk-ab12cd34ef", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc", "eyJhbGciOiJIUzIxxxxxxxxxxx", "550e8400-e29b-41d4-a716-446655440000", "d41d8cd98f00b204e9800998ecf8427e", "AKIAIOSFODNN7EXAMPLE", "ghp_abcdEFGHijklMNOPqrstUVWX", "x".repeat(65)]) {
+    assert.equal(tokenLike(token), true, token);
+    assert.equal(pageText(`key ${token} end`, 160), "key end", token);
+    // No recognisable part of it is left, whatever stands around it.
+    assert.equal(pageText(`"${token}",`, 160), "", token);
+  }
+  for (const word of ["Balance", "internationalization", "well-known", "Subtotal:", "JavaScript", "e-mail", "USD", "1,284.56", "2024", "\u00a35", "H2O", "3rd", "user@example.org", "account-settings-notification-preferences"]) assert.equal(tokenLike(word), false, word);
+  // What is unseen between the letters of a token does not hide it.
+  assert.equal(pageText("key sk-ab\u200b12cd34ef end", 160), "key end");
+  // And a token in a text is not there in the one form a text is brought to either.
+  assert.equal(pageText("key \uff53\uff4b-ab12cd34ef end", 160), "key end");
+});
+
+test("a locator is listed letter for letter or not at all: none with a number, an unseen character, a token or more than a short length", () => {
+  const testid = (value: string) => ({ by: "testid" as const, value });
+  const role = (name: string) => ({ by: "role" as const, role: "button", name });
+  for (const fine of [testid("balance"), testid("account-settings-notification-preferences"), role("Buy now"), role("Read the terms and conditions")]) assert.equal(listable(fine), true, JSON.stringify(fine));
+  for (const not of [testid("line-2"), testid("\u4e8c"), testid("bal\u200bance"), testid("eyJhbGciOiJIUzIxxxxxxxxxxx"), testid("ghp_abcdEFGHijklMNOPqrstUVWX"), testid("a".repeat(65)), testid(""), testid(" padded "), role("Add 2 more"), role("Pay\u202e now"), role("Use key AbCdEfGhIjKlMnOpQrStUvWx"), role(`${"word ".repeat(16)}more`), role("two\nlines"), { by: "role" as const, role: "h2", name: "x" }]) assert.equal(listable(not), false, JSON.stringify(not));
 });
 
 // ---- what an element is ----------------------------------------------------------
@@ -71,7 +98,7 @@ test("what an element showed is in none of what is listed for it", () => {
   assert.equal(describedAs(candidate({ read: "In stock since 2024", own: "In stock since 2024", near: ["Status"] }), { by: "testid", value: "state" }).nearbyText, "Status | In stock since #");
   assert.equal(describedAs(candidate({ kind: "field", secret: true, near: ["Password"] }), { by: "testid", value: "secret" }).secretField, true);
   // However much a page puts near an element, what is kept has a length.
-  const long = describedAs(candidate({ near: Array.from({ length: 6 }, (_, index) => `${"w".repeat(190)}${"abcdef"[index]}`) }), { by: "testid", value: "x" });
+  const long = describedAs(candidate({ near: Array.from({ length: 6 }, (_, index) => `${"word ".repeat(38)}${"abcdef"[index]}`) }), { by: "testid", value: "x" });
   assert.ok(long.nearbyText.length <= INVENTORY_LIMITS.textLength);
 });
 
@@ -129,6 +156,8 @@ test("the hash holds every field: a change to any of them is another hash", () =
     { ...base, pages: [{ ...base.pages[0]!, skippedUnaddressable: 1 }] },
     { ...base, pages: [{ ...base.pages[0]!, otherHostBlocked: true }] },
     { ...base, pages: [{ ...base.pages[0]!, notTaken: "uncounted-write" }] },
+    { ...base, pages: [{ ...base.pages[0]!, notTaken: "time-ran-out" }] },
+    { ...base, pages: [{ ...base.pages[0]!, notTaken: "time-ran-out", notReached: true }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [] }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [element("b", { nearbyText: "Balance" })] }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [element("a", { nearbyText: "Balances" })] }] },
@@ -193,6 +222,9 @@ test("no page is left out without a word: more paths than the most pages is refu
   assert.ok(problemsOf({ paths: ["/a", "/b", "/c"], maxPages: 2 }).some((problem) => /more paths/.test(problem)));
   assert.deepEqual(inventoryInputProblems(asked({ maxPages: 1_000, maxElementsPerPage: 1_000_000 })), { origin: "https://app.example", maxPages: INVENTORY_LIMITS.pages, maxElementsPerPage: INVENTORY_LIMITS.elementsPerPage });
   assert.ok(problemsOf({ paths: Array.from({ length: INVENTORY_LIMITS.pages + 1 }, (_, index) => `/${"abcdefghijklmnopqrstuvwxyz"[index]}`), maxPages: 1_000 }).length > 0);
+  // The time for the whole: left out it is the limit, and what is given is a whole number of seconds.
+  assert.deepEqual(inventoryInputProblems(asked({ maxSeconds: 30 })), { origin: "https://app.example", maxPages: 5, maxElementsPerPage: 50 });
+  for (const odd of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "5", null]) assert.ok(problemsOf({ maxSeconds: odd }).length > 0, String(odd));
   for (const odd of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "5", undefined]) {
     assert.ok(problemsOf({ maxPages: odd }).length > 0, String(odd));
     assert.ok(problemsOf({ maxElementsPerPage: odd }).length > 0, String(odd));
@@ -234,7 +266,7 @@ test("the command refuses what it cannot take before anything is started, with s
     assert.equal(badPath.status, 2);
     assert.match(badPath.stderr, /path 2 /);
     assert.ok(!`${badPath.stdout}${badPath.stderr}`.includes("sensitive-place"));
-    for (const flag of ["--max-pages", "--max-elements"]) assert.equal(cli("--target", "https://app.example", "--paths", "/", "--out", out, flag, "many").status, 2, flag);
+    for (const flag of ["--max-pages", "--max-elements", "--max-seconds"]) assert.equal(cli("--target", "https://app.example", "--paths", "/", "--out", out, flag, "many").status, 2, flag);
     // Nowhere to write it: found out first.
     const nowhere = cli("--target", "https://app.example", "--paths", "/", "--out", path.join(directory, "missing", "inventory.json"));
     assert.equal(nowhere.status, 2);
@@ -258,6 +290,14 @@ test("the inventory presses, types and sends nothing, calls no model, and writes
   const inPage = /const COLLECT = `([\s\S]*?)`;/.exec(source)?.[1] ?? "";
   assert.ok(inPage.length > 1_000 && (source.match(/`function \(/g) ?? []).length === 1, "one function is run in a page, and this test has it");
   assert.doesNotMatch(inPage, /\.click\(|\.focus\(|\.submit\(|\.requestSubmit\(|dispatchEvent|\.fill\(|\.type\(|\.press\(|\.check\(|\.select(Option)?\(|scrollIntoView|\.value\b|\.checked\b|\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|\.open\(|location\s*=|\.assign\(|\.replace\(\s*["'`]http|setAttribute|innerHTML|\beval\(|new Function|cookie|localStorage|sessionStorage/);
+  // And it takes no text but through the one function that takes text nodes that are drawn: nothing in it asks
+  // an element for all the text under it, which would bring what a field holds, a script or hidden text with it.
+  // (`innerText` is asked for once, by the browser's own getter, to tell a number from words: it is kept nowhere.)
+  assert.doesNotMatch(inPage, /textContent|innerHTML|outerHTML|outerText|nodeValue|wholeText|\.text\b|\.labels\b|defaultValue|\.selectedOptions|\.options\b/);
+  assert.equal((inPage.match(/innerText/g) ?? []).length, 1);
+  assert.equal((inPage.match(/dataOf\(/g) ?? []).length, 1, "text is read from a text node in one place");
+  // Nothing is asked of a node by a property of its own, which a form or a document answers for with an element of that name.
+  assert.doesNotMatch(inPage, /\b(el|at|node|cell|row|table|label|previous|parent|doc|document|this)\.(getAttribute|hasAttribute|matches|closest|querySelector(All)?|getBoundingClientRect|parentNode|parentElement|previousSibling|previousElementSibling|firstElementChild|children|attributes|localName|nodeType|getElementById|createTreeWalker|createRange|title|documentElement|cells|rows|tHead|cellIndex|multiple|size|id)\b/);
   // It has no browser of its own and names none: pages are opened for it by the one part that has the browser.
   assert.doesNotMatch(code, /from "playwright"|chromium|newContext|newPage|\.goto\(|launch/);
   assert.deepEqual(code.match(/^import .*$/gm), [

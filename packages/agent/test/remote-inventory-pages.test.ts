@@ -7,7 +7,7 @@
 // (Asked of the inventory itself, once, below: this file starts no browser of its own.)
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -383,6 +383,8 @@ describe("pages looked at in the protected browser", { skip }, () => {
       assert.deepEqual(standin.requests, []);
       const done = await cli("--target", standin.baseUrl, "--paths", "/account-of-somebody", "--out", out, "--allow-local-target");
       assert.equal(done.status, 0, done.printed);
+      // For its owner alone: it holds words of the target's pages.
+      assert.equal(statSync(out).mode & 0o777, 0o600);
       const written = JSON.parse(readFileSync(out, "utf8")) as PageInventory;
       assert.equal(written.sha256, pageInventorySha256(written));
       assert.equal(written.pages[0]!.elements.length, 15);
@@ -401,6 +403,311 @@ describe("pages looked at in the protected browser", { skip }, () => {
       assert.equal(again.status, 2);
       assert.equal(readFileSync(out, "utf8"), "kept");
       assert.equal(standin.requests.length, before);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  // ---- what is taken as words of a page, and what never is ----------------------------
+
+  /** Everything of a page's entry that came from the page, the locators included, as one text. */
+  const everything = (inventory: PageInventory) => JSON.stringify(inventory.pages.map((page) => ({ ...page, path: "" })));
+
+  test("what a field holds, what a script or a style holds and what is not drawn are in no part of an inventory, each case by itself", async () => {
+    // One word for each case, of letters alone, so that it is kept out by where it stands and by nothing else
+    // (a word like these is not taken for a token, and holds no number).
+    const cases: Record<string, { body: string; title?: string; secret: string[]; listed: string[] }> = {
+      "/script-data": {
+        secret: ["zqaccesssecret", "zqcsrfsecret"],
+        body: `<h1>Profile</h1><script id="__NEXT_DATA__" type="application/json">{"props":{"accessToken":"zqaccesssecret","csrf":"zqcsrfsecret"}}</script><footer data-testid="footer">Footer</footer>`,
+        listed: ["testid:footer"],
+      },
+      "/script-code": { secret: ["zqcodesecret"], body: `<script>window.session = "zqcodesecret";</script><button>Go on</button><p data-testid="after">After</p>`, listed: ["button:Go on", "testid:after"] },
+      // A script and a style that a page has drawn as if they were words are a script and a style all the same.
+      "/script-drawn": { secret: ["zqdrawnsecret"], body: `<div data-testid="box">Shown <script style="display:block">var held = "zqdrawnsecret";</script><style style="display:block">.zqdrawnsecret { color: red }</style></div><script type="application/json" style="display:block">{"token":"zqdrawnsecret"}</script><button>Next</button>`, listed: ["button:Next", "testid:box"] },
+      "/textarea": { secret: ["zqnotessecret"], body: `<label>Notes <textarea data-testid="notes">zqnotessecret confidential</textarea></label><button>Save</button>`, listed: ["button:Save", "testid:notes"] },
+      "/textarea-inside": { secret: ["zqinsidesecret"], body: `<div data-testid="panel">Panel words <textarea>zqinsidesecret</textarea></div>`, listed: ["testid:panel"] },
+      "/contenteditable": { secret: ["zqeditedsecret"], body: `<div contenteditable data-testid="editor">zqeditedsecret typed</div><div contenteditable="true"><p data-testid="inside-editor">zqeditedsecret again</p></div><button>Send</button>`, listed: ["button:Send", "testid:editor", "testid:inside-editor"] },
+      "/role-textbox": { secret: ["zqrolesecret"], body: `<div role="textbox" aria-label="Free notes">zqrolesecret typed</div><div role="combobox" aria-label="Pick"><span>zqrolesecret</span></div><div role="searchbox" data-testid="search">zqrolesecret</div><button>Send</button>`, listed: ["button:Send", "combobox:Pick", "testid:search", "textbox:Free notes"] },
+      "/display-none": { secret: ["zqhiddensecret"], body: `<div data-testid="box">Shown <span style="display:none">zqhiddensecret</span></div><p style="display:none">zqhiddensecret</p><button>Next</button>`, listed: ["button:Next", "testid:box"] },
+      "/visibility-hidden": { secret: ["zqunseensecret"], body: `<div data-testid="box">Shown <span style="visibility:hidden">zqunseensecret</span></div><p style="visibility:hidden">zqunseensecret</p><button>Next</button>`, listed: ["button:Next", "testid:box"] },
+      "/aria-hidden": { secret: ["zqariasecret"], body: `<div data-testid="box">Shown <span aria-hidden="true">zqariasecret</span><span hidden>zqariasecret</span></div><p aria-hidden="TRUE">zqariasecret</p><button>Next</button>`, listed: ["button:Next", "testid:box"] },
+      "/option-text": { secret: ["zqoptionsecret"], body: `<div data-testid="box">Shown <select aria-label="Plan"><option>zqoptionsecret</option></select><datalist id="d"><option value="zqoptionsecret">zqoptionsecret</option></datalist></div><button>Next</button>`, listed: ["button:Next", "combobox:Plan", "testid:box"] },
+      "/style-text": { secret: ["zqstylesecret"], body: `<div data-testid="box">Shown <style>.zqstylesecret { color: red }</style></div><style>/* zqstylesecret */</style><button>Next</button>`, listed: ["button:Next", "testid:box"] },
+      "/screen-reader-only": {
+        secret: ["zqclippedsecret"],
+        body: `<div data-testid="box">Shown <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">zqclippedsecret</span><span style="position:absolute;left:-9999px">zqclippedsecret</span><span style="opacity:0">zqclippedsecret</span><span style="font-size:0">zqclippedsecret</span><span style="color:transparent">zqclippedsecret</span></div><button>Next</button>`,
+        listed: ["button:Next", "testid:box"],
+      },
+      "/not-text": { secret: ["zqcommentsecret"], body: `<div data-testid="box">Shown <!-- zqcommentsecret --><template>zqcommentsecret</template><noscript>zqcommentsecret</noscript><iframe srcdoc="zqcommentsecret"></iframe></div><button>Next</button>`, listed: ["button:Next", "testid:box"] },
+    };
+    const standin = await app(Object.fromEntries(Object.entries(cases).map(([path, one]) => [path, html(one.body, one.title ?? "Stand-in")])));
+    try {
+      const inventory = (await take(standin, Object.keys(cases), { maxPages: 20 })) as PageInventory;
+      for (const page of inventory.pages) {
+        const one = cases[page.path]!;
+        assert.equal(page.notTaken, undefined, page.path);
+        // What is drawn as words is still taken: the page is listed, by what it shows.
+        assert.deepEqual(page.elements.map(locatorOf).sort(), one.listed, page.path);
+        const text = JSON.stringify({ ...page, path: "" }).toLowerCase();
+        for (const secret of one.secret) assert.ok(!text.includes(secret), `${page.path}: ${secret} is in the inventory`);
+      }
+      assert.ok(!everything(inventory).toLowerCase().includes("zq"));
+      // A panel with a field in it keeps its own words and not the field's.
+      const panel = inventory.pages.find((page) => page.path === "/textarea-inside")!.elements[0]!;
+      assert.equal(panel.nearbyText, "Panel words");
+      assert.deepEqual(standin.requests.filter((request) => !request.startsWith("GET ")), []);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  test("the whole document under one test id, and a page's title, give nothing of the head, of a script or of a token", async () => {
+    const standin = await app({
+      "/whole": `<!doctype html><html data-testid="root"><head><meta charset="utf-8"><title>Orders sk-ab12cd34ef 4417 eyJhbGciOiJIUzIxxxxxxxxxxx</title><style>.zqheadstyle{}</style><script>var zqheadscript = 1;</script></head><body data-testid="body"><p>Shown words</p><script>var zqbodyscript = 1;</script></body></html>`,
+    });
+    try {
+      const inventory = (await take(standin, ["/whole"])) as PageInventory;
+      const [page] = inventory.pages;
+      assert.equal(page!.notTaken, undefined);
+      // A title is the page's own text like any other: no token of it is kept, in whole or in part, and no number.
+      assert.equal(page!.title, "Orders #");
+      assert.deepEqual(page!.elements.map((element) => [locatorOf(element), element.nearbyText]), [["testid:body", "Shown words"], ["testid:root", "Shown words"]]);
+      assert.doesNotMatch(everything(inventory), /zq|sk-ab|cd#|eyJ|4417/);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  test("a marker in every place that is a field's, a script's or not drawn is nowhere in the inventory, and the same word where it is drawn is", async () => {
+    const marker = "zqmarkerword";
+    // Every place of the first kind this file knows of, round every kind of element that is listed.
+    const places = (word: string) =>
+      [
+        `<script>var a = "${word}";</script>`, `<script type="application/json">{"k":"${word}"}</script>`, `<script type="text/plain">${word}</script>`, `<style>.${word}{}</style>`, `<noscript>${word}</noscript>`, `<template>${word}</template>`,
+        `<textarea>${word}</textarea>`, `<input value="${word}">`, `<input type="hidden" value="${word}">`, `<input type="password" value="${word}">`, `<select><option>${word}</option><optgroup label="x"><option selected>${word}</option></optgroup></select>`, `<datalist><option>${word}</option></datalist>`,
+        `<div contenteditable>${word}</div>`, `<div contenteditable="plaintext-only">${word}</div>`, `<span role="textbox">${word}</span>`, `<span role="searchbox">${word}</span>`, `<span role="combobox">${word}</span>`, `<span role="spinbutton">${word}</span>`, `<span role="listbox"><span role="option">${word}</span></span>`,
+        `<span style="display:none">${word}</span>`, `<span style="visibility:hidden">${word}</span>`, `<span style="visibility:collapse">${word}</span>`, `<span hidden>${word}</span>`, `<span aria-hidden="true">${word}</span>`, `<span style="opacity:0">${word}</span>`, `<span style="font-size:0">${word}</span>`, `<span style="color:transparent">${word}</span>`, `<span style="color:rgba(0,0,0,0)">${word}</span>`,
+        `<span style="position:absolute;width:1px;height:1px;overflow:hidden">${word}</span>`, `<span style="position:absolute;clip:rect(0,0,0,0)">${word}</span>`, `<span style="clip-path:inset(50%)">${word}</span>`, `<span style="position:absolute;left:-9999px;top:0">${word}</span>`, `<span style="position:absolute;top:-9999px">${word}</span>`, `<span style="content-visibility:hidden">${word}</span>`, `<div style="display:none"><span style="display:block">${word}</span></div>`, `<div style="height:0;overflow:hidden">${word}</div>`,
+        `<!-- ${word} -->`, `<iframe srcdoc="${word}"></iframe>`, `<object>${word}</object>`, `<canvas>${word}</canvas>`, `<video>${word}</video>`, `<svg width="0" height="0"><text>${word}</text></svg>`, `<details><summary>More</summary><p>${word}</p></details>`,
+      ].join("\n");
+    const around = (inner: string) =>
+      `<h1>Heading ${inner}</h1>
+       <p>Before ${inner} <span data-testid="value">shown</span> ${inner}</p>
+       <table><thead><tr><th>Item ${inner}</th><th>Amount ${inner}</th></tr></thead><tbody><tr><td>Row ${inner}</td><td data-testid="cell">words ${inner}</td></tr></tbody></table>
+       <dl><dt>Term ${inner}</dt><dd data-testid="described">words ${inner}</dd></dl>
+       <label for="field">Label ${inner}</label><input id="field">
+       <label>Wrapped ${inner}<input data-testid="wrapped"></label>
+       <span id="named">Named ${inner}</span><button aria-labelledby="named">x</button>
+       <button data-testid="press">Press ${inner}</button>
+       <a href="/elsewhere" data-testid="follow">Follow ${inner}</a>
+       <div data-testid="container">Container ${inner}</div>
+       <div role="textbox" data-testid="editable" aria-label="Editable">${inner}</div>`;
+    const standin = await app({ "/seeded": html(around(places(marker)), "Seeded"), "/drawn": html(around(`<span>${marker}</span>`), "Drawn"), "/in-a-field": html(`<div role="textbox" data-testid="editable" aria-label="Editable"><span>${marker}</span></div><div contenteditable data-testid="typed-into" aria-label="Typed into"><b>${marker}</b></div><label for="valued">Valued</label><input id="valued" value="${marker}"><input type="password" data-testid="word" aria-label="Word" value="${marker}"><textarea data-testid="area" aria-label="Area">${marker}</textarea>`) });
+    try {
+      const inventory = (await take(standin, ["/seeded", "/drawn", "/in-a-field"])) as PageInventory;
+      const [seeded, drawn, inField] = inventory.pages;
+      assert.equal(seeded!.notTaken, undefined);
+      assert.ok(seeded!.elements.length >= 8, "the page is listed");
+      assert.ok(!JSON.stringify(seeded).includes(marker), "the marker is in the inventory");
+      for (const element of seeded!.elements) assert.doesNotMatch(element.nearbyText, /zq/);
+      // The words beside the marker, which are drawn, are there: nothing was kept out by leaving the page out.
+      const said = seeded!.elements.map((element) => element.nearbyText).join(" | ");
+      for (const shown of ["Heading", "Row", "Amount", "Term", "Press", "Follow", "Container"]) assert.ok(said.includes(shown), shown);
+      // And the same word, drawn, is taken: the rule is about where a text stands, not about the word.
+      assert.equal(drawn!.notTaken, undefined);
+      assert.ok(drawn!.elements.filter((element) => element.nearbyText.includes(marker)).length >= 6);
+      // But never from inside a field, drawn or not.
+      assert.deepEqual(inField!.elements.map(locatorOf).sort(), ["testid:area", "testid:editable", "testid:typed-into", "testid:word", "textbox:Valued"]);
+      assert.equal(inField!.elements.find((element) => locatorOf(element) === "testid:editable")!.nearbyText, "Editable");
+      assert.ok(!JSON.stringify(inField).includes(marker));
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  test("an element whose name would come from what a field holds or from hidden text is left out and counted, and so is one named by a token or at length", async () => {
+    const standin = await app({
+      "/names": html(
+        `<button><span style="display:none">zqhiddenname</span>Shown name</button>
+         <button><span style="position:absolute;width:1px;height:1px;overflow:hidden">zqreadername</span>Other name</button>
+         <span id="unseen" hidden>zqlabelname</span><button aria-labelledby="unseen">x</button>
+         <label for="area">Area</label><textarea id="area">zqheld</textarea>
+         <div role="textbox">zqtypedname</div>
+         <button>Plain name</button>
+         <span data-testid="eyJhbGciOiJIUzIxxxxxxxxxxx">token id</span>
+         <span data-testid="ghp_abcdEFGHijklMNOPqrstUVWX">token id</span>
+         <span data-testid="${"long-".repeat(13)}id">long id</span>
+         <button aria-label="Use key AbCdEfGhIjKlMnOpQrStUvWx">y</button>
+         <span data-testid="short-id">short id</span>`,
+      ),
+    });
+    try {
+      const inventory = (await take(standin, ["/names"])) as PageInventory;
+      const [page] = inventory.pages;
+      assert.equal(page!.notTaken, undefined);
+      const listed = page!.elements.map(locatorOf).sort();
+      // No listed name holds a word that is not drawn, and no token is a locator.
+      assert.doesNotMatch(everything(inventory), /zq|eyJ|ghp_|AbCdEf|long-long/);
+      for (const name of ["button:Plain name", "testid:short-id", "textbox:Area"]) assert.ok(listed.includes(name), `${name} of ${listed.join(", ")}`);
+      // Counted, not passed over in silence: the button named from hidden text by a label, the field with the
+      // role of one and no name that is drawn, the three test ids and the button named by a token.
+      assert.ok(page!.skippedUnaddressable >= 6, String(page!.skippedUnaddressable));
+      assert.equal(page!.skippedWithDigits, 0);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  // ---- the element that is described is the one that is found --------------------------
+
+  test("a locator that finds one element is listed for that element and for no other that bears the same word", async () => {
+    const standin = await app({
+      // The first element bears, in an attribute that is no test id, the word the second has as its test id.
+      "/elsewhere": html(`<button data-kind="save" aria-label="Keep">k</button><p>Total <span data-testid="save">${SHOWN.balance}</span></p>`),
+    });
+    try {
+      const inventory = (await take(standin, ["/elsewhere"])) as PageInventory;
+      assert.deepEqual(inventory.pages[0]!.elements.map((element) => [locatorOf(element), element.kind]), [["button:Keep", "button"], ["testid:save", "number"]]);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  test("a page is looked at no further than the limit on elements looked at, and says it was cut", async () => {
+    const standin = await app({ "/long": html(`<p data-testid="first">start</p>${"<i>x</i>".repeat(INVENTORY_LIMITS.visited + 2_000)}<p data-testid="last">end</p>`) });
+    try {
+      const inventory = (await take(standin, ["/long"])) as PageInventory;
+      const [page] = inventory.pages;
+      assert.equal(page!.notTaken, undefined);
+      assert.deepEqual([page!.elements.map(locatorOf), page!.truncated], [["testid:first"], true]);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  // ---- what a page does while it is looked at, and as it is left --------------------------
+
+  /** A page that takes long to list: every question of the finder is slow on it. */
+  const slow = `${Array.from({ length: 8_000 }, (_, index) => `<button>${index % 2 === 0 ? "Even" : "Odd"}</button>`).join("")}${Array.from({ length: 300 }, (_, index) => `<button>B ${"abcdefghij"[index % 10]}${"abcdefghij"[Math.floor(index / 10) % 10]}${"abcdefghij"[Math.floor(index / 100)]}</button>`).join("")}`;
+
+  test("a page that goes elsewhere, or sends a write, while it is being listed gives nothing", async () => {
+    const standin = await app({
+      "/moves": html(`<p data-testid="shown">words</p>${slow}<script>setTimeout(() => history.pushState({}, "", "/moved"), 4000)</script>`),
+      "/writes-late": html(`<p data-testid="shown">words</p>${slow}<script>setTimeout(() => fetch("/changed", { method: "POST" }), 4000)</script>`),
+      "/plain": html(`<p data-testid="plain">words</p>`),
+    });
+    try {
+      const inventory = (await take(standin, ["/moves", "/writes-late", "/plain"])) as PageInventory;
+      assert.deepEqual(inventory.pages.map((page) => [page.path, page.notTaken, page.elements.length]), [
+        ["/moves", "address-not-bound", 0],
+        ["/writes-late", "uncounted-write", 0],
+        ["/plain", undefined, 1],
+      ]);
+      assert.deepEqual(standin.requests.filter((request) => !request.startsWith("GET ")), []);
+      assert.deepEqual(leftBehind(), []);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  test("a page sent on to another host, one that opens a window, shows a dialog, starts a download, a worker, or writes as it is left: nothing but plain reads reaches the application, and nothing reaches another host", async () => {
+    const elsewhere = await app({ "/landed": html("x") });
+    const otherOrigin = elsewhere.baseUrl.replace("localhost", "127.0.0.1");
+    const standin = await app({
+      "/sent-elsewhere": (_request, response) => void response.writeHead(302, { location: `${otherOrigin}/landed` }).end(),
+      "/part-sent-elsewhere": html(`<p data-testid="shown">words</p><img src="/picture">`),
+      "/picture": (_request, response) => void response.writeHead(302, { location: `${otherOrigin}/landed` }).end(),
+      "/window": html(`<p data-testid="shown">words</p><script>window.open("/plain")</script>`),
+      "/dialog": html(`<p data-testid="shown">words</p><script>alert("one"); setTimeout(() => confirm("two"), 50)</script>`),
+      "/download": html(`<p data-testid="shown">words</p><a id="d" href="/file" download>get</a><script>document.getElementById("d").click()</script>`),
+      "/file": (_request, response) => void response.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment" }).end("data"),
+      "/worker": html(`<p data-testid="shown">words</p><script>new Worker("/worker.js")</script>`),
+      "/worker.js": (_request, response) => void response.writeHead(200, { "content-type": "text/javascript" }).end(`fetch("/changed", { method: "POST" })`),
+      "/left": html(`<p data-testid="shown">words</p><script>addEventListener("pagehide", () => { navigator.sendBeacon("/changed", "x"); fetch("/changed", { method: "POST", keepalive: true }); })</script>`),
+      "/plain": html(`<p data-testid="plain">words</p>`),
+      "/last": html(`<p data-testid="plain">words</p>`),
+    });
+    try {
+      const inventory = (await take(standin, ["/sent-elsewhere", "/part-sent-elsewhere", "/window", "/dialog", "/download", "/worker", "/left", "/plain", "/last"])) as PageInventory;
+      const pages = Object.fromEntries(inventory.pages.map((page) => [page.path, page]));
+      // Sent on to another host, the page itself or a part of it: the runner's own reason, and nothing taken.
+      for (const path of ["/sent-elsewhere", "/part-sent-elsewhere"]) assert.deepEqual([pages[path]!.notTaken, pages[path]!.elements.length], ["redirect-to-other-host", 0], path);
+      // A window it opens and a dialog it shows change nothing that is taken: both are the page's own, and are closed with it.
+      for (const path of ["/window", "/dialog"]) assert.deepEqual([pages[path]!.notTaken, pages[path]!.elements.map(locatorOf)], [undefined, ["testid:shown"]], path);
+      // A download, a write from a worker: nothing taken.
+      assert.ok(pages["/download"]!.notTaken !== undefined && pages["/download"]!.elements.length === 0);
+      assert.deepEqual([pages["/worker"]!.notTaken, pages["/worker"]!.elements.length], ["uncounted-write", 0]);
+      // A write as the page is left is not sent on. It is counted against that page or, if it comes late, against
+      // the one after: one of the two gives nothing. (The last page is counted with the browser ended.)
+      assert.ok(pages["/left"]!.notTaken !== undefined || pages["/plain"]!.notTaken !== undefined, "a write as a page was left went uncounted");
+      assert.equal(pages["/last"]!.notTaken, undefined);
+      // The application heard plain reads and nothing else; the other host heard nothing at all.
+      assert.deepEqual(standin.requests.filter((request) => !request.startsWith("GET ")), []);
+      assert.ok(!standin.requests.some((request) => request.includes("/changed")));
+      assert.deepEqual(elsewhere.requests, []);
+      assert.deepEqual(leftBehind(), []);
+    } finally {
+      await close(standin.server);
+      await close(elsewhere.server);
+    }
+  });
+
+  test("a form or a document that answers for the engine's questions with its own elements stops nothing: what can be placed is listed, what cannot is left out and said to be", async () => {
+    const standin = await app({
+      "/named": html(
+        `<form><input name="parentNode"><input name="parentElement"><input name="closest"><input name="matches"><input name="attributes"><input name="localName"><input name="children"><input name="querySelectorAll"><input name="getBoundingClientRect"><input name="previousSibling"><input name="nodeType"><input name="id"><button>In the form</button></form>
+         <img name="title" alt=""><img name="getElementById" alt=""><img name="querySelectorAll" alt=""><img name="createTreeWalker" alt=""><img name="createRange" alt=""><img name="documentElement" alt=""><img name="body" alt="">
+         <form data-testid="asked-itself"><input name="closest"><input name="matches"><input name="attributes"><input name="localName"><input name="firstElementChild"><input name="previousSibling"><input name="children">Form words</form>
+         <form id="second"><input name="labels"><label>Wrapped <input data-testid="in-second"></label></form>
+         <h2>Outside</h2><p data-testid="outside">words</p><button>Outside button</button>`,
+        "Named",
+      ),
+      // Two names stop the finder itself, which is the browser library's and asks an element for them by its own
+      // properties. A check on such a page ends the same way. The page gives nothing, and says so; the next is taken.
+      "/named-for-the-finder": html(`<form><input name="getAttribute"><input name="hasAttribute"><button>In the form</button></form><p data-testid="outside">words</p>`),
+      "/plain": html(`<p data-testid="plain">words</p>`),
+    });
+    try {
+      const inventory = (await take(standin, ["/named", "/named-for-the-finder", "/plain"])) as PageInventory;
+      const [named, forFinder, plain] = inventory.pages;
+      assert.deepEqual([forFinder!.notTaken, forFinder!.elements.length], ["engine-error", 0]);
+      assert.equal(named!.notTaken, undefined);
+      assert.equal(named!.title, "Named");
+      const listed = named!.elements.map(locatorOf);
+      for (const name of ["testid:outside", "button:Outside button", "testid:in-second", "testid:asked-itself"]) assert.ok(listed.includes(name), `${name} of ${listed.join(", ")}`);
+      // What stands in the form whose way up never arrives has no place that can be told: it is not listed, and the page says it was cut.
+      assert.ok(!listed.includes("button:In the form"));
+      assert.equal(named!.truncated, true);
+      assert.equal(plain!.notTaken, undefined);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  test("the whole inventory has a time: a page that keeps the browser busy has what is left of it, and pages after it are not opened and say so", async () => {
+    const standin = await app({
+      "/plain": html(`<p data-testid="plain">words</p>`),
+      "/busy": html(`<p data-testid="shown">words</p><script>addEventListener("load", () => setTimeout(() => { for (;;) {} }, 0))</script>`),
+      "/after": html(`<p data-testid="plain">words</p>`),
+      "/after-too": html(`<p data-testid="plain">words</p>`),
+    });
+    try {
+      const began = performance.now();
+      const inventory = (await take(standin, ["/plain", "/busy", "/after", "/after-too"], { maxSeconds: 12 })) as PageInventory;
+      const took = performance.now() - began;
+      assert.deepEqual(inventory.pages.map((page) => [page.path, page.notTaken, page.notReached, page.elements.length]), [
+        ["/plain", undefined, undefined, 1],
+        ["/busy", "time-ran-out", undefined, 0],
+        ["/after", "time-ran-out", true, 0],
+        ["/after-too", "time-ran-out", true, 0],
+      ]);
+      // Twelve seconds, the grace a page that does not answer is given, and the ending of the browser.
+      assert.ok(took < 12_000 + 5_000 + 15_000, String(took));
+      assert.equal(inventory.sha256, pageInventorySha256(inventory));
+      // The pages that were not reached were not asked for.
+      assert.deepEqual(standin.requests, ["GET /plain", "GET /busy"]);
+      assert.deepEqual(leftBehind(), []);
     } finally {
       await close(standin.server);
     }

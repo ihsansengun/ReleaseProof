@@ -416,11 +416,20 @@ const DASH = /[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d\u00ad\u2043\u058a~\u2026\u
  * Where a node is: the position of each ancestor among its siblings, from the
  * document down. Written once, as text, because it runs in two places: in the
  * selector engine below and through the browser's debugging interface.
+ *
+ * It ends. A form answers for a property with whatever field of its own bears
+ * that name, so a page can make "the parent" of a form one of its fields, and
+ * the way up then never arrives. Past a hundred thousand steps (a page that
+ * deep is one the browser cannot draw: it was tried, and the browser gave up
+ * the page at half that) nothing is given back and the asking fails: no place
+ * is ever made up for a node. Whoever asked finds no element, as it would for
+ * any other failure, and a check says nothing.
  */
 const PATH_OF = `function pathOf(node) {
   const parts = [];
   let at = node;
   while (at) {
+    if (parts.length >= 100000) throw new Error("no place");
     const parent = at.parentNode;
     if (parent) { parts.push(String(Array.prototype.indexOf.call(parent.childNodes, at))); at = parent; }
     else if (at.host) { parts.push("s"); at = at.host; }
@@ -1071,9 +1080,17 @@ export function staticPathProblems(path: unknown): string[] {
 }
 
 /**
- * A page the engine has opened to look at, and what may be asked of it. There is no way here to press, type or
- * send: `ask` runs a function of the engine's own on the document, in a world of the engine's own making, and
- * `finds` counts with the runner's own finder.
+ * A page the engine has opened to look at, and what may be asked of it: `ask` runs a function on the document,
+ * in a world of the engine's own making, and `finds` counts with the runner's own finder.
+ *
+ * `ask` runs whatever function text it is handed. Nothing in this type keeps such a function from pressing,
+ * typing or sending. What holds is this, and no more:
+ *   - whatever the page is made to send goes the way everything it sends goes: a request to the target that is
+ *     not a plain read is held and not sent and ends the look, anything to another host is blocked, and what
+ *     bears no ticket is refused where the tickets are read;
+ *   - one function text is ever handed to it: the inventory's own, fixed in its source, which reads and does
+ *     nothing else. A test holds that text against a list of what acts on a page, and that it is the only one;
+ *   - `lookAtPage` has one caller and that caller has one: tests hold both, line by line.
  */
 export type PageLooked = {
   /**
@@ -1167,7 +1184,8 @@ export async function lookAtPage<T>(
           const found = find(page, read.data);
           const count = await found.count();
           if (count !== 1) return count === 0 ? "none" : "several";
-          return (await found.locator(`${ENGINE}=is:${place}`).count()) === 1 ? "one-there" : "one-elsewhere";
+          // (An element whose place cannot be told, in a form that answers for its own parent, is not shown to be there.)
+          return (await found.locator(`${ENGINE}=is:${place}`).count().catch(() => 0)) === 1 ? "one-there" : "one-elsewhere";
         },
       });
       // Still the page that was opened, at its path: what was looked at is that page and no other.
