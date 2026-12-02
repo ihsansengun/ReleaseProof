@@ -841,6 +841,29 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal((await check({ "GET /account": (ledger) => html(`<div style="height:3000px"></div><p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p>`) })).record.outcome, "verified");
   });
 
+  test("a page whose form makes the engine's walk up the document go round in a circle ends unverified, never verified or failed, and at once", async () => {
+    // A field named "parentNode" answers for its form's parent: a walk that asks a form for it goes round for ever.
+    // The engine's walk stops after a fixed number of steps with an error, which is a reason, never a value.
+    const circle = `<input name="parentNode" style="display:none">`;
+    const always = (ledger: Ledger) => html(`<form>${circle}<p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p></form>`);
+    const afterPurchase = (ledger: Ledger) => html(ledger.count > 0 ? `<form>${circle}<p data-testid="balance">${ledger.balance}</p></form><p data-testid="count">${ledger.count}</p>` : `<p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p>`);
+    const wrong: Route = (ledger) => {
+      ledger.count += 1;
+      ledger.balance += 50;
+      return json({ ok: true });
+    };
+    const began = performance.now();
+    const ended = await each(
+      [{ "GET /account": always }, { "GET /account": afterPurchase }, { "GET /account": afterPurchase, "POST /purchase": wrong }] as Routes[],
+      (routes) => check(routes),
+    );
+    for (const [index, { record }] of ended.entries()) {
+      assert.equal(record.outcome, "unverified", String(index));
+      assert.equal(record.reason, "element-not-displayed", String(index));
+    }
+    assert.ok(performance.now() - began < 60_000, `${Math.round(performance.now() - began)} ms`);
+  });
+
   // ---- reading ----
 
   test("reading: a spelling outside the grammar is unverified, never a mismatch", async () => {

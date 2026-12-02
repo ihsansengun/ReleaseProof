@@ -155,7 +155,6 @@ describe("pages looked at in the protected browser", { skip }, () => {
           "testid:total": "amount",
           "textbox:Email": "field",
           "textbox:One-time code": "field",
-          "textbox:Postcode": "field",
         },
       );
       // In one sequence, by locator, whatever the page's own.
@@ -170,8 +169,9 @@ describe("pages looked at in the protected browser", { skip }, () => {
       assert.match(listed["testid:secret-word"]!.nearbyText, /^Password/);
       assert.match(listed["button:Sign in"]!.nearbyText, /Sign in/);
       // Left out, and counted: two elements under one test id and two buttons of one name; a test id and a
-      // name with a digit in them; a field no locator of the two kinds finds.
-      assert.deepEqual([page!.skippedAmbiguous, page!.skippedWithDigits, page!.skippedUnaddressable, page!.truncated, page!.otherHostBlocked], [4, 2, 1, false, false]);
+      // name with a digit in them; a field no locator of the two kinds finds, and a filled field named only by
+      // its placeholder, which is not shown while the field holds something.
+      assert.deepEqual([page!.skippedAmbiguous, page!.skippedWithDigits, page!.skippedUnaddressable, page!.truncated, page!.otherHostBlocked], [4, 2, 2, false, false]);
       for (const absent of ["testid:twice", "button:Remove", "testid:line-2-quantity", "button:Add 2 more", "testid:unseen", "testid:open", "testid:panel"]) assert.equal(listed[absent], undefined, absent);
       // The hash is of what is in it.
       assert.equal(inventory.sha256, pageInventorySha256(inventory));
@@ -387,14 +387,14 @@ describe("pages looked at in the protected browser", { skip }, () => {
       assert.equal(statSync(out).mode & 0o777, 0o600);
       const written = JSON.parse(readFileSync(out, "utf8")) as PageInventory;
       assert.equal(written.sha256, pageInventorySha256(written));
-      assert.equal(written.pages[0]!.elements.length, 15);
+      assert.equal(written.pages[0]!.elements.length, 14);
       // What it prints is exactly this, and nothing else: fixed words, counts, the hash the file itself carries,
       // and where the file was written. Held whole, so that nothing of a page and no path of the target can be
       // in it. (Not held by looking for the page's values in it: the hash and the file's place are of chance
       // letters and digits, and a short value can be in them by chance.)
       assert.equal(
         done.printed,
-        ["A target on this machine is allowed for this inventory. This is for trials here only.", "Inventory of 1 page, taken with no model. It is not evidence and establishes nothing.", "  page 1  15 listed", `sha256 ${written.sha256}`, `Written to ${out}.`, ""].join("\n"),
+        ["A target on this machine is allowed for this inventory. This is for trials here only.", "Inventory of 1 page, taken with no model. It is not evidence and establishes nothing.", "  page 1  14 listed", `sha256 ${written.sha256}`, `Written to ${out}.`, ""].join("\n"),
       );
       // A second time, the file is there: refused before anything is asked of the application.
       const before = standin.requests.length;
@@ -489,7 +489,7 @@ describe("pages looked at in the protected browser", { skip }, () => {
         `<div contenteditable>${word}</div>`, `<div contenteditable="plaintext-only">${word}</div>`, `<span role="textbox">${word}</span>`, `<span role="searchbox">${word}</span>`, `<span role="combobox">${word}</span>`, `<span role="spinbutton">${word}</span>`, `<span role="listbox"><span role="option">${word}</span></span>`,
         `<span style="display:none">${word}</span>`, `<span style="visibility:hidden">${word}</span>`, `<span style="visibility:collapse">${word}</span>`, `<span hidden>${word}</span>`, `<span aria-hidden="true">${word}</span>`, `<span style="opacity:0">${word}</span>`, `<span style="font-size:0">${word}</span>`, `<span style="color:transparent">${word}</span>`, `<span style="color:rgba(0,0,0,0)">${word}</span>`,
         `<span style="position:absolute;width:1px;height:1px;overflow:hidden">${word}</span>`, `<span style="position:absolute;clip:rect(0,0,0,0)">${word}</span>`, `<span style="clip-path:inset(50%)">${word}</span>`, `<span style="position:absolute;left:-9999px;top:0">${word}</span>`, `<span style="position:absolute;top:-9999px">${word}</span>`, `<span style="content-visibility:hidden">${word}</span>`, `<div style="display:none"><span style="display:block">${word}</span></div>`, `<div style="height:0;overflow:hidden">${word}</div>`,
-        `<!-- ${word} -->`, `<iframe srcdoc="${word}"></iframe>`, `<object>${word}</object>`, `<canvas>${word}</canvas>`, `<video>${word}</video>`, `<svg width="0" height="0"><text>${word}</text></svg>`, `<details><summary>More</summary><p>${word}</p></details>`,
+        `<!-- ${word} -->`, `<iframe srcdoc="${word}"></iframe>`, `<object>${word}</object>`, `<canvas>${word}</canvas>`, `<video>${word}</video>`, `<svg width="0" height="0"><text>${word}</text></svg>`, `<details><summary>More</summary><p>${word}</p></details>`, `<details><summary>More</summary>${word}</details>`, `<details><summary>More</summary><details open><summary>Inner</summary>${word}</details></details>`,
       ].join("\n");
     const around = (inner: string) =>
       `<h1>Heading ${inner}</h1>
@@ -554,6 +554,37 @@ describe("pages looked at in the protected browser", { skip }, () => {
       // role of one and no name that is drawn, the three test ids and the button named by a token.
       assert.ok(page!.skippedUnaddressable >= 6, String(page!.skippedUnaddressable));
       assert.equal(page!.skippedWithDigits, 0);
+    } finally {
+      await close(standin.server);
+    }
+  });
+
+  test("what an author wrote on an element to name it is taken only of an element that is drawn, and a placeholder only while it is shown", async () => {
+    const standin = await app({
+      "/written": html(
+        `<button style="opacity:0" aria-label="zqfaded">a</button>
+         <button style="position:absolute;left:-9999px;top:0" aria-label="zqaway">b</button>
+         <input type="submit" style="visibility:hidden" value="zqunseen">
+         <div style="opacity:0"><input type="submit" value="zqinfaded"></div>
+         <input type="image" style="display:none" alt="zqpicture">
+         <details><summary>More</summary><button aria-label="zqfolded">c</button></details>
+         <label for="filled">Filled</label><input id="filled" placeholder="zqplaceheld" value="typed">
+         <div data-testid="titled" title="zqtitle">Titled</div>
+         <p>Shown <span data-testid="spanned" aria-label="zqspan" style="opacity:0">x</span></p>
+         <input type="submit" value="Send now">
+         <label for="empty">Empty</label><input id="empty" placeholder="Your town">
+         <button aria-label="Close panel">x</button>`,
+      ),
+    });
+    try {
+      const inventory = (await take(standin, ["/written"])) as PageInventory;
+      const [page] = inventory.pages;
+      assert.equal(page!.notTaken, undefined);
+      assert.doesNotMatch(everything(inventory), /zq/);
+      // The same attributes of elements that are drawn are taken: the rule is about the element, not the attribute.
+      const listed = page!.elements.map(locatorOf);
+      for (const name of ["button:Send now", "button:Close panel"]) assert.ok(listed.includes(name), `${name} of ${listed.join(", ")}`);
+      assert.ok(page!.elements.some((element) => element.nearbyText.includes("Your town")), "a shown placeholder is taken");
     } finally {
       await close(standin.server);
     }

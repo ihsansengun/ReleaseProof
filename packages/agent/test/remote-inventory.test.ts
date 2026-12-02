@@ -25,6 +25,8 @@ test("every number in a page's text is written as one sign, however it is spelle
   assert.equal(pageText("\u0661\u0662\u0663 and \uff11\uff12 and \u2462 and x\u00b2 and \u2167 and \u00bd", 160), "# and # and # and x# and # and #");
   // Han numerals, plain and financial, and the pictures of a number.
   assert.equal(pageText("\u4e00\u4e07\u4e8c\u5343\u4e09\u767e\u56db\u5341\u4e94 \u5143 and \u58f9\u4f70 and \u3007 and \u{1f51f} and \u{1f4af}", 160), "# \u5143 and # and # and # and #");
+  // The Han numerals for twenty, thirty, forty and two hundred, and the Japanese financial one, two and three.
+  assert.equal(pageText("\u5eff and \u5345 and \u534c and \u7695 and \u58f1 and \u5f10 and \u53c2", 160), "# and # and # and # and # and # and #");
   // A sign that stands before a number goes with it: whether a balance is below nothing is part of what it shows.
   assert.equal(pageText("Balance -5 and +7 and \u22123.50 and a-b and well-known", 160), "Balance # and # and # and a-b and well-known");
   // A number written in words, or in Latin letters, is not taken for one. The documentation says so.

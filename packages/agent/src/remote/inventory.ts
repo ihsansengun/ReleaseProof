@@ -127,7 +127,7 @@ const LONE_HALVES = new RegExp(LONE_HALF.source, "g");
  * It does NOT take a number written in words ("twelve", "douze") or in Latin letters ("VIII") for one: those
  * stay as they are. docs/check-runner.md says so.
  */
-const NUMERAL = String.raw`[\p{N}〇一二三四五六七八九十百千万萬億亿兆零壹貳贰參叁肆伍陸陆柒捌玖拾佰仟两兩\u{1f51f}\u{1f4af}]`;
+const NUMERAL = String.raw`[\p{N}〇一二三四五六七八九十百千万萬億亿兆零壹貳贰參叁肆伍陸陆柒捌玖拾佰仟两兩廿卅卌皕壱弐参\u{1f51f}\u{1f4af}]`;
 const NUMBERS = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])[-+−])?${NUMERAL}+(?:[.,'   ]${NUMERAL}+)*`, "gu");
 const HOLDS_NUMBER = new RegExp(NUMERAL, "u");
 const ANY_NUMERAL = new RegExp(NUMERAL, "gu");
@@ -206,6 +206,10 @@ export function listable(locator: InventoryLocator): boolean {
  *     it is visible; the browser itself says its element is drawn (what a closed `details` holds is not); and
  *     no element above it is not displayed, has no opacity, is clipped, or is cut down to a point with its
  *     overflow hidden (the usual way to keep text for screen readers only).
+ * Text directly in a closed `details`, other than in its own summary, is not taken either. Besides text nodes,
+ * three attributes an author writes on an element to name it are taken (`aria-label`, a `placeholder` while it
+ * is shown, the `value` or `alt` of a button-type input), and only of an element that is itself drawn
+ * by the same tests (`labelled`); of a field, nothing else is asked than whether its placeholder is shown.
  * So what a field holds is never read: not by a property (none is asked for) and not as text (a field's text
  * nodes are not taken). Comments and processing instructions are not text nodes. This is a rule about where
  * text is, not a list of things known to hold secrets: text of a kind nobody thought of is taken only if it is
@@ -259,6 +263,16 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   const visible = (el) => { try { return !asked || asked.call(el, { contentVisibilityAuto: false, opacityProperty: true, visibilityProperty: true }) === true; } catch (error) { return false; } };
   const judged = new Map();
   // Whether text that stands directly in an element is words of the page that are drawn, as far as the element and everything above it says.
+  // Whether an element's own style lets what stands in it be drawn: displayed, visible, not without opacity, not clipped or cut down to a point, its text not transparent.
+  const styled = (at) => {
+    try {
+      const style = styleOf(at);
+      const box = boxOf(at);
+      const cut = /hidden|clip/.test(style.overflowX + " " + style.overflowY) && (box.width <= 1 || box.height <= 1);
+      return style.display !== "none" && style.visibility === "visible" && style.contentVisibility !== "hidden" && !(Number(style.opacity) <= 0.01) && style.clipPath === "none" && (style.clip === "auto" || !style.clip) && !cut && !none(style.color);
+    } catch (error) { return false; }
+  };
+  const above = (at) => { const parent = parentOf(at); return parent && typeOf(parent) === 1 ? parent : parent && typeOf(parent) === 11 && parent instanceof ShadowRoot ? hostOf(parent) : null; };
   const shown = (el) => {
     const steps = [];
     let answer = true;
@@ -267,20 +281,34 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       if (steps.length >= 5000) { answer = false; break; }
       steps.push(at);
       let here = false;
-      try {
-        if (!matches(at, NOT_WORDS)) {
-          const style = styleOf(at);
-          const box = boxOf(at);
-          const cut = /hidden|clip/.test(style.overflowX + " " + style.overflowY) && (box.width <= 1 || box.height <= 1);
-          here = style.display !== "none" && style.visibility === "visible" && style.contentVisibility !== "hidden" && !(Number(style.opacity) <= 0.01) && style.clipPath === "none" && (style.clip === "auto" || !style.clip) && !cut && !none(style.color);
-        }
-      } catch (error) { here = false; }
+      try { here = !matches(at, NOT_WORDS) && styled(at); } catch (error) { here = false; }
       if (!here) { answer = false; break; }
-      const parent = parentOf(at);
-      at = parent && typeOf(parent) === 1 ? parent : parent && typeOf(parent) === 11 && parent instanceof ShadowRoot ? hostOf(parent) : null;
+      at = above(at);
     }
     for (const step of steps) judged.set(step, answer);
     return answer;
+  };
+  // Whether an element is itself drawn, so that what its author wrote on it to name it (an aria-label, a shown
+  // placeholder, the value of a button) may be taken: its own style lets it be drawn, the browser says
+  // it is drawn, it has a box on the page and not off its top or left edge, and everything above it is shown.
+  // The element may itself be a field: what is taken of it is never what it holds.
+  const labelled = (el) => {
+    try {
+      if (!styled(el) || !visible(el)) return false;
+      const box = boxOf(el);
+      if (!(box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0)) return false;
+      const up = above(el);
+      return !up || shown(up);
+    } catch (error) { return false; }
+  };
+  // Whether a text node stands in a closed "details" other than in that details' own summary: such text is not drawn, although its element is.
+  const folded = (parent) => {
+    for (let at = closest(parent, "details"), hops = 0; at && hops < 50; at = parentElementOf(at) ? closest(parentElementOf(at), "details") : null, hops++) {
+      if (has(at, "open")) continue;
+      const summary = closest(parent, "summary");
+      if (!summary || parentElementOf(summary) !== at) return true;
+    }
+    return false;
   };
   const words = (node, most, fromEnd) => {
     if (!node) return "";
@@ -289,7 +317,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       const data = dataOf(textNode);
       if (!/\\S/.test(data)) { held += " "; return; }
       const parent = parentElementOf(textNode);
-      if (!parent || !shown(parent) || !visible(parent)) return;
+      if (!parent || !shown(parent) || !visible(parent) || folded(parent)) return;
       const range = rangeOf(doc);
       range.selectNodeContents(textNode);
       const rects = range.getClientRects();
@@ -308,7 +336,12 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   };
   const out = { title: String(titleOf(doc) || "").slice(0, 2000), candidates: [], more: false };
   const HEAD = "h1, h2, h3, h4, h5, h6, legend, caption, [role=heading]";
-  const said = (el, name) => String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  // What the author wrote on an element to name it, taken only of an element that is itself drawn; a placeholder only while it is shown (the field is empty, which is all that is asked of it).
+  const said = (el, name) => {
+    if (!labelled(el)) return "";
+    if (name === "placeholder") { try { if (!matches(el, ":placeholder-shown")) return ""; } catch (error) { return ""; } }
+    return String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  };
   const byIds = (ids) => String(ids || "").split(/\\s+/).filter(Boolean).slice(0, 3).map((id) => words(byId(doc, id), 200)).filter(Boolean).join(" ");
   const labelsOf = (el) => {
     const found = [];
@@ -325,7 +358,6 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     add(said(el, "aria-label"));
     if (field) for (const label of labelsOf(el)) add(words(label, 200));
     add(said(el, "placeholder"));
-    add(said(el, "title"));
     // What stands just before it, on its own level: words, or an element that holds words and nothing else.
     let before = "";
     for (let at = previousOf(el), hops = 0; at && hops < 3 && before === "" && !(typeOf(at) === 1 && firstElementOf(at)); at = previousOf(at), hops++) before = words(at, 80, true);
@@ -388,10 +420,10 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     }
     const field = kind === "field";
     // What it holds as words of its own: of a field, nothing, whatever kind of field it is.
-    const own = field ? "" : tag === "input" ? String(attr(el, "value") || attr(el, "alt") || "").replace(/\\s+/g, " ").trim().slice(0, 200) : words(el, 200);
+    const own = field ? "" : tag === "input" ? said(el, "value") || said(el, "alt") : words(el, 200);
     let name = byIds(attr(el, "aria-labelledby")) || said(el, "aria-label");
     if (!name && field) name = labelsOf(el).map((label) => words(label, 200)).join(" ").trim();
-    if (!name) name = own || said(el, "placeholder") || said(el, "title");
+    if (!name) name = own || said(el, "placeholder");
     const valuePlace = !closest(el, "h1, h2, h3, h4, h5, h6, label, legend, caption, th, dt, summary, option, [role=heading]") && !closest(el, "input, textarea, select, button, [contenteditable]");
     let read = "";
     if (valuePlace && kind === "other") { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }

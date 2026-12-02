@@ -593,13 +593,27 @@ was looked at, and a page can say anything.
     `aria-hidden`; and
   - drawn: it has a box with a width and a height, on the page and not off
     its top or left edge; it is visible; the browser says its element is
-    drawn (what a closed `details` holds is not); and nothing above it is
-    not displayed, has no opacity, has transparent text, is clipped, or is
-    cut down to a point with its overflow hidden.
+    drawn (what a closed `details` holds is not, other than its summary,
+    whether the text is wrapped in an element or stands directly in it);
+    and nothing above it is not displayed, has no opacity, has transparent
+    text, is clipped, or is cut down to a point with its overflow hidden.
+
+  Besides text nodes, three attributes an author writes on an element to
+  name it are taken: `aria-label`, `placeholder`, and the `value` or `alt`
+  of a button-type `input`. They are taken **only of an element
+  that is itself drawn** by the same tests (and with nothing above it that
+  fails them), and a placeholder only while the browser shows it, that is,
+  while its field is empty. Asking whether a field is empty is all that is
+  asked of the field. Other attributes (`title`, which is drawn only as a
+  tooltip, `alt` of an image, `aria-description`, `data-*` other than as a
+  test id, `href`) are not taken. So a filled field named only by its
+  placeholder, or an element named only by its `title`, has no name here
+  and is counted as unaddressable.
 
   So **what a field holds is never read**: no property of a field is asked
   for, and a field's text is not taken. Nor is inline data of a script, a
-  comment, or text kept for screen readers only. The same rule makes an
+  comment, or text kept for screen readers only (other than the naming
+  attributes below, of an element that is drawn). The same rule makes an
   element's own words, its label, what stands before it, its row, its
   column and the heading above it. Tests hold each case, and that a marker
   put in every such place is nowhere in the inventory.
@@ -617,7 +631,9 @@ was looked at, and a page can say anything.
     numbers), the Han numerals (plain and financial), and a run of those
     with the marks that group them, with a sign before it. **A number
     written in words ("twelve") or in Latin letters ("VIII") is not taken
-    for one and stays as it is.**
+    for one and stays as it is.** The Han numerals include those for
+    twenty, thirty, forty and two hundred and the Japanese financial
+    one, two and three.
   - "A word that looks like a key or a token" is: eight characters or more
     with a letter and a numeral in it; twenty or more of letters, digits
     and `+ / _ = . ~ -` with upper and lower case mixed; or more than
@@ -631,7 +647,8 @@ was looked at, and a page can say anything.
   a short length (64 characters for a test id, 80 for a name;
   `skippedUnaddressable`). An element whose accessible name would come from
   what a field holds or from text that is not drawn is not listed either:
-  the name is put together from drawn words only, and listed only if the
+  the name is put together from drawn words, and from the naming
+  attributes above of an element that is drawn, and listed only if the
   runner's finder finds the element by exactly that name.
   **A locator that is listed is still the page's own words**: a test id or
   a name is whatever the page's author wrote there.
@@ -661,6 +678,18 @@ was looked at, and a page can say anything.
   Text a page shows on purpose is taken, whatever it is: a page that prints
   a secret as ordinary words has it in the inventory, unless it looks like
   a token.
+- "Drawn" is judged by plain tests, and some text that no person sees passes
+  them and is taken: text clipped by a box with its overflow hidden that is
+  larger than a point (the hidden slides of a carousel), text off the right
+  or the bottom of the page or fixed below the window, text scaled down to
+  almost nothing, text made invisible by a filter or a mask, text of an
+  opacity or a colour only just above none, and SVG text with no fill.
+- The token rule judges one word at a time. A secret shown in groups of a
+  few characters (a two-factor secret in groups of four, a key in groups of
+  hex digits), or a token parted by spaces, passes it in pieces, with its
+  numerals written as `#`; and a token of letters alone is a word to it.
+  Pages are opened without a session, which is where such secrets are
+  usually shown.
 - A form answers for a property with whatever field of its own bears that
   name. The inventory's own reading does not ask elements for their
   properties, so such a page is read; an element inside a form whose
