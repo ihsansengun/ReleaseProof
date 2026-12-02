@@ -54,8 +54,8 @@ may be a language model that has read the words of a hostile page.
 | Requests passed over, error answers tolerated | code: none. A proposer cannot ask for any |
 | Path, steps, elements | the proposer, **only from the inventory**: every path is a page the inventory took, and every locator is one it lists for that page, letter for letter |
 | What kind of value an element shows | code, from the inventory's listing: a `number` is read as a plain number, an `amount` as an amount (in whole units unless the proposer says hundredths). An element listed as anything else cannot be read |
-| The setup | a new browser, or one of the setups the caller offered, by name. Method, path and body are the caller's; a proposer writes none of them |
-| What is typed | a field the named setup is said to give back, or a text of the proposer's own. Never a text of its own into a field the inventory marks as one for a secret, or whose words say it is one |
+| The setup | a new browser, or one of the setups the caller offered, by name. Method, path and body are the caller's; a proposer writes none of them. A draft that names a setup is a journey, and is never a proposal (see "Journeys wait for a person") |
+| What is typed | a field the named setup is said to give back, or a text of the proposer's own. Never a text of its own into a field the inventory marks as one for a secret, or whose words say it is one. A draft that types anything is a journey, and is never a proposal |
 | The two affirmations, the answers to the engine's questions, which other text governs the requirement, the hash of the text approved | **nobody here.** They are the approver's, and a draft carries none of them |
 
 A proposal is **kept** only if all of this holds:
@@ -190,16 +190,23 @@ By the owner's second ruling, drafting covers at first pages that are
 reached directly, and a journey comes only from a setup a person has
 explicitly approved; the AI does not invent credentials, permissions or
 business expectations. A draft with any `fill` or `act` step is therefore
-not a proposal, whatever its values: it goes into `needsJourneyApproval`
+not a proposal, whatever its values, and nor is a draft that names a setup
+(a setup brings about a state before the first page is opened, which is a
+prior journey of its own; the setups a caller offers are approved by
+nobody): it goes into `needsJourneyApproval`
 (`kind` `needs-journey-approval-not-a-proposal`), even when every value it
 reads is the criteria text's. Its entry lists every step that types or
 presses, marked "a step of a journey the proposer suggests: nobody has
 approved it": for a `fill`, the setup's field it types, or the text the
 proposer would type, marked as the proposer's own; for an `act`, the write
-it expects. Any condition's value of the proposer's own is listed with it,
+it expects; for a setup (step 0), its name, method and path. Any condition's value of the proposer's own is listed with it,
 and `bindingIfApproved` is the check as it would be if a person approved
 every step and confirmed every value. A draft that types into a field for a
 secret a text of its own is refused outright, as before.
+
+A draft whose condition is read in the element its observation reads, with
+nothing pressed after that condition, is refused: it would ask the page the
+same question twice, and could pass or say nothing but never fail.
 
 ### What an approver still judges
 

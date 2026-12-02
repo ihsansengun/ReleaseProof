@@ -279,6 +279,7 @@ export type NeedsConditionValue = {
 export const JOURNEY_NOT_APPROVED = "a step of a journey the proposer suggests: nobody has approved it";
 /** One step of a draft that types into a field or presses something, as it is put before a person. */
 export type JourneyStep =
+  | { step: 0; kind: "setup"; name: string; method: string; path: string; standing: typeof JOURNEY_NOT_APPROVED }
   | { step: number; kind: "fill"; path: string; locator: Record<string, unknown>; value: { from: "fixture"; field: string } | { from: "literal"; suggestedText: string; standing: typeof PROPOSERS_OWN_VALUE }; standing: typeof JOURNEY_NOT_APPROVED }
   | { step: number; kind: "act"; path: string; locator: Record<string, unknown>; expects: { write: "none" } | { write: "one"; method: string; path: string }; standing: typeof JOURNEY_NOT_APPROVED };
 /**
@@ -542,6 +543,7 @@ const WHY = {
   noField: (what: string) => `${what} types a value its setup is not said to give back`,
   conditionLine: (what: string) => `${what} takes its value from a line, or a number of a line, that the criteria text does not hold or the engine's rules do not take`,
   noCondition: "it has no condition whose element is in the inventory: no step sees a value before the final observation",
+  selfCondition: (what: string) => `${what} sees the element the observation reads, with nothing pressed after it: a check whose condition is its own observation can never fail`,
   overCap: "more proposals stood than the most that was asked for, and this one came after them",
 } as const;
 
@@ -595,6 +597,8 @@ function judged(entry: unknown, index: number, context: Context): Judged {
     else if (!offered.body.includes(FIXTURE_KEY_PLACEHOLDER)) reasons.push(WHY.noKeyPlace);
     else {
       setup = { kind: "fixture", method: offered.method, path: offered.path, body: offered.body };
+      // A setup brings about a state before the first page is opened: a journey of its own, by the owner's ruling.
+      journey.push({ step: 0, kind: "setup", name: offered.name, method: offered.method, path: offered.path, standing: JOURNEY_NOT_APPROVED });
       fields = offered.fields;
     }
   }
@@ -668,6 +672,12 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   });
   const observation = reading("the observation", proposal.observation);
   if (sees === 0) reasons.push(WHY.noCondition);
+  // A condition read in the observation's own element, with no press after it to change what that element shows,
+  // asks the page the same question twice: the check could pass or say nothing, and never fail.
+  const observed = locatorKey(proposal.observation.locator);
+  proposal.steps.forEach((step, at) => {
+    if (step.kind === "see" && step.path === proposal.observation.path && locatorKey(step.locator) === observed && !proposal.steps.slice(at + 1).some((later) => later.kind === "act")) reasons.push(WHY.selfCondition(`step ${at + 1}`));
+  });
   if (reasons.length > 0 || expected === undefined) return rejected(reasons);
 
   const binding: Record<string, unknown> = {

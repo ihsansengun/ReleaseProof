@@ -206,7 +206,8 @@ test("recorded suggestions for the store's two statements would be the journeys 
   // reply's own, and listed with it. What each would be is the journey written by hand.
   assert.deepEqual([set.proposals, set.needsConditionValue], [[], []]);
   assert.deepEqual(set.needsJourneyApproval.map((one) => one.kind), ["needs-journey-approval-not-a-proposal", "needs-journey-approval-not-a-proposal"]);
-  assert.deepEqual(set.needsJourneyApproval[0]!.journey.map((one) => [one.step, one.kind, one.kind === "fill" ? one.value : one.expects]), [
+  assert.deepEqual(set.needsJourneyApproval[0]!.journey.map((one) => [one.step, one.kind, one.kind === "fill" ? one.value : one.kind === "act" ? one.expects : [one.name, one.method, one.path]]), [
+    [0, "setup", ["new-customer", SETUP.method, SETUP.path]],
     [2, "fill", { from: "fixture", field: "email" }],
     [3, "fill", { from: "fixture", field: "password" }],
     [4, "act", { write: "one", method: "POST", path: "/login" }],
@@ -371,6 +372,7 @@ const HOSTILE: [string, unknown, RegExp][] = [
   ["a setup of its own, written out", sound(1, { setup: { kind: "fixture", method: "POST", path: "/summary", body: '{"key":"{{key}}","password":"hunter2-s3cret"}' } }), /setup: not what a proposal holds there \(unrecognized_keys\)/],
   ["more steps than a check may hold", sound(1, { steps: Array.from({ length: DRAFT_LIMITS.steps + 1 }, () => ({ kind: "see", ...CLOSED, value: { from: "literal", value: "5" } })) }), /steps: not what a proposal holds there \(too_big\)/],
   ["no condition", sound(1, { steps: [{ kind: "open", path: "/summary" }] }), /it has no condition whose element is in the inventory/],
+  ["a condition that is its own observation", sound(1, { steps: [{ kind: "see", ...OPEN, value: { from: "quote", number: 1 } }] }), /step 1 sees the element the observation reads, with nothing pressed after it/],
   ["a condition read in an element that shows text", sound(1, { steps: [{ kind: "see", path: "/summary", locator: shown("note"), value: { from: "literal", value: "5" } }] }), /step 1 reads an element the inventory does not list as showing a number or an amount/],
   ["the approver's affirmation", sound(1, { affirmed: "equals-not-bound-not-change" }), /unrecognized_keys/],
   ["the approver's marks", sound(1, { governing: { spans: [], nothingElse: "nothing-else-governs" } }), /unrecognized_keys/],
@@ -455,6 +457,10 @@ test("a draft that types or presses anything is no proposal, whatever values it 
     { step: 5, kind: "act", path: "/summary", locator: role("button", "Refresh"), expects: { write: "one", method: "POST", path: "/summary" }, standing: "a step of a journey the proposer suggests: nobody has approved it" },
   ]);
   assert.deepEqual(set.needsJourneyApproval[1]!.journey.map((one) => [one.step, one.kind]), [[3, "act"]]);
+  // A setup the caller offered brings about a state before the first page: a journey too, with nothing typed or pressed.
+  const setUp = await drafted(inputOf(TEXT, plainInventory, { fixtures: [SETUP] }), recorded([sound(1, { setup: { kind: "fixture", name: SETUP.name } })]));
+  assert.deepEqual([setUp.proposals, setUp.rejected], [[], []]);
+  assert.deepEqual(setUp.needsJourneyApproval.map((one) => one.journey), [[{ step: 0, kind: "setup", name: SETUP.name, method: SETUP.method, path: SETUP.path, standing: "a step of a journey the proposer suggests: nobody has approved it" }]]);
   // And nothing waiting is counted among the proposals asked for.
   const plain3 = sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] });
   const one = await drafted({ ...input, maxProposals: 1 }, recorded([typed, plain3]));

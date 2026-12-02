@@ -111,8 +111,9 @@ const USAGE = `Usage:
         with each such value and step marked as the proposer's own, for a
         person to confirm, approve or replace. No model is called and nothing
         is sent anywhere: "rules" chooses elements by their words, and
-        "fixture" replays suggestions recorded earlier in --fixture <file>.
-        The file must not exist yet, and is made readable by its owner alone
+        "fixture" replays suggestions recorded earlier in --fixture <file>
+        --out <file> must not exist yet, and is made readable by its owner
+        alone
         --revision is the id of the criteria revision the checks are for
         --setups <file> lists the setups the application offers
         ([{ "name", "method", "path", "body", "fields" }]); without it a
