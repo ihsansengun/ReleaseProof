@@ -3,7 +3,7 @@ import { parse as parseYaml } from "yaml";
 import type { AuthorityInputs } from "./ingest/context.ts";
 import { AUTHORITY_FILE, readProtectedRef, sameAsRevision } from "./protected.ts";
 import { Authority, NO_AUTHORITY } from "./sources.ts";
-import { lstat, mkdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -21,6 +21,7 @@ import { headline } from "./report/readiness.ts";
 import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
+import { INVENTORY_LIMITS, inventoryPages } from "./remote/inventory.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
 import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";
 import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
@@ -74,6 +75,21 @@ const USAGE = `Usage:
         could not be signed (then no result is left either)
   releaseproof check-remote-request <request.json> --integrity-only
         format, target and hashes only. Authority is NOT checked
+  releaseproof inventory --target <origin> --paths </,/account,...> --out <file>
+        [--max-pages <n>] [--max-elements <n>] [--allow-local-target]
+        list what could be read and operated on the given pages of a target:
+        for drafting approved checks from, later. Only the paths given are
+        opened, each with a plain read; nothing is pressed, typed or sent. It
+        is taken in the browser approved checks are carried out in, which can
+        reach nothing but the target; where that browser cannot be had,
+        nothing is asked of the target and nothing is written. Every number a
+        page shows is written as "#". No model is called. An inventory is not
+        evidence and establishes nothing
+        --allow-local-target accepts a target named "localhost", for a trial
+        against an application on this machine
+        The file must not exist yet: nothing is written over
+        Exit status: 0 when an inventory was written (pages that could not be
+        taken say why in it); 2 when it was refused or could not be written
 
 Options:
   --driver api|bridge|recorded   how the model is attached (default api)
@@ -210,6 +226,10 @@ async function main(): Promise<number> {
       "expect-run": { type: "string" },
       "expect-workspace": { type: "string" },
       "expect-project": { type: "string" },
+      target: { type: "string" },
+      paths: { type: "string" },
+      "max-pages": { type: "string" },
+      "max-elements": { type: "string" },
     },
   });
   const [command, scenarioFile] = positionals;
@@ -347,6 +367,49 @@ async function main(): Promise<number> {
       console.error(error.message);
       return 2;
     }
+  }
+
+  // A page inventory. It takes no model driver and no request: it looks at the pages it is given and writes a list.
+  if (command === "inventory") {
+    const need = ["target", "paths", "out"] as const;
+    const missing = need.filter((name) => !values[name]);
+    if (scenarioFile !== undefined || missing.length > 0) {
+      console.error(`inventory needs ${need.map((name) => `--${name}`).join(", ")} and nothing else to read.${missing.length > 0 ? ` Missing: ${missing.map((name) => `--${name}`).join(", ")}.` : ""}`);
+      return 2;
+    }
+    const count = (text: string | undefined, otherwise: number) => (text === undefined ? otherwise : /^[1-9][0-9]{0,5}$/.test(text) ? Number(text) : Number.NaN);
+    const local = values["allow-local-target"] === true;
+    const out = values.out!;
+    // Never over a file that is there: looked for before anything is asked of the target, and again as it is written.
+    if (await lstat(out).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT")) {
+      console.error("The output file is already there, or cannot be looked for. Nothing is written over.");
+      return 2;
+    }
+    // And somewhere it can be written: found out before the target is asked anything, not after.
+    if (!(await lstat(path.dirname(path.resolve(out))).then((found) => found.isDirectory(), () => false))) {
+      console.error("The output file's directory is not there. Nothing was asked of the target.");
+      return 2;
+    }
+    if (local) console.log("A target on this machine is allowed for this inventory. This is for trials here only.");
+    const inventory = await inventoryPages({ target: values.target!, paths: values.paths!.split(","), maxPages: count(values["max-pages"], INVENTORY_LIMITS.pages), maxElementsPerPage: count(values["max-elements"], INVENTORY_LIMITS.elementsPerPage), allowLocalTarget: local });
+    if ("refused" in inventory) {
+      // The engine's fixed words, and its own sentences about what was asked for: nothing of a page, and no path.
+      if (inventory.refused === "input-not-accepted") console.error(`The inventory was refused:\n${inventory.problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+      else console.error(`No inventory was taken: the browser that can reach nothing but the target could not be had (${inventory.refused}). Nothing was asked of the target.`);
+      return 2;
+    }
+    try {
+      await writeFile(out, `${JSON.stringify(inventory, null, 2)}\n`, { flag: "wx" });
+    } catch {
+      console.error("The inventory could not be written. Nothing is written over a file that is there.");
+      return 2;
+    }
+    // What is printed may end up in a log that leaves the machine: numbers and the engine's fixed words, no path and nothing of a page.
+    console.log(`Inventory of ${inventory.pages.length} ${inventory.pages.length === 1 ? "page" : "pages"}, taken with no model. It is not evidence and establishes nothing.`);
+    inventory.pages.forEach((page, index) => console.log(`  page ${index + 1}  ${page.notTaken !== undefined ? `not taken (${page.notTaken})` : `${page.elements.length} listed${page.truncated ? ", cut at a limit" : ""}`}`));
+    console.log(`sha256 ${inventory.sha256}`);
+    console.log(`Written to ${out}.`);
+    return 0;
   }
 
   // Decided before anything else is loaded: no manifest, no driver, no model.

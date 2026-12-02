@@ -122,4 +122,5 @@ jobs:
           npx tsx --test test/remote-isolated.test.ts
           npx tsx --test test/remote-protected-check.test.ts
           npx tsx --test test/remote-protected-check-run.test.ts
+          npx tsx --test test/remote-inventory-pages.test.ts
 

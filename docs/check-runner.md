@@ -524,3 +524,95 @@ Set by the owner on 23 November 2026. None is met by this code.
   runner exports and look for those names everywhere code lives; they are
   not a proof.
 - For an amount, the currency sign or code is not compared.
+
+## The page inventory (not evidence)
+
+`packages/agent/src/remote/inventory.ts`, and the command
+`releaseproof inventory --target <origin> --paths /,/account --out <file>`
+(with `--allow-local-target` for a target named `localhost`, as for a remote
+run, and for nothing else on this machine).
+
+**What it is.** A list of what could be read and operated on given pages of
+a target: for each page its title and, for each element a binding could
+address, a locator, a kind (`number`, `amount`, `text`, `field`, `button`,
+`link`), a few words of the page near it, and whether it is a field for a
+secret. It is meant as material for drafting approved checks later, by a
+person or by a program. No model is involved in taking it.
+
+**What it is not.** It is not evidence and it establishes nothing. No check
+is carried out, nothing is compared, and no verdict, record or result comes
+of it. No run takes one: the command does, and a test holds that nothing
+else in the engine's source uses it. A remote run reports
+`verdictsTrusted: false` exactly as before. An inventory is signed by
+nobody; its `sha256` says that two inventories hold the same things and
+nothing about where one came from. What it says is what a page said when it
+was looked at, and a page can say anything.
+
+**How it is taken.**
+
+- Only the paths it is given are opened. Each is a static path of the one
+  target, held to the rule a binding's `open` step is held to; the target is
+  admitted by the rule for a remote run's target. Nothing is followed,
+  pressed, typed or sent.
+- Only in the browser an approved check is carried out in
+  (`protected-check.ts`): it can reach nothing but the target, and every
+  request is let go by the engine one by one. **Where that browser cannot be
+  had, nothing is asked of the target and the answer is the refusal**, in
+  the isolated browser's own word where it gave one.
+- A page is held to what a check with no `act` is held to, and gives nothing
+  where such a check would say nothing. A page that sends a write as it
+  loads has the write held and not sent, and is listed as not taken
+  (`uncounted-write`). A page that opens a socket to the target, or sends
+  anything nobody can account for, is not taken (`request-not-accounted`).
+  So is one that is answered with an error, sends the browser on, has an
+  error of its own or never comes to rest. A request to another host is
+  blocked, as for a check; the page is still read, and its entry says it was
+  kept from something (`otherHostBlocked`). Other pages of the same
+  inventory are not affected: each is opened in a browser context of its
+  own.
+- An element is listed only if a locator of the two kinds a binding may use
+  (a test id, or a role and an accessible name) finds exactly one element on
+  the page by the runner's own finder, hidden ones counted, and that element
+  is the very one described. Elements under a locator that finds several
+  are left out and counted (`skippedAmbiguous`), and so are fields, buttons
+  and links that no such locator finds (`skippedUnaddressable`).
+- The page's text is data. It is read in a world of the engine's own, which
+  the page's script cannot reach; it is cut to a length; characters that are
+  not seen or that change the direction of reading are taken out, by the
+  rule for criteria text; and **every number is written as `#`**, one sign
+  however long the number was. Of an element that shows a number or an
+  amount, its own text is not kept at all. What a field holds is never read.
+  This is so that nothing can later choose an element because it happened to
+  show the expected value.
+- A locator has to be kept as it is to find its element, so it cannot have
+  its digits written as `#`. An element whose locators all hold a digit is
+  left out and counted (`skippedWithDigits`); a locator that holds an unseen
+  character is not listed either.
+- There are limits on pages (20), elements of a page (200), the length of
+  each text, the size of the whole, and the time a page may take (the
+  runner's own limits). A page that was cut says `truncated`. More paths
+  than the limit is refused: no page is left out without a word.
+
+**Limits to know about.**
+
+- `kind` is a hint. Whether a check may read an element (that it is
+  displayed, legible, with nothing over it) is decided by the runner when a
+  check is carried out, not here. An element is passed over here only when
+  it has no box at all.
+- The role and name of an element are guessed for common elements and then
+  asked of the runner's finder. An element whose accessible name comes about
+  in a less common way is not found by its guess, and is counted as
+  unaddressable although a locator for it may exist.
+- Elements inside frames or shadow trees are not listed.
+- Pages are opened with nothing stored and no setup: a page that needs a
+  signed-in session shows what it shows without one. They are opened with
+  the browser's own language and time zone, not with a binding's.
+- The words near an element are chosen by simple rules (a label, what
+  stands before it, its row and column, the heading above). A hostile page
+  can put any words there. They can mislead whoever drafts a check from
+  them; the approver's review and the runner's own rules are what stand
+  against that.
+- The file holds the paths it was given. The command prints none of them,
+  and nothing of a page: counts, the engine's fixed words and the hash.
+- It was built and tested against stand-in pages made for its tests. It has
+  not been used on a real application.
