@@ -211,6 +211,33 @@ today); the two minutes between a start and its dispatch; whether the backend ma
 internal target once anything is hosted; whether the older stub page's button (`/runs/new`), which is called
 "Start run" as the new page's is, should be renamed (raised by this record; recorded nowhere else).
 
+## AI drafting of checks: the owner's decisions (2 December 2026)
+
+The owner's decisions are recorded verbatim on RPAI-33 (comments 10180 and 10181). In short:
+
+- Preconditions come from owner-approved requirements, signed configuration or independently observed
+  runtime state. The AI may propose them, but never invents expected values, credentials, permissions or
+  business expectations, never assumes a starting condition is met, and never approves its own checks.
+- AI drafting starts with pages that need no prior journey. Multi-page tests come later, through setup
+  journeys a person approves; the synthetic shop's signed-in cart and loyalty-points test is the first of
+  these, once the first demonstration works.
+- A budget for paid model calls is proposed: at most $1 per run, $2 in all, at most two initial runs, on
+  synthetic local test data only. Before any paid call the owner is shown the exact model, command, target and
+  enforceable limits, and approves explicitly. No Fly.io spending is authorised. No paid model call, hosted
+  deployment or infrastructure spending is made without the owner's explicit approval.
+- The page inventory's documented limits are acceptable for synthetic local demonstrations, and are no
+  guarantee of safe extraction from real customer applications. No customer data, authenticated private
+  page or potentially sensitive inventory is sent to a paid model.
+- The first AI demonstration uses a directly accessible synthetic page with a deliberately introduced
+  defect. The AI proposes a check from approved requirements and the page's inventory; a person approves it;
+  the engine carries it out in the protected browser, on the correct page and on the defective one. Failed is
+  shown only where the evidence justifies it. If the engine can only say unverified, the missing evidence is
+  explained and recorded as a product limitation.
+- Trusted verdicts stay disabled.
+
+Done: the page inventory (#98, main 3aa462b), after four rounds of independent security review. The last
+found no blocker or high issue, and its remaining findings are fixed in the follow-up to #98.
+
 ## Remaining plan, in order
 
 1. The shop demonstration as a repeatable script (done, #67), and the whole chain from a signed approval to a

@@ -208,7 +208,7 @@ export function listable(locator: InventoryLocator): boolean {
  *     overflow hidden (the usual way to keep text for screen readers only).
  * Text directly in a closed `details`, other than in its own summary, is not taken either. Besides text nodes,
  * three attributes an author writes on an element to name it are taken (`aria-label`, a `placeholder` while it
- * is shown, the `value` or `alt` of a button-type input), and only of an element that is itself drawn
+ * is shown, the `value` of a submit, button or reset input), and only of an element that is itself drawn
  * by the same tests (`labelled`); of a field, nothing else is asked than whether its placeholder is shown.
  * So what a field holds is never read: not by a property (none is asked for) and not as text (a field's text
  * nodes are not taken). Comments and processing instructions are not text nodes. This is a rule about where
@@ -223,7 +223,8 @@ export function listable(locator: InventoryLocator): boolean {
  * `valuePlace` repeats the runner's rule for a place a value is shown (not a heading, a label or a field). It
  * is a copy, for a hint: whether a check may read an element is decided by the runner when a check is carried
  * out. `read` is the element's text as the runner would read it, asked for only to tell a number from words;
- * it is handed back to be looked at and is kept nowhere.
+ * it is handed back to be looked at and is kept nowhere, and it is not asked of an element that holds a field
+ * (its shown text would hold what the field holds), which is then listed as `text`.
  */
 const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) {
   const began = performance.now();
@@ -256,6 +257,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   const rootOf = getter(Document.prototype, "documentElement");
   const styleOf = (el) => getComputedStyle(el);
   const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton", "checkbox", "radio", "switch", "slider", "listbox"];
+  const FIELDS = "input, textarea, select, datalist, option, [contenteditable]:not([contenteditable=false i]), " + FIELD_ROLES.concat(["option"]).map((role) => "[role~=" + role + " i]").join(", ");
   const NOT_WORDS = "script, style, noscript, template, textarea, select, datalist, option, optgroup, input, iframe, object, embed, canvas, audio, video, head, title, [hidden], [aria-hidden=true i], [contenteditable]:not([contenteditable=false i]), " + FIELD_ROLES.concat(["option"]).map((role) => "[role~=" + role + " i]").join(", ");
   const none = (colour) => { const m = /^rgba?\\(([^)]*)\\)$/.exec(colour); if (!m) return false; const parts = m[1].split(/[,\\/ ]+/).filter(Boolean); return parts.length > 3 && parseFloat(parts[3]) === 0; };
   // The browser's own answer to whether an element is drawn at all, which knows of what no style of the element's own says (what a closed "details" holds).
@@ -269,7 +271,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       const style = styleOf(at);
       const box = boxOf(at);
       const cut = /hidden|clip/.test(style.overflowX + " " + style.overflowY) && (box.width <= 1 || box.height <= 1);
-      return style.display !== "none" && style.visibility === "visible" && style.contentVisibility !== "hidden" && !(Number(style.opacity) <= 0.01) && style.clipPath === "none" && (style.clip === "auto" || !style.clip) && !cut && !none(style.color);
+      return style.display !== "none" && style.visibility === "visible" && style.contentVisibility !== "hidden" && !(Number(style.opacity) <= 0.01) && style.clipPath === "none" && (style.clip === "auto" || !style.clip) && !cut && !none(style.color) && !none(style.webkitTextFillColor || "");
     } catch (error) { return false; }
   };
   // What a node is drawn inside: the slot of a shadow tree it is placed into, if it is placed into one (whatever
@@ -348,7 +350,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     if (name === "placeholder") {
       try {
         const drawn = getComputedStyle(el, "::placeholder");
-        if (!matches(el, ":placeholder-shown") || none(drawn.color) || Number(drawn.opacity) <= 0.01 || drawn.visibility !== "visible" || drawn.display === "none") return "";
+        if (!matches(el, ":placeholder-shown") || none(drawn.color) || none(drawn.webkitTextFillColor || "") || !(parseFloat(drawn.fontSize) > 1) || Number(drawn.opacity) <= 0.01 || drawn.visibility !== "visible" || drawn.display === "none") return "";
       } catch (error) { return ""; }
     }
     return String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200);
@@ -433,13 +435,15 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     }
     const field = kind === "field";
     // What it holds as words of its own: of a field, nothing, whatever kind of field it is.
-    const own = field ? "" : tag === "input" ? (PRESSED.includes(type) ? said(el, "value") || said(el, "alt") : "") : words(el, 200);
+    const own = field ? "" : tag === "input" ? (PRESSED.includes(type) && type !== "image" ? said(el, "value") : "") : words(el, 200);
     let name = byIds(attr(el, "aria-labelledby")) || said(el, "aria-label");
     if (!name && field) name = labelsOf(el).map((label) => words(label, 200)).join(" ").trim();
     if (!name) name = own || said(el, "placeholder");
     const valuePlace = !closest(el, "h1, h2, h3, h4, h5, h6, label, legend, caption, th, dt, summary, option, [role=heading]") && !closest(el, "input, textarea, select, button, [contenteditable]");
     let read = "";
-    if (valuePlace && kind === "other") { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }
+    // Not of an element that holds a field: its shown text would hold what the field holds.
+    const holdsField = (() => { try { return all(el, FIELDS).length > 0; } catch (error) { return true; } })();
+    if (valuePlace && kind === "other" && !holdsField) { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }
     out.candidates.push({ place, kind, marks, role, name: name.slice(0, 200), secret: matches(el, secret), valuePlace, read, own, near: near(el, field) });
   }
   return out;
