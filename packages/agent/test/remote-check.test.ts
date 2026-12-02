@@ -841,6 +841,29 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal((await check({ "GET /account": (ledger) => html(`<div style="height:3000px"></div><p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p>`) })).record.outcome, "verified");
   });
 
+  test("a page whose form makes the engine's walk up the document go round in a circle ends unverified, never verified or failed, and at once", async () => {
+    // A field named "parentNode" answers for its form's parent: a walk that asks a form for it goes round for ever.
+    // The engine's walk stops after a fixed number of steps with an error, which is a reason, never a value.
+    const circle = `<input name="parentNode" style="display:none">`;
+    const always = (ledger: Ledger) => html(`<form>${circle}<p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p></form>`);
+    const afterPurchase = (ledger: Ledger) => html(ledger.count > 0 ? `<form>${circle}<p data-testid="balance">${ledger.balance}</p></form><p data-testid="count">${ledger.count}</p>` : `<p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p>`);
+    const wrong: Route = (ledger) => {
+      ledger.count += 1;
+      ledger.balance += 50;
+      return json({ ok: true });
+    };
+    const began = performance.now();
+    const ended = await each(
+      [{ "GET /account": always }, { "GET /account": afterPurchase }, { "GET /account": afterPurchase, "POST /purchase": wrong }] as Routes[],
+      (routes) => check(routes),
+    );
+    for (const [index, { record }] of ended.entries()) {
+      assert.equal(record.outcome, "unverified", String(index));
+      assert.equal(record.reason, "element-not-displayed", String(index));
+    }
+    assert.ok(performance.now() - began < 60_000, `${Math.round(performance.now() - began)} ms`);
+  });
+
   // ---- reading ----
 
   test("reading: a spelling outside the grammar is unverified, never a mismatch", async () => {
@@ -1646,7 +1669,7 @@ test("the runner is called by one part of the engine and by no run directly, and
   // What the runner hands out, by name. A new name is a new way in: it is added here, on purpose, or not at all.
   const exported = [...(await readFile(runner, "utf8")).matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort();
   assert.equal(exported.length, [...(await readFile(runner, "utf8")).matchAll(/^export\b/gm)].length, "every export of the runner is one this test can name");
-  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookedAway", "readStrictNumber", "stayedNumber"]);
+  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "staticPathProblems", "stayedNumber"]);
   assert.doesNotMatch(await readFile(runner, "utf8"), /^export \{|^export \*|^export default/m, "the runner hands nothing out under another name");
   const refers = new RegExp(`/check(\\.[cm]?[jt]s)?["'\`]|\\b(?:${exported.join("|")})\\b`);
   // Every place code lives, not only the engine's own source: nothing anywhere calls the runner but its tests.
@@ -1664,9 +1687,17 @@ test("the runner is called by one part of the engine and by no run directly, and
     // (And what counts the approved checks of a run, which reads the runner's records: a tripwire of its own holds who uses that.)
     // (And what carries the approved checks of a run out, which names the runner's record and asks it how long a
     // check may take, and calls nothing else of it: held below. Its tests name the record too.)
-    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
+  // The page inventory takes the runner's reading of numbers, its limits, its rule for a path, its rule for
+  // characters that are not seen, and the types of a page that is looked at and of a reason. It does not call
+  // the runner: it has no browser to hand it. (The part that has one opens the pages for it: `lookAtPage` is
+  // named there and nowhere else in the engine's source.)
+  const inventory = (await readFile(path.join(src, "remote", "inventory.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(inventory.match(/^import .* from "\.\/check\.ts";$/gm), ['import { CHECK_LIMITS, readStrictNumber, staticPathProblems, UNSEEN_IN_TEXT, type PageLooked, type UnverifiedReason } from "./check.ts";']);
+  assert.doesNotMatch(inventory, /carryOutCheck|lookAtPage/);
+  for (const file of files) if (file.startsWith(src) && file !== runner && !file.endsWith(path.join("remote", "protected-check.ts"))) assert.doesNotMatch(await readFile(file, "utf8"), /lookAtPage/, `${path.relative(root, file)} opens a page to look at`);
   // What carries the approved checks of a run out takes two things of the runner's and no more: the type of its
   // record, and how long a check may take. It does not call the runner: it has no browser to hand it.
   const carrying = (await readFile(path.join(src, "remote", "approved-run.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");

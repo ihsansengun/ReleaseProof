@@ -10,6 +10,10 @@
  * file returns is a record: the run counts what it came to over the signed
  * sets and reports that, untrusted, beside its verdict.
  *
+ * (That part is also handed `lookAtPage`, below: a page opened as a reading
+ * opens one and looked at, with nothing done in it and no record made, for
+ * the page inventory. No run calls it.)
+ *
  * The engine does everything itself: it opens a browser context with nothing
  * stored, applies the setup, carries out the approved steps and nothing else,
  * and reads the approved place. No step comes from a plan or a model.
@@ -401,6 +405,8 @@ export function criteriaProblems(binding: Binding | BindingV2, criteria: string)
 const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 /** Control and format characters, whatever plane they are in, and blanks that are not space. Asked of a text with tabs and line breaks taken out. */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\u034f\u115f\u1160\u2800\u3164]/u;
+/** The same rule, for what holds text of a page as data (the page inventory): there such characters are taken out, not refused. */
+export const UNSEEN_IN_TEXT = UNSEEN;
 /** Every mark the reader of quoted numbers takes for a minus. */
 const DASH = /[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d\u00ad\u2043\u058a~\u2026\u2192]/;
 
@@ -410,11 +416,20 @@ const DASH = /[-\u2010-\u2015\u2212\ufe58\ufe63\uff0d\u00ad\u2043\u058a~\u2026\u
  * Where a node is: the position of each ancestor among its siblings, from the
  * document down. Written once, as text, because it runs in two places: in the
  * selector engine below and through the browser's debugging interface.
+ *
+ * It ends. A form answers for a property with whatever field of its own bears
+ * that name, so a page can make "the parent" of a form one of its fields, and
+ * the way up then never arrives. Past a hundred thousand steps (a page that
+ * deep is one the browser cannot draw: it was tried, and the browser gave up
+ * the page at half that) nothing is given back and the asking fails: no place
+ * is ever made up for a node. Whoever asked finds no element, as it would for
+ * any other failure, and a check says nothing.
  */
 const PATH_OF = `function pathOf(node) {
   const parts = [];
   let at = node;
   while (at) {
+    if (parts.length >= 100000) throw new Error("no place");
     const parent = at.parentNode;
     if (parent) { parts.push(String(Array.prototype.indexOf.call(parent.childNodes, at))); at = parent; }
     else if (at.host) { parts.push("s"); at = at.host; }
@@ -1053,6 +1068,162 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   }
 }
 
+// ---- a page looked at, with nothing done in it ---------------------------------
+
+/** A binding's own rules for a path and for a locator: what names a page or an element here is what a binding could name. */
+const BOUND = Binding.shape.observation.shape;
+
+/** What is wrong with a path as a path a binding's `open` could name. Nothing, if it could. */
+export function staticPathProblems(path: unknown): string[] {
+  const read = BOUND.path.safeParse(path);
+  return read.success ? [] : read.error.issues.map((issue) => issue.message);
+}
+
+/**
+ * A page the engine has opened to look at, and what may be asked of it: `ask` runs a function on the document,
+ * in a world of the engine's own making, and `finds` counts with the runner's own finder.
+ *
+ * `ask` runs whatever function text it is handed. Nothing in this type keeps such a function from pressing,
+ * typing or sending. What holds is this, and no more:
+ *   - whatever the page is made to send goes the way everything it sends goes: a request to the target that is
+ *     not a plain read is held and not sent and ends the look, anything to another host is blocked, and what
+ *     bears no ticket is refused where the tickets are read;
+ *   - one function text is ever handed to it: the inventory's own, fixed in its source, which reads and does
+ *     nothing else. A test holds that text against a list of what acts on a page, and that it is the only one;
+ *   - `lookAtPage` has one caller and that caller has one: tests hold both, line by line.
+ */
+export type PageLooked = {
+  /**
+   * Runs a function of the caller's own writing with the document as `this`, in an isolated world, and gives
+   * back what it returns, by value. Its first parameter is handed the engine's own `pathOf` (where a node is);
+   * `values` follow. What comes back is the page's text: data, never anything to run.
+   */
+  ask(functionDeclaration: string, ...values: (string | number)[]): Promise<unknown>;
+  /**
+   * Whether a locator, by the rule a check's steps are held to, names one element of the page, and whether that
+   * element is the node at `place`. Hidden elements are counted, as they are for a check.
+   */
+  finds(locator: unknown, place: string): Promise<"one-there" | "one-elsewhere" | "none" | "several" | "not-a-locator">;
+};
+
+/**
+ * Opens one page of the target, as a reading of a check opens it, hands it to `look`, and closes it: for the
+ * page inventory (inventory.ts) and nothing else. No verdict comes of it and no record: what it gives back is
+ * what `look` made, or the reason nothing was taken.
+ *
+ * It is a check with no `act` and nothing listed as background or tolerated: a request of the page's to the
+ * target that is not a plain read is held and not sent, and ends the look (`uncounted-write`); a request to
+ * another host is blocked; an answer of 400 or above, a failed request or an error of the page ends it. It is
+ * given only with `released`, by what has a browser whose every way out reads the engine's tickets: without
+ * that it opens nothing.
+ */
+export async function lookAtPage<T>(
+  options: { readonly browser: Browser; readonly released: NonNullable<CheckOptions["released"]>; readonly baseUrl: string; readonly path: string; readonly limitMs: number },
+  look: (page: PageLooked) => Promise<T>,
+): Promise<{ readonly taken?: T; readonly stopped?: UnverifiedReason; readonly requestsSeen: number; readonly otherHostBlocked: boolean }> {
+  const began = now();
+  const deadline = began + (Number.isFinite(options.limitMs) ? Math.max(0, options.limitMs) : 0);
+  let givenUp = false;
+  let requestsSeen = 0;
+  let context: BrowserContext | undefined;
+  let watching: Watch | undefined;
+  const ended = (stopped: UnverifiedReason) => ({ stopped, requestsSeen, otherHostBlocked: watching?.blockedOtherHost ?? false });
+  const body = async () => {
+    try {
+      if (options.released === undefined) throw new Stop("browser-not-had");
+      if (staticPathProblems(options.path).length > 0) throw new Stop("address-not-bound");
+      let origin: string;
+      try {
+        const url = new URL(options.baseUrl);
+        if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("not a web address");
+        origin = url.origin;
+      } catch {
+        throw new Stop("setup-failed");
+      }
+      await registerEngine();
+      try {
+        context = await options.browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 720 } });
+      } catch {
+        throw new Stop("setup-failed");
+      }
+      if (givenUp) {
+        await context.close().catch(() => {});
+        context = undefined;
+        throw new Stop("time-ran-out");
+      }
+      const watch = await watchRequests(context, origin, { background: [], tolerated: [] }, options.released, () => void (requestsSeen += 1), () => {});
+      watching = watch;
+      const sound = () => {
+        if (watch.wrong !== undefined) throw new Stop(watch.wrong);
+        if (givenUp || now() >= deadline) throw new Stop("time-ran-out");
+      };
+      sound();
+      const page = await openPage(context, watch, origin, options.path, deadline);
+      sound();
+      const session = await context.newCDPSession(page);
+      const { frameTree } = await session.send("Page.getFrameTree");
+      const { executionContextId } = await session.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id });
+      const held = (await session.send("Runtime.evaluate", { expression: "document", contextId: executionContextId })).result.objectId;
+      if (!held) throw new Stop("address-not-bound");
+      const taken = await look({
+        async ask(functionDeclaration, ...values) {
+          sound();
+          const answer = await session.send("Runtime.callFunctionOn", {
+            objectId: held,
+            functionDeclaration: `function (...values) { ${PATH_OF}\n return (${functionDeclaration}).call(this, pathOf, ...values); }`,
+            arguments: values.map((value) => ({ value })),
+            returnByValue: true,
+          });
+          if (answer.exceptionDetails) throw new Stop("engine-error");
+          return answer.result.value as unknown;
+        },
+        async finds(locator, place) {
+          sound();
+          const read = BOUND.locator.safeParse(locator);
+          if (!read.success || typeof place !== "string" || !/^[0-9s/]*$/.test(place)) return "not-a-locator";
+          const found = find(page, read.data);
+          const count = await found.count();
+          if (count !== 1) return count === 0 ? "none" : "several";
+          // (An element whose place cannot be told, in a form that answers for its own parent, is not shown to be there.)
+          return (await found.locator(`${ENGINE}=is:${place}`).count().catch(() => 0)) === 1 ? "one-there" : "one-elsewhere";
+        },
+      });
+      // Still the page that was opened, at its path: what was looked at is that page and no other.
+      await pageAt(page, origin, options.path);
+      sound();
+      // Ended as a check ends: every page closed, everything sent accounted for, and nothing gone wrong by then.
+      for (const open of context.pages()) await closeByEngine(watch, open);
+      await allAccounted(watch, deadline);
+      sound();
+      await context.close();
+      context = undefined;
+      if (watch.inFlight.size > 0) throw new Stop("page-not-at-rest");
+      if (watch.wrong !== undefined) throw new Stop(watch.wrong);
+      return { taken, requestsSeen, otherHostBlocked: watch.blockedOtherHost };
+    } catch (error) {
+      if (context && watching && !givenUp) for (const page of context.pages()) await closeByEngine(watching, page).catch(() => {});
+      return ended(!(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason);
+    }
+  };
+  // As for a check: a page that keeps the browser busy is not waited for past the limit and a grace.
+  let timer: NodeJS.Timeout | undefined;
+  const gaveUp = new Promise<ReturnType<typeof ended>>((resolve) => {
+    timer = setTimeout(() => {
+      givenUp = true;
+      resolve(ended("time-ran-out"));
+    }, Math.max(0, deadline - now()) + CHECK_LIMITS.graceMs);
+  });
+  const run = body();
+  try {
+    return await Promise.race([run, gaveUp]);
+  } finally {
+    clearTimeout(timer);
+    const closing = context;
+    if (closing) await Promise.race([closing.close().catch(() => {}), sleep(CHECK_LIMITS.graceMs)]);
+    void run.catch(() => {});
+  }
+}
+
 // ---- setup ---------------------------------------------------------------------
 
 async function callFixture(origin: string, setup: Extract<Binding["setup"], { kind: "fixture" }>, key: string, deadline: number): Promise<Record<string, unknown>> {
@@ -1128,7 +1299,7 @@ type Watch = {
  * way if there is one, something gone wrong if there is none, and passed over
  * only if the binding lists it as background.
  */
-async function watchRequests(context: BrowserContext, origin: string, binding: Binding, released: CheckOptions["released"], seen: () => void, givenUp: () => void): Promise<Watch> {
+async function watchRequests(context: BrowserContext, origin: string, binding: Pick<Binding, "background" | "tolerated">, released: CheckOptions["released"], seen: () => void, givenUp: () => void): Promise<Watch> {
   let window: ActWindow | undefined;
   const writes = new Map<Request, Written>();
   const watch: Watch = {

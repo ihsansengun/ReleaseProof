@@ -899,7 +899,8 @@ test("the protected check is called in one place, for the approved checks of a r
   const text = await readFile(source, "utf8");
   const exported = [...text.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort();
   assert.equal(exported.length, [...text.matchAll(/^export\b/gm)].length, "every export is one this test can name");
-  assert.deepEqual(exported, ["NetworkCounts", "ProtectedCheckOptions", "ProtectedCheckRecord", "carryOutProtectedCheck", "notAccounted"]);
+  // (And what the page inventory is handed: pages opened to be looked at, behind the same checkpoint, with no check carried out. Held below to its one caller.)
+  assert.deepEqual(exported, ["NetworkCounts", "ProtectedCheckOptions", "ProtectedCheckRecord", "ProtectedPage", "ProtectedRefusal", "carryOutProtectedCheck", "notAccounted", "readPagesProtected"]);
   const refers = new RegExp(`protected-check|\\b(?:${exported.join("|")})\\b`);
   let files = 0;
   for (const file of await readdir(root, { recursive: true })) {
@@ -927,8 +928,21 @@ test("the protected check is called in one place, for the approved checks of a r
         "const carryOut = of.carryOut ?? carryOutProtectedCheck;",
       ]);
     }
+    // And by the page inventory, which looks at pages in that browser and carries no check out: every line of
+    // its code that names this file is held here. Its tests name it for the same guards as this one.
+    const inventory = path.join("packages", "agent", "src", "remote", "inventory.ts");
+    const ofTheInventory = [inventory, path.join("packages", "agent", "test", "remote-inventory.test.ts"), path.join("packages", "agent", "test", "remote-inventory-pages.test.ts")];
+    if (file === inventory) {
+      assert.deepEqual(body.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
+        'import { readPagesProtected, type ProtectedRefusal } from "./protected-check.ts";',
+        'export type InventoryRefused = { refused: "input-not-accepted"; problems: string[] } | { refused: ProtectedRefusal };',
+        "const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs, totalLimitMs }, (page) => takePage(page, input.maxElementsPerPage));",
+      ]);
+    }
     // The demonstration is that one file, by its whole path, and no other of its name.
-    if (full !== source && !isDemonstration && !ofTheRun.includes(file) && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
+    if (full !== source && !isDemonstration && !ofTheRun.includes(file) && !ofTheInventory.includes(file) && !names.some((name) => file.endsWith(name))) assert.doesNotMatch(body, refers, `${file} refers to the protected check`);
+    // The inventory's tests do not open pages themselves: the inventory does.
+    if (ofTheInventory.slice(1).includes(file)) assert.doesNotMatch(body, /carryOutProtectedCheck|readPagesProtected\(|from "\.\.\/src\/remote\/protected-check/, `${file} uses the protected check`);
     // The tests of the run do not call it themselves: the run does.
     if (ofTheRun.slice(1).includes(file)) assert.doesNotMatch(body, /carryOutProtectedCheck\(|\bimport\b[^;]*protected-check/, `${file} uses the protected check`);
     // Nothing refers to the demonstration in its turn: no code, no workflow, no script of a package runs it.

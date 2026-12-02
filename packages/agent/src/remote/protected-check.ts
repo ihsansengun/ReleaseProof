@@ -35,6 +35,10 @@
  *     loading of another page); the checkpoint is where those are stopped,
  *     and this is where they are noticed.
  *
+ * AND ONE OTHER THING, WHICH CARRIES NO CHECK OUT: `readPagesProtected` opens given pages in the same browser,
+ * behind the same checkpoint, to be looked at for the page inventory (inventory.ts), its one caller. Each page is
+ * held to what a check with no `act` is held to. No verdict, record or result comes of it, and no run calls it.
+ *
  * What it gives back holds numbers and fixed words only. No address, path,
  * header or body of any request is kept, written or printed here: the
  * checkpoint's notes, which hold paths, are not read at all.
@@ -44,9 +48,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Browser } from "playwright";
-import { carryOutCheck, type CheckOptions, type CheckRecord } from "./check.ts";
+import { carryOutCheck, lookAtPage, type CheckOptions, type CheckRecord, type PageLooked, type UnverifiedReason } from "./check.ts";
 import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, openCheckpoint, type Checkpoint, type CheckpointOutcome } from "./checkpoint.ts";
-import { BROWSER_OWN_NAMES, launchIsolatedBrowser, type IsolatedBrowser } from "./isolated.ts";
+import { BROWSER_OWN_NAMES, IsolationRefused, launchIsolatedBrowser, type IsolatedBrowser, type IsolationRefusal } from "./isolated.ts";
 
 export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released"> & {
   /**
@@ -115,10 +119,14 @@ export function notAccounted(counts: NetworkCounts, requestsSeen: number): "requ
 }
 
 /**
- * Carries out one approved check in a browser that can reach nothing but the target. Never throws for anything
- * the application, the binding or the machine does: every such thing is an outcome.
+ * The three parts every use of this file starts from, put together and not yet started: the checkpoint for the
+ * target's origin, the browser behind it, and what the runner is handed to let requests go by. Nothing is opened
+ * until `browser` is asked for. `started` is the starting, once it has begun (it is waited for before anything
+ * is tidied up); `checkpoint` is the checkpoint, once one was opened; `endBrowser` ends the browser alone, so
+ * that what the checkpoint has counted by then is all there will be; `tidy` ends whatever has been started, and
+ * asked more than once does what is left to do.
  */
-export async function carryOutProtectedCheck({ applicationAuthorities, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
+function protectedBrowser(baseUrl: string, applicationAuthorities: ProtectedCheckOptions["applicationAuthorities"]) {
   let directory: string | undefined;
   let checkpoint: Checkpoint | undefined;
   let isolated: IsolatedBrowser | undefined;
@@ -133,58 +141,139 @@ export async function carryOutProtectedCheck({ applicationAuthorities, ...option
     await door?.close().catch(() => {});
     if (written !== undefined) await rm(written, { recursive: true, force: true }).catch(() => {});
   };
+  const start = async (): Promise<Browser> => {
+    // Nothing is started where the application could not be verified as the note says it is: with authorities
+    // that do not read as certificates, or on a machine told to verify no certificate at all (which the
+    // checkpoint does not heed, and the engine's own setup call would).
+    const authorities = applicationAuthorities === undefined ? undefined : authoritiesRead(applicationAuthorities);
+    if (applicationAuthorities !== undefined && authorities === undefined) throw new Error("the authorities given for the application are not certificates");
+    if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw new Error("this machine is told to verify no certificate");
+    const origin = new URL(baseUrl).origin;
+    directory = await mkdtemp(path.join(tmpdir(), "rp-check-"));
+    const socket = path.join(directory, "c.sock");
+    checkpoint = await openCheckpoint({
+      origins: [origin],
+      listen: { path: socket },
+      singleUse: { again: (asked) => seenToFollow(asked) },
+      browserOwn: BROWSER_OWN_NAMES,
+      ...(authorities === undefined ? {} : { upstreamCa: authorities }),
+    });
+    isolated = await launchIsolatedBrowser({ checkpointSocket: socket, keyPin: checkpoint.keyPin });
+    return isolated.browser;
+  };
+  const browser = (): Promise<Browser> => {
+    const begun = start();
+    starting = begun.catch(() => {});
+    return begun;
+  };
+  const released: NonNullable<CheckOptions["released"]> = {
+    header: CHECKPOINT_MARK_HEADER,
+    // Read when a request is let go, which is after the checkpoint has been opened.
+    mark: () => checkpoint!.mark,
+    followed: (seen) => void (seenToFollow = seen),
+  };
+  return { browser, released, started: () => starting, checkpoint: () => checkpoint, endBrowser: async () => void (await isolated?.close().catch(() => {})), tidy };
+}
+
+/**
+ * Carries out one approved check in a browser that can reach nothing but the target. Never throws for anything
+ * the application, the binding or the machine does: every such thing is an outcome.
+ */
+export async function carryOutProtectedCheck({ applicationAuthorities, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
+  const held = protectedBrowser(options.baseUrl, applicationAuthorities);
   try {
     // The browser is asked for by the runner only once the binding has been found sound, so that a binding that
     // is refused starts nothing; and before the setup, so that a machine that cannot hold a browser asks nothing
     // of the application.
-    const start = async (): Promise<Browser> => {
-      // Nothing is started where the application could not be verified as the note says it is: with authorities
-      // that do not read as certificates, or on a machine told to verify no certificate at all (which the
-      // checkpoint does not heed, and the engine's own setup call would).
-      const authorities = applicationAuthorities === undefined ? undefined : authoritiesRead(applicationAuthorities);
-      if (applicationAuthorities !== undefined && authorities === undefined) throw new Error("the authorities given for the application are not certificates");
-      if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw new Error("this machine is told to verify no certificate");
-      const origin = new URL(options.baseUrl).origin;
-      directory = await mkdtemp(path.join(tmpdir(), "rp-check-"));
-      const socket = path.join(directory, "c.sock");
-      checkpoint = await openCheckpoint({
-        origins: [origin],
-        listen: { path: socket },
-        singleUse: { again: (asked) => seenToFollow(asked) },
-        browserOwn: BROWSER_OWN_NAMES,
-        ...(authorities === undefined ? {} : { upstreamCa: authorities }),
-      });
-      isolated = await launchIsolatedBrowser({ checkpointSocket: socket, keyPin: checkpoint.keyPin });
-      return isolated.browser;
-    };
-    const browser = (): Promise<Browser> => {
-      const begun = start();
-      starting = begun.catch(() => {});
-      return begun;
-    };
-    const record = await carryOutCheck({
-      ...options,
-      browser,
-      released: {
-        header: CHECKPOINT_MARK_HEADER,
-        // Read when a request is let go, which is after the checkpoint has been opened.
-        mark: () => checkpoint!.mark,
-        followed: (seen) => void (seenToFollow = seen),
-      },
-    });
+    const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released });
     // A check that was given up while its browser was still starting: the start is waited for, so that what it
     // started is ended before this returns.
-    await starting;
+    await held.started();
+    const checkpoint = held.checkpoint();
     if (checkpoint === undefined) return record;
     // The browser is ended first: what the checkpoint has counted by then is all there will be.
-    await (isolated as IsolatedBrowser | undefined)?.close().catch(() => {});
-    const network = { ...(checkpoint as Checkpoint).counts() };
+    await held.endBrowser();
+    const network = { ...checkpoint.counts() };
     const why = notAccounted(network, record.requestsSeen);
     // A check that already says nothing keeps its own reason. One that had come to a verdict loses it.
     if (why === undefined || record.outcome === "unverified") return { ...record, network };
     return { ...record, outcome: "unverified", reason: why, network };
   } finally {
-    await starting;
-    await tidy();
+    await held.started();
+    await held.tidy();
+  }
+}
+
+/** Why no page was read: the isolated browser's own refusal, or anything else that kept the protected browser from being had. */
+export type ProtectedRefusal = IsolationRefusal | "browser-not-had";
+
+/** One page read behind the checkpoint: what `look` made of it, or the reason nothing of it was taken. */
+export type ProtectedPage<T> = { readonly taken: T; readonly otherHostBlocked: boolean } | { readonly stopped: UnverifiedReason; readonly notReached?: true };
+
+/**
+ * Opens given pages of the target for looking at, and nothing else, in the same browser an approved check is
+ * carried out in, behind the same checkpoint: for the page inventory (inventory.ts), which is its one caller.
+ * No check is carried out and no verdict or record comes of it.
+ *
+ * **If that browser cannot be had, nothing is asked of the application** and the answer is the refusal: the
+ * isolated browser's own reason where it gave one. There is no other browser to fall back on.
+ *
+ * Each page is held to the rule a check is held to. It is opened by the runner as a check with no `act` opens
+ * one (check.ts, `lookAtPage`), in a browser context of its own, and when it is closed what the checkpoint
+ * counted since the page before is held against what the runner saw, by `notAccounted`: a page with anything
+ * refused, failed or unaccounted for gives nothing. (For the last page that is opened the browser is ended
+ * first, as for a check. For the others it is not: something the browser sends late for one page, as the page is
+ * left, is counted against the next. So a page that tried something as it was left can be taken, and the page
+ * after it stopped in its place. Nothing reaches the application either way, and no page is let through that a
+ * count stands against: the count only falls on the wrong one of two.)
+ *
+ * All the pages together have `totalLimitMs`, the starting of the browser included. A page that would be opened
+ * when that time is over is not opened: it is given back as stopped for time and `notReached`. A page under way
+ * then has only what is left of the time.
+ */
+export async function readPagesProtected<T>(
+  options: { readonly baseUrl: string; readonly paths: readonly string[]; readonly pageLimitMs: number; readonly totalLimitMs: number; readonly applicationAuthorities?: ProtectedCheckOptions["applicationAuthorities"] },
+  look: (page: PageLooked) => Promise<T>,
+): Promise<{ readonly refused: ProtectedRefusal } | { readonly pages: readonly ProtectedPage<T>[] }> {
+  const until = performance.now() + (Number.isFinite(options.totalLimitMs) ? Math.max(0, options.totalLimitMs) : 0);
+  const held = protectedBrowser(options.baseUrl, options.applicationAuthorities);
+  try {
+    let browser: Browser;
+    try {
+      browser = await held.browser();
+    } catch (error) {
+      return { refused: error instanceof IsolationRefused ? error.reason : "browser-not-had" };
+    }
+    const checkpoint = held.checkpoint();
+    if (checkpoint === undefined) return { refused: "browser-not-had" };
+    const pages: ProtectedPage<T>[] = [];
+    let before: NetworkCounts = { ...checkpoint.counts() };
+    /** The page that was looked at last, until what was counted for it is held against what was seen. */
+    let last: Awaited<ReturnType<typeof lookAtPage<T>>> | undefined;
+    const account = () => {
+      if (last === undefined) return;
+      const after: NetworkCounts = { ...checkpoint.counts() };
+      const during = Object.fromEntries(CHECKPOINT_OUTCOMES.map((outcome) => [outcome, after[outcome] - before[outcome]])) as NetworkCounts;
+      before = after;
+      const why = last.stopped ?? notAccounted(during, last.requestsSeen);
+      pages.push(why !== undefined ? { stopped: why } : { taken: last.taken as T, otherHostBlocked: last.otherHostBlocked });
+      last = undefined;
+    };
+    let reached = 0;
+    for (const path of options.paths) {
+      const left = until - performance.now();
+      if (!(left > 0)) break;
+      account();
+      last = await lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs: Math.min(options.pageLimitMs, left) }, look);
+      reached += 1;
+    }
+    // The last page that was opened: the browser is ended first, so that what was counted by then is all there will be.
+    await held.endBrowser();
+    account();
+    for (let index = reached; index < options.paths.length; index++) pages.push({ stopped: "time-ran-out", notReached: true });
+    return { pages };
+  } finally {
+    await held.started();
+    await held.tidy();
   }
 }

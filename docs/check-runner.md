@@ -524,3 +524,198 @@ Set by the owner on 23 November 2026. None is met by this code.
   runner exports and look for those names everywhere code lives; they are
   not a proof.
 - For an amount, the currency sign or code is not compared.
+
+## The page inventory (not evidence)
+
+`packages/agent/src/remote/inventory.ts`, and the command
+`releaseproof inventory --target <origin> --paths /,/account --out <file>`
+(with `--allow-local-target` for a target named `localhost`, as for a remote
+run, and for nothing else on this machine).
+
+**What it is.** A list of what could be read and operated on given pages of
+a target: for each page its title and, for each element a binding could
+address, a locator, a kind (`number`, `amount`, `text`, `field`, `button`,
+`link`), a few words of the page near it, and whether it is a field for a
+secret. It is meant as material for drafting approved checks later, by a
+person or by a program. No model is involved in taking it.
+
+**What it is not.** It is not evidence and it establishes nothing. No check
+is carried out, nothing is compared, and no verdict, record or result comes
+of it. No run takes one: the command does, and a test holds that nothing
+else in the engine's source uses it. A remote run reports
+`verdictsTrusted: false` exactly as before. An inventory is signed by
+nobody; its `sha256` says that two inventories hold the same things and
+nothing about where one came from. What it says is what a page said when it
+was looked at, and a page can say anything.
+
+**How it is taken.**
+
+- Only the paths it is given are opened. Each is a static path of the one
+  target, held to the rule a binding's `open` step is held to; the target is
+  admitted by the rule for a remote run's target. Nothing is followed,
+  pressed, typed or sent.
+- Only in the browser an approved check is carried out in
+  (`protected-check.ts`): it can reach nothing but the target, and every
+  request is let go by the engine one by one. **Where that browser cannot be
+  had, nothing is asked of the target and the answer is the refusal**, in
+  the isolated browser's own word where it gave one.
+- A page is held to what a check with no `act` is held to, and gives nothing
+  where such a check would say nothing. A page that sends a write as it
+  loads has the write held and not sent, and is listed as not taken
+  (`uncounted-write`). A page that opens a socket to the target, or sends
+  anything nobody can account for, is not taken (`request-not-accounted`).
+  So is one that is answered with an error, sends the browser on, has an
+  error of its own or never comes to rest. A request to another host is
+  blocked, as for a check; the page is still read, and its entry says it was
+  kept from something (`otherHostBlocked`). Each page is opened in a browser
+  context of its own, and what one page does is not held against another,
+  with one exception: what was refused on the way is counted when a page
+  has been closed, and something a page sends late, as it is left, can be
+  counted after that. It is then held against the page that follows, which
+  gives nothing in its place. Nothing reaches the application either way;
+  the count only falls on the wrong one of two pages. (For the last page
+  opened the browser is ended before the count, so nothing comes late.)
+- An element is listed only if a locator of the two kinds a binding may use
+  (a test id, or a role and an accessible name) finds exactly one element on
+  the page by the runner's own finder, hidden ones counted, and that element
+  is the very one described. Elements under a locator that finds several
+  are left out and counted (`skippedAmbiguous`), and so are fields, buttons
+  and links that no such locator finds (`skippedUnaddressable`).
+- The page's text is data, and is taken by one rule about where a text
+  stands. Text is taken only from text nodes, read in a world of the
+  engine's own which the page's script cannot reach, and only from a text
+  node that is both:
+  - not inside anything that holds something other than words a person
+    reads on the page: a script, a style, a template, a `noscript`, a field
+    of any kind (`input`, `textarea`, `select`, `option`, `datalist`,
+    anything `contenteditable`, anything with the role of a field), a frame,
+    an object, the head; nor inside anything marked `hidden` or
+    `aria-hidden`; and
+  - drawn: it has a box with a width and a height, on the page and not off
+    its top or left edge; it is visible; the browser says its element is
+    drawn (what a closed `details` holds is not, other than its summary,
+    whether the text is wrapped in an element or stands directly in it);
+    and nothing above it is not displayed, has no opacity, has transparent
+    text, is clipped, or is cut down to a point with its overflow hidden.
+    "Above it" is as it is drawn: text or an element placed into a slot of
+    an open shadow tree is judged by that slot and what holds it in the
+    shadow tree, not only by the element it is written in.
+
+  Besides text nodes, three attributes an author writes on an element to
+  name it are taken: `aria-label`, `placeholder`, and the `value` or `alt`
+  of an `input` whose type is `submit`, `button`, `reset` or `image`. (An
+  `input` of any other type is a field, whatever role it states, and
+  nothing of its own is taken.) They are taken **only of an element that
+  is itself drawn** by the same tests, is not marked `hidden` or
+  `aria-hidden`, and has nothing above it that fails them; and a
+  placeholder only while the browser shows it, that is, while its field is
+  empty, and only if its own style does not make it transparent or
+  hidden. Asking whether a field is empty is all that is
+  asked of the field. Other attributes (`title`, which is drawn only as a
+  tooltip, `alt` of an image, `aria-description`, `data-*` other than as a
+  test id, `href`) are not taken. So a filled field named only by its
+  placeholder, or an element named only by its `title`, has no name here
+  and is counted as unaddressable.
+
+  So **what a field holds is never read**: no property of a field is asked
+  for, and a field's text is not taken. Nor is inline data of a script, a
+  comment, or text kept for screen readers only (other than the naming
+  attributes above, of an element that is drawn). The same rule makes an
+  element's own words, its label, what stands before it, its row, its
+  column and the heading above it. Tests hold each case, and that a marker
+  put in every such place is nowhere in the inventory.
+- What is taken is then cut to a length; characters that are not seen or
+  that change the direction of reading are taken out, by the rule for
+  criteria text; **a word that looks like a key or a token is dropped
+  whole**; and **every number is written as `#`**, one sign however long
+  the number was and whatever its sign. The page's title is treated the
+  same. Of an element that shows a number or an amount, its own text is not
+  kept at all. This is so that nothing can later choose an element because
+  it happened to show the expected value, and so that a secret a page shows
+  is less likely to be carried on.
+  - "A number" is: every character Unicode calls a number (digits of any
+    script, the Roman numeral characters, superscripts, fractions, circled
+    numbers), the Han numerals (plain and financial), and a run of those
+    with the marks that group them, with a sign before it. **A number
+    written in words ("twelve") or in Latin letters ("VIII") is not taken
+    for one and stays as it is.** The Han numerals include those for
+    twenty, thirty, forty and two hundred and the Japanese financial
+    one, two and three.
+  - "A word that looks like a key or a token" is: eight characters or more
+    with a letter and a numeral in it; twenty or more of letters, digits
+    and `+ / _ = . ~ -` with upper and lower case mixed; or more than
+    sixty-four characters. It is a plain rule and a conservative one. It
+    drops some ordinary words (a long name in camel case, "COVID-19"), and
+    it does not know a secret that reads like a word.
+- A locator has to be kept letter for letter to find its element, so
+  nothing can be written over in it. An element is left out and counted if
+  its only locator holds a number (`skippedWithDigits`), or holds a
+  character that is not seen, a word that looks like a token, or more than
+  a short length (64 characters for a test id, 80 for a name;
+  `skippedUnaddressable`). An element whose accessible name would come from
+  what a field holds or from text that is not drawn is not listed either:
+  the name is put together from drawn words, and from the naming
+  attributes above of an element that is drawn, and listed only if the
+  runner's finder finds the element by exactly that name.
+  **A locator that is listed is still the page's own words**: a test id or
+  a name is whatever the page's author wrote there.
+- There are limits on pages (20), elements of a page (200), the length of
+  each text, the size of the whole, the time a page may take (the runner's
+  own limits, a minute at most) and the time of the whole (five minutes,
+  or less with `--max-seconds`). A page that was cut says `truncated`. A
+  page whose turn came after the time of the whole was over is not opened:
+  it says `notTaken: "time-ran-out"` and `notReached`. More paths than the
+  limit is refused: no page is left out without a word.
+- The file is created for its owner alone (mode 0600), and never over a
+  file that is there.
+
+**Limits to know about.**
+
+- `kind` is a hint. Whether a check may read an element (that it is
+  displayed, legible, with nothing over it) is decided by the runner when a
+  check is carried out, not here. An element is passed over here only when
+  it has no box at all.
+- The role and name of an element are guessed for common elements and then
+  asked of the runner's finder. An element whose accessible name comes about
+  in a less common way is not found by its guess, and is counted as
+  unaddressable although a locator for it may exist.
+- Elements inside frames or shadow trees are not listed. Text placed into
+  a closed shadow tree is judged by the page around it only: what the
+  closed tree does with it cannot be seen from outside, so text such a
+  tree keeps for screen readers only, or in a closed `details`, is taken.
+- What is "drawn" is judged from the page's layout and styles. Text in the
+  colour of what is behind it, or under something else, is taken as drawn.
+  Text a page shows on purpose is taken, whatever it is: a page that prints
+  a secret as ordinary words has it in the inventory, unless it looks like
+  a token.
+- "Drawn" is judged by plain tests, and some text that no person sees passes
+  them and is taken: text clipped by a box with its overflow hidden that is
+  larger than a point (the hidden slides of a carousel), text off the right
+  or the bottom of the page or fixed below the window, text scaled down to
+  almost nothing, text made invisible by a filter or a mask, text of an
+  opacity or a colour only just above none, and SVG text with no fill.
+- The token rule judges one word at a time. A secret shown in groups of a
+  few characters (a two-factor secret in groups of four, a key in groups of
+  hex digits), or a token parted by spaces, passes it in pieces, with its
+  numerals written as `#`; and a token of letters alone is a word to it.
+  Pages are opened without a session, which is where such secrets are
+  usually shown.
+- A form answers for a property with whatever field of its own bears that
+  name. The inventory's own reading does not ask elements for their
+  properties, so such a page is read; an element inside a form whose
+  "parent" is one of its fields has no place that can be told and is left
+  out (`truncated`). Two names, `getAttribute` and `hasAttribute`, stop the
+  finder itself, which is the browser library's: such a page is not taken
+  (`engine-error`), as a check on it would say nothing.
+- Pages are opened with nothing stored and no setup: a page that needs a
+  signed-in session shows what it shows without one. They are opened with
+  the browser's own language and time zone, not with a binding's.
+- The words near an element are chosen by simple rules (a label, what
+  stands before it, its row and column, the heading above). A hostile page
+  can put any words there. They can mislead whoever drafts a check from
+  them; the approver's review and the runner's own rules are what stand
+  against that.
+- The file holds the paths it was given. The command prints none of them,
+  and nothing of a page: counts, the engine's fixed words and the hash.
+- It was built and tested against stand-in pages made for its tests. It has
+  not been used on a real application.

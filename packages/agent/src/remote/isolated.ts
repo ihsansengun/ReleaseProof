@@ -7,7 +7,9 @@
  * calls for the signed sets of approved checks it is given, and no other run
  * calls at all. No verdict depends on it: what such a check comes to is
  * reported untrusted, beside the run's verdict. A test would notice any other
- * use; it is a tripwire, not a lock.
+ * use; it is a tripwire, not a lock. (That same part also opens pages in it
+ * to be looked at for the page inventory, with no check carried out: no run
+ * calls that.)
  *
  * A browser can send what goes through no proxy (measured: WebRTC sends
  * packets straight to an address a page chooses, whatever the browser is told
