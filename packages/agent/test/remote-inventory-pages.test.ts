@@ -582,7 +582,15 @@ describe("pages looked at in the protected browser", { skip }, () => {
          <div data-testid="sronly"><template shadowrootmode="open"><div style="position:absolute;width:1px;height:1px;overflow:hidden"><slot></slot></div><p>s</p></template><span>zqslotreader</span><button aria-label="zqslotlabel">q</button></div>
          <div data-testid="slotclip"><template shadowrootmode="open"><div style="clip-path:inset(50%)"><slot></slot></div></template><span>zqslotclip</span></div>
          <section><h2>Keys</h2><x-fold><template shadowrootmode="open"><details><summary>Show</summary><slot></slot></details></template>zqslotfolded</x-fold><button>Copy key</button></section>
-         <div data-testid="slotshown"><template shadowrootmode="open"><div><slot></slot></div></template><span>Slotted and shown</span></div>`,
+         <div data-testid="slotshown"><template shadowrootmode="open"><div><slot></slot></div></template><span>Slotted and shown</span></div>
+         <input type="image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="zqimagealt" value="zqimagevalue" width="20" height="20"><input type="image" alt="zqnoimagealt" width="20" height="20">
+         <style>#filled-in::placeholder { -webkit-text-fill-color: transparent } #tiny::placeholder { font-size: 0 }</style>
+         <label for="filled-in">Fill hint</label><input id="filled-in" placeholder="zqfillplaceholder">
+         <label for="tiny">Tiny hint</label><input id="tiny" placeholder="zqtinyplaceholder">
+         <div data-testid="holds-editable"><div contenteditable>42</div></div>
+         <div data-testid="holds-textbox"><span role="textbox">42</span></div>
+         <div data-testid="holds-select"><select><option>$12.50</option></select></div>
+         <div data-testid="holds-nothing">42</div>`,
       ),
     });
     try {
@@ -598,6 +606,9 @@ describe("pages looked at in the protected browser", { skip }, () => {
       assert.equal(page!.elements.find((element) => locatorOf(element) === "testid:rolepassword")?.kind, "field");
       // Text placed into a shadow tree is judged by where the tree draws it, and is taken where that is drawn.
       assert.ok(page!.elements.some((element) => element.nearbyText.includes("Slotted and shown")), "slotted text that is drawn is taken");
+      // What a field inside an element holds does not make the element a number or an amount: its text is not read.
+      const kinds = Object.fromEntries(page!.elements.map((element) => [locatorOf(element), element.kind]));
+      assert.deepEqual([kinds["testid:holds-editable"], kinds["testid:holds-textbox"], kinds["testid:holds-select"], kinds["testid:holds-nothing"]], ["text", "text", "text", "number"]);
     } finally {
       await close(standin.server);
     }
