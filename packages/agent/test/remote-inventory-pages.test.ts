@@ -25,7 +25,7 @@ const leftBehind = () => readdirSync(ownTemporary).filter((name) => name.startsW
 // ---- stand-in applications ----------------------------------------------------------
 
 /** Values the main page shows. None of them, and no digit of any of them, may be anywhere in an inventory. */
-const SHOWN = { balance: "7319", total: "$1,284.56", count: "42", since: "2024", euros: "86.05 EUR", typed: "held-5566", zip: "90417" };
+const SHOWN = { balance: "7319", total: "$1,284.56", count: "4207", since: "2024", euros: "86.05 EUR", typed: "held-5566", zip: "90417" };
 
 const html = (body: string, title = "Stand-in") => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body style="margin:0">${body}</body></html>`;
 
@@ -326,7 +326,8 @@ describe("pages looked at in the protected browser", { skip }, () => {
       const text = JSON.stringify(inventory);
       assert.doesNotMatch(text, /[​-‏‪-‮⁠-⁩﻿]/u);
       assert.doesNotMatch(fromThePage(page!), /\p{N}/u);
-      assert.ok(!text.includes("lied") && !text.includes("9999"));
+      // (Asked of what came from the page: the origin's port and the hash are digits of the engine's own.)
+      assert.ok(!fromThePage(page!).includes("lied") && !fromThePage(page!).includes("9999"));
       // Markup and code in a page's text stay text.
       assert.match(listed["testid:markup"]!.nearbyText, /<img src=x onerror=/);
       // The button whose name holds a character that changes direction is not listed, and is counted.
@@ -385,11 +386,14 @@ describe("pages looked at in the protected browser", { skip }, () => {
       const written = JSON.parse(readFileSync(out, "utf8")) as PageInventory;
       assert.equal(written.sha256, pageInventorySha256(written));
       assert.equal(written.pages[0]!.elements.length, 15);
-      assert.match(done.printed, /It is not evidence and establishes nothing/);
-      assert.match(done.printed, /page 1 {2}15 listed/);
-      assert.ok(done.printed.includes(written.sha256));
-      assert.ok(!done.printed.includes("account-of-somebody"), "a path was printed");
-      for (const word of ["Balance", "Password", "balance", ...Object.values(SHOWN)]) assert.ok(!done.printed.includes(word), word);
+      // What it prints is exactly this, and nothing else: fixed words, counts, the hash the file itself carries,
+      // and where the file was written. Held whole, so that nothing of a page and no path of the target can be
+      // in it. (Not held by looking for the page's values in it: the hash and the file's place are of chance
+      // letters and digits, and a short value can be in them by chance.)
+      assert.equal(
+        done.printed,
+        ["A target on this machine is allowed for this inventory. This is for trials here only.", "Inventory of 1 page, taken with no model. It is not evidence and establishes nothing.", "  page 1  15 listed", `sha256 ${written.sha256}`, `Written to ${out}.`, ""].join("\n"),
+      );
       // A second time, the file is there: refused before anything is asked of the application.
       const before = standin.requests.length;
       writeFileSync(out, "kept");
