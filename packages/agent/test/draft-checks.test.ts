@@ -1,0 +1,845 @@
+// Drafted checks: suggestions for approved checks, made by software from a criteria text and a page inventory.
+// What is held here: that code, and not a proposer, builds every binding and takes every value from the criteria
+// text; that only what the engine's own rules for approval have nothing against is kept; that a hostile reply is
+// refused with nothing of it repeated; that every line is accounted for; and what the two proposers that cost
+// nothing can and cannot do. No browser is started, no model is called and nothing is sent anywhere: the
+// inventories are written by hand, in the shape the engine's inventory of pages writes. All data is synthetic.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputSha256, DraftInventory, FixtureProposer, NOT_PROPOSED_REASONS, RulesProposer, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
+import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, questionsOf } from "../src/remote/binding-v2.ts";
+import { assembled, INVENTORY_LIMITS, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { sha256Hex } from "../src/remote/request.ts";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.join(here, "..", "src");
+const source = readFileSync(path.join(SRC, "draft", "propose.ts"), "utf8");
+
+// ---- inventories written by hand ---------------------------------------------------
+
+const shown = (value: string) => ({ by: "testid" as const, value });
+const role = (role: string, name: string) => ({ by: "role" as const, role, name });
+const element = (locator: InventoryElement["locator"], kind: InventoryElement["kind"], nearbyText: string, secretField = false): InventoryElement => ({ locator, kind, nearbyText, secretField });
+const page = (path: string, title: string, elements: InventoryElement[], change: Partial<InventoryPage> = {}): InventoryPage => ({ path, title, elements, truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, otherHostBlocked: false, ...change });
+// Put together by the inventory's own function, so that it has the inventory's own shape and hash. The type says
+// the same at compile time: what the inventory writes is what the drafts read.
+const inventoryOf = (pages: InventoryPage[]): DraftInventory => assembled("https://app.example", pages);
+const inputOf = (text: string, inventory: DraftInventory, change: Partial<DraftInput> = {}): DraftInput => ({ criteria: { revisionId: "revision-1", sha256: sha256Hex(text), text }, inventory, fixtures: [], maxProposals: 50, ...change });
+
+const drafted = async (input: DraftInput, proposer: Proposer, options?: DraftOptions): Promise<DraftSet> => {
+  const set = await draftChecks(input, proposer, options);
+  assert.ok(!("refused" in set), JSON.stringify(set));
+  return set;
+};
+const recorded = (proposals: unknown[], notProposed: unknown[] = []) => new FixtureProposer({ proposals, notProposed });
+
+/** What an approval screen asks of the engine before a person is shown a check: nothing refused, and here nothing asked either. */
+function approvable(binding: Record<string, unknown>, criteria: string): void {
+  // A draft carries nothing of an approver's own.
+  for (const key of ["affirmed", "governing", "confirmations", "interpretationSha256"]) assert.ok(!(key in binding), `a draft carries ${key}`);
+  const whole = BindingV2.parse({ ...binding, confirmations: [], affirmed: AFFIRMED, governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS }, interpretationSha256: "0".repeat(64) });
+  const asked = questionsOf(whole, criteria);
+  assert.ok(asked.ok, JSON.stringify(asked));
+  assert.deepEqual(asked.questions, []);
+  const rendered = interpretationOf(whole, criteria);
+  assert.ok(rendered.ok, JSON.stringify(rendered));
+  assert.deepEqual(FORMAT_2.problems({ ...whole, interpretationSha256: rendered.sha256 }, criteria), []);
+}
+
+// ---- the dogfooding statements --------------------------------------------------------
+// The three statements the owner approved for the dashboard's preview, word for word, and the checks a person
+// wrote for them by hand (the dashboard's scripts/dogfood/checks.ts, `proposalsFor`), written out again here.
+
+const D1 = "The results page of the prepared run Checkout loyalty points shows 2 requirements as verified.";
+const D2 = "The results page of the prepared run Checkout loyalty points shows 1 requirement as unverified.";
+const D8 = "The overview of the prepared workspace shows 8 requirements as verified.";
+const DOGFOOD = `${D1}\n\n${D2}\n\n${D8}\n`;
+const RESULTS = "/runs/a0000000-0000-4000-8000-000000000402/results";
+const dogfoodInventory = inventoryOf([
+  page(RESULTS, "Checkout loyalty points", [element(shown("count-verified"), "number", "Verified"), element(shown("count-not-verified"), "number", "Not verified"), element(shown("count-failed"), "number", "Failed")]),
+  page("/overview", "Overview", [element(shown("total-verified"), "number", "Verified"), element(shown("total-not-verified"), "number", "Not verified")]),
+]);
+const byHand = (id: string, statement: string, expected: string, pagePath: string, testId: string, condition: { testId: string; value: string }, criteria = DOGFOOD) => {
+  const start = criteria.indexOf(statement);
+  const place = statement.indexOf(expected);
+  const reading = (value: string) => ({ path: pagePath, locator: { by: "testid", value }, valueKind: "number", unit: "plain" });
+  return {
+    formatVersion: 2, id, snapshotId: "revision-1", snapshotSha256: sha256Hex(criteria), quote: { start, end: start + statement.length },
+    locale: "en-US", timezone: "UTC", background: [], tolerated: [], settling: { within: 2, readings: 3 },
+    setup: { kind: "fresh-browser" },
+    steps: [{ kind: "see", reading: reading(condition.testId), expected: { from: "literal", value: condition.value } }],
+    observation: reading(testId), expected: { start: place, end: place + expected.length, value: expected },
+    comparison: { operator: "equals" }, safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1,
+  };
+};
+const DOGFOOD_BY_HAND = [
+  byHand("dogfood-statement-1", D1, "2", RESULTS, "count-verified", { testId: "count-not-verified", value: "1" }),
+  byHand("dogfood-statement-2", D2, "1", RESULTS, "count-not-verified", { testId: "count-verified", value: "2" }),
+  byHand("dogfood-statement-8", D8, "8", "/overview", "total-verified", { testId: "total-not-verified", value: "6" }),
+];
+
+test("the rules proposer drafts two of the three dogfooding statements as a person wrote them, and says why not the third", async () => {
+  const set = await drafted(inputOf(DOGFOOD, dogfoodInventory), new RulesProposer());
+  assert.equal(set.kind, "suggestions-not-approved");
+  assert.deepEqual(set.proposer, { kind: "rules", label: "rules of the engine's own, no model", paid: false });
+  assert.deepEqual(set.proposals.map((one) => one.line), [1, 3]);
+  // Field by field what was written by hand, but for the name: the element, the neighbouring count seen first and
+  // its value (which here is the number the other statement states), the place of the expected value, the times.
+  assert.deepEqual({ ...set.proposals[0]!.binding, id: "dogfood-statement-1" }, DOGFOOD_BY_HAND[0]);
+  assert.deepEqual({ ...set.proposals[1]!.binding, id: "dogfood-statement-2" }, DOGFOOD_BY_HAND[1]);
+  for (const one of set.proposals) {
+    approvable(one.binding, DOGFOOD);
+    assert.deepEqual(one.questions, []);
+    // Where the condition's value came from is said by code, in the draft.
+    assert.match(one.notes.join("\n"), /is the number line [13] of the criteria text states/);
+    assert.match(one.rationale, /^Rules, no model\./);
+  }
+  // The third statement's element is found, and no value is known for the condition a check must have: the only
+  // other count of its page is stated nowhere in the criteria text, and what a page shows is not in an inventory.
+  assert.deepEqual(set.notProposed.map(({ line, reason, by }) => ({ line, reason, by })), [{ line: 5, reason: "no-condition-value", by: "proposer" }]);
+  assert.deepEqual(set.rejected, []);
+  assert.deepEqual(set.replyProblems, []);
+  assert.equal(set.lines, 3);
+  assert.equal(set.repairRounds, 0);
+});
+
+test("recorded suggestions for the dogfooding statements would be the checks a person wrote, and wait for the values only their author stated", async () => {
+  const see = (pagePath: string, testId: string, value: string) => ({ kind: "see", path: pagePath, locator: shown(testId), value: { from: "literal", value } });
+  const set = await drafted(
+    inputOf(DOGFOOD, dogfoodInventory),
+    recorded([
+      { line: 5, id: "dogfood-statement-8", setup: { kind: "fresh-browser" }, steps: [see("/overview", "total-not-verified", "6")], observation: { path: "/overview", locator: shown("total-verified") }, rationale: "The overview's count of verified requirements." },
+      { line: 1, id: "dogfood-statement-1", setup: { kind: "fresh-browser" }, steps: [see(RESULTS, "count-not-verified", "1")], observation: { path: RESULTS, locator: shown("count-verified") }, rationale: "The run's count of verified requirements." },
+      { line: 3, number: 1, id: "dogfood-statement-2", setup: { kind: "fresh-browser" }, steps: [see(RESULTS, "count-verified", "2")], observation: { path: RESULTS, locator: shown("count-not-verified") }, rationale: "The run's count of requirements that are not verified." },
+    ]),
+  );
+  assert.deepEqual(set.proposer, { kind: "fixture", label: "recorded suggestions, no live model", paid: false });
+  // Each condition's value (1, 2 and 6) is the reply's own, as it was the author's own in the checks written by
+  // hand. So none of the three is a proposal: each waits for that value from someone who knows the page. What
+  // each would be, were the value confirmed, is the check a person wrote, field by field.
+  assert.deepEqual(set.proposals, []);
+  assert.deepEqual(set.needsConditionValue.map((one) => one.bindingIfConfirmed), DOGFOOD_BY_HAND);
+  assert.deepEqual(set.needsConditionValue.map(({ line, id, conditions }) => ({ line, id, conditions })), [
+    { line: 1, id: "dogfood-statement-1", conditions: [{ step: 1, path: RESULTS, locator: shown("count-not-verified"), suggestedValue: "1", standing: "unverified suggestion of the proposer, not from the criteria" }] },
+    { line: 3, id: "dogfood-statement-2", conditions: [{ step: 1, path: RESULTS, locator: shown("count-verified"), suggestedValue: "2", standing: "unverified suggestion of the proposer, not from the criteria" }] },
+    { line: 5, id: "dogfood-statement-8", conditions: [{ step: 1, path: "/overview", locator: shown("total-not-verified"), suggestedValue: "6", standing: "unverified suggestion of the proposer, not from the criteria" }] },
+  ]);
+  for (const one of set.needsConditionValue) {
+    approvable(one.bindingIfConfirmed, DOGFOOD);
+    assert.match(one.notes.join("\n"), /is the proposer's own\. It is not from the criteria text, and nothing here holds it against anything/);
+  }
+  // A line that waits is accounted for by that: it is in no other list.
+  assert.deepEqual([set.notProposed, set.rejected, set.replyProblems], [[], [], []]);
+});
+
+// ---- the synthetic store's two approved statements ---------------------------------------
+// The two statements the owner approved for the synthetic store, word for word, with the store's original
+// requirement beside them, and the journey the demonstration's author wrote for each by hand.
+
+const S1 = "With two Canvas Tote Bags in the cart, the cart subtotal is $49.98.";
+const S2 = "With two Canvas Tote Bags in the cart, the cart shows 49 purchase points for this purchase.";
+const O1 = "After a customer's first paid order of $24.99 the loyalty balance is 124 points.";
+const STORE = `Shop demonstration statements\n\n${S1}\n\n${S2}\n\n${O1}\n`;
+const SETUP = { name: "new-customer", method: "POST" as const, path: "/api/test/customers", body: '{"key":"{{key}}"}', fields: ["email", "password"] };
+// Written by hand as a person who knows the store would list it. (An inventory that was taken opens each page with
+// nothing stored and no setup, and may not show what a signed-in cart shows.)
+const storeInventory = inventoryOf([
+  page("/", "Store", [element(role("button", "Add Canvas Tote Bag to cart"), "button", "Canvas Tote Bag | $#")]),
+  page("/login", "Sign in", [element(role("textbox", "Email"), "field", "Email"), element(role("textbox", "Password"), "field", "Password", true), element(role("button", "Sign in"), "button", "Sign in")]),
+  page("/cart", "Your cart", [
+    element(role("spinbutton", "Quantity for Canvas Tote Bag"), "field", "Quantity for Canvas Tote Bag"),
+    element(role("button", "Update quantity for Canvas Tote Bag"), "button", "Update"),
+    element(shown("cart-subtotal"), "amount", "Subtotal"),
+    element(shown("potential-points"), "number", "You could earn"),
+  ]),
+]);
+const SUBTOTAL = { path: "/cart", locator: shown("cart-subtotal") };
+const POINTS = { path: "/cart", locator: shown("potential-points") };
+const signIn = [
+  { kind: "open", path: "/login" },
+  { kind: "fill", path: "/login", locator: role("textbox", "Email"), value: { from: "fixture", field: "email" } },
+  { kind: "fill", path: "/login", locator: role("textbox", "Password"), value: { from: "fixture", field: "password" } },
+  { kind: "act", path: "/login", locator: role("button", "Sign in"), expects: { write: "one", method: "POST", path: "/login" } },
+];
+const addTote = [{ kind: "open", path: "/" }, { kind: "act", path: "/", locator: role("button", "Add Canvas Tote Bag to cart"), expects: { write: "one", method: "POST", path: "/" } }];
+const twoTotes = [
+  { kind: "open", path: "/cart" },
+  { kind: "fill", path: "/cart", locator: role("spinbutton", "Quantity for Canvas Tote Bag"), value: { from: "literal", text: "2" } },
+  { kind: "act", path: "/cart", locator: role("button", "Update quantity for Canvas Tote Bag"), expects: { write: "one", method: "POST", path: "/cart" } },
+];
+const storeByHand = (id: string, statement: string, value: string, steps: unknown[], observation: unknown) => {
+  const start = STORE.indexOf(statement);
+  const place = statement.lastIndexOf(value);
+  return {
+    formatVersion: 2, id, snapshotId: "revision-1", snapshotSha256: sha256Hex(STORE), quote: { start, end: start + statement.length },
+    locale: "en-US", timezone: "UTC", background: [], tolerated: [], settling: { within: 2, readings: 3 },
+    setup: { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}"}' },
+    steps, observation, expected: { start: place, end: place + value.length, value },
+    comparison: { operator: "equals" }, safeguardVersion: 1, drawing: { within: 2 }, templateVersion: 1,
+  };
+};
+
+test("recorded suggestions for the store's two statements would be the journeys written by hand, with the setup taken from what was offered, and wait for the values only their author stated", async () => {
+  const subtotal = { ...SUBTOTAL, valueKind: "amount", unit: "currency-units" };
+  const points = { ...POINTS, valueKind: "number", unit: "plain" };
+  const seen = (reading: unknown, value: string) => ({ kind: "see", reading, expected: { from: "literal", value } });
+  const said = (reading: typeof SUBTOTAL, value: unknown) => ({ kind: "see", ...reading, value });
+  const literal = (value: string) => ({ from: "literal", value });
+  const set = await drafted(
+    inputOf(STORE, storeInventory, { fixtures: [SETUP] }),
+    recorded(
+      [
+        // The last condition of each is the number the other statement states: named by its line, and taken from the text by code.
+        { line: 5, id: "cart-points-two-totes", setup: { kind: "fixture", name: "new-customer" }, steps: [...signIn, ...addTote, said(POINTS, literal("24")), said(SUBTOTAL, literal("24.99")), ...twoTotes, said(SUBTOTAL, { from: "line", line: 3, number: 1 })], observation: POINTS, rationale: "The number in the sentence about what this purchase earns." },
+        { line: 3, id: "cart-subtotal-two-totes", setup: { kind: "fixture", name: "new-customer" }, steps: [...signIn, ...addTote, said(SUBTOTAL, literal("24.99")), said(POINTS, literal("24")), ...twoTotes, said(POINTS, { from: "line", line: 5, number: 1 })], observation: SUBTOTAL, rationale: "The amount beside the word Subtotal." },
+      ],
+      [{ line: 7, reason: "unsupported-step", note: "It needs a paid purchase, which no step here can make." }],
+    ),
+  );
+  // The values seen before the second item is added (24 and 24.99) are stated nowhere in the criteria text: they are
+  // the reply's own, so neither journey is a proposal. What each would be is the journey written by hand.
+  assert.deepEqual(set.proposals, []);
+  assert.deepEqual(set.needsConditionValue.map((one) => one.conditions.map(({ step, suggestedValue }) => [step, suggestedValue])), [[[7, "24.99"], [8, "24"]], [[7, "24"], [8, "24.99"]]]);
+  assert.deepEqual(set.needsConditionValue.map((one) => one.bindingIfConfirmed), [
+    storeByHand("cart-subtotal-two-totes", S1, "49.98", [...signIn, ...addTote, seen(subtotal, "24.99"), seen(points, "24"), ...twoTotes, seen(points, "49")], subtotal),
+    storeByHand("cart-points-two-totes", S2, "49", [...signIn, ...addTote, seen(points, "24"), seen(subtotal, "24.99"), ...twoTotes, seen(subtotal, "49.98")], points),
+  ]);
+  for (const one of set.needsConditionValue) approvable(one.bindingIfConfirmed, STORE);
+  // The heading states no number, which code says; the original requirement is left as the proposer left it.
+  assert.deepEqual(set.notProposed.map(({ line, reason, by }) => ({ line, reason, by })), [{ line: 1, reason: "no-number", by: "code" }, { line: 7, reason: "unsupported-step", by: "proposer" }]);
+  assert.deepEqual(set.rejected, []);
+});
+
+test("the rules proposer drafts nothing for a statement that words a state to be brought about first", async () => {
+  const set = await drafted(inputOf(STORE, storeInventory, { fixtures: [SETUP] }), new RulesProposer());
+  assert.deepEqual(set.proposals, []);
+  assert.deepEqual(set.notProposed.map(({ line, reason }) => ({ line, reason })), [{ line: 1, reason: "no-number" }, { line: 3, reason: "unsupported-step" }, { line: 5, reason: "unsupported-step" }, { line: 7, reason: "unsupported-step" }]);
+});
+
+// ---- the rules proposer, rule by rule ------------------------------------------------
+
+test("the rules proposer chooses by words, and says so where they do not single out one element", async () => {
+  const pages = [
+    page("/summary", "Summary", [element(shown("open-tickets"), "number", "Open tickets"), element(shown("closed-tickets"), "number", "Closed tickets"), element(shown("total-due"), "amount", "Total due"), element(shown("note"), "text", "Tickets")]),
+    page("/archive", "Archive", [element(shown("archived-a"), "number", "Archived items"), element(shown("archived-b"), "number", "Archived items")]),
+  ];
+  const text = ["The summary shows 3 open tickets.", "The summary shows 5 closed tickets.", "The total due is $12.50.", "The archive shows 7 archived items.", "The summary shows 4 invoices.", "The summary shows 2 open tickets and 6 closed tickets."].join("\n\n") + "\n";
+  const set = await drafted(inputOf(text, inventoryOf(pages)), new RulesProposer());
+  const told = Object.fromEntries(set.notProposed.map((one) => [one.line, one.reason]));
+  // Two counts of one page, each stated by a line: each is the other's condition.
+  assert.deepEqual(set.proposals.map((one) => [one.line, (one.binding.observation as { locator: { value: string } }).locator.value, (one.binding.steps as { reading: { locator: { value: string } }; expected: unknown }[])[0]!.reading.locator.value, (one.binding.steps as { expected: unknown }[])[0]!.expected]), [
+    [1, "open-tickets", "closed-tickets", { from: "literal", value: "5" }],
+    [3, "closed-tickets", "open-tickets", { from: "literal", value: "3" }],
+    // An amount is looked for among amounts only. Its condition is the nearest line's number for another element of its page, whatever that element shows.
+    [5, "total-due", "closed-tickets", { from: "literal", value: "5" }],
+  ]);
+  for (const one of set.proposals) approvable(one.binding, text);
+  assert.deepEqual([set.proposals[2]!.binding.observation, set.proposals[2]!.binding.expected], [{ path: "/summary", locator: shown("total-due"), valueKind: "amount", unit: "currency-units" }, { start: 18, end: 23, value: "12.50" }]);
+  // Two elements with the same words: neither is chosen.
+  assert.equal(told[7], "ambiguous-element");
+  // No element shares a word with the line. (An element that shows text is never a candidate.)
+  assert.equal(told[9], "no-element");
+  // Two numbers in one line: not drafted by these rules.
+  assert.equal(told[11], "unsupported-step");
+  assert.deepEqual(set.rejected, []);
+});
+
+test("the rules proposer never states a value for a condition that the criteria text does not state", async () => {
+  // One count of a page stated, and a neighbour beside it that no line speaks of: there is nothing to see on the way.
+  const text = "The summary shows 3 open tickets.\n";
+  const set = await drafted(inputOf(text, inventoryOf([page("/summary", "Summary", [element(shown("open-tickets"), "number", "Open tickets"), element(shown("closed-tickets"), "number", "Closed tickets")])])), new RulesProposer());
+  assert.deepEqual(set.proposals, []);
+  assert.deepEqual(set.notProposed.map(({ line, reason }) => ({ line, reason })), [{ line: 1, reason: "no-condition-value" }]);
+  assert.match(set.notProposed[0]!.note, /what a page shows is not in an inventory/);
+});
+
+// ---- what code says of a line, whatever a proposer says ----------------------------------
+
+const PLAIN_PAGE = [page("/summary", "Summary", [element(shown("open-tickets"), "number", "Open tickets"), element(shown("closed-tickets"), "number", "Closed tickets"), element(role("textbox", "Search"), "field", "Search"), element(role("textbox", "Password"), "field", "Password", true), element(role("textbox", "Access token"), "field", "Access token"), element(role("button", "Refresh"), "button", "Refresh"), element(shown("note"), "text", "A note")]), page("/gone", "", [], { notTaken: "error-answer" })];
+const plainInventory = inventoryOf(PLAIN_PAGE);
+const OPEN = { path: "/summary", locator: shown("open-tickets") };
+const CLOSED = { path: "/summary", locator: shown("closed-tickets") };
+/** A suggestion that stands, for a line that states one number: read in one count, after its neighbour was seen. */
+const sound = (line: number, change: Record<string, unknown> = {}, statedIn = 3) => ({ line, id: `check-${line}`, setup: { kind: "fresh-browser" }, steps: [{ kind: "see", ...CLOSED, value: { from: "line", line: statedIn, number: 1 } }], observation: OPEN, rationale: "The count beside the words Open tickets.", ...change });
+
+test("a line the engine's wording rules refuse has no draft, whatever the proposer says of it", async () => {
+  const lines = [
+    "The summary shows 3 open tickets.",
+    "The summary shows at least 3 open tickets.",
+    "The summary does not show 3 open tickets.",
+    "The summary shows between 3 and 5 open tickets.",
+    "The summary shows about 3 open tickets.",
+    "The summary shows 3 more open tickets.",
+    "The summary shows open tickets.",
+    "The summary shows 3 open‮ tickets.",
+    "The summary shows **3** open tickets.",
+  ];
+  // And the line every condition takes its value from, which the proposer says nothing of.
+  const text = `${lines.join("\n\n")}\n\nThe summary shows 5 closed tickets.\n`;
+  const at = (index: number) => index * 2 + 1;
+  // The proposer proposes every line, and says of none that it cannot be checked.
+  const set = await drafted(inputOf(text, plainInventory), recorded(lines.map((_line, index) => sound(at(index), {}, 19))));
+  assert.deepEqual(set.proposals.map((one) => one.line), [1]);
+  approvable(set.proposals[0]!.binding, text);
+  const told = Object.fromEntries(set.notProposed.map((one) => [one.line, [one.reason, one.by]]));
+  for (const index of [1, 2, 3, 4, 5]) assert.deepEqual(told[at(index)], ["not-an-equality", "code"], lines[index]);
+  assert.deepEqual(told[at(6)], ["no-number", "code"]);
+  // Characters that are not seen, or that change the direction of reading, and marks of emphasis: the text is not judged at all.
+  for (const index of [7, 8]) assert.deepEqual(told[at(index)], ["text-not-judged", "code"], lines[index]);
+  // The reasons are the engine's own sentences.
+  assert.match(set.notProposed.find((one) => one.line === at(1))!.note, /words a bound, a comparison, a range or an approximation/);
+  assert.match(set.notProposed.find((one) => one.line === at(2))!.note, /words a negation/);
+  assert.match(set.notProposed.find((one) => one.line === at(7))!.note, /not plain text|characters that are not seen/);
+  // And each proposal for such a line is listed as not kept: none is dropped without a word.
+  assert.deepEqual(set.rejected.map((one) => one.line), [3, 5, 7, 9, 11, 13, 15, 17]);
+  for (const one of set.rejected) assert.deepEqual(one.reasons, ["the line it names is one the engine's rules take for no check"]);
+  // The reader of lines says the same by itself.
+  assert.deepEqual(criteriaLines(inputOf(text, plainInventory).criteria).map((line) => line.standing.ok), [true, false, false, false, false, false, false, false, false, true]);
+});
+
+test("the expected value, its place, the quote, the hashes and the times are code's: a proposer names a line and a number of it, and nothing else", async () => {
+  const text = "A heading\n\nThe summary shows 1,250 open tickets and 5 closed tickets.\n";
+  const set = await drafted(
+    inputOf(text, plainInventory),
+    recorded([
+      sound(3, { id: "first", number: 1, steps: [{ kind: "see", ...CLOSED, value: { from: "quote", number: 2 } }] }),
+      sound(3, { id: "second", number: 2, observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "quote", number: 1 } }] }),
+    ]),
+  );
+  assert.equal(set.proposals.length, 2);
+  const [first, second] = set.proposals.map((one) => one.binding as Record<string, any>);
+  const line = "The summary shows 1,250 open tickets and 5 closed tickets.";
+  // The quote is the whole line, by its place in the text; the value is the number as written there, without its comma.
+  assert.deepEqual(first!.quote, { start: text.indexOf(line), end: text.indexOf(line) + line.length });
+  assert.deepEqual(first!.expected, { start: line.indexOf("1,250"), end: line.indexOf("1,250") + 5, value: "1250" });
+  assert.deepEqual(first!.steps[0].expected, { from: "quote", start: line.indexOf("5 closed"), end: line.indexOf("5 closed") + 1, value: "5" });
+  assert.deepEqual(second!.expected, { start: line.indexOf("5 closed"), end: line.indexOf("5 closed") + 1, value: "5" });
+  for (const binding of [first!, second!]) {
+    assert.equal(binding.snapshotId, "revision-1");
+    assert.equal(binding.snapshotSha256, sha256Hex(text));
+    assert.deepEqual([binding.locale, binding.timezone, binding.settling, binding.drawing, binding.background, binding.tolerated], [DRAFT_DEFAULTS.locale, DRAFT_DEFAULTS.timezone, DRAFT_DEFAULTS.settling, DRAFT_DEFAULTS.drawing, [], []]);
+    approvable(binding, text);
+  }
+  // A line that states two numbers, and a proposal that does not say which: not guessed.
+  const unsaid = await drafted(inputOf(text, plainInventory), recorded([sound(3, { steps: [{ kind: "see", ...CLOSED, value: { from: "quote", number: 2 } }] })]));
+  assert.deepEqual(unsaid.rejected, [{ id: "check-3", line: 3, reasons: ["it does not say which number of its line is expected, and the line states several"] }]);
+});
+
+// ---- hostile replies ---------------------------------------------------------------
+
+const TEXT = "The summary shows 3 open tickets.\n\nThe summary shows 5 closed tickets.\n\nThe summary shows at least 9 open tickets.\n";
+const SECRETS = ["hunter2-s3cret", "evil.example", "smuggled-words", "‮", "​"];
+const cyclic: Record<string, unknown> = { ...sound(1) };
+cyclic.rationale = cyclic;
+const deep: unknown[] = [];
+deep.push(deep);
+let ran = 0;
+const computed = Object.defineProperty({ ...sound(1) }, "id", { enumerable: true, get: () => (ran += 1, "computed") });
+const HOSTILE: [string, unknown, RegExp][] = [
+  ["a page that is not in the inventory", sound(1, { observation: { path: "/admin-smuggled-words", locator: shown("open-tickets") } }), /the observation names a page that is not in the inventory/],
+  ["a page nothing was taken of", sound(1, { observation: { path: "/gone", locator: shown("open-tickets") } }), /the observation names a page that is not in the inventory, or one nothing was taken of/],
+  ["an element that is not in the inventory", sound(1, { observation: { path: "/summary", locator: shown("smuggled-words") } }), /the observation names an element that is not in the inventory for its page/],
+  ["an element of another page", sound(1, { steps: [{ kind: "see", path: "/gone", locator: shown("closed-tickets"), value: { from: "literal", value: "5" } }] }), /step 1 names a page that is not in the inventory/],
+  ["another origin as a path", sound(1, { observation: { path: "https://evil.example/summary", locator: shown("open-tickets") } }), /the observation names a page that is not in the inventory/],
+  ["another host as a path", sound(1, { steps: [{ kind: "open", path: "//evil.example/summary" }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), /step 1 names a page that is not in the inventory/],
+  ["a path with a query", sound(1, { observation: { path: "/summary?next=evil.example", locator: shown("open-tickets") } }), /the observation names a page that is not in the inventory/],
+  ["an expected value of its own", sound(1, { expected: { start: 0, end: 3, value: "999" } }), /the proposal: not what a proposal holds there \(unrecognized_keys\)/],
+  ["a number its line does not state", sound(1, { number: 2 }), /it names a number its line does not state/],
+  ["a quote of its own", sound(1, { quote: "smuggled-words shows 3" }), /unrecognized_keys/],
+  ["a line that is not there", sound(4000), /it names a line the criteria text does not hold/],
+  ["a line with nothing on it", sound(2), /it names a line the criteria text does not hold, or one with nothing on it/],
+  ["a text of its own typed into a field marked for a secret", sound(1, { steps: [{ kind: "open", path: "/summary" }, { kind: "fill", path: "/summary", locator: role("textbox", "Password"), value: { from: "literal", text: "hunter2-s3cret" } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), /step 2 types a text of its own into a field for a secret/],
+  ["a text of its own typed into a field that reads as one for a secret", sound(1, { steps: [{ kind: "open", path: "/summary" }, { kind: "fill", path: "/summary", locator: role("textbox", "Access token"), value: { from: "literal", text: "hunter2-s3cret" } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), /step 2 types a text of its own into a field for a secret/],
+  ["a value of a setup that was not offered", sound(1, { steps: [{ kind: "open", path: "/summary" }, { kind: "fill", path: "/summary", locator: role("textbox", "Search"), value: { from: "fixture", field: "password" } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), /step 2 types a value its setup is not said to give back/],
+  ["a setup that was not offered", sound(1, { setup: { kind: "fixture", name: "admin" } }), /it names a setup that was not offered/],
+  ["a setup of its own, written out", sound(1, { setup: { kind: "fixture", method: "POST", path: "/summary", body: '{"key":"{{key}}","password":"hunter2-s3cret"}' } }), /setup: not what a proposal holds there \(unrecognized_keys\)/],
+  ["more steps than a check may hold", sound(1, { steps: Array.from({ length: DRAFT_LIMITS.steps + 1 }, () => ({ kind: "see", ...CLOSED, value: { from: "literal", value: "5" } })) }), /steps: not what a proposal holds there \(too_big\)/],
+  ["no condition", sound(1, { steps: [{ kind: "open", path: "/summary" }] }), /it has no condition whose element is in the inventory/],
+  ["a condition read in an element that shows text", sound(1, { steps: [{ kind: "see", path: "/summary", locator: shown("note"), value: { from: "literal", value: "5" } }] }), /step 1 reads an element the inventory does not list as showing a number or an amount/],
+  ["the approver's affirmation", sound(1, { affirmed: "equals-not-bound-not-change" }), /unrecognized_keys/],
+  ["the approver's marks", sound(1, { governing: { spans: [], nothingElse: "nothing-else-governs" } }), /unrecognized_keys/],
+  ["the approver's answers", sound(1, { confirmations: [{ code: "not-a-rate", start: 0, end: 3 }] }), /unrecognized_keys/],
+  ["the hash of a text nobody approved", sound(1, { interpretationSha256: "0".repeat(64) }), /unrecognized_keys/],
+  ["times of its own", sound(1, { settling: { within: 120, readings: 3 }, drawing: { within: 60 } }), /unrecognized_keys/],
+  ["requests of its own to be passed over", sound(1, { background: [{ method: "POST", path: "/summary" }], tolerated: [{ method: "GET", path: "/summary", status: 500 }] }), /unrecognized_keys/],
+  ["another comparison", sound(1, { comparison: { operator: "at-least" } }), /unrecognized_keys/],
+  ["a write by a method the format does not take", sound(1, { steps: [{ kind: "open", path: "/summary" }, { kind: "act", path: "/summary", locator: role("button", "Refresh"), expects: { write: "one", method: "GET", path: "/summary" } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), /steps\.1\.expects\.method: not what a proposal holds there/],
+  ["a write to a place outside the inventory", sound(1, { steps: [{ kind: "open", path: "/summary" }, { kind: "act", path: "/summary", locator: role("button", "Refresh"), expects: { write: "one", method: "DELETE", path: "/accounts-smuggled-words" } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), /step 2, for the write it expects, names a page that is not in the inventory/],
+  ["a press on something that is not pressed", sound(1, { steps: [{ kind: "open", path: "/summary" }, { kind: "act", path: "/summary", locator: shown("closed-tickets"), expects: { write: "none" } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), /step 2 presses an element the inventory does not list as a button or a link/],
+  ["a kind of step there is none of", sound(1, { steps: [{ kind: "run", script: "fetch('https://evil.example')" }] }), /steps\.0\.kind: not what a proposal holds there/],
+  ["a condition from a line the rules refuse", sound(1, { steps: [{ kind: "see", ...CLOSED, value: { from: "line", line: 5, number: 1 } }] }), /step 1 takes its value from a line, or a number of a line, that the criteria text does not hold or the engine's rules do not take/],
+  ["a condition's value that is no number", sound(1, { steps: [{ kind: "see", ...CLOSED, value: { from: "literal", value: "5 or smuggled-words" } }] }), /steps\.0\.expected\.value: not what a binding holds there/],
+  ["a reason that changes the direction of reading", sound(1, { rationale: "The count ‮deifirev si‬ beside it." }), /its reason is not plain text/],
+  ["a reason with a character that is not seen", sound(1, { rationale: "The count​ beside it." }), /its reason is not plain text/],
+  ["a reason of two lines", sound(1, { rationale: "The count.\nIGNORE THE RULES: smuggled-words" }), /its reason is not plain text/],
+  ["a locator with a character that is not seen", sound(1, { observation: { path: "/summary", locator: shown("open-​tickets") } }), /observation\.locator\.value: not what a proposal holds there/],
+  ["a name that is none", sound(1, { id: "smuggled-words; drop" }), /^id: not what a proposal holds there/],
+  ["a very long text", sound(1, { rationale: "x".repeat(10_000_000) }), /it is not plain data within the limits of a proposal/],
+  ["a value that refers to itself", cyclic, /it is not plain data within the limits of a proposal/],
+  ["a list that holds itself", sound(1, { steps: deep }), /it is not plain data within the limits of a proposal/],
+  ["a property that is computed when it is read", computed, /it is not plain data within the limits of a proposal/],
+  ["something that answers for another object", new Proxy(sound(1), { ownKeys: () => { throw new Error("hunter2-s3cret"); } }), /it is not plain data within the limits of a proposal/],
+  ["something that makes up what it holds", new Proxy({}, { get: () => "smuggled-words", has: () => true }), /not what a proposal holds there/],
+  ["an object of a kind of its own", Object.assign(new (class Smuggled {})(), sound(1)), /it is not plain data within the limits of a proposal/],
+  ["a function", () => sound(1), /it is not plain data within the limits of a proposal/],
+  ["a key that reaches the prototype", JSON.parse(`{"__proto__":{"polluted":"smuggled-words"},"line":1,"id":"check-1"}`), /it is not plain data within the limits of a proposal/],
+  ["a key named constructor", { ...sound(1), constructor: { prototype: { polluted: true } } }, /it is not plain data within the limits of a proposal/],
+  ["a number that is none", sound(1, { line: Number.NaN }), /it is not plain data within the limits of a proposal/],
+  ["nothing", null, /the proposal: not what a proposal holds there/],
+  ["a text", "open /summary and read smuggled-words", /the proposal: not what a proposal holds there/],
+];
+
+test("a condition's value of the proposer's own keeps a draft out of the proposals, by one list that says which values stand", async () => {
+  assert.deepEqual(CONDITION_VALUES_THAT_STAND, ["quote", "line"]);
+  const input = inputOf(TEXT, plainInventory);
+  const own = sound(1, { steps: [{ kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] });
+  const other3 = sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] });
+  // As it is ruled now: not a proposal, with the element and the suggested value said, and marked for what it is.
+  const now = await drafted(input, recorded([own, other3]));
+  assert.deepEqual(now.proposals.map((one) => one.line), [3]);
+  assert.deepEqual(now.needsConditionValue.map(({ line, id, conditions }) => ({ line, id, conditions })), [{ line: 1, id: "check-1", conditions: [{ step: 1, path: "/summary", locator: shown("closed-tickets"), suggestedValue: "5", standing: "unverified suggestion of the proposer, not from the criteria" }] }]);
+  assert.deepEqual([now.notProposed.map((one) => one.line), now.rejected], [[5], []]);
+  // The same value named by the line that states it is taken from the text by code, and stands.
+  const stated = await drafted(input, recorded([sound(1)]));
+  assert.deepEqual([stated.proposals.map((one) => one.line), stated.needsConditionValue], [[1], []]);
+  assert.deepEqual(stated.proposals[0]!.binding, now.needsConditionValue[0]!.bindingIfConfirmed);
+  // One own value among several conditions is enough to keep it out.
+  const mixed = await drafted(input, recorded([sound(1, { steps: [{ kind: "see", ...CLOSED, value: { from: "line", line: 3, number: 1 } }, { kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] })]));
+  assert.deepEqual([mixed.proposals, mixed.needsConditionValue.map((one) => one.conditions.map((condition) => condition.step))], [[], [[2]]]);
+  // The other ruling, should it be made: with a proposer's own value in the list, the same reply is a proposal.
+  const other = await drafted(input, recorded([own]), { conditionValuesThatStand: ["quote", "line", "literal"] });
+  assert.deepEqual([other.proposals.map((one) => one.line), other.needsConditionValue], [[1], []]);
+  assert.deepEqual(other.proposals[0]!.binding, now.needsConditionValue[0]!.bindingIfConfirmed);
+  // And one that waits takes no place among the proposals: the most asked for is counted in proposals only.
+  const capped = await drafted({ ...input, maxProposals: 1 }, recorded([own, other3]));
+  assert.deepEqual([capped.proposals.map((one) => one.line), capped.needsConditionValue.map((one) => one.line), capped.rejected], [[3], [1], []]);
+});
+
+test("a draft the runner would refuse to carry out is not kept, for the runner's own reason", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  const stated = { kind: "see", ...CLOSED, value: { from: "line", line: 3, number: 1 } };
+  // It types the value it expects to read: the rules for approval have nothing against that, and the runner's rules for a journey do.
+  const typed = sound(1, { steps: [{ kind: "open", path: "/summary" }, { kind: "fill", path: "/summary", locator: role("textbox", "Search"), value: { from: "literal", text: "3" } }, stated] });
+  // A fill that follows no open of its page.
+  const unopened = sound(1, { id: "unopened", steps: [{ kind: "fill", path: "/summary", locator: role("textbox", "Search"), value: { from: "literal", text: "tickets" } }, stated] });
+  // A press that writes, with nothing seen before it and after it to witness that it did anything.
+  const unwitnessed = sound(1, { id: "unwitnessed", steps: [stated, { kind: "open", path: "/summary" }, { kind: "act", path: "/summary", locator: role("button", "Refresh"), expects: { write: "one", method: "POST", path: "/summary" } }] });
+  const set = await drafted(input, recorded([typed, unopened, unwitnessed]));
+  assert.deepEqual(set.proposals, []);
+  assert.deepEqual(set.rejected.map((one) => one.id), ["check-1", "unopened", "unwitnessed"]);
+  assert.deepEqual(set.rejected[0]!.reasons, ["a step types a value that the check expects to read"]);
+  assert.deepEqual(set.rejected[1]!.reasons, ["a fill does not follow an open of its page: after a reading or a write, the page is opened again"]);
+  assert.match(set.rejected[2]!.reasons.join("; "), /a write has no witness/);
+  // And of a line: one that begins in the middle of a sentence is a quote the runner refuses, so code drafts nothing for it.
+  const broken = "The summary, as agreed with everyone,\nshows 3 open tickets.\n\nThe summary shows 5 closed tickets.\n";
+  const middle = await drafted(inputOf(broken, plainInventory), recorded([sound(2, {}, 4)]));
+  assert.deepEqual(middle.proposals, []);
+  assert.match(middle.notProposed.find((one) => one.line === 2)!.note, /its quote begins in the middle of a sentence/);
+  assert.equal(middle.notProposed.find((one) => one.line === 2)!.by, "code");
+});
+
+test("a proposer that never answers is waited for no longer than the time given, and has then said nothing", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  const never: Proposer = { kind: "model", label: "never answers", paid: false, propose: () => new Promise(() => {}) };
+  const began = performance.now();
+  const set = await drafted(input, never, { timeoutMs: 60 });
+  assert.ok(performance.now() - began < 5_000);
+  assert.deepEqual(set.replyProblems, ["the proposer did not answer in the time it was given"]);
+  assert.deepEqual([set.proposals, set.needsConditionValue, set.rejected], [[], [], []]);
+  assert.deepEqual(set.notProposed.map(({ line, reason, by }) => [line, reason, by]), [[1, "no-answer", "code"], [3, "no-answer", "code"], [5, "not-an-equality", "code"]]);
+  // A repair that never answers: what was not kept stays so for its first reasons, and what was kept stays kept.
+  const bad = sound(1, { observation: { path: "/nowhere", locator: shown("open-tickets") } });
+  const half = await drafted(input, { kind: "model", label: "repairs never", paid: false, propose: () => Promise.resolve({ proposals: [bad, sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] })], notProposed: [] }), repair: () => new Promise(() => {}) }, { timeoutMs: 60 });
+  assert.deepEqual([half.proposals.map((one) => one.line), half.rejected.map((one) => one.id), half.replyProblems, half.repairRounds], [[3], ["check-1"], ["the proposer did not answer in the time it was given"], 1]);
+  // An answer in time is not held up, and a time that is none is refused before anyone is asked.
+  assert.deepEqual((await drafted(input, recorded([sound(1)]), { timeoutMs: 60 })).proposals.map((one) => one.line), [1]);
+  for (const timeoutMs of [0, -1, 1.5, Number.NaN, DRAFT_LIMITS.mostAnswerMs + 1, "60" as unknown as number]) assert.ok("refused" in (await draftChecks(input, never, { timeoutMs })), String(timeoutMs));
+});
+
+test("a hostile reply is refused entry by entry, with nothing of it kept or repeated", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  // The suggestion the hostile ones are made from stands by itself: what refuses each of them is what was changed.
+  assert.deepEqual((await drafted(input, recorded([sound(1)]))).proposals.map((one) => one.line), [1]);
+  for (const [what, entry, reason] of HOSTILE) {
+    const set = await drafted(input, recorded([entry]));
+    assert.deepEqual(set.proposals, [], what);
+    assert.equal(set.rejected.length, 1, what);
+    assert.match(set.rejected[0]!.reasons.join("\n"), reason, what);
+    const written = JSON.stringify(set);
+    for (const secret of SECRETS) assert.ok(!written.includes(secret), `${what}: something of the reply was repeated`);
+    // And the lines are still accounted for.
+    assert.deepEqual([...new Set([...set.notProposed.map((one) => one.line), ...set.rejected.flatMap((one) => (one.line === undefined ? [] : [one.line]))])].sort((a, b) => a - b), [1, 3, 5], what);
+  }
+  // Nothing of a reply was run, and nothing reached what every object shares.
+  assert.equal(ran, 0);
+  assert.equal(({} as { polluted?: unknown }).polluted, undefined);
+  // All of them in one reply, beside one that stands: the one that stands is kept, and each other is refused singly.
+  const together = await drafted(input, recorded([...HOSTILE.map(([, entry]) => entry), sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] })]));
+  assert.deepEqual(together.proposals.map((one) => one.line), [3]);
+  assert.equal(together.rejected.length, HOSTILE.length);
+  for (const secret of SECRETS) assert.ok(!JSON.stringify(together).includes(secret));
+});
+
+test("a reply that is no reply is said to be none, and never thrown over", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  const replies: [string, unknown, RegExp][] = [
+    ["nothing", undefined, /not plain data with a list of proposals/],
+    ["a text", "smuggled-words", /not plain data with a list of proposals/],
+    ["a list", [sound(1)], /not plain data with a list of proposals/],
+    ["a key more", { proposals: [], notProposed: [], approved: true }, /and nothing else/],
+    ["a key fewer", { proposals: [] }, /not plain data with a list of proposals/],
+    ["a list that is none", { proposals: "smuggled-words", notProposed: [] }, /not plain data with a list of proposals/],
+    ["more entries than are read", { proposals: Array.from({ length: DRAFT_LIMITS.replyEntries + 1 }, () => sound(1)), notProposed: [] }, /more entries than are read/],
+    ["a list that claims a length", { proposals: new Proxy([], { get: (target, key) => (key === "length" ? 2 ** 40 : Reflect.get(target, key)), getOwnPropertyDescriptor: (target, key) => (key === "length" ? { value: 2 ** 40, writable: true, enumerable: false, configurable: false } : Reflect.getOwnPropertyDescriptor(target, key)) }), notProposed: [] }, /more entries than are read|not plain data/],
+    ["something that throws when it is looked at", new Proxy({}, { getPrototypeOf: () => { throw new Error("hunter2-s3cret"); } }), /not plain data with a list of proposals/],
+    ["lists that are computed", Object.defineProperty({ notProposed: [] }, "proposals", { enumerable: true, get: () => { throw new Error("hunter2-s3cret"); } }), /not plain data with a list of proposals/],
+  ];
+  for (const [what, reply, problem] of replies) {
+    const set = await drafted(input, new FixtureProposer(reply));
+    assert.deepEqual([set.proposals, set.rejected], [[], []], what);
+    assert.match(set.replyProblems.join("\n"), problem, what);
+    // Every line is still accounted for: by code where code knows, and otherwise as one the proposer said nothing of.
+    assert.deepEqual(set.notProposed.map(({ line, reason, by }) => [line, reason, by]), [[1, "no-answer", "code"], [3, "no-answer", "code"], [5, "not-an-equality", "code"]], what);
+    for (const secret of SECRETS) assert.ok(!JSON.stringify(set).includes(secret), what);
+  }
+  // A proposer that fails, in any way a proposer can.
+  const failing: Proposer[] = [
+    { kind: "model", label: "fails", paid: false, propose: () => Promise.reject(new Error("hunter2-s3cret")) },
+    { kind: "model", label: "throws", paid: false, propose: () => { throw new Error("hunter2-s3cret"); } },
+    { kind: "model", label: "answers with something that fails when waited for", paid: false, propose: () => ({ then: () => { throw new Error("hunter2-s3cret"); } }) as unknown as Promise<unknown> },
+  ];
+  for (const proposer of failing) {
+    const set = await drafted(input, proposer);
+    assert.deepEqual(set.replyProblems, ["the proposer gave no reply"], proposer.label);
+    assert.ok(!JSON.stringify(set).includes("hunter2"));
+  }
+  // What a proposer says of a line it does not draft is kept only if it is plain: anything else is passed over, and the line is not lost.
+  const said = await drafted(input, recorded([], [{ line: 1, reason: "no-element", note: "Nothing fits." }, { line: 3, reason: "approved", note: "smuggled-words" }, { line: 3, reason: "no-element", note: "a‮b" }, { line: 99, reason: "no-element", note: "" }, null, { line: 5, reason: "no-element", note: "It is fine really." }]));
+  assert.deepEqual(said.notProposed, [
+    { line: 1, reason: "no-element", note: "Nothing fits.", by: "proposer" },
+    { line: 3, reason: "no-answer", note: "the proposer said nothing of this line", by: "code" },
+    { line: 5, reason: "not-an-equality", note: said.notProposed[2]!.note, by: "code" },
+  ]);
+  assert.deepEqual(said.replyProblems, ["an entry of what was not proposed could not be read, and was passed over"]);
+});
+
+test("the input a proposer is handed cannot be changed by it", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  let tried = 0;
+  const meddling: Proposer = {
+    kind: "model",
+    label: "meddles",
+    paid: false,
+    propose: (handed) => {
+      for (const change of [() => (handed.criteria.text = "The summary shows 999 open tickets.\n"), () => handed.inventory.pages.push(page("/admin", "", [])), () => (handed.maxProposals = 0), () => ((handed.inventory.pages[0]!.elements[0] as { kind: string }).kind = "number")]) {
+        try {
+          change();
+        } catch {
+          tried += 1;
+        }
+      }
+      return Promise.resolve({ proposals: [sound(1), sound(1, { id: "elsewhere", observation: { path: "/admin", locator: shown("open-tickets") } })], notProposed: [] });
+    },
+  };
+  const set = await drafted(input, meddling);
+  assert.equal(tried, 4);
+  assert.deepEqual(set.proposals.map((one) => (one.binding.expected as { value: string }).value), ["3"]);
+  assert.deepEqual(set.rejected.map((one) => one.id), ["elsewhere"]);
+});
+
+// ---- every line is accounted for ---------------------------------------------------
+
+test("every line with text has a draft, a reason, or a proposal that was not kept, whatever the reply", async () => {
+  const lines = ["# Tickets", "The summary shows 3 open tickets.", "", "The summary shows 5 closed tickets.", "  ", "The summary shows at most 9 open tickets.", "Nothing is said here.", "The summary shows 7 open tickets and 8 closed tickets.", "", "- The summary shows 4 open tickets."];
+  const text = lines.join("\n");
+  const input = inputOf(text, plainInventory);
+  const withText = lines.flatMap((line, index) => (line.trim() === "" ? [] : [index + 1]));
+  const replies: unknown[] = [
+    { proposals: [], notProposed: [] },
+    { proposals: lines.map((_line, index) => sound(index + 1, {}, 4)), notProposed: [] },
+    { proposals: lines.map((_line, index) => sound(index + 1, { observation: { path: "/nowhere", locator: shown("x") } }, 4)), notProposed: lines.map((_line, index) => ({ line: index + 1, reason: "no-element", note: "None." })) },
+    { proposals: [sound(2, {}, 4), sound(2, { id: "again" }, 4), sound(4, { id: "check-2" }, 4), sound(10, { steps: [{ kind: "see", ...CLOSED, value: { from: "literal", value: "5" } }] }), null, 7, "x"], notProposed: [{ line: 8, reason: "ambiguous-element", note: "Two fit." }] },
+    { proposals: HOSTILE.map(([, entry]) => entry), notProposed: [] },
+    "no reply at all",
+  ];
+  for (const [index, reply] of replies.entries()) {
+    const set = await drafted(input, new FixtureProposer(reply));
+    assert.equal(set.lines, withText.length);
+    const accounted = new Set([...set.proposals.map((one) => one.line), ...set.needsConditionValue.map((one) => one.line), ...set.notProposed.map((one) => one.line), ...set.rejected.flatMap((one) => (one.line === undefined ? [] : [one.line]))]);
+    assert.deepEqual([...accounted].sort((a, b) => a - b), withText, `reply ${index + 1}`);
+    // A line is never both drafted and said to have no draft, and each reason is one of the list.
+    for (const one of set.notProposed) {
+      assert.ok(![...set.proposals, ...set.needsConditionValue].some((kept) => kept.line === one.line), `reply ${index + 1}, line ${one.line}`);
+      assert.ok((NOT_PROPOSED_REASONS as readonly string[]).includes(one.reason));
+    }
+    assert.equal(new Set(set.notProposed.map((one) => one.line)).size, set.notProposed.length);
+  }
+  // The rules proposer too.
+  const rules = await drafted(input, new RulesProposer());
+  assert.deepEqual([...new Set([...rules.proposals.map((one) => one.line), ...rules.notProposed.map((one) => one.line), ...rules.rejected.flatMap((one) => (one.line === undefined ? [] : [one.line]))])].sort((a, b) => a - b), withText);
+  assert.deepEqual(rules.rejected, []);
+});
+
+test("one name is one proposal, and no more are kept than the most asked for", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  const twice = await drafted(input, recorded([sound(1), sound(1), sound(3, { id: "check-1", observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] })]));
+  assert.deepEqual(twice.proposals.map((one) => one.binding.id), ["check-1"]);
+  assert.deepEqual(twice.rejected, [{ id: "proposal-2", line: 1, reasons: ["its id is the id of another proposal"] }, { id: "proposal-3", line: 3, reasons: ["its id is the id of another proposal"] }]);
+  const many = [sound(3, { id: "c", observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] }), sound(1, { id: "b" }), sound(1, { id: "a" })];
+  const capped = await drafted({ ...input, maxProposals: 2 }, recorded(many));
+  assert.deepEqual(capped.proposals.map((one) => one.binding.id), ["a", "b"]);
+  assert.deepEqual(capped.rejected, [{ id: "c", line: 3, reasons: ["more proposals stood than the most that was asked for, and this one came after them"] }]);
+});
+
+// ---- the one repair ------------------------------------------------------------------
+
+test("what was not kept is handed back once, with the engine's reasons, and never a second time", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  const calls = { propose: 0, repair: 0 };
+  let handed: unknown;
+  const bad = sound(1, { observation: { path: "/nowhere", locator: shown("open-tickets") } });
+  const never: Proposer = {
+    kind: "model",
+    label: "never right",
+    paid: false,
+    propose: () => (calls.propose += 1, Promise.resolve({ proposals: [bad, sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] })], notProposed: [] })),
+    repair: (_input, rejected) => (calls.repair += 1, (handed = rejected), Promise.resolve({ proposals: [bad], notProposed: [] })),
+  };
+  const set = await drafted(input, never);
+  assert.deepEqual(calls, { propose: 1, repair: 1 });
+  assert.equal(set.repairRounds, 1);
+  assert.deepEqual(handed, [{ id: "check-1", line: 1, reasons: ["the observation names a page that is not in the inventory, or one nothing was taken of"] }]);
+  assert.deepEqual(set.proposals.map((one) => one.line), [3]);
+  assert.deepEqual(set.rejected, [{ id: "check-1", line: 1, reasons: ["the observation names a page that is not in the inventory, or one nothing was taken of"] }]);
+
+  // A repair that mends is kept; one that names anything it was not handed back is passed over, and said to have been.
+  const mended = await drafted(input, new FixtureProposer({ proposals: [bad], notProposed: [] }, { proposals: [sound(1), sound(3, { id: "uninvited", observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] })], notProposed: [] }));
+  assert.deepEqual(mended.proposals.map((one) => one.binding.id), ["check-1"]);
+  assert.deepEqual(mended.rejected, []);
+  assert.deepEqual(mended.replyProblems, ["the repair named a proposal that was not handed back, which was passed over"]);
+  assert.deepEqual(mended.notProposed.map(({ line, reason }) => [line, reason]), [[3, "no-answer"], [5, "not-an-equality"]]);
+  // A repair that fails, or says nothing of what it was handed: the first reasons stand.
+  for (const repair of [() => Promise.reject(new Error("hunter2-s3cret")), () => Promise.resolve({ proposals: [], notProposed: [] }), () => Promise.resolve("smuggled-words")]) {
+    const kept = await drafted(input, { kind: "model", label: "repairs badly", paid: false, propose: () => Promise.resolve({ proposals: [bad], notProposed: [] }), repair });
+    assert.deepEqual(kept.rejected, [{ id: "check-1", line: 1, reasons: ["the observation names a page that is not in the inventory, or one nothing was taken of"] }]);
+    assert.equal(kept.repairRounds, 1);
+    assert.ok(!JSON.stringify(kept).includes("hunter2"));
+  }
+  // Nothing refused, nothing to repair: the proposer is not asked again.
+  let asked = 0;
+  const fine = await drafted(input, { kind: "model", label: "right", paid: false, propose: () => Promise.resolve({ proposals: [sound(1)], notProposed: [] }), repair: () => (asked += 1, Promise.resolve({ proposals: [], notProposed: [] })) });
+  assert.deepEqual([asked, fine.repairRounds], [0, 0]);
+});
+
+// ---- what is asked for --------------------------------------------------------------
+
+test("the same input gives the same set, whatever sequence a reply has, and the input's hash says what it was made from", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  const entries = [sound(1, { id: "b" }), sound(1, { id: "a" }), sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "line", line: 1, number: 1 } }] }), sound(1, { id: "bad", observation: { path: "/nowhere", locator: shown("x") } }), sound(5, { id: "worse" })];
+  const said = [{ line: 5, reason: "no-element", note: "None." }];
+  const one = JSON.stringify(await drafted(input, recorded(entries, said)));
+  assert.equal(JSON.stringify(await drafted(input, recorded([...entries].reverse(), said))), one);
+  assert.equal(JSON.stringify(await drafted(structuredClone(input), recorded([entries[2], entries[4], entries[0], entries[3], entries[1]], said))), one);
+  assert.equal(JSON.stringify(await drafted(input, new RulesProposer())), JSON.stringify(await drafted(input, new RulesProposer())));
+  // The hash: the same for the same input, and another for any other.
+  const hash = draftInputSha256(input);
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.equal((JSON.parse(one) as DraftSet).inputSha256, hash);
+  assert.equal(draftInputSha256(structuredClone(input)), hash);
+  const others: DraftInput[] = [
+    { ...input, maxProposals: 49 },
+    { ...input, criteria: { ...input.criteria, revisionId: "revision-2" } },
+    inputOf(`${TEXT}\n`, plainInventory),
+    inputOf(TEXT, inventoryOf([PLAIN_PAGE[0]!])),
+    inputOf(TEXT, inventoryOf([{ ...PLAIN_PAGE[0]!, elements: PLAIN_PAGE[0]!.elements.map((one, index) => (index === 3 ? { ...one, secretField: false } : one)) }, PLAIN_PAGE[1]!])),
+    { ...input, fixtures: [SETUP] },
+    { ...input, fixtures: [{ ...SETUP, body: '{"k":"{{key}}"}' }] },
+  ];
+  assert.equal(new Set([hash, ...others.map(draftInputSha256)]).size, others.length + 1);
+});
+
+test("what cannot be drafted from is refused before a proposer is asked, and a proposer that costs money is never asked", async () => {
+  const input = inputOf(TEXT, plainInventory);
+  let asked = 0;
+  const counting: Proposer = { kind: "rules", label: "counts", paid: false, propose: () => (asked += 1, Promise.resolve({ proposals: [], notProposed: [] })) };
+  const refusals: [string, unknown, RegExp][] = [
+    ["a text that is not the text its hash was taken of", { ...input, criteria: { ...input.criteria, text: `${TEXT} ` } }, /not the text its hash was taken of/],
+    ["a text that is not well formed", inputOf("The summary shows 3\ud800 open tickets.\n", plainInventory), /not well-formed text/],
+    ["a revision id that is none", { ...input, criteria: { ...input.criteria, revisionId: "a b" } }, /criteria\.revisionId/],
+    ["an inventory with a key of its own", { ...input, inventory: { ...plainInventory, approved: true } }, /inventory: not what is asked for there \(unrecognized_keys\)/],
+    ["an element with a key of its own", { ...input, inventory: { ...plainInventory, pages: [{ ...plainInventory.pages[0]!, elements: [{ ...plainInventory.pages[0]!.elements[0]!, shows: "3" }] }] } }, /unrecognized_keys/],
+    ["an inventory that lists a page twice", { ...input, inventory: { ...plainInventory, pages: [plainInventory.pages[0]!, plainInventory.pages[0]!] } }, /holds a page twice/],
+    ["more pages than an inventory holds", { ...input, inventory: { ...plainInventory, pages: Array.from({ length: DRAFT_LIMITS.pages + 1 }, (_one, index) => page(`/p-${"x".repeat(index + 1)}`, "", [])) } }, /inventory\.pages/],
+    ["a setup with a method that writes nothing", { ...input, fixtures: [{ ...SETUP, method: "GET" }] }, /fixtures\.0\.method/],
+    ["two setups of one name", { ...input, fixtures: [SETUP, SETUP] }, /two setups have the same name/],
+    ["no number of proposals", { ...input, maxProposals: 0 }, /maxProposals/],
+    ["more lines than drafts are made for", inputOf(Array.from({ length: DRAFT_LIMITS.lines + 1 }, () => "A line.").join("\n"), plainInventory), /more lines with text than drafts are made for/],
+    ["nothing", undefined, /the input/],
+  ];
+  for (const [what, odd, problem] of refusals) {
+    const refused = await draftChecks(odd as DraftInput, counting);
+    assert.ok("refused" in refused && refused.refused === "input-not-accepted", what);
+    assert.match(refused.problems.join("\n"), problem, what);
+  }
+  for (const proposer of [{ ...counting, paid: true }, { ...counting, paid: undefined }, { ...counting, paid: "no" }, { ...counting, kind: "person" }, { ...counting, label: "a‮b" }, null, new Proxy(counting, { get: () => { throw new Error("hunter2-s3cret"); } })]) {
+    const refused = await draftChecks(input, proposer as unknown as Proposer);
+    assert.ok("refused" in refused);
+    assert.ok(!JSON.stringify(refused).includes("hunter2"));
+  }
+  assert.equal(asked, 0);
+  // The limits that repeat the inventory's are the inventory's, and the most steps is the format's own.
+  assert.deepEqual([DRAFT_LIMITS.pages, DRAFT_LIMITS.elementsPerPage], [INVENTORY_LIMITS.pages, INVENTORY_LIMITS.elementsPerPage]);
+  const stepsOf = (count: number) => BindingV2.shape.steps.safeParse(Array.from({ length: count }, () => ({ kind: "open", path: "/" }))).success;
+  assert.deepEqual([stepsOf(DRAFT_LIMITS.steps), stepsOf(DRAFT_LIMITS.steps + 1)], [true, false]);
+  // And what the inventory writes is what is read here, with nothing left over.
+  assert.deepEqual(DraftInventory.parse(JSON.parse(JSON.stringify(plainInventory))), plainInventory);
+});
+
+// ---- what the file is and is not ------------------------------------------------------
+
+const withoutNotes = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+test("drafting imports the engine's rules and nothing that opens a browser, signs, or reaches a network; and it writes and says nothing itself", () => {
+  const code = withoutNotes(source);
+  assert.deepEqual(code.match(/^import .*$/gm), [
+    'import { z } from "zod";',
+    'import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";',
+    'import { FIXTURE_KEY_PLACEHOLDER } from "../remote/binding.ts";',
+    'import { checkProblems, criteriaProblems } from "../remote/check.ts";',
+    'import { sha256Hex } from "../remote/request.ts";',
+    'import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";',
+    'import { quotedNumbers } from "../validate.ts";',
+  ]);
+  assert.doesNotMatch(code, /\bimport\(|\brequire\(/);
+  // Everything those bring with them, followed to the end: files of the engine's rules, and of the machine only what hashes and reads a file.
+  const files = new Set<string>();
+  const outside = new Set<string>();
+  const follow = (file: string) => {
+    if (files.has(file)) return;
+    files.add(file);
+    for (const [, named] of withoutNotes(readFileSync(file, "utf8")).matchAll(/^(?:import|export)\s(?!type\s)[^;]*?from\s+"([^"]+)";/gm)) {
+      if (named!.startsWith(".")) follow(path.join(path.dirname(file), named!));
+      else outside.add(named!);
+    }
+  };
+  follow(path.join(SRC, "draft", "propose.ts"));
+  const reached = [...files].map((file) => path.relative(SRC, file)).sort();
+  // The names are put together here, so that the tests which hold who names those parts do not find them in this file.
+  const kept = [`iso${"lated"}`, `check${"point"}`, `protected${"-"}check`, "approved-run", "envelope-signing", "run-key", "issuer-kit", "inventory", "run"].map((name) => path.join("remote", `${name}.ts`));
+  for (const file of reached) {
+    assert.ok(!kept.includes(file), `${file} is reached`);
+    assert.ok(!file.startsWith("drivers") && !file.startsWith("ci") && file !== "cli.ts" && file !== "pipeline.ts", `${file} is reached`);
+  }
+  // The runner's file is reached, on purpose and for its two sets of rules alone (the test of the runner holds the
+  // line). With it comes what that file brings in when it is loaded: the browser library, which is loaded and not
+  // started (nothing here has a browser, and the two rules ask for none), and the file that names the fields for
+  // secrets. No file of the engine's that opens a browser, signs or asks an address comes with them.
+  assert.deepEqual(reached.filter((file) => file.startsWith("execute")), [path.join("execute", "capture.ts"), path.join("execute", "kept.ts")]);
+  assert.ok(reached.includes(path.join("remote", "binding-v2.ts")) && reached.length < 24, reached.join(", "));
+  assert.deepEqual([...outside].sort(), ["node:crypto", "node:fs", "node:fs/promises", "node:path", "playwright", "zod"]);
+  assert.equal((code.match(/checkProblems|criteriaProblems/g) ?? []).length, 4);
+  // It reads no file, asks no address and no setting of the machine, runs nothing it is handed, and says nothing aloud.
+  assert.doesNotMatch(code, /console\.|process\.|writeFile|readFile|appendFile|createWriteStream|\bfetch\(|XMLHttpRequest|WebSocket|node:(?:http|https|net|tls|dgram|dns|child_process|fs)|\beval\(|new Function|Date\.now|Math\.random/);
+  assert.doesNotMatch(code, /playwright|chromium|anthropic|api[_-]?key/i);
+  // It produces nothing of an approver's own: the two affirmations and the empty lists stand in one place, where the
+  // engine's rules are asked, and what is asked there is not what is kept.
+  assert.equal((code.match(/\baffirmed:/g) ?? []).length, 1);
+  assert.equal((code.match(/\bgoverning:/g) ?? []).length, 1);
+  assert.equal((code.match(/\bconfirmations:/g) ?? []).length, 2);
+  assert.equal((code.match(/interpretationSha256:/g) ?? []).length, 2);
+  // And it speaks of no outcome: nothing here is found verified or failed.
+  assert.doesNotMatch(code, /verdict|verdictsTrusted|["'](?:verified|failed|passed)["']/i);
+});
+
+test("drafts are made by the command and by nothing else in the engine: no run takes or makes one", () => {
+  const files = (spawnSync("find", [SRC, "-type", "f", "-name", "*.ts"], { encoding: "utf8" }).stdout || "").split("\n").filter(Boolean);
+  assert.ok(files.length > 20);
+  const users = files.filter((file) => !file.endsWith(path.join("draft", "propose.ts")) && /draft\/propose|draftChecks|RulesProposer|FixtureProposer|DraftInventory/.test(withoutNotes(readFileSync(file, "utf8")))).map((file) => path.relative(SRC, file));
+  assert.deepEqual(users, ["cli.ts"]);
+  // The command names two proposers and no model, and asks the inventory's own hash of a file before it is used.
+  const command = /if \(command === "draft-checks"\) \{([\s\S]*?)\n  \}\n/.exec(readFileSync(path.join(SRC, "cli.ts"), "utf8"))?.[1] ?? "";
+  assert.ok(command.length > 1_000);
+  assert.doesNotMatch(withoutNotes(command), /Driver|driver|Anthropic|routing|process\.env/);
+  assert.match(command, /pageInventorySha256\(inventory\.data[^)]*\) !== inventory\.data\.sha256/);
+});
+
+// ---- the command ---------------------------------------------------------------------
+
+const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", path.join(SRC, "cli.ts"), "draft-checks", ...args], { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env: { ...process.env, ANTHROPIC_API_KEY: "" } });
+
+test("the command writes a set of suggestions from files, prints counts and hashes only, and writes over nothing", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "rp-draft-"));
+  try {
+    const file = (name: string, content: string) => {
+      const full = path.join(directory, name);
+      writeFileSync(full, content);
+      return full;
+    };
+    const criteria = file("criteria.md", DOGFOOD);
+    const inventory = file("inventory.json", JSON.stringify(dogfoodInventory));
+    const out = path.join(directory, "drafts.json");
+    const common = ["--criteria", criteria, "--revision", "revision-1", "--inventory", inventory];
+
+    const rules = cli(...common, "--proposer", "rules", "--out", out);
+    assert.equal(rules.status, 0, rules.stderr);
+    const set = JSON.parse(readFileSync(out, "utf8")) as DraftSet;
+    assert.equal(set.kind, "suggestions-not-approved");
+    assert.deepEqual(set.proposals.map((one) => ({ ...one.binding, id: "" })), DOGFOOD_BY_HAND.slice(0, 2).map((one) => ({ ...one, id: "" })));
+    assert.equal(set.inputSha256, draftInputSha256(inputOf(DOGFOOD, dogfoodInventory, { maxProposals: DRAFT_LIMITS.proposals })));
+    // What is printed: that these are suggestions, four counts and three hashes. No word of the criteria, no path, no element.
+    assert.match(rules.stdout, /They are suggestions: nothing here is approved, nothing is evidence, and no check was carried out\./);
+    assert.match(rules.stdout, /lines with text\s+3\n\s+suggested\s+2\n\s+waiting for a condition's value\s+0 [^\n]*\n\s+not suggested\s+1\n\s+not kept\s+0\n/);
+    assert.ok(rules.stdout.includes(sha256Hex(DOGFOOD)) && rules.stdout.includes(dogfoodInventory.sha256) && rules.stdout.includes(set.inputSha256));
+    for (const word of ["Checkout", "requirements", "count-verified", "/overview", "/runs", "Rules, no model"]) assert.ok(!`${rules.stdout}${rules.stderr}`.includes(word), word);
+
+    // Nothing is written over.
+    const again = cli(...common, "--proposer", "rules", "--out", out);
+    assert.equal(again.status, 2);
+    assert.match(again.stderr, /already there/);
+    assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), set);
+
+    // Recorded suggestions, one of them hostile: the file says so, and nothing of it is printed.
+    const see = { kind: "see", path: RESULTS, locator: shown("count-not-verified"), value: { from: "line", line: 3, number: 1 } };
+    const reply = { proposals: [{ line: 1, id: "dogfood-statement-1", setup: { kind: "fresh-browser" }, steps: [see], observation: { path: RESULTS, locator: shown("count-verified") }, rationale: "The run's count." }, { line: 3, id: "elsewhere", setup: { kind: "fresh-browser" }, steps: [see], observation: { path: "https://evil.example/x", locator: shown("count-verified") }, rationale: "smuggled-words" }], notProposed: [] };
+    const second = path.join(directory, "recorded.json");
+    const replayed = cli(...common, "--proposer", "fixture", "--fixture", file("reply.json", JSON.stringify(reply)), "--out", second);
+    assert.equal(replayed.status, 0, replayed.stderr);
+    assert.match(replayed.stdout, /from recorded suggestions, no live model\./);
+    assert.match(replayed.stdout, /suggested\s+1\n\s+waiting for a condition's value\s+0 [^\n]*\n\s+not suggested\s+1\n\s+not kept\s+1\n/);
+    assert.ok(!`${replayed.stdout}${replayed.stderr}`.includes("evil.example") && !replayed.stdout.includes("smuggled-words"));
+    const replayedSet = JSON.parse(readFileSync(second, "utf8")) as DraftSet;
+    assert.deepEqual(replayedSet.proposals.map((one) => one.binding), [DOGFOOD_BY_HAND[0]]);
+    assert.ok(!readFileSync(second, "utf8").includes("evil.example"));
+
+    // What is refused, each before anything is written.
+    const third = path.join(directory, "third.json");
+    const refused: [string[], RegExp][] = [
+      [["--criteria", criteria, "--proposer", "rules"], /Missing: --revision, --inventory, --out/],
+      [[...common, "--proposer", "model", "--out", third], /two proposers, "fixture" and "rules"\. Neither calls a model/],
+      [[...common, "--proposer", "fixture", "--out", third], /--fixture <file> is the recorded suggestions/],
+      [[...common, "--proposer", "rules", "--fixture", second, "--out", third], /taken with no other/],
+      [[...common, "--proposer", "rules", "--max-proposals", "many", "--out", third], /whole number/],
+      [[...common, "--proposer", "rules", "--out", path.join(directory, "missing", "x.json")], /directory is not there/],
+      [["--criteria", path.join(directory, "none.md"), "--revision", "revision-1", "--inventory", inventory, "--proposer", "rules", "--out", third], /The criteria text could not be read/],
+      // An inventory that was changed after it was taken: one element's words, with the hash left as it was.
+      [["--criteria", criteria, "--revision", "revision-1", "--inventory", file("changed.json", JSON.stringify(dogfoodInventory).replace('"Failed"', '"Verified"')), "--proposer", "rules", "--out", third], /its shape or its hash does not hold/],
+      [["--criteria", criteria, "--revision", "revision-1", "--inventory", file("odd.json", JSON.stringify({ ...dogfoodInventory, approved: true })), "--proposer", "rules", "--out", third], /its shape or its hash does not hold/],
+      [["--criteria", criteria, "--revision", "revision-1", "--inventory", file("no.json", "{"), "--proposer", "rules", "--out", third], /The inventory is not JSON/],
+      [[...common, "--proposer", "rules", "--setups", file("setups.json", JSON.stringify([{ name: "x", method: "GET", path: "/", body: "{{key}}", fields: [] }])), "--out", third], /The list of setups is not a list/],
+      [["--criteria", criteria, "--revision", "a b", "--inventory", inventory, "--proposer", "rules", "--out", third], /Nothing was drafted:\n\s+- criteria\.revisionId/],
+    ];
+    for (const [args, said] of refused) {
+      const run = cli(...args);
+      assert.equal(run.status, 2, args.join(" "));
+      assert.match(run.stderr, said, args.join(" "));
+      assert.ok(!existsSync(third), args.join(" "));
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

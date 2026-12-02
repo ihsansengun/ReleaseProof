@@ -1,0 +1,281 @@
+# Design: drafted checks (suggestions, not approvals)
+
+`packages/agent/src/draft/propose.ts`, and the command
+
+```
+releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
+    --proposer fixture|rules [--fixture <file>] [--setups <file>]
+    [--max-proposals <n>] --out <file>
+```
+
+## What a draft set is
+
+A person approves checks ("bindings", format version 2: see
+[BINDING-FORMAT-V2.md](BINDING-FORMAT-V2.md) and
+[TRUSTED-BINDING.md](TRUSTED-BINDING.md)). Each ties one statement of the
+criteria text to steps on pages of the target and one number read from one
+element. Until now a person wrote each binding by hand.
+
+A draft set is what software suggests instead of that writing: for each line
+of a criteria text, either a binding as a proposal carries one, or a reason
+why there is none.
+
+**A draft set is a suggestion. Nothing in it is approved, and nothing in it
+is evidence.** No check is carried out to make one, nothing is compared with
+a page, and no outcome of any kind comes of it. The file says so in its
+first field (`"kind": "suggestions-not-approved"`). A draft becomes a check
+only when a person has read it on the approval screen and approved it there,
+with the two affirmations and every question answered singly. What an
+approved check then comes to is decided by the engine when it carries the
+check out, and by nothing here. A remote run reports `verdictsTrusted: false`
+exactly as before.
+
+No run of the engine makes or takes a draft set. The command does, and a
+test holds that nothing else in the engine's source uses the module.
+
+## What code decides, and what a proposer may say
+
+There are two parts, kept apart.
+
+A **proposer** says which line of the criteria text could be checked, on
+which page, by which steps, in which element, and why it thinks so. That is
+all it may say. Its reply is treated as data nobody trusts: a later proposer
+may be a language model that has read the words of a hostile page.
+
+**Code** does everything else:
+
+| | Who |
+|---|---|
+| Which line a check is for | the proposer names it by its number |
+| The quote | code: that line, whole, taken from the criteria text by its place |
+| The expected value and its place | code: a number the engine's own reader of quoted numbers (`quotedNumbers`) finds in that line. The proposer says which one by its count, and need not where the line states one |
+| The criteria's id and hash, format, wording and safeguard versions | code |
+| Language, time zone, settling time, readings, drawing time | code: fixed (`DRAFT_DEFAULTS`: `en-US`, `UTC`, 2 seconds and 3 readings, 2 seconds), the values of the checks written by hand so far |
+| Requests passed over, error answers tolerated | code: none. A proposer cannot ask for any |
+| Path, steps, elements | the proposer, **only from the inventory**: every path is a page the inventory took, and every locator is one it lists for that page, letter for letter |
+| What kind of value an element shows | code, from the inventory's listing: a `number` is read as a plain number, an `amount` as an amount (in whole units unless the proposer says hundredths). An element listed as anything else cannot be read |
+| The setup | a new browser, or one of the setups the caller offered, by name. Method, path and body are the caller's; a proposer writes none of them |
+| What is typed | a field the named setup is said to give back, or a text of the proposer's own. Never a text of its own into a field the inventory marks as one for a secret, or whose words say it is one |
+| The two affirmations, the answers to the engine's questions, which other text governs the requirement, the hash of the text approved | **nobody here.** They are the approver's, and a draft carries none of them |
+
+A proposal is **kept** only if all of this holds:
+
+- it is plain data within limits and has exactly the shape of a proposal (a
+  key that is not known refuses it);
+- the line it names is one the engine's rules take: see below;
+- everything it names is in the inventory, as above;
+- at least one step sees a value in an element of the inventory before the
+  final observation (the format has no check without a condition);
+- the binding code built from it passes what an approval screen asks of the
+  engine before a person is shown a check: it has the shape of `BindingV2`;
+  `questionsOf` refuses nothing about the wording; `interpretationOf` can
+  render the text to approve; and `FORMAT_2.problems` (which holds
+  `bindingV2Problems` and the rules of format 1) finds nothing;
+- the same binding passes the two sets of rules the runner holds a check to
+  before it carries it out: `criteriaProblems` (the quote and its values
+  against the criteria text) and `checkProblems` (the journey: what follows
+  what, every write witnessed, nothing typed that is later read). Both are
+  asked of the binding and the text alone. No browser is had and nothing is
+  carried out. So nothing is kept here that the runner would refuse
+  outright (`binding-refused`);
+- no condition of it rests on a value of the proposer's own: see "A
+  condition needs a value" below. One that does is listed apart, and is not
+  a proposal.
+
+Everything else is **listed, with the reason**. Reasons are this module's
+fixed sentences or the engine's own. They repeat nothing a proposer or a
+page wrote: at most a name that is a valid name of a binding, a line number
+and a step number.
+
+A proposer that can repair is handed what was not kept **once**, with the
+reasons, and what it then says is judged in the same way. There is no second
+round. What a repair says about anything it was not handed back is passed
+over.
+
+## Every line is accounted for
+
+Every line of the criteria text that holds text is in one of four lists:
+
+- `proposals`: it has at least one draft;
+- `needsConditionValue`: a proposal for it would stand but for a value only
+  the proposer states (below). These are not proposals;
+- `notProposed`: it has none, with a reason and who gave it;
+- `rejected`: a proposal named it and was not kept.
+
+Before any proposer is asked, code asks the engine's rules about each line,
+once for each number the line states, with a stand-in for everything a
+proposer would choose. A line comes out, **by code and whatever a proposer
+says of it**, as
+
+- `no-number`: it states no number, as the engine reads numbers;
+- `not-an-equality`: the wording safeguard refuses it for every number it
+  states: a bound, a negation, a change, a rate beside the value, two
+  numbers joined as a range;
+- `text-not-judged`: the engine does not judge its text at all: it is not
+  plain text, it holds characters that are not seen or that change the
+  direction of reading, or it cannot be shown whole.
+
+A proposal for such a line is not kept. The other reasons are a proposer's
+(`no-element`, `ambiguous-element`, `unsupported-step`,
+`no-condition-value`), and `no-answer` is code's for a line the proposer
+said nothing of.
+
+A kept draft also says which questions the engine will put to an approver
+about its wording (`questions`, by their codes), and what code has to say
+about where a condition's value came from (`notes`).
+
+## A condition needs a value, and an inventory holds none
+
+This is the limit that matters most.
+
+Format 2 has no check without a condition: at least one `see` step. A `see`
+names an element **and the number that must be shown there**
+(`binding.ts`, `SeenValue`). That number is either one the quoted line
+states, by its place, or a literal, which the text to approve marks with
+"This value is not from the criteria text." There is no `see` that only
+looks.
+
+A page inventory holds no value a page shows: every number is written as
+`#`, and of an element that shows a number not even that is kept. That is
+on purpose, so that nothing can choose an element for the value it happened
+to show.
+
+So nothing that works from an inventory can know what a condition should
+see, unless the criteria text says it. Three sources exist, and a draft says
+which was used:
+
+1. `from: "quote"`: a second number of the quoted line. Code takes it.
+2. `from: "line"`: a number another line of the criteria text states. Code
+   takes it from that line, and only if the engine's rules take that line.
+   The binding carries it as a literal, because the format has no reference
+   to another line. The text to approve therefore says of it "This value is
+   not from the criteria text", which is true of the quoted line and not of
+   the text as a whole; the draft's note says where it came from.
+3. `from: "literal"`: a value of the proposer's own. Nothing here can hold
+   it against anything. From a person who has looked at the page it is
+   knowledge. From anything that has only the inventory it is a guess. A
+   wrong one does not make a wrong verdict: a `see` that does not match ends
+   the check as unverified (`condition-not-met`), never as failed. But a
+   check with a guessed condition is of no use, and its approver cannot tell
+   a guess from knowledge by reading it.
+
+**The owner has ruled (2 December 2026; verbatim on RPAI-33, comment
+10180):** "Preconditions must come from owner-approved requirements, signed
+configuration or independently observed runtime state, as appropriate. The
+AI may propose them but must never invent expected values or silently assume
+required starting conditions are satisfied." The first two sources are the
+owner-approved requirements. The third is none of the three, so **it does
+not make a proposal.** Signed configuration (a value a signed fixture
+returns) and independently observed runtime state are not yet sources a
+`see` can take its value from in format 2; adding them is later work, and
+an observed value would be labelled as observed, never as expected. A
+proposal that passes everything else and rests on such a value goes into
+`needsConditionValue` and not into `proposals`. Its entry names the line,
+each such condition (the step, the page, the element, and the value the
+proposer suggested, marked "unverified suggestion of the proposer, not from
+the criteria"), and the binding as it would be if someone who knows the page
+confirmed every such value (`bindingIfConfirmed`). It is not a draft, and
+whatever reads a draft set must not put it before an approver as one. One
+list in the code says which sources let a draft stand
+(`CONDITION_VALUES_THAT_STAND`, now `quote` and `line`); the ruling, either
+way, is a change of that one line.
+
+The checks written by hand so far all use literals their author read off the
+page (a neighbouring count of 1, 2 or 6; a subtotal of 24.99 before a second
+item is added). Two of the three dogfooding conditions happen to be numbers
+another statement states, and are reached by the second source. The third
+is stated nowhere. Replayed as recorded suggestions with their literals, all
+three dogfooding checks and both journeys of the synthetic shop therefore
+come out in `needsConditionValue`: what each would be is the check written
+by hand, field by field, and none is a proposal.
+
+## The two proposers that cost nothing
+
+Neither calls a model, and nothing is sent anywhere. `draftChecks` refuses a
+proposer that says it costs money to ask.
+
+**`fixture`** replays a reply recorded in a file. Its label is "recorded
+suggestions, no live model". What it replays is judged like any other
+reply.
+
+**`rules`** is a baseline with no model. It drafts only checks that open one
+page and do nothing on it. For each line the engine's rules take that states
+exactly one number:
+
+1. A line that words a state to be brought about first ("after", "with",
+   "when", "once", "if" and their like) is not drafted:
+   `unsupported-step`. So is a line that states several numbers.
+2. The line's words are compared with the words of each listed element that
+   shows a number (for a number written with decimals, or with a sign of
+   money before it: an amount). An element's words are those of its locator
+   and of the text near it. Words are letters only, in lower case, with a
+   plural's last "s" taken off and a short list of words passed over. A word
+   of the line that begins with "un" or "non" and whose rest is a word of
+   some element is read as "not" and that word.
+3. Elements are ranked by: more words in common with the line; then more of
+   the line's words in the title and path of the element's page; then fewer
+   words of the element that the line does not have. No word in common is
+   `no-element`. More than one element ranked first is
+   `ambiguous-element`.
+4. The condition is the number another line states, for another element of
+   the same page chosen by these same rules: the nearest such line, the
+   earlier of two equally near. Where there is none:
+   `no-condition-value`. It never states a value of its own.
+
+It reads "unverified" as "not verified" by rule 2. Whether that is what a
+statement means rests with the person who approves the check.
+
+## Limits
+
+- **What is asked is what can be asked without a page.** The runner's rules
+  for a binding are asked here; what the runner finds out only by carrying a
+  check out is not: whether an element is there, alone, displayed and a
+  place a value is shown, whether a write is the one expected. A draft that
+  is kept and approved can still end unverified for any of those.
+- **Asking the runner's rules loads the runner's file**, and with it the
+  browser library that file brings in. Nothing is started: no browser is
+  launched from this module, and a test holds that it names nothing of the
+  runner's but the two rule functions.
+- **A proposer is waited for two minutes each time it is asked** unless
+  another time is given (`timeoutMs`). One that has not answered by then has
+  said nothing: every line code knows no reason for comes out `no-answer`.
+- **What the inventory does not list cannot be drafted.** An inventory
+  opens each page with nothing stored and no setup. Elements that are only
+  there for a signed-in session, or after a step, are not in it, and a
+  proposal that names one is not kept. Elements whose locator holds a digit
+  are not listed either.
+- **A write a step expects must be to a path of a page the inventory took.**
+  An application that takes its writes at other paths cannot be drafted for.
+- **No requests passed over and no error answers tolerated.** An application
+  that needs either in a binding needs a person to write it.
+- **One line, one quote.** A statement that runs over several lines is
+  quoted by the one line named; the engine then asks the approver whether
+  the lines around it change what it says.
+- **Words near an element are a page's own.** A hostile page can put any
+  words there, and so steer a suggestion to a wrong element of that page.
+  It cannot steer one to another page, another host, or an element that is
+  not listed. The approver's review and the runner's own rules stand
+  against a wrong element; nothing here does.
+- **A reason of a proposer's is kept as it is**, if it is one line of plain
+  text of at most 500 characters. It is the proposer's, it establishes
+  nothing, and it is not looked through for anything.
+- It was built and tested with inventories written by hand and synthetic
+  statements. It has not been used with an inventory taken of a real
+  application, and no model has been asked anything.
+
+## Decided by the owner (2 December 2026)
+
+Both questions this module had left open were ruled on by the owner on
+2 December 2026 (verbatim on RPAI-33, comments 10180 and 10181):
+
+1. **Where a condition's value may come from.** From owner-approved
+   requirements, signed configuration or independently observed runtime
+   state. The AI may propose a value but never invents one. Today the first
+   source is built (`quote` and `line`); a value of the proposer's own stays
+   in `needsConditionValue` for a person to confirm or replace.
+2. **Pages that need a state to show their elements.** AI drafting starts
+   with pages that need no prior journey. Multi-page tests come later,
+   through setup journeys that a person approves explicitly; the AI does not
+   invent credentials, permissions or business expectations. The synthetic
+   shop's signed-in cart and loyalty-points journey is the first such
+   journey to build, after the first demonstration works.

@@ -719,3 +719,34 @@ was looked at, and a page can say anything.
   and nothing of a page: counts, the engine's fixed words and the hash.
 - It was built and tested against stand-in pages made for its tests. It has
   not been used on a real application.
+
+## Drafted checks (suggestions, not approvals)
+
+`packages/agent/src/draft/propose.ts`, and the command
+`releaseproof draft-checks`. Design:
+[design/DRAFTED-CHECKS.md](design/DRAFTED-CHECKS.md).
+
+From a criteria text and a page inventory, software can suggest approved
+checks. **What it writes is a set of suggestions: nothing in it is approved,
+nothing in it is evidence, and no check is carried out to make it.** A
+proposer says which line could be read on which page, by which steps, in
+which element. Code builds each binding itself: the quote is the line the
+proposer named, taken from the criteria text; the expected value is a number
+the engine reads in that line; the times are fixed; and nothing of an
+approver's own is produced. A suggestion is kept only if the engine's rules
+for approval, and the rules this runner holds a binding to before it carries
+it out (`criteriaProblems`, `checkProblems`), have nothing against it and it
+names nothing outside the inventory. Every line of the criteria text is accounted for: suggested, not
+suggested with a reason, or not kept with a reason.
+
+No model is called. Two proposers exist and neither costs anything: one
+replays suggestions recorded in a file, one chooses elements by their
+words. No run makes or takes a draft set, and the runner is not changed by
+any of this: a check is carried out only when it was approved and signed, as
+before.
+
+One limit to know here, since it is the runner's rule that makes it: a check
+must have a condition, a `see` step, and a `see` states the number that must
+be shown. An inventory holds no number a page shows. So a suggestion made
+from an inventory alone can only take a condition's value from the criteria
+text; the design note says what follows from that.

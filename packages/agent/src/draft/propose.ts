@@ -1,0 +1,994 @@
+/**
+ * Drafted checks: suggestions for approved checks ("bindings", format version 2), made by software from a
+ * criteria text and a page inventory. Design: docs/design/DRAFTED-CHECKS.md.
+ *
+ * A DRAFT SET IS A SUGGESTION. NOTHING IN IT IS APPROVED, AND NOTHING IN IT IS EVIDENCE. No check is carried
+ * out here, nothing is compared with a page, and no outcome of any kind comes of it. A draft becomes a check
+ * only when a person has read it on the approval screen and approved it there; what it then comes to is
+ * decided by the engine when it carries the check out.
+ *
+ * Two parts, kept apart:
+ *
+ *   - A PROPOSER says which line of the criteria text could be checked on which page, by which steps, in which
+ *     element. Its reply is data nobody trusts: later it may be the output of a language model that has read
+ *     the words of a hostile page. It is copied as plain data within limits, read by a strict shape, and never
+ *     run.
+ *   - CODE, here, does everything else. It builds each binding itself. The quote is the criteria line the
+ *     proposer named by its number, taken from the criteria text. The expected value and its place are a
+ *     number the engine's own reader of quoted numbers finds in that line. The criteria's id and hash, the
+ *     places and the versions are worked out here. The times, the language and the time zone are fixed here.
+ *     What only an approver can say (the two affirmations, the answers to the engine's questions, which other
+ *     text governs the requirement, the hash of the text that was approved) is never produced.
+ *
+ * A proposal is kept only if the engine's own rules for approval, and the rules the runner holds a check to
+ * before it carries it out, have nothing against the binding built from it, and everything it names is in the
+ * inventory. One whose condition rests on a value of the proposer's own is not kept as a proposal: it is listed
+ * apart, as one that still needs that value from someone who knows it. Everything else is listed with the reason, in fixed words
+ * that repeat nothing a proposer or a page wrote.
+ *
+ * No model is called from this file, nothing is sent anywhere, and nothing is written or said aloud.
+ */
+import { z } from "zod";
+import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";
+import { FIXTURE_KEY_PLACEHOLDER } from "../remote/binding.ts";
+import { checkProblems, criteriaProblems } from "../remote/check.ts";
+import { sha256Hex } from "../remote/request.ts";
+import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";
+import { quotedNumbers } from "../validate.ts";
+
+// ---- limits ----------------------------------------------------------------------
+
+/** The most a draft set, and what it is made from, may hold. */
+export const DRAFT_LIMITS = {
+  /** Code units of criteria text: the farthest place a binding can name. */
+  criteriaLength: 200_000,
+  /** Lines with text in the criteria. Each is judged by the engine's rules once for each number it states. */
+  lines: 400,
+  /** Proposals kept, whatever is asked for. */
+  proposals: 200,
+  /** Entries of each list of a reply that are read at all. */
+  replyEntries: 400,
+  /** Values (texts, numbers, lists, objects) one entry of a reply may be made of, and how deep they may lie. */
+  entryValues: 2_000,
+  entryDepth: 12,
+  /** The longest text anywhere in a reply, and the longest a reason of a proposer's may be. */
+  replyText: 4_000,
+  rationaleLength: 500,
+  noteLength: 300,
+  /** Steps of one check: the format's own limit, held again by the format's shape. */
+  steps: 60,
+  /** What an inventory may hold: the page inventory's own limits. */
+  pages: 20,
+  elementsPerPage: 200,
+  /** Setups an application offers. */
+  fixtures: 10,
+  /** How long a proposer is waited for, each time it is asked, unless another time is given; and the longest that may be given. */
+  answerMs: 120_000,
+  mostAnswerMs: 600_000,
+} as const;
+
+/** Where the value of a condition can come from: the quoted line, another line of the criteria text, or the proposer itself. */
+export type ConditionValueSource = "quote" | "line" | "literal";
+/**
+ * THE ONE PLACE THAT SAYS which of those let a draft stand as an ordinary proposal. A value the criteria text
+ * states does: the owner-approved requirements. A value of the proposer's own ("literal") does not, by the
+ * owner's ruling of 2 December 2026 (preconditions come from owner-approved requirements, signed configuration
+ * or independently observed runtime state; the AI never invents one): a draft that rests on one is listed apart
+ * (`needsConditionValue`), for a person to confirm or replace, so that nothing can take a guess for knowledge.
+ */
+export const CONDITION_VALUES_THAT_STAND: readonly ConditionValueSource[] = ["quote", "line"];
+/** What is said of a value of the proposer's own, wherever one is listed. */
+export const PROPOSERS_OWN_VALUE = "unverified suggestion of the proposer, not from the criteria";
+
+/**
+ * What every draft carries where a format-2 binding has a setting of the engine's own. A proposer cannot
+ * choose any of them: they are the values the checks written by hand so far use.
+ */
+export const DRAFT_DEFAULTS = {
+  locale: "en-US",
+  timezone: "UTC",
+  /** How long the application may take to show a write, in seconds, and how many final readings are made. */
+  settling: { within: 2, readings: 3 },
+  /** How long a page may take to show its value, in seconds. */
+  drawing: { within: 2 },
+} as const;
+
+// ---- what is read: the inventory, the setups, the criteria -----------------------
+
+const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+/** Control and format characters and blanks that are not space: the rule for criteria text. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}͏ᅟᅠ⠀ㅤ]/u;
+/** One line of text that reads as what it is. */
+const seenText = (text: string) => !LONE_HALF.test(text) && !UNSEEN.test(text);
+
+/** The rules of a binding's own shape for a path and for a locator, asked of that shape. */
+const READING = BindingV2.shape.observation.shape;
+const NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
+const Name = z.string().regex(NAME);
+const WriteMethod = z.enum(["POST", "PUT", "PATCH", "DELETE"]);
+
+const ListedElement = z.strictObject({
+  locator: READING.locator,
+  kind: z.enum(["number", "amount", "text", "field", "button", "link"]),
+  nearbyText: z.string().max(1_000),
+  secretField: z.boolean(),
+});
+const ListedPage = z.strictObject({
+  path: READING.path,
+  title: z.string().max(1_000),
+  elements: z.array(ListedElement).max(DRAFT_LIMITS.elementsPerPage),
+  truncated: z.boolean(),
+  skippedAmbiguous: z.number().int().min(0),
+  skippedWithDigits: z.number().int().min(0),
+  skippedUnaddressable: z.number().int().min(0),
+  otherHostBlocked: z.boolean(),
+  /** Present when nothing of the page was taken. Such a page can be named by no draft. */
+  notTaken: z.string().max(100).optional(),
+});
+/**
+ * A page inventory as it is read here: the shape the engine's inventory of pages writes, held strictly, since
+ * it comes from a file. Whether its hash is the hash of what it holds is asked by whoever reads the file.
+ */
+export const DraftInventory = z.strictObject({
+  origin: z.string().max(300),
+  pages: z.array(ListedPage).max(DRAFT_LIMITS.pages),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type DraftInventory = z.infer<typeof DraftInventory>;
+type Listed = z.infer<typeof ListedElement>;
+type ListedLocator = Listed["locator"];
+
+/**
+ * One setup an application offers: a write the engine sends before the steps, with a key of its own for the
+ * run where the placeholder stands in the body. It is given by whoever asks for drafts, never by a proposer:
+ * a proposer names a setup by `name`, and may fill a field with one of `fields` of what the setup gives back.
+ */
+export const DraftFixture = z.strictObject({
+  name: Name,
+  method: WriteMethod,
+  path: READING.path,
+  body: z.string().min(1).max(4_000),
+  fields: z.array(Name).max(20),
+});
+export type DraftFixture = z.infer<typeof DraftFixture>;
+
+const DraftInputShape = z.strictObject({
+  criteria: z.strictObject({ revisionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/), sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().min(1).max(DRAFT_LIMITS.criteriaLength) }),
+  inventory: DraftInventory,
+  fixtures: z.array(DraftFixture).max(DRAFT_LIMITS.fixtures),
+  maxProposals: z.number().int().min(1),
+});
+export type DraftInput = z.infer<typeof DraftInputShape>;
+
+// ---- what a proposer may say -----------------------------------------------------
+
+/** Why a line has no draft. `text-not-judged` and `no-answer` only code says; the others a proposer may say too, and where code knows a reason for a line, code's is the one that is given. */
+export const NOT_PROPOSED_REASONS = [
+  /** The line states no number, as the engine reads numbers. */
+  "no-number",
+  /** The engine's wording rules refuse the line: it words a bound, a negation, a change, a rate, or two numbers joined. */
+  "not-an-equality",
+  /** The engine does not judge the line's text at all: it is not plain text, holds characters that are not seen, or cannot be shown whole. */
+  "text-not-judged",
+  /** The proposer said nothing of the line. */
+  "no-answer",
+  "no-element",
+  "ambiguous-element",
+  "unsupported-step",
+  /**
+   * An element was found, and no value is known for the condition a check must have: a value seen on the way
+   * must be stated, and what a page shows is not in an inventory.
+   */
+  "no-condition-value",
+] as const;
+export type NotProposedReason = (typeof NOT_PROPOSED_REASONS)[number];
+const SAID_BY_PROPOSER = ["no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value"] as const;
+
+const Count = z.number().int().min(1).max(100_000);
+const ProposedReading = { path: z.string().max(500), locator: READING.locator, unit: z.enum(["currency-units", "currency-hundredths"]).optional() };
+/**
+ * Where a condition's value comes from. `quote`: the number of the quoted line, by its count in the line.
+ * `line`: a number another line of the criteria text states, by that line's number and the count in it (code
+ * takes the value from the text). `literal`: a value of the proposer's own, which nothing here can hold
+ * against anything.
+ */
+const ProposedValue = z.discriminatedUnion("from", [
+  z.strictObject({ from: z.literal("quote"), number: Count }),
+  z.strictObject({ from: z.literal("line"), line: Count, number: Count }),
+  z.strictObject({ from: z.literal("literal"), value: z.string().max(40) }),
+]);
+const ProposedStep = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("open"), path: z.string().max(500) }),
+  z.strictObject({
+    kind: z.literal("fill"),
+    path: z.string().max(500),
+    locator: READING.locator,
+    value: z.discriminatedUnion("from", [z.strictObject({ from: z.literal("literal"), text: z.string().max(500) }), z.strictObject({ from: z.literal("fixture"), field: z.string().max(64) })]),
+  }),
+  z.strictObject({
+    kind: z.literal("act"),
+    path: z.string().max(500),
+    locator: READING.locator,
+    expects: z.discriminatedUnion("write", [z.strictObject({ write: z.literal("one"), method: WriteMethod, path: z.string().max(500) }), z.strictObject({ write: z.literal("none") })]),
+  }),
+  z.strictObject({ kind: z.literal("see"), ...ProposedReading, value: ProposedValue }),
+]);
+const Proposal = z.strictObject({
+  /** The line of the criteria text the check is for, counted from 1. Its text is taken from the criteria, never from here. */
+  line: Count,
+  /** Which number of that line is the expected value, counted from 1. May be left out where the line states one. */
+  number: Count.optional(),
+  id: Name,
+  setup: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("fresh-browser") }), z.strictObject({ kind: z.literal("fixture"), name: z.string().max(64) })]),
+  steps: z.array(ProposedStep).min(1).max(DRAFT_LIMITS.steps),
+  observation: z.strictObject(ProposedReading),
+  rationale: z.string().min(1).max(DRAFT_LIMITS.rationaleLength),
+});
+/** What a proposer may say of one line: where it is read, how it is come to, and why. Nothing else. */
+export type ModelProposal = z.infer<typeof Proposal>;
+const Said = z.strictObject({ line: Count, reason: z.enum(SAID_BY_PROPOSER), note: z.string().max(DRAFT_LIMITS.noteLength) });
+/** The whole of a proposer's reply. */
+export type ProposerReply = { proposals: ModelProposal[]; notProposed: z.infer<typeof Said>[] };
+
+/** A proposal that was not kept, as it is handed back for the one repair. */
+export type Rejected = { id: string; line?: number; reasons: string[] };
+
+/**
+ * What suggests. `paid` says whether asking it costs money: nothing here asks one that does. `repair`, where
+ * there is one, is asked at most once, with the proposals that were not kept and the engine's reasons.
+ */
+export interface Proposer {
+  readonly kind: "fixture" | "rules" | "model";
+  readonly label: string;
+  readonly paid: boolean;
+  propose(input: DraftInput): Promise<unknown>;
+  repair?(input: DraftInput, rejected: readonly Rejected[]): Promise<unknown>;
+}
+
+export type NotProposed = { line: number; reason: NotProposedReason; note: string; by: "code" | "proposer" };
+export type Drafted = {
+  line: number;
+  /** A format-2 binding as a proposal carries one: with nothing of an approver's own. Not approved by anyone. */
+  binding: Record<string, unknown>;
+  /** The proposer's own words for why. They are a proposer's, and establish nothing. */
+  rationale: string;
+  /** The questions the engine will put to an approver about the wording, by their codes. Nobody has answered them. */
+  questions: ConfirmationCode[];
+  /** What code has to say of the draft, in fixed words. */
+  notes: string[];
+};
+/**
+ * A proposal that would stand but for one thing: a condition of it sees a value that only the proposer states.
+ * It is NOT a proposal and must not be put before an approver as one. Someone who knows what the page shows
+ * has to state each such value first.
+ */
+export type NeedsConditionValue = {
+  line: number;
+  id: string;
+  /** Each condition whose value is the proposer's own: where it is read, and what the proposer suggested. */
+  conditions: { step: number; path: string; locator: Record<string, unknown>; suggestedValue: string; standing: typeof PROPOSERS_OWN_VALUE }[];
+  /** The binding as it would be if every suggested value were confirmed by someone who knows. Until then it is no draft. */
+  bindingIfConfirmed: Record<string, unknown>;
+  rationale: string;
+  questions: ConfirmationCode[];
+  notes: string[];
+};
+export type DraftOptions = {
+  /** How long the proposer is waited for, each time it is asked, in milliseconds. */
+  timeoutMs?: number;
+  /** For tests of the other ruling only. Left out, it is `CONDITION_VALUES_THAT_STAND`, and the command never gives it. */
+  conditionValuesThatStand?: readonly ConditionValueSource[];
+};
+export type DraftSet = {
+  /** Always this: a set of suggestions. Nothing in it is approved and nothing in it is evidence. */
+  kind: "suggestions-not-approved";
+  proposals: Drafted[];
+  /** Not proposals: each waits for a condition's value from someone who knows it. */
+  needsConditionValue: NeedsConditionValue[];
+  notProposed: NotProposed[];
+  rejected: Rejected[];
+  /** What was wrong with a reply as a whole, in fixed words. */
+  replyProblems: string[];
+  proposer: { kind: Proposer["kind"]; label: string; paid: false };
+  /** How often the proposer was handed back what was not kept: never more than once. */
+  repairRounds: 0 | 1;
+  /** The lines of the criteria text that hold text, counted. Each is in one of the four lists above. */
+  lines: number;
+  inputSha256: string;
+};
+export type DraftRefused = { refused: "input-not-accepted"; problems: string[] };
+
+// ---- the criteria text, line by line ---------------------------------------------
+
+export type CriteriaLine = {
+  /** Counted from 1, lines with nothing on them counted too. */
+  line: number;
+  start: number;
+  end: number;
+  text: string;
+  /** The numbers the line states, as the engine reads them, each with whether the engine's rules would take it as an expected value. */
+  numbers: { start: number; end: number; value: string; refusals: string[] }[];
+  /** Whether a check can be drafted for the line at all, and why not. */
+  standing: { ok: true } | { ok: false; reason: "no-number" | "not-an-equality" | "text-not-judged"; note: string };
+};
+
+const NOT_SCREENED = "the engine's rules could not be asked about it";
+type Screened = { ok: true; questions: ConfirmationCode[] } | { ok: false; reasons: string[] };
+
+/**
+ * Whether the engine would take a draft: the very questions an approval screen asks of the engine's rules, in
+ * their sequence, and then the two sets of rules the runner holds a check to before it carries it out (those
+ * that need the criteria text, and those about the journey), so that nothing is kept here that the runner would
+ * refuse outright. Both are asked of the binding and the text alone: no browser is had, and nothing is carried
+ * out. What only an approver can say is put in as nothing (no marks, no answers), and is not kept.
+ */
+function screened(draft: Record<string, unknown>, criteria: string): Screened {
+  try {
+    const shaped = BindingV2.safeParse({ ...draft, confirmations: [], affirmed: AFFIRMED, governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS }, interpretationSha256: "0".repeat(64) });
+    // Where it is wrong, and not the sentence of the shape's own: that can repeat what a proposer wrote.
+    if (!shaped.success) return { ok: false, reasons: shaped.error.issues.slice(0, 5).map((issue) => `${issue.path.map((part) => String(part).replace(/[^A-Za-z0-9]/g, "?").slice(0, 40)).join(".") || "the draft"}: not what a binding holds there (${issue.code})`) };
+    const asked = questionsOf(shaped.data, criteria);
+    if (!asked.ok) return { ok: false, reasons: asked.refusals };
+    const confirmed = BindingV2.safeParse({ ...shaped.data, confirmations: asked.questions });
+    if (!confirmed.success) return { ok: false, reasons: [QUESTION_REFUSALS.tooManyQuestions] };
+    const rendered = interpretationOf(confirmed.data, criteria);
+    if (!rendered.ok) return { ok: false, reasons: [rendered.refusal] };
+    const whole = { ...confirmed.data, interpretationSha256: rendered.sha256 };
+    const problems = FORMAT_2.problems(whole, criteria);
+    if (problems.length > 0) return { ok: false, reasons: problems };
+    const whenCarriedOut = [...criteriaProblems(whole, criteria), ...checkProblems(whole)];
+    if (whenCarriedOut.length > 0) return { ok: false, reasons: whenCarriedOut };
+    return { ok: true, questions: asked.questions.map((question) => question.code) };
+  } catch {
+    return { ok: false, reasons: [NOT_SCREENED] };
+  }
+}
+
+/** The refusals that say the text is not judged at all, and not that it words something other than an equality. */
+const NOT_JUDGED = new Set<string>([QUESTION_REFUSALS.notPlaced, QUESTION_REFUSALS.notPlain, QUESTION_REFUSALS.tooMuchAround, QUESTION_REFUSALS.notWholeLines, QUESTION_REFUSALS.markupBlocks, QUESTION_REFUSALS.valueNotNumber, QUESTION_REFUSALS.tooManyQuestions]);
+const WORDED = new Set<string>([QUESTION_REFUSALS.besideValue, QUESTION_REFUSALS.twoNumbers]);
+
+/** Everything of a draft that does not depend on what a proposer said. */
+function fixedFields(criteria: DraftInput["criteria"]) {
+  return {
+    formatVersion: 2,
+    snapshotId: criteria.revisionId,
+    snapshotSha256: criteria.sha256,
+    locale: DRAFT_DEFAULTS.locale,
+    timezone: DRAFT_DEFAULTS.timezone,
+    background: [],
+    tolerated: [],
+    settling: { ...DRAFT_DEFAULTS.settling },
+    comparison: { operator: "equals" },
+    safeguardVersion: SAFEGUARD_VERSION,
+    drawing: { ...DRAFT_DEFAULTS.drawing },
+    templateVersion: TEMPLATE_VERSION,
+  };
+}
+
+/**
+ * The lines of a criteria text that hold text, each with the numbers it states and what the engine's own rules
+ * say of it as the text of a check. The rules are asked with a stand-in for everything a proposer would
+ * choose, so that what is said here is said of the line and of nothing else. A line the rules refuse for every
+ * number it states has no draft, whatever a proposer says.
+ */
+export function criteriaLines(criteria: DraftInput["criteria"]): CriteriaLine[] {
+  const lines: CriteriaLine[] = [];
+  let offset = 0;
+  criteria.text.split("\n").forEach((raw, index) => {
+    const text = raw.replace(/\r$/, "");
+    const start = offset;
+    offset += raw.length + 1;
+    if (text.trim() === "") return;
+    const numbers = quotedNumbers(text).map((number) => {
+      const value = number.text.replaceAll(",", "");
+      // A stand-in reading: an amount in whole units for a number written with decimals, a plain number otherwise.
+      const reading = { path: "/", locator: { by: "testid", value: "stand-in" }, ...(value.includes(".") ? { valueKind: "amount", unit: "currency-units" } : { valueKind: "number", unit: "plain" }) };
+      const probe = { ...fixedFields(criteria), id: "stand-in", quote: { start, end: start + text.length }, setup: { kind: "fresh-browser" }, steps: [{ kind: "see", reading, expected: { from: "literal", value: "0" } }], observation: reading, expected: { start: number.start, end: number.end, value } };
+      const found = screened(probe, criteria.text);
+      return { start: number.start, end: number.end, value, refusals: found.ok ? [] : found.reasons };
+    });
+    let standing: CriteriaLine["standing"] = { ok: true };
+    if (numbers.length === 0) standing = { ok: false, reason: "no-number", note: "the line states no number, as the engine reads numbers" };
+    else if (numbers.every((number) => number.refusals.length > 0)) {
+      const said = [...new Set(numbers.flatMap((number) => number.refusals))].sort();
+      // A wording the engine refuses: one of its sentences about what a text words, or about what stands beside a value.
+      const worded = said.some((refusal) => WORDED.has(refusal) || (!NOT_JUDGED.has(refusal) && / words | puts a word | names a condition /.test(refusal)));
+      standing = { ok: false, reason: worded ? "not-an-equality" : "text-not-judged", note: `the engine's rules refuse it: ${said.slice(0, 4).join("; ")}` };
+    }
+    lines.push({ line: index + 1, start, end: start + text.length, text, numbers, standing });
+  });
+  return lines;
+}
+
+// ---- a reply, as plain data -------------------------------------------------------
+
+class NotPlain extends Error {}
+const REFUSED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/**
+ * A copy of a value as plain data, or nothing: texts, finite numbers, true and false, lists, and objects with
+ * no prototype of their own and no property that is computed when it is read. Nothing of the value is called,
+ * and no more of it is looked at than the limits allow, so a value that refers to itself ends here too.
+ */
+function plainCopy(value: unknown, budget: { left: number }, depth = 0): unknown {
+  if (--budget.left < 0 || depth > DRAFT_LIMITS.entryDepth) throw new NotPlain();
+  if (value === null || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new NotPlain();
+    return value;
+  }
+  if (typeof value === "string") {
+    if (value.length > DRAFT_LIMITS.replyText) throw new NotPlain();
+    return value;
+  }
+  if (typeof value !== "object") throw new NotPlain();
+  if (Array.isArray(value)) {
+    const length: unknown = value.length;
+    if (typeof length !== "number" || !Number.isSafeInteger(length) || length > DRAFT_LIMITS.replyEntries) throw new NotPlain();
+    const list: unknown[] = [];
+    for (let at = 0; at < length; at++) list.push(plainCopy(held(value, String(at)), budget, depth + 1));
+    return list;
+  }
+  const kind = Object.getPrototypeOf(value) as unknown;
+  if (kind !== Object.prototype && kind !== null) throw new NotPlain();
+  const keys = Reflect.ownKeys(value);
+  if (keys.length > 40) throw new NotPlain();
+  const copy: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (typeof key !== "string" || REFUSED_KEYS.has(key)) throw new NotPlain();
+    copy[key] = plainCopy(held(value, key), budget, depth + 1);
+  }
+  return copy;
+}
+/** What an object holds under a key, without running anything of the object's: a property that is computed is no data. */
+function held(value: object, key: string): unknown {
+  const property = Object.getOwnPropertyDescriptor(value, key);
+  if (property === undefined || !("value" in property) || property.enumerable !== true) throw new NotPlain();
+  return property.value as unknown;
+}
+
+const REPLY = {
+  none: "the proposer gave no reply",
+  notRead: "the reply is not plain data with a list of proposals and a list of what was not proposed, and nothing else",
+  tooMany: "the reply holds more entries than are read",
+  saidNotRead: "an entry of what was not proposed could not be read, and was passed over",
+  notHandedBack: "the repair named a proposal that was not handed back, which was passed over",
+  late: "the proposer did not answer in the time it was given",
+} as const;
+
+/** The two lists of a reply, each entry still as it was given, or why there are none. Nothing of an entry is read here. */
+function listsOf(reply: unknown): { proposals: unknown[]; said: unknown[] } | { problem: string } {
+  try {
+    if (typeof reply !== "object" || reply === null || Array.isArray(reply)) return { problem: REPLY.notRead };
+    const kind = Object.getPrototypeOf(reply) as unknown;
+    const keys = Reflect.ownKeys(reply);
+    if ((kind !== Object.prototype && kind !== null) || keys.length !== 2 || !keys.includes("proposals") || !keys.includes("notProposed")) return { problem: REPLY.notRead };
+    const lists: unknown[][] = [];
+    for (const key of ["proposals", "notProposed"]) {
+      const list = held(reply, key);
+      if (!Array.isArray(list)) return { problem: REPLY.notRead };
+      const length: unknown = list.length;
+      if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) return { problem: REPLY.notRead };
+      if (length > DRAFT_LIMITS.replyEntries) return { problem: REPLY.tooMany };
+      const entries: unknown[] = [];
+      for (let at = 0; at < length; at++) {
+        // An entry that cannot even be taken out of the list is one that cannot be read: said of it, below.
+        try {
+          entries.push(held(list, String(at)));
+        } catch {
+          entries.push(undefined);
+        }
+      }
+      lists.push(entries);
+    }
+    return { proposals: lists[0]!, said: lists[1]! };
+  } catch {
+    return { problem: REPLY.notRead };
+  }
+}
+
+// ---- one proposal, judged ----------------------------------------------------------
+
+const WHY = {
+  notPlain: "it is not plain data within the limits of a proposal",
+  noLine: "it names a line the criteria text does not hold, or one with nothing on it",
+  lineRefused: "the line it names is one the engine's rules take for no check",
+  noNumber: "it names a number its line does not state",
+  whichNumber: "it does not say which number of its line is expected, and the line states several",
+  rationale: "its reason is not plain text: it holds a line break or characters that are not seen",
+  sameId: "its id is the id of another proposal",
+  noFixture: "it names a setup that was not offered",
+  noKeyPlace: "the setup it names has no place for the engine's key of the run",
+  offPage: (what: string) => `${what} names a page that is not in the inventory, or one nothing was taken of`,
+  offElement: (what: string) => `${what} names an element that is not in the inventory for its page`,
+  notAValue: (what: string) => `${what} reads an element the inventory does not list as showing a number or an amount`,
+  notAUnit: (what: string) => `${what} gives a unit of money for an element the inventory lists as showing a plain number`,
+  notAField: (what: string) => `${what} types into an element the inventory does not list as a field`,
+  notPressed: (what: string) => `${what} presses an element the inventory does not list as a button or a link`,
+  secretLiteral: (what: string) => `${what} types a text of its own into a field for a secret`,
+  noField: (what: string) => `${what} types a value its setup is not said to give back`,
+  conditionLine: (what: string) => `${what} takes its value from a line, or a number of a line, that the criteria text does not hold or the engine's rules do not take`,
+  noCondition: "it has no condition whose element is in the inventory: no step sees a value before the final observation",
+  overCap: "more proposals stood than the most that was asked for, and this one came after them",
+} as const;
+
+/** The words by which a field says it is one for a secret, where a page did not mark it as one: the engine's own words for such fields. */
+const SECRET_WORDS = /pass(word|phrase)?|secret|token|api[-_]?key|credential/i;
+
+const locatorKey = (locator: ListedLocator) => JSON.stringify(locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name]);
+
+type Context = { stands: readonly ConditionValueSource[]; input: DraftInput; lines: CriteriaLine[]; byLine: Map<number, CriteriaLine>; pages: Map<string, Map<string, Listed>> };
+type Kept = Drafted & { id: string; at: number; ownValues: NeedsConditionValue["conditions"] };
+type Judged = { kept?: Kept; rejected?: Rejected };
+
+/** Builds the binding a proposal stands for, and keeps it or says why not. Every word of a reason is this file's or the engine's. */
+function judged(entry: unknown, index: number, context: Context): Judged {
+  const stand = `proposal-${index + 1}`;
+  let copy: unknown;
+  try {
+    copy = plainCopy(entry, { left: DRAFT_LIMITS.entryValues });
+  } catch {
+    return { rejected: { id: stand, reasons: [WHY.notPlain] } };
+  }
+  const named = typeof copy === "object" && copy !== null && !Array.isArray(copy) ? (copy as Record<string, unknown>) : {};
+  // A name is repeated only if it is one a binding could have: nothing else of a proposal is ever repeated.
+  const id = typeof named.id === "string" && NAME.test(named.id) ? named.id : stand;
+  const line = typeof named.line === "number" && context.byLine.has(named.line) ? named.line : undefined;
+  const rejected = (reasons: string[]): Judged => ({ rejected: { id, ...(line === undefined ? {} : { line }), reasons: [...new Set(reasons)].slice(0, 20) } });
+
+  const parsed = Proposal.safeParse(copy);
+  if (!parsed.success) return rejected(parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.map((part) => String(part).replace(/[^A-Za-z0-9]/g, "?").slice(0, 40)).join(".") || "the proposal"}: not what a proposal holds there (${issue.code})`));
+  const proposal = parsed.data;
+  const quoted = context.byLine.get(proposal.line);
+  if (quoted === undefined) return rejected([WHY.noLine]);
+  if (!quoted.standing.ok) return rejected([WHY.lineRefused]);
+
+  const reasons: string[] = [];
+  const notes: string[] = [];
+  const ownValues: NeedsConditionValue["conditions"] = [];
+  if (!seenText(proposal.rationale) || /[\n\r]/.test(proposal.rationale)) reasons.push(WHY.rationale);
+  if (proposal.number === undefined && quoted.numbers.length > 1) reasons.push(WHY.whichNumber);
+  const expected = quoted.numbers[(proposal.number ?? 1) - 1];
+  if (expected === undefined) reasons.push(WHY.noNumber);
+
+  // The setup: a new browser, or one the caller offered, written as the caller gave it.
+  let setup: Record<string, unknown> = { kind: "fresh-browser" };
+  let fields: readonly string[] = [];
+  if (proposal.setup.kind === "fixture") {
+    const name = proposal.setup.name;
+    const offered = context.input.fixtures.find((fixture) => fixture.name === name);
+    if (offered === undefined) reasons.push(WHY.noFixture);
+    else if (!offered.body.includes(FIXTURE_KEY_PLACEHOLDER)) reasons.push(WHY.noKeyPlace);
+    else {
+      setup = { kind: "fixture", method: offered.method, path: offered.path, body: offered.body };
+      fields = offered.fields;
+    }
+  }
+
+  const element = (what: string, path: string, locator: ListedLocator): Listed | undefined => {
+    const page = context.pages.get(path);
+    if (page === undefined) return void reasons.push(WHY.offPage(what));
+    const listed = page.get(locatorKey(locator));
+    if (listed === undefined) return void reasons.push(WHY.offElement(what));
+    return listed;
+  };
+  /** A reading of an element the inventory lists as a place a value is shown, in the kind and unit that listing allows. */
+  const reading = (what: string, read: { path: string; locator: ListedLocator; unit?: "currency-units" | "currency-hundredths" }) => {
+    const listed = element(what, read.path, read.locator);
+    if (listed !== undefined && listed.kind !== "number" && listed.kind !== "amount") reasons.push(WHY.notAValue(what));
+    if (listed?.kind === "number" && read.unit !== undefined) reasons.push(WHY.notAUnit(what));
+    const amount = listed?.kind === "amount";
+    return { path: read.path, locator: read.locator, valueKind: amount ? "amount" : "number", unit: amount ? (read.unit ?? "currency-units") : "plain" };
+  };
+
+  let sees = 0;
+  const steps = proposal.steps.map((step, at): Record<string, unknown> => {
+    const what = `step ${at + 1}`;
+    switch (step.kind) {
+      case "open":
+        if (!context.pages.has(step.path)) reasons.push(WHY.offPage(what));
+        return { kind: "open", path: step.path };
+      case "fill": {
+        const listed = element(what, step.path, step.locator);
+        if (listed !== undefined && listed.kind !== "field") reasons.push(WHY.notAField(what));
+        if (step.value.from === "literal") {
+          const words = `${step.locator.by === "testid" ? step.locator.value : step.locator.name} ${listed?.nearbyText ?? ""}`;
+          if (listed?.secretField === true || SECRET_WORDS.test(words)) reasons.push(WHY.secretLiteral(what));
+          return { kind: "fill", path: step.path, locator: step.locator, value: { from: "literal", text: step.value.text } };
+        }
+        if (!fields.includes(step.value.field)) reasons.push(WHY.noField(what));
+        return { kind: "fill", path: step.path, locator: step.locator, value: { from: "fixture", field: step.value.field } };
+      }
+      case "act": {
+        const listed = element(what, step.path, step.locator);
+        if (listed !== undefined && listed.kind !== "button" && listed.kind !== "link") reasons.push(WHY.notPressed(what));
+        if (step.expects.write === "one" && !context.pages.has(step.expects.path)) reasons.push(WHY.offPage(`${what}, for the write it expects,`));
+        return { kind: "act", path: step.path, locator: step.locator, expects: step.expects.write === "one" ? { write: "one", method: step.expects.method, path: step.expects.path } : { write: "none" } };
+      }
+      case "see": {
+        const before = reasons.length;
+        const read = reading(what, step);
+        if (reasons.length === before) sees += 1;
+        let value: Record<string, unknown>;
+        if (step.value.from === "quote") {
+          const number = quoted.numbers[step.value.number - 1];
+          if (number === undefined) reasons.push(WHY.noNumber);
+          value = { from: "quote", start: number?.start ?? 0, end: number?.end ?? 0, value: number?.value ?? "" };
+        } else if (step.value.from === "line") {
+          const other = context.byLine.get(step.value.line);
+          const number = other?.numbers[step.value.number - 1];
+          if (other === undefined || other.line === quoted.line || !other.standing.ok || number === undefined || number.refusals.length > 0) reasons.push(WHY.conditionLine(what));
+          else notes.push(`The value of the condition in step ${at + 1} is the number line ${other.line} of the criteria text states. The check carries it as a value of its own: the text to approve says of it that it is not from the criteria text, since it is not from the quoted line.`);
+          value = { from: "literal", value: number?.value ?? "" };
+        } else {
+          notes.push(`The value of the condition in step ${at + 1} is the proposer's own. It is not from the criteria text, and nothing here holds it against anything: what a page shows is not in an inventory.`);
+          if (!context.stands.includes("literal")) ownValues.push({ step: at + 1, path: step.path, locator: { ...step.locator }, suggestedValue: step.value.value, standing: PROPOSERS_OWN_VALUE });
+          value = { from: "literal", value: step.value.value };
+        }
+        return { kind: "see", reading: read, expected: value };
+      }
+    }
+  });
+  const observation = reading("the observation", proposal.observation);
+  if (sees === 0) reasons.push(WHY.noCondition);
+  if (reasons.length > 0 || expected === undefined) return rejected(reasons);
+
+  const binding: Record<string, unknown> = {
+    ...fixedFields(context.input.criteria),
+    id: proposal.id,
+    quote: { start: quoted.start, end: quoted.end },
+    setup,
+    steps,
+    observation,
+    expected: { start: expected.start, end: expected.end, value: expected.value },
+  };
+  const found = screened(binding, context.input.criteria.text);
+  if (!found.ok) return rejected(found.reasons);
+  return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions: found.questions, notes, ownValues } };
+}
+
+type Round = { kept: Kept[]; rejected: Rejected[]; said: Map<number, NotProposed>; problems: string[] };
+
+/** One reply, judged entry by entry. `only`: in a repair, the ids that were handed back; anything else is passed over. */
+function round(reply: unknown, context: Context, only?: ReadonlySet<string>): Round {
+  const out: Round = { kept: [], rejected: [], said: new Map(), problems: [] };
+  const lists = listsOf(reply);
+  if ("problem" in lists) return { ...out, problems: [lists.problem] };
+  const ids = new Set<string>();
+  lists.proposals.forEach((entry, index) => {
+    const one = judged(entry, index, context);
+    const id = one.kept?.id ?? one.rejected!.id;
+    if (only !== undefined && !only.has(id)) {
+      if (!out.problems.includes(REPLY.notHandedBack)) out.problems.push(REPLY.notHandedBack);
+      return;
+    }
+    // One name, one proposal: the first of a name is judged as it is, and each later one is refused under a name of its own.
+    if (ids.has(id)) return void out.rejected.push({ id: `proposal-${index + 1}`, ...(one.kept ? { line: one.kept.line } : one.rejected!.line === undefined ? {} : { line: one.rejected!.line }), reasons: [WHY.sameId] });
+    ids.add(id);
+    if (one.kept) out.kept.push(one.kept);
+    else out.rejected.push(one.rejected!);
+  });
+  for (const entry of lists.said) {
+    let said: z.infer<typeof Said> | undefined;
+    try {
+      const parsed = Said.safeParse(plainCopy(entry, { left: 20 }));
+      if (parsed.success && context.byLine.has(parsed.data.line) && seenText(parsed.data.note) && !/[\n\r]/.test(parsed.data.note)) said = parsed.data;
+    } catch {
+      said = undefined;
+    }
+    if (said === undefined) {
+      if (!out.problems.includes(REPLY.saidNotRead)) out.problems.push(REPLY.saidNotRead);
+    } else if (!out.said.has(said.line)) out.said.set(said.line, { line: said.line, reason: said.reason, note: said.note, by: "proposer" });
+  }
+  return out;
+}
+
+// ---- the whole ---------------------------------------------------------------------
+
+const INPUT_DOMAIN = "releaseproof-draft-input-v1";
+
+/**
+ * The hash of what a draft set was made from: the criteria's id and hash, every field of the inventory and of
+ * each setup in a fixed sequence, and the most proposals asked for, written as JSON after a first member that
+ * says what is hashed. Two inputs with the same hash are the same input.
+ */
+export function draftInputSha256(input: DraftInput): string {
+  const locator = (one: ListedLocator) => (one.by === "testid" ? ["testid", one.value] : ["role", one.role, one.name]);
+  return sha256Hex(
+    JSON.stringify([
+      INPUT_DOMAIN,
+      [input.criteria.revisionId, input.criteria.sha256],
+      [input.inventory.origin, input.inventory.sha256, input.inventory.pages.map((page) => [page.path, page.title, page.elements.map((element) => [locator(element.locator), element.kind, element.nearbyText, element.secretField]), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null])],
+      input.fixtures.map((fixture) => [fixture.name, fixture.method, fixture.path, fixture.body, fixture.fields]),
+      input.maxProposals,
+    ]),
+  );
+}
+
+function frozen<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) frozen(inner);
+  }
+  return value;
+}
+
+/** What is wrong with what drafts were asked for, or the input as it is used: read by its shape, with nothing kept that the shape does not name. */
+function admitted(input: unknown): { input: DraftInput; lines: CriteriaLine[] } | { problems: string[] } {
+  let read: ReturnType<typeof DraftInputShape.safeParse>;
+  try {
+    read = DraftInputShape.safeParse(input);
+  } catch {
+    return { problems: ["what drafts were asked for could not be read"] };
+  }
+  if (!read.success) return { problems: read.error.issues.slice(0, 10).map((issue) => `${issue.path.map((part) => String(part).replace(/[^A-Za-z0-9]/g, "?").slice(0, 40)).join(".") || "the input"}: not what is asked for there (${issue.code})`) };
+  const problems: string[] = [];
+  const { criteria, inventory, fixtures } = read.data;
+  if (LONE_HALF.test(criteria.text)) problems.push("the criteria text is not well-formed text");
+  else if (sha256Hex(criteria.text) !== criteria.sha256) problems.push("the criteria text is not the text its hash was taken of");
+  if (new Set(inventory.pages.map((page) => page.path)).size !== inventory.pages.length) problems.push("the inventory holds a page twice");
+  if (inventory.pages.some((page) => new Set(page.elements.map((element) => locatorKey(element.locator))).size !== page.elements.length)) problems.push("the inventory holds an element twice on one page");
+  if (new Set(fixtures.map((fixture) => fixture.name)).size !== fixtures.length) problems.push("two setups have the same name");
+  if (problems.length > 0) return { problems };
+  if (criteria.text.split("\n").filter((line) => line.trim() !== "").length > DRAFT_LIMITS.lines) return { problems: [`the criteria text holds more lines with text than drafts are made for (${DRAFT_LIMITS.lines})`] };
+  return { input: read.data, lines: criteriaLines(criteria) };
+}
+
+const NO_ANSWER = "the proposer said nothing of this line";
+const LATE = Symbol("late");
+
+/**
+ * Drafts checks for a criteria text from a page inventory, with a proposer. What comes back is a set of
+ * suggestions: each kept one is a format-2 binding as a proposal carries it, which the engine's own rules for
+ * approval have nothing against and which names nothing that is not in the inventory. Every line of the
+ * criteria text that holds text is accounted for: it has a draft, or a reason why not, or a proposal that was
+ * not kept.
+ *
+ * It does not throw for anything a proposer does or says. A proposer is asked once, and once more, at most,
+ * for the proposals that were not kept, if it can repair. Each time it is waited for no longer than
+ * `timeoutMs`: one that has not answered by then has said nothing.
+ */
+export async function draftChecks(input: DraftInput, proposer: Proposer, options: DraftOptions = {}): Promise<DraftSet | DraftRefused> {
+  const read = admitted(input);
+  if ("problems" in read) return { refused: "input-not-accepted", problems: read.problems };
+  let kind: unknown;
+  let label: unknown;
+  let paid: unknown;
+  try {
+    ({ kind, label, paid } = proposer);
+  } catch {
+    kind = undefined;
+  }
+  if ((kind !== "fixture" && kind !== "rules" && kind !== "model") || typeof label !== "string" || label.length > 200 || !seenText(label)) return { refused: "input-not-accepted", problems: ["the proposer does not say what it is"] };
+  // Nothing here asks a proposer that costs money: that is a decision of its own, taken elsewhere, by a person.
+  if (paid !== false) return { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked here"] };
+
+  let timeoutMs: unknown;
+  let standing: unknown;
+  try {
+    ({ timeoutMs, conditionValuesThatStand: standing } = options);
+  } catch {
+    return { refused: "input-not-accepted", problems: ["how drafts were asked for could not be read"] };
+  }
+  if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DRAFT_LIMITS.mostAnswerMs)) return { refused: "input-not-accepted", problems: [`the time a proposer is waited for must be a whole number of milliseconds, from 1 to ${DRAFT_LIMITS.mostAnswerMs}`] };
+  const waited = (timeoutMs as number | undefined) ?? DRAFT_LIMITS.answerMs;
+  const stands = Array.isArray(standing) ? (["quote", "line", "literal"] as const).filter((source) => standing.includes(source)) : CONDITION_VALUES_THAT_STAND;
+
+  const context: Context = {
+    stands,
+    input: frozen(read.input),
+    lines: read.lines,
+    byLine: new Map(read.lines.map((line) => [line.line, line])),
+    pages: new Map(read.input.inventory.pages.filter((page) => page.notTaken === undefined).map((page) => [page.path, new Map(page.elements.map((element) => [locatorKey(element.locator), element]))])),
+  };
+  const nothing = (problem: string): Round => ({ kept: [], rejected: [], said: new Map(), problems: [problem] });
+  // Waited for, and no longer than the time given: a proposer that never answers has said nothing. (What it was
+  // doing is left to itself; nothing it says later is read.)
+  const asked = async (ask: () => unknown, only?: ReadonlySet<string>): Promise<Round> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const late = new Promise<typeof LATE>((resolve) => (timer = setTimeout(() => resolve(LATE), waited)));
+      const reply = await Promise.race([Promise.resolve().then(ask), late]);
+      return reply === LATE ? nothing(REPLY.late) : round(reply, context, only);
+    } catch {
+      return nothing(REPLY.none);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const first = await asked(() => proposer.propose(context.input));
+  let { kept, rejected } = first;
+  const said = first.said;
+  const problems = [...first.problems];
+  let repairRounds: 0 | 1 = 0;
+  // Once, and only for what was not kept. What a repair says of anything else is passed over.
+  const back = rejected.filter((one) => !one.reasons.includes(WHY.sameId));
+  let repair: unknown;
+  try {
+    repair = proposer.repair;
+  } catch {
+    repair = undefined;
+  }
+  if (back.length > 0 && typeof repair === "function") {
+    repairRounds = 1;
+    const names = new Set(back.map((one) => one.id));
+    const second = await asked(() => (repair as NonNullable<Proposer["repair"]>).call(proposer, context.input, frozen(back.map((one) => ({ ...one, reasons: [...one.reasons] })))), names);
+    for (const problem of second.problems) if (!problems.includes(problem)) problems.push(problem);
+    const answered = new Set([...second.kept.map((one) => one.id), ...second.rejected.map((one) => one.id)]);
+    kept = [...kept, ...second.kept];
+    // What the repair said nothing of stays refused for its first reasons; what it tried again is refused for the new ones.
+    rejected = [...rejected.filter((one) => !answered.has(one.id) || !names.has(one.id)), ...second.rejected];
+    for (const [line, entry] of second.said) if (!said.has(line)) said.set(line, entry);
+  }
+
+  // One sequence, whatever sequence a reply had: by line, by the place of the expected value, by name.
+  const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  kept.sort((a, b) => a.line - b.line || a.at - b.at || byName(a.id, b.id));
+  // What rests on a value of the proposer's own is no proposal: it is listed apart, and takes no place among the proposals.
+  const waiting = kept.filter((one) => one.ownValues.length > 0);
+  kept = kept.filter((one) => one.ownValues.length === 0);
+  const most = Math.min(context.input.maxProposals, DRAFT_LIMITS.proposals);
+  for (const over of kept.slice(most)) rejected.push({ id: over.id, line: over.line, reasons: [WHY.overCap] });
+  kept = kept.slice(0, most);
+  rejected.sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || byName(a.id, b.id));
+
+  const drafted = new Set([...kept, ...waiting].map((one) => one.line));
+  const refused = new Set(rejected.flatMap((one) => (one.line === undefined ? [] : [one.line])));
+  const notProposed: NotProposed[] = [];
+  for (const line of context.lines) {
+    if (drafted.has(line.line)) continue;
+    // What code knows of a line is said by code, whatever a proposer said of it.
+    if (!line.standing.ok) notProposed.push({ line: line.line, reason: line.standing.reason, note: line.standing.note, by: "code" });
+    else if (said.has(line.line)) notProposed.push(said.get(line.line)!);
+    else if (!refused.has(line.line)) notProposed.push({ line: line.line, reason: "no-answer", note: NO_ANSWER, by: "code" });
+  }
+
+  return {
+    kind: "suggestions-not-approved",
+    proposals: kept.map(({ line, binding, rationale, questions, notes }) => ({ line, binding, rationale, questions, notes })),
+    needsConditionValue: waiting.map(({ line, id, ownValues, binding, rationale, questions, notes }) => ({ line, id, conditions: ownValues, bindingIfConfirmed: binding, rationale, questions, notes })),
+    notProposed,
+    rejected,
+    replyProblems: problems,
+    proposer: { kind: kind as Proposer["kind"], label, paid: false },
+    repairRounds,
+    lines: context.lines.length,
+    inputSha256: draftInputSha256(context.input),
+  };
+}
+
+// ---- two proposers that cost nothing ------------------------------------------------
+
+/**
+ * Replays a reply that was recorded earlier, and, if one was recorded, a reply to the one repair. Nothing is
+ * asked of anything: what it gives back is what it was handed, which is judged like any other reply.
+ */
+export class FixtureProposer implements Proposer {
+  readonly kind = "fixture" as const;
+  readonly label = "recorded suggestions, no live model";
+  readonly paid = false as const;
+  readonly repair?: Proposer["repair"];
+  constructor(
+    private readonly recordedReply: unknown,
+    recordedRepair?: unknown,
+  ) {
+    if (recordedRepair !== undefined) this.repair = () => Promise.resolve(recordedRepair);
+  }
+  propose(): Promise<unknown> {
+    return Promise.resolve(this.recordedReply);
+  }
+}
+
+/** Words that say nothing about which element a line is read from. */
+const PASSED_OVER = new Set(["the", "an", "of", "is", "are", "as", "in", "on", "to", "for", "and", "or", "at", "by", "be", "it", "its", "this", "that", "has", "have", "show", "shown", "page", "there", "which", "was", "were", "will"]);
+/** Words that say a state must first be brought about: steps, which this proposer does not write. */
+const STATE_FIRST = /\b(?:after|before|when|whenever|once|with|while|having|given|if|then|during|following|upon|until)\b/i;
+
+/** The words of a text, as this proposer compares them: letters only, in lower case, a plural's last "s" taken off, and the words above passed over. */
+function wordsOf(text: string): Set<string> {
+  const words = text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z]+/g) ?? [];
+  return new Set(words.map((word) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word)).filter((word) => word.length > 1 && !PASSED_OVER.has(word)));
+}
+
+/**
+ * A proposer with no model: for a line that states one number, the one element whose words fit the line's
+ * words best. It drafts only checks that open one page and do nothing on it, and it is here as a baseline that
+ * costs nothing and can be read through, not because it drafts well.
+ *
+ * How it chooses, for each line with text that the engine's rules take and that states exactly one number:
+ *   1. A line that words a state to be brought about first ("after", "with", "when", "once", "if" and their
+ *      like) is not drafted: `unsupported-step`.
+ *   2. The line's words are compared with the words of every listed element that shows a number (for a number
+ *      written with decimals or with a sign of money before it: an amount). An element's words are those of
+ *      its locator and of the text near it. A word of the line that begins with "un" or "non" and whose rest
+ *      is a word of some element is read as "not" and that word.
+ *   3. Elements are ranked by: more words in common with the line; then more words of the line in the title
+ *      and path of the element's page; then fewer words of the element that the line does not have. No word in
+ *      common: `no-element`. More than one element ranked first: `ambiguous-element`.
+ *   4. A check must have a condition, and a condition must state the value that is to be seen. An inventory
+ *      holds no value a page shows. So the only value this proposer can state is one the criteria text states:
+ *      the number of another line, chosen for another element OF THE SAME PAGE by these same rules. The nearest
+ *      such line is taken (the earlier one of two equally near). Where there is none: `no-condition-value`.
+ */
+export class RulesProposer implements Proposer {
+  readonly kind = "rules" as const;
+  readonly label = "rules of the engine's own, no model";
+  readonly paid = false as const;
+
+  propose(input: DraftInput): Promise<unknown> {
+    const lines = criteriaLines(input.criteria);
+    const pages = input.inventory.pages.filter((page) => page.notTaken === undefined);
+    const listed = pages.flatMap((page) => {
+      const ofPage = wordsOf(`${page.title} ${page.path}`);
+      return page.elements.filter((element) => element.kind === "number" || element.kind === "amount").map((element) => ({ page, element, ofPage, words: wordsOf(`${element.locator.by === "testid" ? element.locator.value : element.locator.name} ${element.nearbyText}`) }));
+    });
+    const known = new Set(listed.flatMap((one) => [...one.words]));
+
+    type Choice = { one: (typeof listed)[number]; common: number; ofPage: number } | { reason: "no-element" | "ambiguous-element" | "unsupported-step"; note: string };
+    const chosen = new Map<number, Choice>();
+    for (const line of lines) {
+      if (!line.standing.ok) continue;
+      if (line.numbers.length !== 1) {
+        chosen.set(line.line, { reason: "unsupported-step", note: "the line states several numbers, and these rules draft for a line that states one" });
+        continue;
+      }
+      if (STATE_FIRST.test(line.text)) {
+        chosen.set(line.line, { reason: "unsupported-step", note: "the line words a state that steps would have to bring about, and these rules draft only checks that open one page and do nothing on it" });
+        continue;
+      }
+      const number = line.numbers[0]!;
+      const amount = number.value.includes(".") || /[$£€]\s*$/.test(line.text.slice(0, number.start));
+      const said = wordsOf(line.text);
+      for (const word of [...said]) {
+        const parts = /^(?:un|non)([a-z]{4,})$/.exec(word);
+        if (parts && !known.has(word) && known.has(parts[1]!)) {
+          said.add("not");
+          said.add(parts[1]!);
+        }
+      }
+      const ranked = listed
+        .filter((one) => one.element.kind === (amount ? "amount" : "number"))
+        .map((one) => ({ one, common: [...one.words].filter((word) => said.has(word)).length, ofPage: [...one.ofPage].filter((word) => said.has(word)).length, apart: [...one.words].filter((word) => !said.has(word)).length }))
+        .filter((rank) => rank.common > 0)
+        .sort((a, b) => b.common - a.common || b.ofPage - a.ofPage || a.apart - b.apart);
+      const best = ranked[0];
+      if (best === undefined) chosen.set(line.line, { reason: "no-element", note: "no listed element that shows such a value has a word in common with the line" });
+      else if (ranked.filter((rank) => rank.common === best.common && rank.ofPage === best.ofPage && rank.apart === best.apart).length > 1) chosen.set(line.line, { reason: "ambiguous-element", note: "more than one listed element fits the line's words equally well" });
+      else chosen.set(line.line, { one: best.one, common: best.common, ofPage: best.ofPage });
+    }
+
+    const proposals: unknown[] = [];
+    const notProposed: unknown[] = [];
+    for (const line of lines) {
+      const choice = chosen.get(line.line);
+      if (choice === undefined) continue;
+      if ("reason" in choice) {
+        notProposed.push({ line: line.line, reason: choice.reason, note: choice.note });
+        continue;
+      }
+      // The condition: the number another line states for another element of the same page. The nearest such line.
+      const others = lines
+        .flatMap((other) => {
+          const theirs = chosen.get(other.line);
+          return other.line !== line.line && theirs !== undefined && "one" in theirs && theirs.one.page === choice.one.page && theirs.one.element !== choice.one.element ? [{ other, element: theirs.one.element }] : [];
+        })
+        .sort((a, b) => Math.abs(a.other.line - line.line) - Math.abs(b.other.line - line.line) || a.other.line - b.other.line);
+      const condition = others[0];
+      if (condition === undefined) {
+        notProposed.push({ line: line.line, reason: "no-condition-value", note: "an element was found for the line, and no other line of the criteria text states a number for another element of the same page. A check must see a stated value on the way, and what a page shows is not in an inventory" });
+        continue;
+      }
+      proposals.push({
+        line: line.line,
+        id: `line-${line.line}`,
+        setup: { kind: "fresh-browser" },
+        steps: [{ kind: "see", path: choice.one.page.path, locator: condition.element.locator, value: { from: "line", line: condition.other.line, number: 1 } }],
+        observation: { path: choice.one.page.path, locator: choice.one.element.locator },
+        rationale: `Rules, no model. The element was chosen by its words: ${choice.common} in common with line ${line.line}, ${choice.ofPage} of the line's words in its page's title and path. The condition is the number line ${condition.other.line} states, read in the element these rules chose for that line on the same page. Nobody has looked at the page.`,
+      });
+    }
+    return Promise.resolve({ proposals, notProposed });
+  }
+}
