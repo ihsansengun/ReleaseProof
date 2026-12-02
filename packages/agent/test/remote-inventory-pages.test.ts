@@ -573,7 +573,16 @@ describe("pages looked at in the protected browser", { skip }, () => {
          <p>Shown <span data-testid="spanned" aria-label="zqspan" style="opacity:0">x</span></p>
          <input type="submit" value="Send now">
          <label for="empty">Empty</label><input id="empty" placeholder="Your town">
-         <button aria-label="Close panel">x</button>`,
+         <button aria-label="Close panel">x</button>
+         <input type="password" role="button" value="zqrolepassword" data-testid="rolepassword">
+         <input role="button" value="zqroletext" aria-label="Pay">
+         <input type="number" role="button" value="zqrolenumber" data-testid="rolenumber">
+         <button aria-hidden="true" aria-label="zqariahidden">z</button>
+         <style>#see::placeholder { color: transparent }</style><label for="see">Unseen hint</label><input id="see" placeholder="zqclearplaceholder">
+         <div data-testid="sronly"><template shadowrootmode="open"><div style="position:absolute;width:1px;height:1px;overflow:hidden"><slot></slot></div><p>s</p></template><span>zqslotreader</span><button aria-label="zqslotlabel">q</button></div>
+         <div data-testid="slotclip"><template shadowrootmode="open"><div style="clip-path:inset(50%)"><slot></slot></div></template><span>zqslotclip</span></div>
+         <section><h2>Keys</h2><x-fold><template shadowrootmode="open"><details><summary>Show</summary><slot></slot></details></template>zqslotfolded</x-fold><button>Copy key</button></section>
+         <div data-testid="slotshown"><template shadowrootmode="open"><div><slot></slot></div></template><span>Slotted and shown</span></div>`,
       ),
     });
     try {
@@ -585,6 +594,10 @@ describe("pages looked at in the protected browser", { skip }, () => {
       const listed = page!.elements.map(locatorOf);
       for (const name of ["button:Send now", "button:Close panel"]) assert.ok(listed.includes(name), `${name} of ${listed.join(", ")}`);
       assert.ok(page!.elements.some((element) => element.nearbyText.includes("Your town")), "a shown placeholder is taken");
+      // An input that states the role of a button is a field unless its type is a button's: nothing it holds is taken.
+      assert.equal(page!.elements.find((element) => locatorOf(element) === "testid:rolepassword")?.kind, "field");
+      // Text placed into a shadow tree is judged by where the tree draws it, and is taken where that is drawn.
+      assert.ok(page!.elements.some((element) => element.nearbyText.includes("Slotted and shown")), "slotted text that is drawn is taken");
     } finally {
       await close(standin.server);
     }

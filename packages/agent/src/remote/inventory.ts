@@ -272,7 +272,12 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       return style.display !== "none" && style.visibility === "visible" && style.contentVisibility !== "hidden" && !(Number(style.opacity) <= 0.01) && style.clipPath === "none" && (style.clip === "auto" || !style.clip) && !cut && !none(style.color);
     } catch (error) { return false; }
   };
-  const above = (at) => { const parent = parentOf(at); return parent && typeOf(parent) === 1 ? parent : parent && typeOf(parent) === 11 && parent instanceof ShadowRoot ? hostOf(parent) : null; };
+  // What a node is drawn inside: the slot of a shadow tree it is placed into, if it is placed into one (whatever
+  // that tree does with the slot decides whether it is drawn), or else its parent, or a shadow tree's host.
+  const slotOfElement = getter(Element.prototype, "assignedSlot");
+  const slotOfText = getter(Text.prototype, "assignedSlot");
+  const slotOf = (node) => { try { return typeOf(node) === 3 ? slotOfText(node) : typeOf(node) === 1 ? slotOfElement(node) : null; } catch (error) { return null; } };
+  const above = (at) => { const slot = slotOf(at); if (slot) return slot; const parent = parentOf(at); return parent && typeOf(parent) === 1 ? parent : parent && typeOf(parent) === 11 && parent instanceof ShadowRoot ? hostOf(parent) : null; };
   const shown = (el) => {
     const steps = [];
     let answer = true;
@@ -294,19 +299,19 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   // The element may itself be a field: what is taken of it is never what it holds.
   const labelled = (el) => {
     try {
-      if (!styled(el) || !visible(el)) return false;
+      if (matches(el, "[hidden], [aria-hidden=true i]") || !styled(el) || !visible(el)) return false;
       const box = boxOf(el);
       if (!(box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0)) return false;
       const up = above(el);
       return !up || shown(up);
     } catch (error) { return false; }
   };
-  // Whether a text node stands in a closed "details" other than in that details' own summary: such text is not drawn, although its element is.
-  const folded = (parent) => {
-    for (let at = closest(parent, "details"), hops = 0; at && hops < 50; at = parentElementOf(at) ? closest(parentElementOf(at), "details") : null, hops++) {
-      if (has(at, "open")) continue;
-      const summary = closest(parent, "summary");
-      if (!summary || parentElementOf(summary) !== at) return true;
+  // Whether a node stands in a closed "details" other than in that details' own summary, walking up as it is
+  // drawn (through slots): such text is not drawn, although the element it stands in is.
+  const folded = (node) => {
+    let child = node;
+    for (let at = above(node), hops = 0; at && hops < 5000; child = at, at = above(at), hops++) {
+      if (tagOf(at) === "details" && !has(at, "open") && !(typeOf(child) === 1 && tagOf(child) === "summary" && parentOf(child) === at)) return true;
     }
     return false;
   };
@@ -317,7 +322,8 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       const data = dataOf(textNode);
       if (!/\\S/.test(data)) { held += " "; return; }
       const parent = parentElementOf(textNode);
-      if (!parent || !shown(parent) || !visible(parent) || folded(parent)) return;
+      const drawnIn = above(textNode);
+      if (!parent || !drawnIn || typeOf(drawnIn) !== 1 || !shown(drawnIn) || !visible(parent) || folded(textNode)) return;
       const range = rangeOf(doc);
       range.selectNodeContents(textNode);
       const rects = range.getClientRects();
@@ -339,7 +345,12 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   // What the author wrote on an element to name it, taken only of an element that is itself drawn; a placeholder only while it is shown (the field is empty, which is all that is asked of it).
   const said = (el, name) => {
     if (!labelled(el)) return "";
-    if (name === "placeholder") { try { if (!matches(el, ":placeholder-shown")) return ""; } catch (error) { return ""; } }
+    if (name === "placeholder") {
+      try {
+        const drawn = getComputedStyle(el, "::placeholder");
+        if (!matches(el, ":placeholder-shown") || none(drawn.color) || Number(drawn.opacity) <= 0.01 || drawn.visibility !== "visible" || drawn.display === "none") return "";
+      } catch (error) { return ""; }
+    }
     return String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200);
   };
   const byIds = (ids) => String(ids || "").split(/\\s+/).filter(Boolean).slice(0, 3).map((id) => words(byId(doc, id), 200)).filter(Boolean).join(" ");
@@ -397,7 +408,9 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     const stated = String(attr(el, "role") || "").trim().split(/\\s+/)[0].toLowerCase();
     const edited = has(el, "contenteditable") && String(attr(el, "contenteditable")).toLowerCase() !== "false";
     let kind = "other";
-    if (tag === "button" || (tag === "input" && PRESSED.includes(type)) || stated === "button") kind = "button";
+    // An input is a button only by its type: an input of any other type is a field, whatever role it states.
+    if (tag === "input") kind = PRESSED.includes(type) ? "button" : "field";
+    else if (tag === "button" || stated === "button") kind = "button";
     else if (tag === "input" || tag === "textarea" || tag === "select" || FIELD_ROLES.includes(stated) || edited) kind = "field";
     else if ((tag === "a" && has(el, "href")) || stated === "link") kind = "link";
     const marks = [];
@@ -420,7 +433,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     }
     const field = kind === "field";
     // What it holds as words of its own: of a field, nothing, whatever kind of field it is.
-    const own = field ? "" : tag === "input" ? said(el, "value") || said(el, "alt") : words(el, 200);
+    const own = field ? "" : tag === "input" ? (PRESSED.includes(type) ? said(el, "value") || said(el, "alt") : "") : words(el, 200);
     let name = byIds(attr(el, "aria-labelledby")) || said(el, "aria-label");
     if (!name && field) name = labelsOf(el).map((label) => words(label, 200)).join(" ").trim();
     if (!name) name = own || said(el, "placeholder");

@@ -597,13 +597,20 @@ was looked at, and a page can say anything.
     whether the text is wrapped in an element or stands directly in it);
     and nothing above it is not displayed, has no opacity, has transparent
     text, is clipped, or is cut down to a point with its overflow hidden.
+    "Above it" is as it is drawn: text or an element placed into a slot of
+    an open shadow tree is judged by that slot and what holds it in the
+    shadow tree, not only by the element it is written in.
 
   Besides text nodes, three attributes an author writes on an element to
   name it are taken: `aria-label`, `placeholder`, and the `value` or `alt`
-  of a button-type `input`. They are taken **only of an element
-  that is itself drawn** by the same tests (and with nothing above it that
-  fails them), and a placeholder only while the browser shows it, that is,
-  while its field is empty. Asking whether a field is empty is all that is
+  of an `input` whose type is `submit`, `button`, `reset` or `image`. (An
+  `input` of any other type is a field, whatever role it states, and
+  nothing of its own is taken.) They are taken **only of an element that
+  is itself drawn** by the same tests, is not marked `hidden` or
+  `aria-hidden`, and has nothing above it that fails them; and a
+  placeholder only while the browser shows it, that is, while its field is
+  empty, and only if its own style does not make it transparent or
+  hidden. Asking whether a field is empty is all that is
   asked of the field. Other attributes (`title`, which is drawn only as a
   tooltip, `alt` of an image, `aria-description`, `data-*` other than as a
   test id, `href`) are not taken. So a filled field named only by its
@@ -613,7 +620,7 @@ was looked at, and a page can say anything.
   So **what a field holds is never read**: no property of a field is asked
   for, and a field's text is not taken. Nor is inline data of a script, a
   comment, or text kept for screen readers only (other than the naming
-  attributes below, of an element that is drawn). The same rule makes an
+  attributes above, of an element that is drawn). The same rule makes an
   element's own words, its label, what stands before it, its row, its
   column and the heading above it. Tests hold each case, and that a marker
   put in every such place is nowhere in the inventory.
@@ -672,7 +679,10 @@ was looked at, and a page can say anything.
   asked of the runner's finder. An element whose accessible name comes about
   in a less common way is not found by its guess, and is counted as
   unaddressable although a locator for it may exist.
-- Elements inside frames or shadow trees are not listed.
+- Elements inside frames or shadow trees are not listed. Text placed into
+  a closed shadow tree is judged by the page around it only: what the
+  closed tree does with it cannot be seen from outside, so text such a
+  tree keeps for screen readers only, or in a closed `details`, is taken.
 - What is "drawn" is judged from the page's layout and styles. Text in the
   colour of what is behind it, or under something else, is taken as drawn.
   Text a page shows on purpose is taken, whatever it is: a page that prints
