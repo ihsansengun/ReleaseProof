@@ -19,13 +19,14 @@ export default function RewardsPage() {
       <p>
         Welcome bonus on a first paid order: <strong data-testid="welcome-bonus">{WELCOME_POINTS}</strong> points
       </p>
-      <h2>Points for each product</h2>
+      <h2>Points for an order of one item</h2>
+      <p>Points are counted on the order total: one point per whole dollar.</p>
       <table>
         <thead>
           <tr>
             <th>Product</th>
             <th>Price</th>
-            <th>Points</th>
+            <th>Points for this item alone</th>
           </tr>
         </thead>
         <tbody>
