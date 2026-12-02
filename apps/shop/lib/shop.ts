@@ -15,8 +15,19 @@ export type CartLine = {
 
 export const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-/** One point per whole currency unit spent. */
-export const purchasePoints = (cents: number) => Math.floor(cents / 100);
+/**
+ * One point per whole currency unit spent.
+ *
+ * A fault can be planted here for demonstrations, and only in test mode: with
+ * `SHOP_PLANTED_FAULT=points-rounding` the points are rounded to the nearest
+ * unit instead of counted in whole units, so $129.95 earns 130 points, not 129.
+ * The fault is in the rule itself: the points credited for a paid order and the
+ * points shown on the rewards page are both wrong.
+ */
+export const purchasePoints = (cents: number) =>
+  process.env.TEST_MODE === "1" && process.env.SHOP_PLANTED_FAULT === "points-rounding"
+    ? Math.round(cents / 100)
+    : Math.floor(cents / 100);
 
 // ---- customers ------------------------------------------------------------
 

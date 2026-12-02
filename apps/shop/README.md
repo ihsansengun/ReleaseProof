@@ -10,6 +10,10 @@ checkout and see their orders on the account overview.
   declined payment leaves the order `payment_failed` and the cart unchanged.
 - The payment provider reports results to `POST /api/webhooks/payment` with
   `{ eventId, orderId, type }`. Each event id is processed at most once.
+- Purchase points are counted on an order's total: one point per whole
+  dollar. `GET /rewards`, open to anyone, shows the welcome bonus and the
+  points an order of one item on its own earns, worked out by the same rules
+  that credit points.
 - `GET /api/account` returns the signed-in customer, their orders and their
   loyalty transactions as JSON.
 
