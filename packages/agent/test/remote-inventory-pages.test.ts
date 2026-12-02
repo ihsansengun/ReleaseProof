@@ -487,7 +487,7 @@ describe("pages looked at in the protected browser", { skip }, () => {
         `<script>var a = "${word}";</script>`, `<script type="application/json">{"k":"${word}"}</script>`, `<script type="text/plain">${word}</script>`, `<style>.${word}{}</style>`, `<noscript>${word}</noscript>`, `<template>${word}</template>`,
         `<textarea>${word}</textarea>`, `<input value="${word}">`, `<input type="hidden" value="${word}">`, `<input type="password" value="${word}">`, `<select><option>${word}</option><optgroup label="x"><option selected>${word}</option></optgroup></select>`, `<datalist><option>${word}</option></datalist>`,
         `<div contenteditable>${word}</div>`, `<div contenteditable="plaintext-only">${word}</div>`, `<span role="textbox">${word}</span>`, `<span role="searchbox">${word}</span>`, `<span role="combobox">${word}</span>`, `<span role="spinbutton">${word}</span>`, `<span role="listbox"><span role="option">${word}</span></span>`,
-        `<span style="display:none">${word}</span>`, `<span style="visibility:hidden">${word}</span>`, `<span style="visibility:collapse">${word}</span>`, `<span hidden>${word}</span>`, `<span aria-hidden="true">${word}</span>`, `<span style="opacity:0">${word}</span>`, `<span style="font-size:0">${word}</span>`, `<span style="color:transparent">${word}</span>`, `<span style="color:rgba(0,0,0,0)">${word}</span>`,
+        `<span style="display:none">${word}</span>`, `<span style="visibility:hidden">${word}</span>`, `<span style="visibility:collapse">${word}</span>`, `<span hidden>${word}</span>`, `<span aria-hidden="true">${word}</span>`, `<span style="opacity:0">${word}</span>`, `<span style="font-size:0">${word}</span>`, `<span style="color:transparent">${word}</span>`, `<span style="color:rgba(0,0,0,0)">${word}</span>`, `<span style="color:color(srgb 0 0 0 / 0)">${word}</span>`, `<span style="color:oklch(0.5 0.1 100 / 0%)">${word}</span>`, `<span style="color:rgba(0,0,0,0.004)">${word}</span>`, `<span style="-webkit-text-fill-color:transparent">${word}</span>`, `<div style="-webkit-user-modify:read-write">${word}</div>`,
         `<span style="position:absolute;width:1px;height:1px;overflow:hidden">${word}</span>`, `<span style="position:absolute;clip:rect(0,0,0,0)">${word}</span>`, `<span style="clip-path:inset(50%)">${word}</span>`, `<span style="position:absolute;left:-9999px;top:0">${word}</span>`, `<span style="position:absolute;top:-9999px">${word}</span>`, `<span style="content-visibility:hidden">${word}</span>`, `<div style="display:none"><span style="display:block">${word}</span></div>`, `<div style="height:0;overflow:hidden">${word}</div>`,
         `<!-- ${word} -->`, `<iframe srcdoc="${word}"></iframe>`, `<object>${word}</object>`, `<canvas>${word}</canvas>`, `<video>${word}</video>`, `<svg width="0" height="0"><text>${word}</text></svg>`, `<details><summary>More</summary><p>${word}</p></details>`, `<details><summary>More</summary>${word}</details>`, `<details><summary>More</summary><details open><summary>Inner</summary>${word}</details></details>`,
       ].join("\n");
@@ -561,6 +561,7 @@ describe("pages looked at in the protected browser", { skip }, () => {
 
   test("what an author wrote on an element to name it is taken only of an element that is drawn, and a placeholder only while it is shown", async () => {
     const standin = await app({
+      "/designed": html(`<p>zqdesigned words</p><button aria-label="zqdesignedlabel">x</button><span data-testid="value">42</span><script>document.designMode = "on"</script>`),
       "/written": html(
         `<button style="opacity:0" aria-label="zqfaded">a</button>
          <button style="position:absolute;left:-9999px;top:0" aria-label="zqaway">b</button>
@@ -594,6 +595,11 @@ describe("pages looked at in the protected browser", { skip }, () => {
       ),
     });
     try {
+      const designed = (await take(standin, ["/designed"])) as PageInventory;
+      assert.equal(designed.pages[0]!.notTaken, undefined);
+      assert.doesNotMatch(everything(designed), /zq/);
+      // A page made editable from end to end is a field: not even whether its text is a number is told.
+      assert.ok(designed.pages[0]!.elements.every((element) => element.kind !== "number"));
       const inventory = (await take(standin, ["/written"])) as PageInventory;
       const [page] = inventory.pages;
       assert.equal(page!.notTaken, undefined);

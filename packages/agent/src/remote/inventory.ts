@@ -259,11 +259,25 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton", "checkbox", "radio", "switch", "slider", "listbox"];
   const FIELDS = "input, textarea, select, datalist, option, [contenteditable]:not([contenteditable=false i]), " + FIELD_ROLES.concat(["option"]).map((role) => "[role~=" + role + " i]").join(", ");
   const NOT_WORDS = "script, style, noscript, template, textarea, select, datalist, option, optgroup, input, iframe, object, embed, canvas, audio, video, head, title, [hidden], [aria-hidden=true i], [contenteditable]:not([contenteditable=false i]), " + FIELD_ROLES.concat(["option"]).map((role) => "[role~=" + role + " i]").join(", ");
-  const none = (colour) => { const m = /^rgba?\\(([^)]*)\\)$/.exec(colour); if (!m) return false; const parts = m[1].split(/[,\\/ ]+/).filter(Boolean); return parts.length > 3 && parseFloat(parts[3]) === 0; };
+  // Whether a computed colour is transparent, or as near it as makes no difference, in any way the browser writes one: rgba(…, a), or any colour function with "/ a" (color(), oklch(), lab() and the rest), the alpha a number or a percentage.
+  const none = (colour) => {
+    const text = String(colour || "").trim();
+    if (text === "transparent") return true;
+    const slash = /\\/\\s*([-+0-9.e]+)(%?)\\s*\\)$/i.exec(text);
+    const comma = /^rgba?\\(\\s*[^,()]+,[^,()]+,[^,()]+,\\s*([-+0-9.e]+)(%?)\\s*\\)$/i.exec(text);
+    const found = slash || comma;
+    if (!found) return false;
+    const alpha = parseFloat(found[1]) / (found[2] === "%" ? 100 : 1);
+    return !(alpha > 0.01);
+  };
   // The browser's own answer to whether an element is drawn at all, which knows of what no style of the element's own says (what a closed "details" holds).
   const asked = Element.prototype.checkVisibility;
   const visible = (el) => { try { return !asked || asked.call(el, { contentVisibilityAuto: false, opacityProperty: true, visibilityProperty: true }) === true; } catch (error) { return false; } };
   const judged = new Map();
+  // A page whose whole document is made editable (designMode) is a field from end to end: none of its text is words of the page.
+  const designed = (() => { try { return String(getter(Document.prototype, "designMode")(doc)).toLowerCase() === "on"; } catch (error) { return true; } })();
+  // Text a person can type into without the attribute that says so (-webkit-user-modify, which is inherited) is a field's.
+  const editable = (at) => { try { return /^read-write/.test(String(styleOf(at).webkitUserModify || "")); } catch (error) { return true; } };
   // Whether text that stands directly in an element is words of the page that are drawn, as far as the element and everything above it says.
   // Whether an element's own style lets what stands in it be drawn: displayed, visible, not without opacity, not clipped or cut down to a point, its text not transparent.
   const styled = (at) => {
@@ -288,7 +302,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       if (steps.length >= 5000) { answer = false; break; }
       steps.push(at);
       let here = false;
-      try { here = !matches(at, NOT_WORDS) && styled(at); } catch (error) { here = false; }
+      try { here = !designed && !matches(at, NOT_WORDS) && styled(at) && !editable(at); } catch (error) { here = false; }
       if (!here) { answer = false; break; }
       at = above(at);
     }
@@ -301,7 +315,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
   // The element may itself be a field: what is taken of it is never what it holds.
   const labelled = (el) => {
     try {
-      if (matches(el, "[hidden], [aria-hidden=true i]") || !styled(el) || !visible(el)) return false;
+      if (designed || matches(el, "[hidden], [aria-hidden=true i]") || !styled(el) || !visible(el)) return false;
       const box = boxOf(el);
       if (!(box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0)) return false;
       const up = above(el);
@@ -442,7 +456,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     const valuePlace = !closest(el, "h1, h2, h3, h4, h5, h6, label, legend, caption, th, dt, summary, option, [role=heading]") && !closest(el, "input, textarea, select, button, [contenteditable]");
     let read = "";
     // Not of an element that holds a field: its shown text would hold what the field holds.
-    const holdsField = (() => { try { return all(el, FIELDS).length > 0; } catch (error) { return true; } })();
+    const holdsField = (() => { try { return designed || editable(el) || all(el, FIELDS).length > 0; } catch (error) { return true; } })();
     if (valuePlace && kind === "other" && !holdsField) { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }
     out.candidates.push({ place, kind, marks, role, name: name.slice(0, 200), secret: matches(el, secret), valuePlace, read, own, near: near(el, field) });
   }
