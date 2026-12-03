@@ -205,7 +205,7 @@ test("a run that is given no signed sets writes exactly what it wrote before thi
   const { approvedChecks, formatVersion, ...rest } = written(withNone).result;
   const { formatVersion: _one, ...plain } = result;
   assert.equal(formatVersion, 2);
-  assert.deepEqual(approvedChecks, { version: 2, trusted: false, standing: "unverified", sets: [], checks: [], counts: { total: 0, verified: 0, failed: 0, unverified: 0 } });
+  assert.deepEqual(approvedChecks, { version: 3, trusted: false, standing: "unverified", sets: [], checks: [], counts: { total: 0, verified: 0, failed: 0, unverified: 0 } });
   assert.deepEqual(rest, plain);
 });
 
@@ -744,7 +744,7 @@ test("whatever is said of a check, no result of a run with approved checks is pa
     (binding) => record(binding, "unverified"),
     (binding) => ({ ...record(binding, "verified"), trusted: true, verdictsTrusted: true, verdict: "passed", standing: "all-verified" }),
     (binding) => ({ ...record(binding, "verified"), outcome: "passed" }),
-    () => ({ version: 2, trusted: true, standing: "all-verified", sets: [], checks: [], counts: { total: 0, verified: 0, failed: 0, unverified: 0 } }),
+    () => ({ version: 3, trusted: true, standing: "all-verified", sets: [], checks: [], counts: { total: 0, verified: 0, failed: 0, unverified: 0 } }),
     () => true,
     () => undefined,
   ];
