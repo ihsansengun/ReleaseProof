@@ -52,6 +52,17 @@ test("each step says in words what supports it and what a person must do", () =>
   assert.deepEqual(preconditionBases(arabic.binding, arabic.criteria).at(-1)!.flags, [{ flag: "another-line", line: 3, written: "١٢٩" }]);
   const waits = byName("waits for that step's");
   assert.match(preconditionBases(waits.binding, waits.criteria).at(-1)!.words.join(" "), /The value step 7 saw before that write is not settled by code: this witness holds once step 7 has a recorded basis\./);
+  // Money read in one unit and stated in the other: the flag says so in words.
+  const inHundredths = byName("value read in hundredths");
+  const charged = preconditionBases(inHundredths.binding, inHundredths.criteria).at(-1)!;
+  assert.deepEqual(charged.flags, [{ flag: "another-line", line: 3, written: "24.99" }]);
+  assert.match(charged.words.join(" "), /Flagged: the value 2499 equals the figure "24\.99" that line 3 of the criteria text states, as the same amount counted in units \(the value is read in currency-hundredths\)\. Another statement's answer is not a basis for a precondition\./);
+  const inUnits = byName("value read in units");
+  const chargedInUnits = preconditionBases(inUnits.binding, inUnits.criteria).at(-1)!;
+  assert.deepEqual(chargedInUnits.flags, [{ flag: "another-line", line: 3, written: "2499" }]);
+  assert.match(chargedInUnits.words.join(" "), /Flagged: the value 24\.99 equals the figure "2499" that line 3 of the criteria text states, as the same amount counted in hundredths \(the value is read in currency-units\)\./);
+  const mirror = byName("mirror element read in hundredths");
+  assert.match(preconditionBases(mirror.binding, mirror.criteria).at(-1)!.words.join(" "), /Flagged: the value 2499, read in currency-hundredths, matches the value this check expects to read, 24\.99 in currency-units, as the same figure or as the same amount counted in units or in hundredths\./);
   const quoted = byName("in a new browser");
   assert.match(preconditionBases(quoted.binding, quoted.criteria)[0]!.words.join(" "), /Flagged: the value 1 is the figure "1" of the check's own quote\. Another answer of the same statement is not a basis/);
 });
@@ -77,8 +88,16 @@ test("the one reader of figures: digits of any script, thousands and decimals, a
   ]);
   // A heading's number, a version label and a date are figures like any other: they flag, and nothing more.
   assert.deepEqual(read("# Release 2, version 2.1, 3 December 2026"), [["2", "2"], ["2.1", "2.1"], ["3", "3"], ["2026", "2026"]]);
-  // Its limits: a list's own number, ordinals, a sign, "a" alone and numbers that are not decimal digits are not read.
-  assert.deepEqual(read("1. A first order, the second, -5, ², Ⅻ, ①"), [["5", "5"]]);
+  // A list's number at the start of a line is read like any other figure: a hard wrap that puts a figure there looks
+  // the same, and a flag too many is the safe side.
+  assert.deepEqual(read("1. A first order\n2) a second"), [["1", "1"], ["2", "2"]]);
+  assert.deepEqual(read("earns points numbering\n129. They are credited"), [["129", "129"]]);
+  // Its limits: ordinals, a sign, "a" alone and numbers that are not decimal digits are not read.
+  assert.deepEqual(read("A first order, the second, -5, ², Ⅻ, ①"), [["5", "5"]]);
   assert.deepEqual(read("2 thousand"), [["2", "2"]]);
+  // Known limits, not patched spelling by spelling: grouping by points or in the Indian way, and number words joined
+  // by another dash than a hyphen, are read as other figures. A miss settles nothing by itself.
+  assert.deepEqual(read("1.250"), [["1.250", "1.25"]]);
+  assert.deepEqual(read("twenty\u2013nine"), [["twenty", "20"], ["nine", "9"]]);
   assert.deepEqual(read("someone and an order"), []);
 });

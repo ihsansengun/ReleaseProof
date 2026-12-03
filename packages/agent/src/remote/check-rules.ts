@@ -200,6 +200,29 @@ function plainDecimal(number: string): string {
   return `${whole.replace(/^0+(?=[0-9])/, "") || "0"}${decimals === "" ? "" : `.${decimals}`}`;
 }
 
+/** A number in plain decimal form with its point moved two places: to the right (units to hundredths) or to the left. */
+function shiftTwo(plain: string, toRight: boolean): string {
+  const [whole = "", part = ""] = plain.split(".");
+  if (toRight) {
+    const decimals = part.padEnd(2, "0");
+    return plainDecimal(`${whole}${decimals.slice(0, 2)}.${decimals.slice(2)}`);
+  }
+  const digits = whole.padStart(3, "0");
+  return plainDecimal(`${digits.slice(0, -2)}.${digits.slice(-2)}${part}`);
+}
+
+/**
+ * The figures that state a value read in a unit, in plain decimal form without sign: the value itself, and for
+ * money the same amount counted the other way (2499 in hundredths is 24.99 in units; 24.99 in units is 2499 in
+ * hundredths), as `holdsValue` takes them. A plain number is a count, not money, and is only itself.
+ */
+function sameAmount(value: string, unit: Reading["unit"]): string[] {
+  const plain = plainDecimal(value);
+  if (unit === "currency-hundredths") return [plain, shiftTwo(plain, false)];
+  if (unit === "currency-units") return [plain, shiftTwo(plain, true)];
+  return [plain];
+}
+
 /**
  * THE ONE READER OF FIGURES, for the flag of `preconditionBases`: what figures a text states, by their value. It
  * flags; it never refuses anything by itself. It reads:
@@ -212,20 +235,27 @@ function plainDecimal(number: string): string {
  * Each figure by itself: what is around it does not change it, so a heading's number, a version label (2.1)
  * and a date (3 December 2026: 3 and 2026) are figures like any other, and only flag.
  *
- * Its limits, on purpose: no sign (a minus is not read, and values are compared without theirs); no
- * ordinals ("first", "third"), no fractions, no "dozen" or "million", no words of other languages, no
- * digits and words together ("2 thousand" is 2), no grouping by spaces or points ("4 242" is 4 and 242);
- * a number of a list ("1. ", "2) ") at the start of a line is that list's and not read; "one" is read as a
- * figure wherever it stands ("no one"), which can only flag more. Superscripts and other numerals that are not
- * decimal digits (Roman numerals, circled digits) are not read. An amount in hundredths is not taken for the
- * same amount in units (2499 is not 24.99).
+ * A number of a list ("1. ", "2) ") at the start of a line is read like any other: a line that a hard wrap
+ * begins with a figure ("...points numbering\n129. They are...") looks the same, and a flag too many is the safe
+ * side (a flag is not a refusal). "one" is read as a figure wherever it stands ("no one"), which can only flag
+ * more. A figure is read as written, with no unit: whether it counts money in units or in hundredths is for the
+ * comparison to say (`preconditionBases` compares each value as an amount in the unit of its own reading, so
+ * 2499 hundredths meets "24.99" and 24.99 units meets "2499").
+ *
+ * Known limits, not patched spelling by spelling (the owner's ruling): no sign (a minus is not read, and values
+ * are compared without theirs); no ordinals ("first", "third"), no fractions, no "dozen" or "million", no words
+ * of other languages; no digits and words together ("2 thousand" is 2); no grouping by spaces or points, so
+ * neither European thousands ("1.250" is 1.25, "4 242" is 4 and 242) nor Indian grouping ("1,00,000") is read
+ * as one number; number words joined by a dash other than a hyphen ("twenty–nine" is 20 and 9); and no numerals
+ * that are not decimal digits (CJK numerals, Roman numerals, superscripts, circled digits). A figure missed
+ * this way is not flagged, but that settles nothing by itself: a step is settled in code only by a basis
+ * worked out in code (`fixture-start` or `witnessed`), and a value with no such basis waits for a person to
+ * record one. What a miss can do is what any unflagged witnessed value can do (docs/design/PRECONDITION-SUPPORT.md,
+ * "What the flag cannot catch"): turn a real failure into Unverified, never into a pass.
  */
 export function statedFigures(text: string): StatedFigure[] {
   const figures: StatedFigure[] = [];
-  // A list's number at the start of a line, before a space: the list's, not a figure the line states.
-  const listed = new Set([...text.matchAll(/^[ \t]*(?:#{1,6}[ \t]+)?(\p{Nd}+)[.)][ \t]/gmu)].map((match) => match.index! + match[0].indexOf(match[1]!)));
   for (const match of text.matchAll(/\p{Nd}+(?:[,٬]\p{Nd}{3})*(?![\p{Nd}])(?:[.٫]\p{Nd}+)?/gu)) {
-    if (listed.has(match.index!)) continue;
     const ascii = [...match[0]].map((char) => (/\p{Nd}/u.test(char) ? String(digitValue(char)) : char === "." || char === "٫" ? "." : "")).join("");
     figures.push({ value: plainDecimal(ascii), written: match[0], start: match.index!, end: match.index! + match[0].length });
   }
@@ -350,7 +380,11 @@ const RECORDED_WORDS =
  *   code (then it is settled), or by a basis a person records for that earlier step (`waitsOn`).
  * - A flag: the value equals a figure another line of the criteria text states, the check's own expected value,
  *   or another figure of its own quote (or is taken from the quote by place). A flagged step is never settled by
- *   code: a person records a basis. Figures are compared as numbers (`statedFigures`), without sign.
+ *   code: a person records a basis. Figures are compared as numbers (`statedFigures`), without sign, and each
+ *   value as an amount in the unit of its own reading: a value read in hundredths meets the figure of the same
+ *   amount in units (2499 and "24.99"), a value read in units meets the figure in hundredths (24.99 and "2499"),
+ *   and the check's own expected value is taken in the unit of its observation. Where that is doubtful it flags:
+ *   a flag too many is the safe side.
  */
 export function preconditionBases(binding: BindingV2, criteria: string): PreconditionOfStep[] {
   const { steps } = binding;
@@ -369,7 +403,8 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
   // The quote's own figures, but for the one it expects (a figure that touches the expected value's place).
   const expectedAt = binding.expected;
   const ownFigures = statedFigures(quote).filter((figure) => figure.end <= expectedAt.start || figure.start >= expectedAt.end);
-  const expected = plainDecimal(binding.expected.value);
+  // The check's own expected value as the figures that state it, in the unit of its observation.
+  const expected = sameAmount(binding.expected.value, binding.observation.unit);
 
   const writes = steps.map((_step, index) => index).filter((index) => {
     const step = steps[index]!;
@@ -384,11 +419,20 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
   const byIndex = new Map<number, PreconditionOfStep>();
   steps.forEach((step, index) => {
     if (step.kind !== "see") return;
-    const value = plainDecimal(step.expected.value);
+    // The value as an amount in the unit of its own reading: the figures that state it. Every comparison below is
+    // with these, so a figure stated in units meets a value read in hundredths, and the reverse.
+    const amounts = sameAmount(step.expected.value, step.reading.unit);
+    const value = amounts[0]!;
+    const counted = (figure: string) => (figure === value ? "" : `, as the same amount counted in ${step.reading.unit === "currency-hundredths" ? "units" : "hundredths"} (the value is read in ${step.reading.unit})`);
     const worked: WorkedBasis[] = [];
     const words: string[] = [];
     const n = index + 1;
 
+    // OPEN (owner decision pending): fixture-start is granted to a step before the first write AFTER the first
+    // `see`, so a step is granted it even when writes (signing in, adding to the cart, a payment) come between the
+    // fixture's setup and the first `see`: the shop journeys sign in and add to the cart before their first see.
+    // The stricter reading grants it only to values seen before any write at all. Put to the owner
+    // (docs/design/PRECONDITION-SUPPORT.md, "Open points"); left as it is until the owner decides.
     if (binding.setup.kind === "fixture" && (firstLaterWrite === undefined || index < firstLaterWrite)) {
       worked.push({ basis: "fixture-start" });
       words.push(`fixture-start: step ${n} is seen after the check's setup (${binding.setup.method} ${binding.setup.path}), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.`);
@@ -424,19 +468,20 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
 
     const flags: FigureFlag[] = [];
     for (const { line, figure } of elsewhere) {
-      if (figure.value !== value) continue;
+      if (!amounts.includes(figure.value)) continue;
       flags.push({ flag: "another-line", line, written: figure.written });
-      words.push(`Flagged: the value ${step.expected.value} equals the figure "${figure.written}" that line ${line} of the criteria text states. Another statement's answer is not a basis for a precondition.`);
+      words.push(`Flagged: the value ${step.expected.value} equals the figure "${figure.written}" that line ${line} of the criteria text states${counted(figure.value)}. Another statement's answer is not a basis for a precondition.`);
     }
-    if (value === expected) {
+    if (amounts.some((amount) => expected.includes(amount))) {
       flags.push({ flag: "own-expected" });
-      words.push(`Flagged: the value ${step.expected.value} is the value this check expects to read.`);
+      const same = amounts[0] === expected[0] && step.reading.unit === binding.observation.unit;
+      words.push(same ? `Flagged: the value ${step.expected.value} is the value this check expects to read.` : `Flagged: the value ${step.expected.value}, read in ${step.reading.unit}, matches the value this check expects to read, ${binding.expected.value} in ${binding.observation.unit}, as the same figure or as the same amount counted in units or in hundredths.`);
     }
     const place = step.expected.from === "quote" ? { start: step.expected.start, end: step.expected.end } : undefined;
-    const ownMatches = ownFigures.filter((figure) => figure.value === value && (place === undefined || figure.end <= place.start || figure.start >= place.end));
-    for (const written of [...(place === undefined ? [] : [quote.slice(place.start, place.end)]), ...ownMatches.map((figure) => figure.written)]) {
+    const ownMatches = ownFigures.filter((figure) => amounts.includes(figure.value) && (place === undefined || figure.end <= place.start || figure.start >= place.end));
+    for (const [written, figure] of [...(place === undefined ? [] : [[quote.slice(place.start, place.end), value]]), ...ownMatches.map((one) => [one.written, one.value])] as [string, string][]) {
       flags.push({ flag: "own-quote", written });
-      words.push(`Flagged: the value ${step.expected.value} is the figure "${written}" of the check's own quote. Another answer of the same statement is not a basis: an approver who reads it as a starting condition records own-quote-condition, with the quote's words.`);
+      words.push(`Flagged: the value ${step.expected.value} is the figure "${written}" of the check's own quote${counted(figure)}. Another answer of the same statement is not a basis: an approver who reads it as a starting condition records own-quote-condition, with the quote's words.`);
     }
 
     const holds = worked.some((basis) => basis.basis === "fixture-start") || witnessHolds;

@@ -3481,6 +3481,2004 @@
           ]
         }
       ]
+    },
+    {
+      "name": "a mirror element read in hundredths: the order total in cents seen 0 then 2499 is the check's own expected 24.99 in units, and is flagged",
+      "criteria": "The order total is $24.99.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "order-total-with-cents-mirror",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "050eed9d98ac9abaef9d6b751be1a4f0e2d6c9aee21869287c0dc3b6d8368e83",
+        "quote": {
+          "start": 0,
+          "end": 26
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/customers",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/login"
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Email"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "email"
+            }
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "password"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Sign in"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/login"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/"
+          },
+          {
+            "kind": "act",
+            "path": "/",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Add Wool Throw Blanket to cart"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "order-total"
+              },
+              "valueKind": "amount",
+              "unit": "currency-units"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0.00"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "total-cents"
+              },
+              "valueKind": "amount",
+              "unit": "currency-hundredths"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "total-cents"
+              },
+              "valueKind": "amount",
+              "unit": "currency-hundredths"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "2499"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "order-total"
+          },
+          "valueKind": "amount",
+          "unit": "currency-units"
+        },
+        "expected": {
+          "start": 20,
+          "end": 25,
+          "value": "24.99"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 7,
+          "value": "0.00",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 7 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 7."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 8 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 12,
+          "value": "2499",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 11,
+              "before": 8,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "own-expected"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "witnessed: step 12 is seen after the write of step 11 with 2499, and step 8 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Flagged: the value 2499, read in currency-hundredths, matches the value this check expects to read, 24.99 in currency-units, as the same figure or as the same amount counted in units or in hundredths.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a witnessed reciprocal value read in hundredths: the amount charged seen 0 then 2499 is the price $24.99 that line 3 states, and is flagged",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nThe Wool Throw Blanket costs $24.99.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-witnessing-amount-charged",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "de563f88c37a747478a5f37eb9af8bbb339308615cd051e4566996cb677cc15f",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/customers",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/login"
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Email"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "email"
+            }
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "password"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Sign in"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/login"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/"
+          },
+          {
+            "kind": "act",
+            "path": "/",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Add Wool Throw Blanket to cart"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "charged"
+              },
+              "valueKind": "amount",
+              "unit": "currency-hundredths"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "charged"
+              },
+              "valueKind": "amount",
+              "unit": "currency-hundredths"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "2499"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 7,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 7 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 7."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 8 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 9,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 9 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 9."
+          ]
+        },
+        {
+          "step": 13,
+          "value": "1",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 12,
+              "before": 7,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 13 is seen after the write of step 12 with 1, and step 7 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 13."
+          ]
+        },
+        {
+          "step": 14,
+          "value": "2499",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 12,
+              "before": 9,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "another-line",
+              "line": 3,
+              "written": "24.99"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "witnessed: step 14 is seen after the write of step 12 with 2499, and step 9 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Flagged: the value 2499 equals the figure \"24.99\" that line 3 of the criteria text states, as the same amount counted in units (the value is read in currency-hundredths). Another statement's answer is not a basis for a precondition.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a witnessed reciprocal value read in units: the amount charged seen 0.00 then 24.99 is the 2499 cents that line 3 states, and is flagged",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nThe card is charged 2499 cents for the Wool Throw Blanket.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-witnessing-amount-in-units",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "49d63d08324d0f7ec7d303b7fbcf0e41850b39cd6f5c227975137c7db0131cca",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/customers",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/login"
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Email"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "email"
+            }
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "password"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Sign in"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/login"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/"
+          },
+          {
+            "kind": "act",
+            "path": "/",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Add Wool Throw Blanket to cart"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "charged"
+              },
+              "valueKind": "amount",
+              "unit": "currency-units"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0.00"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "charged"
+              },
+              "valueKind": "amount",
+              "unit": "currency-units"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "24.99"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 7,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 7 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 7."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 8 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 9,
+          "value": "0.00",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 9 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 9."
+          ]
+        },
+        {
+          "step": 13,
+          "value": "1",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 12,
+              "before": 7,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 13 is seen after the write of step 12 with 1, and step 7 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 13."
+          ]
+        },
+        {
+          "step": 14,
+          "value": "24.99",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 12,
+              "before": 9,
+              "valueBefore": "0.00"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "another-line",
+              "line": 3,
+              "written": "2499"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "witnessed: step 14 is seen after the write of step 12 with 24.99, and step 9 saw the same reading with 0.00 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Flagged: the value 24.99 equals the figure \"2499\" that line 3 of the criteria text states, as the same amount counted in hundredths (the value is read in currency-units). Another statement's answer is not a basis for a precondition.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "several witness windows: each sight is witnessed across its own write by the last sight before it since the write before, and a sight two writes back witnesses nothing",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nAn order of the Wool Throw Blanket alone earns 129 points.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-paid-twice",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "700a678ed6f58f1e4c3770a5df1d22939d0e2dd34517d971bda3dc9247e744c9",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/customers",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/login"
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Email"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "email"
+            }
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "password"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Sign in"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/login"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/"
+          },
+          {
+            "kind": "act",
+            "path": "/",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Add Wool Throw Blanket to cart"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "points-balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "2"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "points-balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "229"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 7,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 7 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 7."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 8 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 9,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 9 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 9."
+          ]
+        },
+        {
+          "step": 13,
+          "value": "1",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 12,
+              "before": 7,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 13 is seen after the write of step 12 with 1, and step 7 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 13."
+          ]
+        },
+        {
+          "step": 17,
+          "value": "2",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 16,
+              "before": 13,
+              "valueBefore": "1"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 17 is seen after the write of step 16 with 2, and step 13 saw the same reading with 1 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 17."
+          ]
+        },
+        {
+          "step": 18,
+          "value": "229",
+          "from": "literal",
+          "worked": [],
+          "flags": [],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "Step 18 has no basis worked out in code: it is neither seen after a fixture's setup before the check's first write, nor seen to change across a write.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a wait that passes through more than one step: each witness in the chain waits on the first step that needs a recorded basis",
+      "criteria": "# Release 0, 3 December 2026\n\nA first paid order earns a welcome bonus of 100 points.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-paid-twice-flagged-start",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "c1e068abbdef74d017fea9a7d96c42a0c5b4e8f2b124ee030227df8c71d927d2",
+        "quote": {
+          "start": 30,
+          "end": 85
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/customers",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/login"
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Email"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "email"
+            }
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "password"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Sign in"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/login"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/"
+          },
+          {
+            "kind": "act",
+            "path": "/",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Add Wool Throw Blanket to cart"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "2"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 7,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "another-line",
+              "line": 1,
+              "written": "0"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "fixture-start: step 7 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "another-line",
+              "line": 1,
+              "written": "0"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "fixture-start: step 8 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        },
+        {
+          "step": 12,
+          "value": "1",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 11,
+              "before": 7,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": false,
+          "waitsOn": 7,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 12 is seen after the write of step 11 with 1, and step 7 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "The value step 7 saw before that write is not settled by code: this witness holds once step 7 has a recorded basis."
+          ]
+        },
+        {
+          "step": 16,
+          "value": "2",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 15,
+              "before": 12,
+              "valueBefore": "1"
+            }
+          ],
+          "flags": [],
+          "settled": false,
+          "waitsOn": 7,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 16 is seen after the write of step 15 with 2, and step 12 saw the same reading with 1 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "The value step 12 saw before that write is not settled by code: this witness holds once step 7 has a recorded basis."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "another statement's figure that a hard wrap puts at the start of a line, as a list's number stands, is flagged as any other",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nAn order of the Wool Throw Blanket alone earns points numbering\n129. They are credited once it is paid.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-witnessing-purchase-points",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "d54be6e35d06e44be51fb0646908a54af5d89d1d1bdd0102c76b00842f463880",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/customers",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/login"
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Email"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "email"
+            }
+          },
+          {
+            "kind": "fill",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "from": "fixture",
+              "field": "password"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/login",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Sign in"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/login"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/"
+          },
+          {
+            "kind": "act",
+            "path": "/",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Add Wool Throw Blanket to cart"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "purchase-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/checkout"
+          },
+          {
+            "kind": "fill",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/checkout",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/checkout"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "purchase-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "129"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 7,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 7 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 7."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 8 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 9,
+          "value": "0",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start: step 9 is seen after the check's setup (POST /api/test/customers), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.",
+            "Settled in code: nothing for a person to record for step 9."
+          ]
+        },
+        {
+          "step": 13,
+          "value": "1",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 12,
+              "before": 7,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 13 is seen after the write of step 12 with 1, and step 7 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 13."
+          ]
+        },
+        {
+          "step": 14,
+          "value": "129",
+          "from": "literal",
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 12,
+              "before": 9,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "another-line",
+              "line": 4,
+              "written": "129"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "witnessed: step 14 is seen after the write of step 12 with 129, and step 9 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Flagged: the value 129 equals the figure \"129\" that line 4 of the criteria text states. Another statement's answer is not a basis for a precondition.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        }
+      ]
     }
   ]
 }

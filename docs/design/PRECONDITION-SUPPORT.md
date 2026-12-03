@@ -43,12 +43,27 @@ on the list, and cannot be.
 **When a basis worked out in code is not enough.** A value that **equals a figure another line of the criteria
 text states, or the check's own expected value**, is flagged (a comparison of numbers, as the dashboard's
 `borrowed.ts` already makes; matches on 0 and 1 will be common, which is why it is a flag and not a refusal).
+Each value is compared as an amount in the unit of its own reading, as the engine's `holdsValue` takes money:
+2499 read in hundredths equals a stated 24.99 and the check's own expected 24.99 in units, and 24.99 read in
+units equals a stated 2499. Where it is doubtful, it flags: a flag too many is the safe side.
 For a flagged precondition, `witnessed` and `fixture-start` do not settle it by themselves: the approver must
 record a basis from the list, and the page shows which line's figure it equals. This is what stops a witnessed
 pair (welcome 0 → 100 seen before reading purchase points, and the reverse) and a mirror element (a balance
 going 0 → 100 as a precondition of the 100-point check, which would turn a real failure into "unverified").
 
 **What the flag cannot catch.** A value derived from figures (a balance 0 → 229, which is 100 + 129) matches no stated figure, so a witness settles it. It can only turn a real failure into "unverified", never into a pass, and its literal value already went through a person (a literal never stands as a proposal). The page says so under such a step: "a witnessed value that depends on what this check reads can hide a failure as Unverified".
+
+**Known limits of the reader of figures.** Figures are read as written, each by itself (`statedFigures` in
+`check-rules.ts`): a number at the start of a line is read like any other, since a list's number and a figure that
+a hard wrap puts there ("...points numbering" / "129. They are...") look the same. Some spellings are not read as
+the figure they state: European thousands ("1.250" is read as 1.25) and grouping by spaces, Indian grouping
+("1,00,000"), number words joined by a dash other than a hyphen ("twenty–nine"), digits and words together
+("2 thousand"), ordinals, fractions, words of other languages, and numerals that are not decimal digits (CJK and
+Roman numerals, superscripts, circled digits). These are not patched spelling by spelling (the owner's ruling):
+the structural rule covers them. A missed figure is not flagged, but that settles nothing by itself: a step is
+settled in code only by `witnessed` or `fixture-start`, a value with neither waits for a person's recorded basis,
+and a missed figure on a witnessed or fixture-start value can do only what "What the flag cannot catch" says:
+turn a real failure into Unverified, never into a pass.
 
 **Not a basis, and never enough:** another statement's expected answer; a value a page merely shows with
 nothing claimed about it; a fixture's free-text description in the application's manifest (the manifest is
@@ -97,9 +112,22 @@ approved so far) records none: it is refused at start, with the reason, until th
    basis from the closed list (naming steps for `follows-from-steps`), recorded in the approval's answers and
    checked by the database trigger, at import and by the backend re-check.
 
-## Open point for the owner (asked once, with this design)
+## Open points
 
-- Whether `own-quote-condition` may be recorded for a read-only check (making read-only checks approvable with
-  a person's basis), or read-only checks should wait.
+For the owner. Until each is decided, the code stays as it is and says so where it applies.
+
+- (Asked once, with this design.) Whether `own-quote-condition` may be recorded for a read-only check (making
+  read-only checks approvable with a person's basis), or read-only checks should wait.
+- **When `fixture-start` is granted** (owner decision pending; marked `OPEN` in `preconditionBases`). Two
+  readings:
+  - *Current (as built in stage 1):* a `see` step is granted `fixture-start` if it comes before the check's first
+    write **after its first `see`**. Writes that come before the first `see` (signing in, adding to the cart, even
+    a payment) do not take it away.
+  - *Stricter:* `fixture-start` only for values seen **before any write** of the check, so that what is seen is
+    the state the approved fixture produced and nothing else.
+
+  The shop journeys sign in and add to the cart (two writes) before their first `see`: under the stricter
+  reading their starting values (`paid-orders-count` 0, the points credited 0) would not be `fixture-start`, and
+  a person would record a basis for them.
 
 Nothing here changes trusted verdicts (they stay disabled) or calls a model.

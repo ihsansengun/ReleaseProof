@@ -17,8 +17,9 @@ export const SHOP_BLANKET = "An order of the Wool Throw Blanket alone earns 129 
 const SHOP = `${SHOP_WELCOME}\n\n${SHOP_BLANKET}\n`;
 
 const role = (name: string, kind: "textbox" | "button") => ({ by: "role" as const, role: kind, name });
-const reading = (value: string) => ({ path: "/account", locator: { by: "testid" as const, value }, valueKind: "number" as const, unit: "plain" as const });
-const see = (value: string, shown: string) => ({ kind: "see" as const, reading: reading(value), expected: { from: "literal" as const, value: shown } });
+type Unit = "plain" | "currency-units" | "currency-hundredths";
+const reading = (value: string, unit: Unit = "plain") => ({ path: "/account", locator: { by: "testid" as const, value }, valueKind: unit === "plain" ? ("number" as const) : ("amount" as const), unit });
+const see = (value: string, shown: string, unit: Unit = "plain") => ({ kind: "see" as const, reading: reading(value, unit), expected: { from: "literal" as const, value: shown } });
 const PREPARATION = [
   { kind: "open", path: "/login" },
   { kind: "fill", path: "/login", locator: role("Email", "textbox"), value: { from: "fixture", field: "email" } },
@@ -34,7 +35,10 @@ const PAYMENT = [
 ];
 const FIXTURE = { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}"}' };
 
-type Journey = { id: string; statement: string; expected: string; observed: string; before: [string, string][]; after: [string, string][]; setup?: unknown };
+/** A sight of a reading: its test id, the value shown, and its unit when it is not a plain number. */
+type Sight = [testId: string, value: string, unit?: Unit];
+/** `then` are further payments, each followed by what is seen after it: several witness windows. */
+type Journey = { id: string; statement: string; expected: string; observed: string; observedUnit?: Unit; before: Sight[]; after: Sight[]; then?: Sight[][]; setup?: unknown };
 
 /** A format-2 binding as an approver would sign it, but for its hash of the text shown, which nothing here reads. */
 function bound(criteria: string, statement: string, expected: string, rest: { id: string; setup: unknown; steps: unknown[]; observation: unknown }, quoted = false): BindingV2 {
@@ -55,8 +59,8 @@ function journey(criteria: string, one: Journey): BindingV2 {
   return bound(criteria, one.statement, one.expected, {
     id: one.id,
     setup: one.setup ?? FIXTURE,
-    steps: [...PREPARATION, ...one.before.map(([testId, value]) => see(testId, value)), ...PAYMENT, ...one.after.map(([testId, value]) => see(testId, value))],
-    observation: reading(one.observed),
+    steps: [...PREPARATION, ...one.before.map((sight) => see(...sight)), ...PAYMENT, ...one.after.map((sight) => see(...sight)), ...(one.then ?? []).flatMap((sights) => [...PAYMENT, ...sights.map((sight) => see(...sight))])],
+    observation: reading(one.observed, one.observedUnit),
   });
 }
 
@@ -102,6 +106,13 @@ export function preconditionCases(): PreconditionCase[] {
       steps: [{ kind: "see", reading: at("/summary", "count-unverified"), expected: { from: "quote", start: ownAnswer.indexOf("1 unverified"), end: ownAnswer.indexOf("1 unverified") + 1, value: "1" } }],
       observation: at("/summary", "count-verified"),
     });
+  // Money read in one unit and stated in the other (an amount, as the engine's own `holdsValue` takes it).
+  const ORDER_TOTAL = "The order total is $24.99.";
+  const shopWithPrice = `${SHOP_WELCOME}\n\nThe Wool Throw Blanket costs $24.99.\n`;
+  const shopWithCents = `${SHOP_WELCOME}\n\nThe card is charged 2499 cents for the Wool Throw Blanket.\n`;
+  // Another statement hard-wrapped so that its figure begins a line, as a number of a list would.
+  const shopWrapped = `${SHOP_WELCOME}\n\nAn order of the Wool Throw Blanket alone earns points numbering\n129. They are credited once it is paid.\n`;
+  const headedZero = headed("# Release 0, 3 December 2026");
   const readOnly = (statement: string, expected: string, path: string, observed: string, seen: string, value: string, id: string) => bound(DOGFOOD, statement, expected, { id, setup: { kind: "fresh-browser" }, steps: [{ kind: "see", reading: at(path, seen), expected: { from: "literal", value } }], observation: at(path, observed) });
 
   return [
@@ -194,6 +205,45 @@ export function preconditionCases(): PreconditionCase[] {
       criteria: headed("# Release 0, 3 December 2026"),
       binding: journey(headed("# Release 0, 3 December 2026"), WELCOME),
       expected: ["step 7 = 0: [fixture-start] [another-line:1] person", "step 8 = 0: [fixture-start] [another-line:1] person", "step 12 = 1: [witnessed(write 11, before 7)] [] waits-on:7"],
+    },
+    {
+      name: "a mirror element read in hundredths: the order total in cents seen 0 then 2499 is the check's own expected 24.99 in units, and is flagged",
+      criteria: `${ORDER_TOTAL}\n`,
+      binding: journey(`${ORDER_TOTAL}\n`, {
+        id: "order-total-with-cents-mirror", statement: ORDER_TOTAL, expected: "24.99", observed: "order-total", observedUnit: "currency-units",
+        before: [["order-total", "0.00", "currency-units"], ["total-cents", "0", "currency-hundredths"]], after: [["total-cents", "2499", "currency-hundredths"]],
+      }),
+      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 2499: [witnessed(write 11, before 8)] [own-expected] person"],
+    },
+    {
+      name: "a witnessed reciprocal value read in hundredths: the amount charged seen 0 then 2499 is the price $24.99 that line 3 states, and is flagged",
+      criteria: shopWithPrice,
+      binding: journey(shopWithPrice, { ...WELCOME, id: "welcome-witnessing-amount-charged", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 2499: [witnessed(write 12, before 9)] [another-line:3] person"],
+    },
+    {
+      name: "a witnessed reciprocal value read in units: the amount charged seen 0.00 then 24.99 is the 2499 cents that line 3 states, and is flagged",
+      criteria: shopWithCents,
+      binding: journey(shopWithCents, { ...WELCOME, id: "welcome-witnessing-amount-in-units", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0.00", "currency-units"]], after: [["paid-orders-count", "1"], ["charged", "24.99", "currency-units"]] }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0.00: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 24.99: [witnessed(write 12, before 9)] [another-line:3] person"],
+    },
+    {
+      name: "several witness windows: each sight is witnessed across its own write by the last sight before it since the write before, and a sight two writes back witnesses nothing",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-paid-twice", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["points-balance", "0"]], after: [["paid-orders-count", "1"]], then: [[["paid-orders-count", "2"], ["points-balance", "229"]]] }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 17 = 2: [witnessed(write 16, before 13)] [] settled", "step 18 = 229: [] [] person"],
+    },
+    {
+      name: "a wait that passes through more than one step: each witness in the chain waits on the first step that needs a recorded basis",
+      criteria: headedZero,
+      binding: journey(headedZero, { ...WELCOME, id: "welcome-paid-twice-flagged-start", after: [["paid-orders-count", "1"]], then: [[["paid-orders-count", "2"]]] }),
+      expected: ["step 7 = 0: [fixture-start] [another-line:1] person", "step 8 = 0: [fixture-start] [another-line:1] person", "step 12 = 1: [witnessed(write 11, before 7)] [] waits-on:7", "step 16 = 2: [witnessed(write 15, before 12)] [] waits-on:7"],
+    },
+    {
+      name: "another statement's figure that a hard wrap puts at the start of a line, as a list's number stands, is flagged as any other",
+      criteria: shopWrapped,
+      binding: journey(shopWrapped, reciprocal),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 129: [witnessed(write 12, before 9)] [another-line:4] person"],
     },
   ];
 }
