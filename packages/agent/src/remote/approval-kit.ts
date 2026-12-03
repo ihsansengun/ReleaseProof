@@ -13,10 +13,15 @@
  * and what a journey must be), so that a control plane does not put before an approver a check the engine will
  * refuse to carry out.
  *
+ * And what supports each precondition of a check (`preconditionBases`, with the closed list of bases,
+ * `PRECONDITION_BASES`: docs/design/PRECONDITION-SUPPORT.md, approved by the owner on 3 December 2026), so that a
+ * control plane shows an approver the bases the engine works out, the figures it flags, and where a person must
+ * record a basis, without writing that rule a second time.
+ *
  * Nothing here gives a verdict, signs anything or reads a key.
  */
 export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION, wordsAsked } from "./binding-v2.ts";
 export type { ConfirmationCode, Interpretation, Questions, WordsAsked } from "./binding-v2.ts";
-export { checkProblems } from "./check-rules.ts";
+export { checkProblems, PRECONDITION_BASES, preconditionBases } from "./check-rules.ts";
 export { SAFEGUARD_VERSION } from "./safeguard.ts";
 export { sha256Hex } from "./request.ts";

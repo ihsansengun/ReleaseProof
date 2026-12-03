@@ -1729,7 +1729,13 @@ test("the runner is called by one part of the engine and by no run directly, and
   for (const name of runnerOwn) assert.doesNotMatch(rulesText, new RegExp(`\\b${name}\\b`), `the rules' own file names ${name} of the runner's`);
   const kitText = (await readFile(path.join(src, "remote", "approval-kit.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitText)), ["checkProblems"]);
-  assert.deepEqual(kitText.match(/^.*check-rules.*$/gm), ['export { checkProblems } from "./check-rules.ts";']);
+  // Besides checkProblems, the kit hands on what supports a precondition (docs/design/PRECONDITION-SUPPORT.md,
+  // stage 1): the closed list of bases and the pure function that works them out, and nothing else of the rules' file.
+  assert.deepEqual(kitText.match(/^.*check-rules.*$/gm), ['export { checkProblems, PRECONDITION_BASES, preconditionBases } from "./check-rules.ts";']);
+  // That function is the rules' own, takes no runner name, and the runner does not hand it on: it is not one of the runner's exports.
+  assert.ok(!exported.includes("preconditionBases") && !exported.includes("PRECONDITION_BASES") && !exported.includes("statedFigures"));
+  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "preconditionBases", "readStrictNumber", "statedFigures"]);
+  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 15, "every export of the rules' file is one this test names");
   assert.doesNotMatch(kitText, /\/check(\.[cm]?[jt]s)?["'`]/);
   const kitTest = await readFile(path.join(root, "packages", "agent", "test", "remote-approval-kit.test.ts"), "utf8");
   assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitTest)), ["checkProblems"]);

@@ -71,15 +71,20 @@ export const DRAFT_LIMITS = {
 /** Where the value of a condition can come from: the quoted line, another line of the criteria text, or the proposer itself. */
 export type ConditionValueSource = "quote" | "line" | "literal";
 /**
- * THE ONE PLACE THAT SAYS which of those let a draft stand as an ordinary proposal. A value the criteria text
- * states does: the owner-approved requirements. A value of the proposer's own ("literal") does not, by the
- * owner's ruling of 2 December 2026 (preconditions come from owner-approved requirements, signed configuration
- * or independently observed runtime state; the AI never invents one): a draft that rests on one is listed apart
- * (`needsConditionValue`), for a person to confirm or replace, so that nothing can take a guess for knowledge.
+ * THE ONE PLACE THAT SAYS which of those let a draft stand as an ordinary proposal. A value the quoted line
+ * itself states does. A value of the proposer's own ("literal") does not, by the owner's ruling of 2 December
+ * 2026 (preconditions come from owner-approved requirements, signed configuration or independently observed
+ * runtime state; the AI never invents one). Nor, since the owner approved the precondition design of 3 December
+ * 2026 (docs/design/PRECONDITION-SUPPORT.md), does a figure ANOTHER line of the criteria text states ("line"):
+ * that is another statement's expected answer, and "another requirement's expected answer alone is not proof
+ * that a precondition holds". A draft that rests on either is listed apart (`needsConditionValue`), for a person
+ * to confirm or replace, so that nothing can take a guess, or another statement's answer, for knowledge.
  */
-export const CONDITION_VALUES_THAT_STAND: readonly ConditionValueSource[] = Object.freeze(["quote", "line"] as const);
+export const CONDITION_VALUES_THAT_STAND: readonly ConditionValueSource[] = Object.freeze(["quote"] as const);
 /** What is said of a value of the proposer's own, wherever one is listed. */
 export const PROPOSERS_OWN_VALUE = "unverified suggestion of the proposer, not from the criteria";
+/** What is said of a value that is a figure another line of the criteria text states, wherever one is listed. */
+export const ANOTHER_LINES_FIGURE = "a figure another line of the criteria text states: another statement's answer, not a basis for a precondition";
 
 /**
  * What every draft carries where a format-2 binding has a setting of the engine's own. A proposer cannot
@@ -264,7 +269,8 @@ export type Drafted = {
   notes: string[];
 };
 /**
- * A proposal that would stand but for one thing: a condition of it sees a value that only the proposer states.
+ * A proposal that would stand but for one thing: a condition of it sees a value that only the proposer states,
+ * or a figure that another line of the criteria text states (another statement's answer).
  * It is NOT a proposal and must not be put before an approver as one. Someone who knows what the page shows
  * has to state each such value first.
  */
@@ -273,8 +279,11 @@ export type NeedsConditionValue = {
   kind: "needs-condition-value-not-a-proposal";
   line: number;
   id: string;
-  /** Each condition whose value is the proposer's own: where it is read, and what the proposer suggested. */
-  conditions: { step: number; path: string; locator: Record<string, unknown>; suggestedValue: string; standing: typeof PROPOSERS_OWN_VALUE }[];
+  /**
+   * Each condition whose value does not stand (`CONDITION_VALUES_THAT_STAND`): where it is read, and the value
+   * suggested, said to be the proposer's own or a figure another line of the criteria text states.
+   */
+  conditions: { step: number; path: string; locator: Record<string, unknown>; suggestedValue: string; standing: typeof PROPOSERS_OWN_VALUE | typeof ANOTHER_LINES_FIGURE }[];
   /** The binding as it would be if every suggested value were confirmed by someone who knows. Until then it is no draft. */
   bindingIfConfirmed: Record<string, unknown>;
   rationale: string;
@@ -671,7 +680,10 @@ function judged(entry: unknown, index: number, context: Context): Judged {
           const other = context.byLine.get(step.value.line);
           const number = other?.numbers[step.value.number - 1];
           if (other === undefined || other.line === quoted.line || !other.standing.ok || number === undefined || number.refusals.length > 0) reasons.push(WHY.conditionLine(what));
-          else notes.push(`The value of the condition in step ${at + 1} is the number line ${other.line} of the criteria text states. The check carries it as a value of its own: the text to approve says of it that it is not from the criteria text, since it is not from the quoted line.`);
+          else {
+            notes.push(`The value of the condition in step ${at + 1} is the number line ${other.line} of the criteria text states. The check carries it as a value of its own: the text to approve says of it that it is not from the criteria text, since it is not from the quoted line. Another statement's answer is no basis for a precondition: a person must state the value, or record a basis for it.`);
+            if (!CONDITION_VALUES_THAT_STAND.includes("line")) ownValues.push({ step: at + 1, path: step.path, locator: { ...step.locator }, suggestedValue: number.value, standing: ANOTHER_LINES_FIGURE });
+          }
           value = { from: "literal", value: number?.value ?? "" };
         } else {
           notes.push(`The value of the condition in step ${at + 1} is the proposer's own. It is not from the criteria text, and nothing here holds it against anything: what a page shows is not in an inventory.`);
@@ -988,6 +1000,9 @@ function wordsOf(text: string): Set<string> {
  *      holds no value a page shows. So the only value this proposer can state is one the criteria text states:
  *      the number of another line, chosen for another element OF THE SAME PAGE by these same rules. The nearest
  *      such line is taken (the earlier one of two equally near). Where there is none: `no-condition-value`.
+ *      Such a value is another statement's answer, which is no basis for a precondition (the owner, 3 December
+ *      2026: docs/design/PRECONDITION-SUPPORT.md). So every draft of this proposer waits for a person
+ *      (`needsConditionValue`) and none is an ordinary proposal.
  */
 export class RulesProposer implements Proposer {
   readonly kind = "rules" as const;

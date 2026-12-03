@@ -26,7 +26,7 @@ test("the built kit is these exact bytes: a change of the rules it carries is se
 });
 
 /** What the kit hands on, and no more. A name added here is a decision about what a control plane is given. */
-const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "bindingV2Sha256", "bindingsV2Sha256", "checkProblems", "confirmationProblems", "interpretationOf", "questionsOf", "sha256Hex", "wordsAsked"];
+const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "PRECONDITION_BASES", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "bindingV2Sha256", "bindingsV2Sha256", "checkProblems", "confirmationProblems", "interpretationOf", "preconditionBases", "questionsOf", "sha256Hex", "wordsAsked"];
 
 test("the built kit carries nothing but the rules: it hands on these names, reaches for the schema library and a hash, and for nothing else", async () => {
   await buildApprovalKit(file);
@@ -89,4 +89,25 @@ test("the built kit's rules for a check as a whole are the engine's own, for eve
   assert.deepEqual(kit.checkProblems(refused), checkProblems(refused));
   assert.deepEqual(kit.checkProblems(taken), []);
   assert.deepEqual(checkProblems(taken), []);
+});
+
+test("the built kit works out what supports each precondition as the engine does, for every precondition vector, and each vector's check is one the engine takes", async () => {
+  await buildApprovalKit(file);
+  const kit = await import(pathToFileURL(file).href);
+  const { checkProblems, preconditionBases, PRECONDITION_BASES } = await import("../src/remote/check-rules.ts");
+  assert.deepEqual(kit.PRECONDITION_BASES, PRECONDITION_BASES);
+  assert.ok(Object.isFrozen(kit.PRECONDITION_BASES));
+  const vectors = JSON.parse(readFileSync(new URL("./vectors/precondition-bases-v1.json", import.meta.url), "utf8")) as { vectors: { name: string; criteria: string; binding: unknown; bases: unknown }[] };
+  assert.ok(vectors.vectors.length >= 10);
+  for (const vector of vectors.vectors) {
+    const binding = kit.BindingV2.parse(vector.binding);
+    assert.deepEqual(kit.preconditionBases(binding, vector.criteria), vector.bases, vector.name);
+    assert.deepEqual(preconditionBases(binding, vector.criteria), vector.bases, vector.name);
+    // A flag is never a refusal: every check of the vectors is one the engine takes, but the one that has no
+    // precondition at all, which the format itself refuses (every binding must see something on the way).
+    const refused = checkProblems(binding);
+    if ((vector.bases as unknown[]).length === 0) assert.deepEqual(refused, ["it has no condition: no step sees a value before the final observation"], vector.name);
+    else assert.deepEqual(refused, [], vector.name);
+    assert.deepEqual(kit.checkProblems(binding), refused, vector.name);
+  }
 });
