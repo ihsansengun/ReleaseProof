@@ -122,6 +122,18 @@ What a reader must hold to:
   the run as errored, with a safe explanation. Do not silently lose the run."
   (The owner, 3 December 2026, night.) What a check expected is shown from the
   stored approval, as before; `expectedValue` is what it is held to.
+- **Older blocks are no longer taken for a new result.** "Make expectedValue
+  mandatory for all new approved-check results submitted by workers. ...
+  Refuse missing or mismatched values and record the run as errored with a
+  clear explanation. Preserve historical results, but do not accept new
+  approved-check results in the older format." (The owner, 3 December 2026,
+  late night.) A dashboard takes a block of approved checks from a worker
+  only at version 3: a block of version 1 or 2, or one in which a check of
+  format version 2 states no expected value, is refused and the run recorded
+  as ended in error. Results already stored with an older block stay as they
+  are, and are read as before. A result that comes with a run's token, not
+  from a dispatched run's worker, carries no block of approved checks at all:
+  that route cannot establish the stored approval of any check.
 - The engine writes this block only in the shape its own counting gives, and
   consistent with itself. A record whose block is anything else (it says it
   is trusted, its counts or standing are not those of its checks, a check or
