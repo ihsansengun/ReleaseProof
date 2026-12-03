@@ -489,19 +489,24 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // binding in are held below, and that it takes nothing that authorises, signs or hashes a set. No run uses it
   // (draft-checks.test.ts holds who does: the command).
   const drafting = path.join("draft", "propose.ts");
+  // And the rules for a check as a whole (check-rules.ts), moved out of the runner so that the approval kit can carry
+  // them: they ask a binding of either format what it is, and take nothing that authorises, signs or hashes. Their
+  // two lines that bring anything of a binding in are held below.
+  const checkRules = path.join("remote", "check-rules.ts");
   const handedSets = ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "run.ts")];
   const handsSets = (file: string) => handedSets.includes(path.relative(src, file));
-  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !envelope(file) && !file.endsWith(kit) && !file.endsWith(issuer) && !file.endsWith(drafting) && !handsSets(file));
+  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !envelope(file) && !file.endsWith(kit) && !file.endsWith(issuer) && !file.endsWith(drafting) && !file.endsWith(checkRules) && !handsSets(file));
   assert.deepEqual(files.filter((file) => !file.endsWith(issuer) && /issuer-kit|checkIssued|ISSUER_REFUSALS/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the issuer kit");
   assert.deepEqual(files.filter((file) => !file.endsWith(kit) && /approval-kit/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the approval kit");
-  // The kit is statements that hand on and nothing else: no function, no value of its own, from three modules.
+  // The kit is statements that hand on and nothing else: no function, no value of its own, from four modules.
   // Which names it hands on is held exactly below: nothing that authorises a signed set, verifies a signature or
   // reads a key is among them. (remote-approval-kit.test.ts holds the same of the file that is built from it.)
   const handed = readFileSync(path.join(src, kit), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => line.trim() !== "");
-  for (const line of handed) assert.match(line, /^export (type )?\{[^}]*\} from "\.\/(binding-v2|safeguard|request)\.ts";$/, line);
+  for (const line of handed) assert.match(line, /^export (type )?\{[^}]*\} from "\.\/(binding-v2|check-rules|safeguard|request)\.ts";$/, line);
   assert.deepEqual(handed, [
     'export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION, wordsAsked } from "./binding-v2.ts";',
     'export type { ConfirmationCode, Interpretation, Questions, WordsAsked } from "./binding-v2.ts";',
+    'export { checkProblems } from "./check-rules.ts";',
     'export { SAFEGUARD_VERSION } from "./safeguard.ts";',
     'export { sha256Hex } from "./request.ts";',
   ]);
@@ -512,7 +517,7 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // things from the second version's module and no more. It takes nothing that authorises a signed set: it is
   // handed a binding, by what carries the approved checks of a run out, and never a set.
   const runner = path.join("remote", "check.ts");
-  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && !file.endsWith(kit) && !file.endsWith(issuer) && !file.endsWith(drafting) && !handsSets(file) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
+  assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && !file.endsWith(kit) && !file.endsWith(issuer) && !file.endsWith(drafting) && !file.endsWith(checkRules) && !handsSets(file) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
   const draftingText = readFileSync(path.join(src, drafting), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(draftingText.match(/^import .* from "\.\.\/remote\/binding(-v2)?\.ts";$/gm), [
     'import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";',
@@ -520,6 +525,10 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   ]);
   assert.equal((draftingText.match(/binding(-v2)?\.ts/g) ?? []).length, 2, "the binding modules are named in drafting's two imports, and nowhere else in its code");
   assert.doesNotMatch(draftingText, /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
+  const rulesCode = readFileSync(path.join(src, checkRules), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(rulesCode.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";']);
+  assert.equal((rulesCode.match(/binding(-v2)?\.ts/g) ?? []).length, 2, "the binding modules are named in the rules' two imports, and nowhere else in their code");
+  assert.doesNotMatch(rulesCode, /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
   const runnerText = readFileSync(path.join(src, runner), "utf8");
   assert.deepEqual(runnerText.match(/^import .* from "\.\/binding-v2\.ts";$/gm), ['import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";']);
   // And in no other way: the module is named once in the runner, and none of its other names is there at all.

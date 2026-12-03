@@ -1687,9 +1687,31 @@ test("the runner is called by one part of the engine and by no run directly, and
     // (And what counts the approved checks of a run, which reads the runner's records: a tripwire of its own holds who uses that.)
     // (And what carries the approved checks of a run out, which names the runner's record and asks it how long a
     // check may take, and calls nothing else of it: held below. Its tests name the record too.)
-    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && !file.endsWith(path.join("draft", "propose.ts")) && !file.endsWith("draft-checks.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && !file.endsWith(path.join("draft", "propose.ts")) && !file.endsWith("draft-checks.test.ts") && !file.endsWith(path.join("remote", "check-rules.ts")) && !file.endsWith(path.join("remote", "approval-kit.ts")) && !file.endsWith("remote-approval-kit.test.ts") && !file.endsWith("remote-binding.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
+  // The rules for a check as a whole and the reading of numbers live in their own file, which the runner hands on by
+  // name (above). That file reaches nothing of the runner's and no browser: it takes the two binding formats and
+  // nothing else. The approval kit hands on one name of it, checkProblems, and names nothing else of the runner's;
+  // the kit's test names that one too, and takes it from the rules' own file, never from the runner.
+  const rulesFile = path.join(src, "remote", "check-rules.ts");
+  const rulesText = await readFile(rulesFile, "utf8");
+  assert.deepEqual(rulesText.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";']);
+  assert.doesNotMatch(rulesText, /playwright|carryOutCheck|lookAtPage|\bprocess\./);
+  const runnerOwn = exported.filter((name) => !["checkProblems", "expectedInUnit", "readStrictNumber"].includes(name));
+  for (const name of runnerOwn) assert.doesNotMatch(rulesText, new RegExp(`\\b${name}\\b`), `the rules' own file names ${name} of the runner's`);
+  const kitText = (await readFile(path.join(src, "remote", "approval-kit.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitText)), ["checkProblems"]);
+  assert.deepEqual(kitText.match(/^.*check-rules.*$/gm), ['export { checkProblems } from "./check-rules.ts";']);
+  assert.doesNotMatch(kitText, /\/check(\.[cm]?[jt]s)?["'`]/);
+  const kitTest = await readFile(path.join(root, "packages", "agent", "test", "remote-approval-kit.test.ts"), "utf8");
+  assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitTest)), ["checkProblems"]);
+  assert.doesNotMatch(kitTest, /\/check(\.[cm]?[jt]s)?["'`]/);
+  // The binding lock's test spells out the kit's line that hands checkProblems on, as text it holds the kit to; it
+  // names nothing else of the runner's and imports nothing of it.
+  const bindingTest = await readFile(path.join(root, "packages", "agent", "test", "remote-binding.test.ts"), "utf8");
+  assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(bindingTest)), ["checkProblems"]);
+  assert.doesNotMatch(bindingTest, /^import .*\/check(\.[cm]?[jt]s)?["'`]/m);
   // The page inventory takes the runner's reading of numbers, its limits, its rule for a path, its rule for
   // characters that are not seen, and the types of a page that is looked at and of a reason. It does not call
   // the runner: it has no browser to hand it. (The part that has one opens the pages for it: `lookAtPage` is
