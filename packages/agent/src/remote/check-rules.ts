@@ -360,10 +360,25 @@ export type FigureFlag =
   /** A figure of the check's own quote, other than the one it expects (another answer of the same statement), or the value taken from the quote by place. */
   | { flag: "own-quote"; written: string };
 
+/**
+ * Where in the check a `see` step stands, which says what produced the state it shows (the owner, 3 December 2026:
+ * "Distinguish fixture-created state, approved setup actions and state produced by the actual customer journey."):
+ * - `starting-state`: before any write of the check. After a fixture, the state that fixture created: a synthetic
+ *   starting state, which is no evidence that the application did anything for a customer.
+ * - `after-setup-actions`: after one or more writes that come before the check's first `see` (signing in, adding
+ *   an item: approved journey items that bring the application to where the check begins), and before the check's
+ *   first write after that. What it shows may have been produced by those actions.
+ * - `after-journey-actions`: after a write that comes after the check's first `see`: state the journey produced.
+ */
+export type SeenAt = "starting-state" | "after-setup-actions" | "after-journey-actions";
+
 export type PreconditionOfStep = {
   step: number;
   value: string;
   from: "quote" | "literal";
+  seenAt: SeenAt;
+  /** The writes of the check that come before this step, counted from 1 as steps are. */
+  writesBefore: number[];
   worked: WorkedBasis[];
   flags: FigureFlag[];
   /** Code settles it: a basis worked out in code holds and nothing is flagged. Nothing for a person to record. */
@@ -387,9 +402,13 @@ const RECORDED_WORDS =
  * invented for it. (The engine's runner does not apply this rule: the control plane applies it where checks are
  * proposed, shown, approved and started.)
  *
- * - `fixture-start`: the check's setup is a fixture (an action the owner approves as a journey item), and the
- *   step comes before the check's first write after its starting state (its first `see`), so it is runtime
- *   evidence of the state that action produced.
+ * - `fixture-start` (a synthetic starting state): the check's setup is a fixture (an action the owner approves as
+ *   a journey item), and the step comes before ANY write of the check, so it is runtime evidence of the state that
+ *   fixture created and of nothing else. The owner approved this cutoff on 3 December 2026 ("Approve the stricter
+ *   fixture-start cutoff and the 'synthetic starting state' label"): a step seen after a write (signing in,
+ *   adding an item) is not granted it, even before the check's first `see`, since those actions may have produced
+ *   what it shows. Such a step is `after-setup-actions` (`seenAt`), which code does not settle: a person records a
+ *   basis. A synthetic starting state is never evidence that customer-facing functionality worked.
  * - `witnessed`: by the witness windows of `checkProblems`, the step comes after a write, and the same reading
  *   (not the observation's own element) was last seen before that write, since the write before it, with
  *   another value. It supports only the value after the write, and only once the value before is supported: by
@@ -427,6 +446,7 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     return step.kind === "act" && step.expects.write === "one";
   });
   const firstSee = steps.findIndex((step) => step.kind === "see");
+  const firstWrite = writes[0];
   const firstLaterWrite = writes.find((index) => index > firstSee);
   const observedPlace = placeKey(binding.observation);
   const seen = steps.map((step) => (step.kind === "see" ? expectedInUnit(step.expected.value, step.reading.unit) : undefined));
@@ -444,14 +464,22 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     const words: string[] = [];
     const n = index + 1;
 
-    // OPEN (owner decision pending): fixture-start is granted to a step before the first write AFTER the first
-    // `see`, so a step is granted it even when writes (signing in, adding an item, paying) come between the
-    // fixture's setup and the first `see`: the demonstration journeys sign in and add an item before their first
-    // see. The stricter reading grants it only to values seen before any write at all. Put to the owner
-    // (docs/design/PRECONDITION-SUPPORT.md, its open questions); left as it is until the owner decides.
-    if (binding.setup.kind === "fixture" && (firstLaterWrite === undefined || index < firstLaterWrite)) {
+    // What produced the state this step shows: nothing yet (the starting state), the setup actions before the
+    // check's first `see`, or the journey's own actions after it.
+    const writesBefore = writes.filter((at) => at < index).map((at) => at + 1);
+    const seenAt: SeenAt = firstWrite === undefined || index < firstWrite ? "starting-state" : firstLaterWrite === undefined || index < firstLaterWrite ? "after-setup-actions" : "after-journey-actions";
+    const listed = (numbers: number[]) => (numbers.length === 1 ? `step ${numbers[0]}` : `steps ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`);
+
+    // The stricter cutoff, approved by the owner on 3 December 2026: only a value seen before any write of the check.
+    if (binding.setup.kind === "fixture" && seenAt === "starting-state") {
       worked.push({ basis: "fixture-start" });
-      words.push(`fixture-start: step ${n} is seen after the check's setup (${binding.setup.method} ${binding.setup.path}), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.`);
+      words.push(
+        `fixture-start, a synthetic starting state: step ${n} is seen after the check's fixture (${binding.setup.method} ${binding.setup.path}), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created.`,
+        "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+      );
+    }
+    if (seenAt === "after-setup-actions") {
+      words.push(`Step ${n} is seen after the setup actions of ${listed(writesBefore)}, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.`);
     }
 
     // The witness window: the last write before this step, and the last sight of the same reading before that
@@ -516,11 +544,11 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     const settled = holds && flags.length === 0;
     const pending = !settled && flags.length === 0 && waitsOn !== undefined;
     const personMustRecord = !settled && !pending;
-    if (worked.length === 0) words.push(`Step ${n} has no basis worked out in code: it is neither seen after a fixture's setup before the check's first write, nor seen to change across a write.`);
+    if (worked.length === 0) words.push(`Step ${n} has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.`);
     if (flags.length > 0 && worked.length > 0) words.push("A basis worked out in code does not settle a flagged value by itself.");
     if (settled) words.push(`Settled in code: nothing for a person to record for step ${n}.`);
     if (personMustRecord) words.push(RECORDED_WORDS);
-    const entry: PreconditionOfStep = { step: n, value: step.expected.value, from: step.expected.from, worked, flags, settled, ...(pending ? { waitsOn } : {}), personMustRecord, words };
+    const entry: PreconditionOfStep = { step: n, value: step.expected.value, from: step.expected.from, seenAt, writesBefore, worked, flags, settled, ...(pending ? { waitsOn } : {}), personMustRecord, words };
     byIndex.set(index, entry);
     out.push(entry);
   });

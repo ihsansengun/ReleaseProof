@@ -33,12 +33,39 @@ test("the list of bases is closed, and no line of the criteria text is on it", (
   }
 });
 
+test("a synthetic starting state: only a value seen after a fixture and before any write, and it is never said to show that the application worked", () => {
+  const byName = (part: string) => preconditionCases().find((one) => one.name.includes(part))!;
+  const prepared = byName("fixture prepares the session and the cart");
+  const [paid, welcome, paidAfter] = preconditionBases(prepared.binding, prepared.criteria);
+  for (const start of [paid!, welcome!]) {
+    assert.deepEqual([start.seenAt, start.writesBefore, start.worked, start.settled], ["starting-state", [], [{ basis: "fixture-start" }], true]);
+    assert.match(start.words.join(" "), /^fixture-start, a synthetic starting state: step \d is seen after the check's fixture \(POST \/api\/test\/customers\), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created\. A synthetic starting state was set up for the test\. It is not evidence that the application did anything for a customer\./);
+  }
+  assert.deepEqual([paidAfter!.seenAt, paidAfter!.writesBefore, paidAfter!.settled], ["after-journey-actions", [6], true]);
+  // Without a fixture, a value seen before any write is a starting state that nothing set up: code settles nothing.
+  const fresh = byName("no fixture: a value seen before any write");
+  assert.ok(preconditionBases(fresh.binding, fresh.criteria).every((step) => !step.worked.some((basis) => basis.basis === "fixture-start")));
+  // Every case: fixture-start only where nothing was written before the step, and only after a fixture.
+  for (const one of preconditionCases()) {
+    for (const step of preconditionBases(one.binding, one.criteria)) {
+      const fixtureStart = step.worked.some((basis) => basis.basis === "fixture-start");
+      assert.equal(fixtureStart, step.seenAt === "starting-state" && one.binding.setup.kind === "fixture", one.name);
+      assert.equal(step.seenAt === "starting-state", step.writesBefore.length === 0, one.name);
+    }
+  }
+});
+
 test("each step says in words what supports it and what a person must do", () => {
   const byName = (part: string) => preconditionCases().find((one) => one.name.includes(part))!;
   const blanket = byName("the blanket journey");
   const [paidBefore, , paidAfter, lines] = preconditionBases(blanket.binding, blanket.criteria);
-  assert.match(paidBefore!.words.join(" "), /^fixture-start: step 7 is seen after the check's setup \(POST \/api\/test\/customers\), an action the owner approves as a journey item/);
-  assert.match(paidBefore!.words.join(" "), /Settled in code: nothing for a person to record for step 7\.$/);
+  // The stricter cutoff the owner approved on 3 December 2026: seen after signing in and adding to the cart, the
+  // starting values are no synthetic starting state, and a person records a basis for them.
+  assert.deepEqual([paidBefore!.seenAt, paidBefore!.writesBefore, paidBefore!.worked], ["after-setup-actions", [4, 6], []]);
+  assert.match(paidBefore!.words.join(" "), /^Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions\. Code does not settle it\./);
+  assert.match(paidBefore!.words.join(" "), /A person must record a basis for it from the list/);
+  assert.equal(paidBefore!.personMustRecord, true);
+  assert.deepEqual([paidAfter!.seenAt, paidAfter!.waitsOn], ["after-journey-actions", 7]);
   assert.match(paidAfter!.words.join(" "), /^witnessed: step 12 is seen after the write of step 11 with 1, and step 7 saw the same reading with 0 before that write\. It supports only the value after the write\./);
   assert.match(paidAfter!.words.join(" "), /A witnessed value that depends on what this check reads can hide a failure as Unverified\./);
   assert.match(lines!.words.join(" "), /Step 13 has no basis worked out in code[^]*A person must record a basis for it from the list: follows-from-steps \(naming the approved steps that fix the value\), own-quote-condition \(with the words of the quote that state it as a starting condition\), or signed-configuration/);

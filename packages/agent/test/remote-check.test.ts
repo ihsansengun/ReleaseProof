@@ -1734,8 +1734,8 @@ test("the runner is called by one part of the engine and by no run directly, and
   assert.deepEqual(kitText.match(/^.*check-rules.*$/gm), ['export { checkProblems, PRECONDITION_BASES, preconditionBases } from "./check-rules.ts";']);
   // That function is the rules' own, takes no runner name, and the runner does not hand it on: it is not one of the runner's exports.
   assert.ok(!exported.includes("preconditionBases") && !exported.includes("PRECONDITION_BASES") && !exported.includes("statedFigures"));
-  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "preconditionBases", "readStrictNumber", "statedFigures"]);
-  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 14, "every export of the rules' file is one this test names");
+  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "preconditionBases", "readStrictNumber", "statedFigures"]);
+  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 15, "every export of the rules' file is one this test names");
   assert.doesNotMatch(kitText, /\/check(\.[cm]?[jt]s)?["'`]/);
   const kitTest = await readFile(path.join(root, "packages", "agent", "test", "remote-approval-kit.test.ts"), "utf8");
   assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitTest)), ["checkProblems"]);

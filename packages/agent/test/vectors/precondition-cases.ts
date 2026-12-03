@@ -3,7 +3,9 @@
 // as `preconditionBases` works it out. A control plane that shows an approver another basis than the engine works
 // out is held to these (test/vectors/precondition-bases-v1.json, written from them).
 //
-// Each case says, for each `see` step in order: the bases worked out in code ("fixture-start", or "witnessed" by the
+// Each case says, for each `see` step in order: where it is seen (at the starting state, after the setup actions
+// before the check's first sight, or after the journey's own actions), the bases worked out in code ("fixture-start",
+// a synthetic starting state seen before any write, or "witnessed" by the
 // write of a step and an earlier sight), the flags ("another-line:N", "own-expected", "own-quote"), and the outcome
 // ("settled" by code, "person" must record a basis, or "waits-on:N" until step N has a recorded basis).
 import { AFFIRMED, BindingV2, NOTHING_ELSE_GOVERNS } from "../../src/remote/binding-v2.ts";
@@ -34,11 +36,12 @@ const PAYMENT = [
   { kind: "act", path: "/checkout", locator: role("Pay now", "button"), expects: { write: "one", method: "POST", path: "/checkout" } },
 ];
 const FIXTURE = { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}"}' };
+const PREPARED_FIXTURE = { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}","signedIn":true,"cart":["wool-throw-blanket"]}' };
 
 /** A sight of a reading: its test id, the value shown, and its unit when it is not a plain number. */
 type Sight = [testId: string, value: string, unit?: Unit];
 /** `then` are further payments, each followed by what is seen after it: several witness windows. */
-type Journey = { id: string; statement: string; expected: string; observed: string; observedUnit?: Unit; before: Sight[]; after: Sight[]; then?: Sight[][]; setup?: unknown };
+type Journey = { id: string; statement: string; expected: string; observed: string; observedUnit?: Unit; before: Sight[]; after: Sight[]; then?: Sight[][]; setup?: unknown; preparedByFixture?: boolean };
 
 /** A format-2 binding as an approver would sign it, but for its hash of the text shown, which nothing here reads. */
 function bound(criteria: string, statement: string, expected: string, rest: { id: string; setup: unknown; steps: unknown[]; observation: unknown }, quoted = false): BindingV2 {
@@ -55,11 +58,16 @@ function bound(criteria: string, statement: string, expected: string, rest: { id
   });
 }
 
+/**
+ * A journey as the shop's are written: sign in and add the item (the setup actions), see the starting values, pay,
+ * see what paying did. `preparedByFixture`: a journey whose fixture leaves the customer signed in with the item in
+ * the cart, so that its starting values are seen before any write (the account page is opened, nothing more).
+ */
 function journey(criteria: string, one: Journey): BindingV2 {
   return bound(criteria, one.statement, one.expected, {
     id: one.id,
-    setup: one.setup ?? FIXTURE,
-    steps: [...PREPARATION, ...one.before.map((sight) => see(...sight)), ...PAYMENT, ...one.after.map((sight) => see(...sight)), ...(one.then ?? []).flatMap((sights) => [...PAYMENT, ...sights.map((sight) => see(...sight))])],
+    setup: one.setup ?? (one.preparedByFixture ? PREPARED_FIXTURE : FIXTURE),
+    steps: [...(one.preparedByFixture ? [{ kind: "open", path: "/account" }] : PREPARATION), ...one.before.map((sight) => see(...sight)), ...PAYMENT, ...one.after.map((sight) => see(...sight)), ...(one.then ?? []).flatMap((sights) => [...PAYMENT, ...sights.map((sight) => see(...sight))])],
     observation: reading(one.observed, one.observedUnit),
   });
 }
@@ -89,7 +97,8 @@ export function summary(step: PreconditionOfStep): string {
   const worked = step.worked.map((basis) => (basis.basis === "witnessed" ? `witnessed(write ${basis.write}, before ${basis.before})` : basis.basis));
   const flags = step.flags.map((flag) => (flag.flag === "another-line" ? `another-line:${flag.line}` : flag.flag));
   const outcome = step.settled ? "settled" : step.waitsOn !== undefined ? `waits-on:${step.waitsOn}` : "person";
-  return `step ${step.step} = ${step.value}: [${worked.join(", ")}] [${flags.join(", ")}] ${outcome}`;
+  const seenAt = { "starting-state": "start", "after-setup-actions": "after setup", "after-journey-actions": "after journey" }[step.seenAt];
+  return `step ${step.step} = ${step.value} (${seenAt}): [${worked.join(", ")}] [${flags.join(", ")}] ${outcome}`;
 }
 
 export function preconditionCases(): PreconditionCase[] {
@@ -125,34 +134,34 @@ export function preconditionCases(): PreconditionCase[] {
 
   return [
     {
-      name: "the welcome bonus journey: the starting state is fixture-start, the paid order is witnessed, and code settles all three",
+      name: "the welcome bonus journey: its starting values are seen after signing in and adding to the cart, so they are no synthetic starting state: a person records a basis, and the witnessed paid order waits on it",
       criteria: SHOP,
       binding: journey(SHOP, WELCOME),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 7)] [] settled"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
     },
     {
       name: "the blanket journey: the order's line count and quantity are seen only after paying, so a person records follows-from-steps or own-quote-condition",
       criteria: SHOP,
       binding: journey(SHOP, BLANKET),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 7)] [] settled", "step 13 = 1: [] [] person", "step 14 = 1: [] [] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7", "step 13 = 1 (after journey): [] [] person", "step 14 = 1 (after journey): [] [] person"],
     },
     {
       name: "a witnessed reciprocal pair, one side: the purchase points seen 0 then 129 across the payment are witnessed, and 129 is the figure line 3 states",
       criteria: SHOP,
       binding: journey(SHOP, reciprocal),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 129: [witnessed(write 12, before 9)] [another-line:3] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 129 (after journey): [witnessed(write 12, before 9)] [another-line:3] person"],
     },
     {
       name: "a witnessed reciprocal pair, the other side: the welcome points seen 0 then 100 are witnessed, and 100 is the figure line 1 states",
       criteria: SHOP,
       binding: journey(SHOP, { ...BLANKET, id: "blanket-witnessing-welcome-points", before: [["paid-orders-count", "0"], ["purchase-points-credited", "0"], ["welcome-points-credited", "0"]], after: [["paid-orders-count", "1"], ["welcome-points-credited", "100"]] }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 100: [witnessed(write 12, before 9)] [another-line:1] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 100 (after journey): [witnessed(write 12, before 9)] [another-line:1] person"],
     },
     {
       name: "a mirror element: a balance seen 0 then 100 as a precondition of the 100-point check is witnessed and is the check's own expected value",
       criteria: SHOP,
       binding: journey(SHOP, { ...WELCOME, id: "welcome-with-balance-mirror", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["loyalty-balance", "0"]], after: [["paid-orders-count", "1"], ["loyalty-balance", "100"]] }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 100: [witnessed(write 12, before 9)] [own-expected] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 100 (after journey): [witnessed(write 12, before 9)] [own-expected] person"],
     },
     {
       name: "a read-only check with no precondition: nothing is invented (the format still asks every binding for a condition, and refuses this one for that)",
@@ -164,55 +173,55 @@ export function preconditionCases(): PreconditionCase[] {
       name: "a read-only check whose precondition is another statement's answer (dogfooding statement 1): flagged, and a person records a basis",
       criteria: DOGFOOD,
       binding: readOnly(D1, "2", RESULTS, "count-verified", "count-not-verified", "1", "dogfood-statement-1"),
-      expected: ["step 1 = 1: [] [another-line:3] person"],
+      expected: ["step 1 = 1 (start): [] [another-line:3] person"],
     },
     {
       name: "a read-only check whose precondition no line states (dogfooding statement 8): nothing flags it, nothing settles it, a person records a basis",
       criteria: DOGFOOD,
       binding: readOnly(D8, "8", "/overview", "total-verified", "total-not-verified", "6", "dogfood-statement-8"),
-      expected: ["step 1 = 6: [] [] person"],
+      expected: ["step 1 = 6 (start): [] [] person"],
     },
     {
       name: "a quote's own second answer, in a new browser: flagged as the quote's, a person records own-quote-condition or another basis",
       criteria: ownAnswerText,
       binding: ownAnswerBinding({ kind: "fresh-browser" }),
-      expected: ["step 1 = 1: [] [own-quote] person"],
+      expected: ["step 1 = 1 (start): [] [own-quote] person"],
     },
     {
       name: "a quote's own second answer after a fixture: fixture-start is worked out, and does not settle a flagged value by itself",
       criteria: ownAnswerText,
       binding: ownAnswerBinding(FIXTURE),
-      expected: ["step 1 = 1: [fixture-start] [own-quote] person"],
+      expected: ["step 1 = 1 (start): [fixture-start] [own-quote] person"],
     },
     {
-      name: "figures in a heading, a version label and a date that equal no precondition: nothing flagged, the journey is settled as before",
+      name: "figures in a heading, a version label and a date that equal no precondition: nothing flagged",
       criteria: headed("# Release notes, version 2.4, 3 December 2026"),
       binding: journey(headed("# Release notes, version 2.4, 3 December 2026"), WELCOME),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 7)] [] settled"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
     },
     {
       name: "a heading's figure that happens to equal a precondition: flagged only, never a refusal; a person records a basis for that step alone",
       criteria: headed("# Release 1, version 2.1, 3 December 2026"),
       binding: journey(headed("# Release 1, version 2.1, 3 December 2026"), WELCOME),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 7)] [another-line:1] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [another-line:1] person"],
     },
     {
       name: "another statement's figure written in words is flagged as its digits are",
       criteria: shopWithWords,
       binding: journey(shopWithWords, reciprocal),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 129: [witnessed(write 12, before 9)] [another-line:3] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 129 (after journey): [witnessed(write 12, before 9)] [another-line:3] person"],
     },
     {
       name: "another statement's figure written in Arabic-Indic digits is flagged as its digits are",
       criteria: shopWithArabicIndic,
       binding: journey(shopWithArabicIndic, reciprocal),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 129: [witnessed(write 12, before 9)] [another-line:3] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 129 (after journey): [witnessed(write 12, before 9)] [another-line:3] person"],
     },
     {
       name: "a witness whose value before is flagged waits for that step's recorded basis",
       criteria: headed("# Release 0, 3 December 2026"),
       binding: journey(headed("# Release 0, 3 December 2026"), WELCOME),
-      expected: ["step 7 = 0: [fixture-start] [another-line:1] person", "step 8 = 0: [fixture-start] [another-line:1] person", "step 12 = 1: [witnessed(write 11, before 7)] [] waits-on:7"],
+      expected: ["step 7 = 0 (after setup): [] [another-line:1] person", "step 8 = 0 (after setup): [] [another-line:1] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
     },
     {
       name: "a mirror element read in hundredths: the order total in cents seen 0 then 2499 is the check's own expected 24.99 in units, and is flagged",
@@ -221,37 +230,37 @@ export function preconditionCases(): PreconditionCase[] {
         id: "order-total-with-cents-mirror", statement: ORDER_TOTAL, expected: "24.99", observed: "order-total", observedUnit: "currency-units",
         before: [["order-total", "0.00", "currency-units"], ["total-cents", "0", "currency-hundredths"]], after: [["total-cents", "2499", "currency-hundredths"]],
       }),
-      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 2499: [witnessed(write 11, before 8)] [own-expected] person"],
+      expected: ["step 7 = 0.00 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 2499 (after journey): [witnessed(write 11, before 8)] [own-expected] person"],
     },
     {
       name: "a witnessed reciprocal value read in hundredths: the amount charged seen 0 then 2499 is the price $24.99 that line 3 states, and is flagged",
       criteria: shopWithPrice,
       binding: journey(shopWithPrice, { ...WELCOME, id: "welcome-witnessing-amount-charged", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 2499: [witnessed(write 12, before 9)] [another-line:3] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 2499 (after journey): [witnessed(write 12, before 9)] [another-line:3] person"],
     },
     {
       name: "a witnessed reciprocal value read in units: the amount charged seen 0.00 then 24.99 is the 2499 cents that line 3 states, and is flagged",
       criteria: shopWithCents,
       binding: journey(shopWithCents, { ...WELCOME, id: "welcome-witnessing-amount-in-units", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0.00", "currency-units"]], after: [["paid-orders-count", "1"], ["charged", "24.99", "currency-units"]] }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0.00: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 24.99: [witnessed(write 12, before 9)] [another-line:3] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0.00 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 24.99 (after journey): [witnessed(write 12, before 9)] [another-line:3] person"],
     },
     {
       name: "several witness windows: each sight is witnessed across its own write by the last sight before it since the write before, and a sight two writes back witnesses nothing",
       criteria: SHOP,
       binding: journey(SHOP, { ...WELCOME, id: "welcome-paid-twice", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["points-balance", "0"]], after: [["paid-orders-count", "1"]], then: [[["paid-orders-count", "2"], ["points-balance", "229"]]] }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 17 = 2: [witnessed(write 16, before 13)] [] settled", "step 18 = 229: [] [] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 17 = 2 (after journey): [witnessed(write 16, before 13)] [] waits-on:7", "step 18 = 229 (after journey): [] [] person"],
     },
     {
       name: "a wait that passes through more than one step: each witness in the chain waits on the first step that needs a recorded basis",
       criteria: headedZero,
       binding: journey(headedZero, { ...WELCOME, id: "welcome-paid-twice-flagged-start", after: [["paid-orders-count", "1"]], then: [[["paid-orders-count", "2"]]] }),
-      expected: ["step 7 = 0: [fixture-start] [another-line:1] person", "step 8 = 0: [fixture-start] [another-line:1] person", "step 12 = 1: [witnessed(write 11, before 7)] [] waits-on:7", "step 16 = 2: [witnessed(write 15, before 12)] [] waits-on:7"],
+      expected: ["step 7 = 0 (after setup): [] [another-line:1] person", "step 8 = 0 (after setup): [] [another-line:1] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7", "step 16 = 2 (after journey): [witnessed(write 15, before 12)] [] waits-on:7"],
     },
     {
       name: "another statement's figure that a hard wrap puts at the start of a line, as a list's number stands, is flagged as any other",
       criteria: shopWrapped,
       binding: journey(shopWrapped, reciprocal),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 129: [witnessed(write 12, before 9)] [another-line:4] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 129 (after journey): [witnessed(write 12, before 9)] [another-line:4] person"],
     },
     {
       name: "a mirror element read in units against a value expected in hundredths: 24.99 in units is the check's own 2499 cents, and is flagged",
@@ -260,7 +269,7 @@ export function preconditionCases(): PreconditionCase[] {
         id: "charged-cents-with-units-mirror", statement: CENTS, expected: "2499", observed: "charged-cents", observedUnit: "currency-hundredths",
         before: [["charged-cents", "0", "currency-hundredths"], ["order-total", "0.00", "currency-units"]], after: [["order-total", "24.99", "currency-units"]],
       }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0.00: [fixture-start] [] settled", "step 12 = 24.99: [witnessed(write 11, before 8)] [own-expected] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0.00 (after setup): [] [] person", "step 12 = 24.99 (after journey): [witnessed(write 11, before 8)] [own-expected] person"],
     },
     {
       name: "money of another amount is not the check's own value: 2499.00 in units against an expected 24.99 in units is not flagged",
@@ -269,7 +278,7 @@ export function preconditionCases(): PreconditionCase[] {
         id: "order-total-with-another-amount", statement: ORDER_TOTAL, expected: "24.99", observed: "order-total", observedUnit: "currency-units",
         before: [["order-total", "0.00", "currency-units"], ["store-credit", "0.00", "currency-units"]], after: [["store-credit", "2499.00", "currency-units"]],
       }),
-      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0.00: [fixture-start] [] settled", "step 12 = 2499.00: [witnessed(write 11, before 8)] [] settled"],
+      expected: ["step 7 = 0.00 (after setup): [] [] person", "step 8 = 0.00 (after setup): [] [] person", "step 12 = 2499.00 (after journey): [witnessed(write 11, before 8)] [] waits-on:8"],
     },
     {
       name: "a count is no amount: a count of 1 against a value expected as 100 in hundredths is not flagged",
@@ -278,7 +287,7 @@ export function preconditionCases(): PreconditionCase[] {
         id: "fee-with-paid-count", statement: FEE, expected: "100", observed: "charged-cents", observedUnit: "currency-hundredths",
         before: [["paid-orders-count", "0"], ["charged-cents", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"]],
       }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 7)] [] settled"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
     },
     {
       name: "the same figure in another unit is flagged: 2499 in hundredths against an expected $2499 in units",
@@ -287,7 +296,7 @@ export function preconditionCases(): PreconditionCase[] {
         id: "whole-total-with-cents-figure", statement: WHOLE_TOTAL, expected: "2499", observed: "order-total", observedUnit: "currency-units",
         before: [["order-total", "0.00", "currency-units"], ["total-cents", "0", "currency-hundredths"]], after: [["total-cents", "2499", "currency-hundredths"]],
       }),
-      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 2499: [witnessed(write 11, before 8)] [own-expected] person"],
+      expected: ["step 7 = 0.00 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 2499 (after journey): [witnessed(write 11, before 8)] [own-expected] person"],
     },
     {
       name: "the same figure in another unit is flagged: 1 in units against an expected 1 in hundredths",
@@ -296,7 +305,7 @@ export function preconditionCases(): PreconditionCase[] {
         id: "one-cent-with-units-figure", statement: ONE_CENT, expected: "1", observed: "fee-cents", observedUnit: "currency-hundredths",
         before: [["fee-cents", "0", "currency-hundredths"], ["credit", "0.00", "currency-units"]], after: [["credit", "1", "currency-units"]],
       }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0.00: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 8)] [own-expected] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0.00 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 8)] [own-expected] person"],
     },
     {
       name: "a count is no amount in units either: a balance of 100 against a value expected as $1.00 is not flagged",
@@ -305,7 +314,7 @@ export function preconditionCases(): PreconditionCase[] {
         id: "delivery-fee-with-balance", statement: DELIVERY, expected: "1.00", observed: "delivery-fee", observedUnit: "currency-units",
         before: [["delivery-fee", "0.00", "currency-units"], ["points-balance", "0"]], after: [["points-balance", "100"]],
       }),
-      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 100: [witnessed(write 11, before 8)] [] settled"],
+      expected: ["step 7 = 0.00 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 100 (after journey): [witnessed(write 11, before 8)] [] waits-on:8"],
     },
     {
       name: "a count that is the same figure as a value expected in hundredths: a balance of 100 against an expected 100 cents is flagged as the same figure",
@@ -314,19 +323,37 @@ export function preconditionCases(): PreconditionCase[] {
         id: "fee-with-balance-figure", statement: FEE, expected: "100", observed: "charged-cents", observedUnit: "currency-hundredths",
         before: [["charged-cents", "0", "currency-hundredths"], ["points-balance", "0"]], after: [["points-balance", "100"]],
       }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 100: [witnessed(write 11, before 8)] [own-expected] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 100 (after journey): [witnessed(write 11, before 8)] [own-expected] person"],
     },
     {
       name: "money read in hundredths that is another figure of the check's own quote in units: 2499 against the quote's $24.99 is flagged as the quote's",
       criteria: `${PRICED}\n`,
       binding: journey(`${PRICED}\n`, { ...WELCOME, id: "welcome-with-own-price", statement: PRICED, before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 2499: [witnessed(write 12, before 9)] [own-quote] person"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 2499 (after journey): [witnessed(write 12, before 9)] [own-quote] person"],
     },
     {
-      name: "a known limit, pinned: a decimal comma (\"24,99\") is read as 24 and 99, so 2499 hundredths charged is not flagged and code settles it",
+      name: "a known limit, pinned: a decimal comma (\"24,99\") is read as 24 and 99, so 2499 hundredths charged is not flagged",
       criteria: shopWithDecimalComma,
       binding: journey(shopWithDecimalComma, { ...WELCOME, id: "welcome-witnessing-amount-decimal-comma", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
-      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 2499: [witnessed(write 12, before 9)] [] settled"],
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 2499 (after journey): [witnessed(write 12, before 9)] [] waits-on:9"],
+    },
+    {
+      name: "a journey whose fixture prepares the session and the cart: its starting values are seen before any write, a synthetic starting state (fixture-start), and code settles them and the witnessed paid order",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-prepared-by-fixture", preparedByFixture: true }),
+      expected: ["step 2 = 0 (start): [fixture-start] [] settled", "step 3 = 0 (start): [fixture-start] [] settled", "step 7 = 1 (after journey): [witnessed(write 6, before 2)] [] settled"],
+    },
+    {
+      name: "a synthetic starting state does not settle a flagged value by itself: a start seen before any write that equals another line's figure",
+      criteria: headedZero,
+      binding: journey(headedZero, { ...WELCOME, id: "welcome-prepared-flagged-start", preparedByFixture: true }),
+      expected: ["step 2 = 0 (start): [fixture-start] [another-line:1] person", "step 3 = 0 (start): [fixture-start] [another-line:1] person", "step 7 = 1 (after journey): [witnessed(write 6, before 2)] [] waits-on:2"],
+    },
+    {
+      name: "no fixture: a value seen before any write is a starting state, but nothing a fixture created, and code settles nothing",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-in-a-new-browser", setup: { kind: "fresh-browser" }, preparedByFixture: true }),
+      expected: ["step 2 = 0 (start): [] [] person", "step 3 = 0 (start): [] [] person", "step 7 = 1 (after journey): [witnessed(write 6, before 2)] [] waits-on:2"],
     },
   ];
 }
