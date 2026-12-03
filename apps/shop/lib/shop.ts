@@ -221,6 +221,17 @@ export function getAccount(customerId: number) {
   return { balance: balance.balance, transactions, orders, latestPaid: getLatestPaidOrder(customerId) };
 }
 
+/** The points recorded as credited to the customer in all, by reason: 0 before any order is paid. */
+export function getCreditedInAll(customerId: number): { purchase: number; welcome: number } {
+  const credited = (reason: string) =>
+    (
+      db()
+        .prepare("SELECT COALESCE(SUM(points), 0) AS points FROM loyalty_transactions WHERE customer_id = ? AND reason = ?")
+        .get(customerId, reason) as { points: number }
+    ).points;
+  return { purchase: credited("purchase"), welcome: credited("welcome") };
+}
+
 export type PaidOrderSummary = {
   /** How many of the customer's orders are paid. */
   paidOrders: number;
