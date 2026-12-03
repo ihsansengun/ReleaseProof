@@ -245,7 +245,7 @@ function sameAmount(value: string, unit: Reading["unit"]): string[] {
  * Known limits, not patched spelling by spelling (the owner's ruling): no sign (a minus is not read, and values
  * are compared without theirs); no ordinals ("first", "third"), no fractions, no "dozen" or "million", no words
  * of other languages; no digits and words together ("2 thousand" is 2); no grouping by spaces or full stops, so
- * neither European thousands ("1.250" is 1.25, "4 242" is 4 and 242) nor Indian grouping ("1,00,000") is read
+ * neither European thousands ("1.250" is 1.25, "1 000" is 1 and 0) nor Indian grouping ("1,00,000") is read
  * as one number; number words joined by a dash other than a hyphen ("twenty–nine" is 20 and 9); and no numerals
  * that are not decimal digits (CJK numerals, Roman numerals, superscripts, circled digits). A figure missed
  * this way is not flagged, but that settles nothing by itself: a step is settled in code only by a basis
