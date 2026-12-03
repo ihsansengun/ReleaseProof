@@ -104,7 +104,12 @@ export class Budget {
   constructor(
     readonly limits: Limits = DEFAULT_LIMITS,
     readonly prices: Prices = DEFAULT_PRICES,
-  ) {}
+  ) {
+    // A limit that is not a number would let every call through (every comparison with NaN is false).
+    for (const [name, value] of [["maxTokens", limits.maxTokens], ["maxUsd", limits.maxUsd], ["maxMinutes", limits.maxMinutes]] as const) {
+      if (typeof value !== "number" || Number.isNaN(value) || value < 0) throw new RangeError(`the ${name} limit must be a number of 0 or more (it is ${String(value)})`);
+    }
+  }
 
   enter(stage: string) {
     this.stage = stage;
@@ -129,6 +134,16 @@ export class Budget {
     s.outputTokens += usage.output_tokens;
     s.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
     s.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
+  }
+
+  /**
+   * Charges a call whose bill is not known (it failed or was aborted, and may have been billed all the same) at
+   * the most it could have cost.
+   */
+  chargeUnknown(usd: number) {
+    const s = this.current();
+    s.usd += usd;
+    s.calls++;
   }
 
   noteError(error: string) {

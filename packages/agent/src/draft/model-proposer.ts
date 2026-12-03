@@ -6,106 +6,180 @@
 // (the exact model, command, target and limits), what is asked and what it may cost are already written down and
 // tested against a stand-in for the model API, and the approval is of this code and nothing else.
 //
-// What a model is given: the lines of the approved criteria text, and the page inventory with the fields of a
-// secret kind left out. An inventory holds the words drawn near an element with every digit masked, never a value a
-// page shows: the model sees no number but those of the criteria text. What it is asked for: the reply any proposer
+// What a model is given: the lines of the approved criteria text, and the page inventory, checked against its
+// hash, with the fields of a secret kind and every locator that could not be listed left out, its words masked
+// again here (every number as "#", anything like a key or a token dropped), and each page named by a key of its own
+// ("page-1"), never by its path. The model sees no number but those of the criteria text. What it is asked for: the reply any proposer
 // gives (propose.ts, PROPOSER_REPLY_SHAPE), judged entry by entry by the engine's own rules like any other reply.
 // A value of a condition that only the model states is never a proposal (it waits for a person). Nothing a model
 // says is approved: every check is approved, or not, by a person.
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { Budget, BudgetExceeded } from "../budget.ts";
+import { Budget, BudgetExceeded, MODEL_PRICES } from "../budget.ts";
 import { describeApiError } from "../drivers/driver.ts";
-import { criteriaLines, PROPOSER_REPLY_SHAPE, type DraftInput, type Proposer, type Rejected } from "./propose.ts";
+import { listable, pageInventorySha256, pageText } from "../remote/inventory.ts";
+import { criteriaLines, DRAFT_LIMITS, PROPOSER_REPLY_SHAPE, type DraftInput, type Proposer, type Rejected } from "./propose.ts";
 
 /** At most this much output for one call: a reply for a few lines is far shorter. */
 export const MODEL_PROPOSER_MAX_OUTPUT_TOKENS = 8_000;
-/** How long one call may take, with the client's own retries of overload and lost connections. */
-const REQUEST_TIMEOUT_MS = 120_000;
-const MAX_RETRIES = 2;
+/**
+ * The longest one ask may take, every attempt included: shorter than `draftChecks` waits for an answer, so nothing
+ * is still being asked (and billed) once the answer is no longer waited for. At the deadline the request is aborted.
+ */
+export const MODEL_PROPOSER_DEADLINE_MS = DRAFT_LIMITS.answerMs - 10_000;
+/** At most this many attempts for one ask: the second only after an overload, a lost connection or a server error. */
+export const MODEL_PROPOSER_ATTEMPTS = 2;
+/** What the API adds to a prompt of its own (its framing of the system text, the message and the format), counted generously. */
+const PROMPT_OVERHEAD_TOKENS = 2_000;
+// The format as plain JSON, without the helper's own parsing: an unreadable reply is then no reply, read here, and
+// what was billed for it is still charged (the helper would throw after the bill).
+const FORMAT = JSON.parse(JSON.stringify(zodOutputFormat(PROPOSER_REPLY_SHAPE))) as { type: "json_schema"; schema: Record<string, unknown> };
+const FORMAT_BYTES = Buffer.byteLength(JSON.stringify(FORMAT), "utf8");
 
-export const MODEL_PROPOSER_INSTRUCTIONS = `You draft checks for a release-verification engine. You are given the lines of an approved criteria text and an inventory of the pages of a web application: for each page, its path and title, and the elements it shows that can be read, each with a locator, a kind and the words drawn near it (every digit in them is masked as #).
+export const MODEL_PROPOSER_INSTRUCTIONS = `You draft checks for a release-verification engine. You are given the lines of an approved criteria text and an inventory of the pages of a web application: for each page, a key standing for it ("page-1", ...) and its title, and the elements it shows that can be read, each with a locator, a kind and the words drawn near it (every number in them is masked as #).
 
 For each line that states a number a page should show, propose one check:
 - "line": the line's number. "number": which number of that line is the expected value, counted from 1 (leave it out where the line states one).
-- "observation": the page's path and the locator of the ONE listed element that shows that value, exactly as the inventory lists it.
-- "steps": what must be seen first, on the way. A check must see at least one stated value before it reads: a "see" step reads another listed element of the same page, and its "value" says where the value it must show comes from: {"from":"line","line":<another line>,"number":<which number of it>} when another line of the criteria text states it, or {"from":"quote","number":n} when the checked line itself states it. Do not give a value of your own ({"from":"literal"}) unless no line states one: such a check is not proposed, it waits for a person to state the value.
-- "setup": {"kind":"fresh-browser"}. "id": a short name of letters, digits, "-" and "_". "rationale": one or two sentences on why that element, in plain words.
+- "observation": the page's key as "path", and the locator of the ONE listed element that shows that value, exactly as the inventory lists it.
+- "steps": what must be seen first, on the way. A check must see at least one stated value before it reads: a "see" step (with the page's key as "path") reads another listed element of the same page, and its "value" says where the value it must show comes from: {"from":"line","line":<another line>,"number":<which number of it>} when another line of the criteria text states it, or {"from":"quote","number":n} when the checked line itself states it. Do not give a value of your own ({"from":"literal"}) unless no line states one: such a check is not proposed, it waits for a person to state the value.
+- "setup": {"kind":"fresh-browser"}. "id": a short name of letters, digits, "-" and "_". "rationale": one or two sentences on why that element, in plain words, with no number in them.
 
 Do not propose anything that types, presses or opens anything ("fill", "act", "open" steps): those need a person's approval of a journey.
 Never invent a value: the only values are the numbers the criteria lines state. Never choose an element the inventory does not list.
 For a line you cannot propose a check for, say so in "notProposed", with "reason" one of: "no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value", and a short "note".
 Answer with the JSON object only.`;
 
-/** What one call is given: the lines of the criteria text and the inventory, with every field of a secret kind left out. */
-export function modelInputOf(input: DraftInput): string {
+/**
+ * What one call is given, and the paths its page keys stand for: the lines of the criteria text and the inventory,
+ * with every field of a secret kind and every locator that could not be listed left out, and its words masked again
+ * here. Undefined if the inventory is not what its hash says it is: then nothing is asked.
+ */
+export function modelInputOf(input: DraftInput): { text: string; paths: Map<string, string> } | undefined {
+  if (pageInventorySha256(input.inventory as Parameters<typeof pageInventorySha256>[0]) !== input.inventory.sha256) return undefined;
   const lines = criteriaLines(input.criteria).map((line) => ({ line: line.line, text: line.text }));
+  const paths = new Map<string, string>();
   const pages = input.inventory.pages
     .filter((page) => page.notTaken === undefined)
-    .map((page) => ({ path: page.path, title: page.title, elements: page.elements.filter((element) => !element.secretField).map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText })) }));
-  return JSON.stringify({ criteriaLines: lines, pages });
+    .map((page, index) => {
+      const key = `page-${index + 1}`;
+      paths.set(key, page.path);
+      const elements = page.elements.filter((element) => !element.secretField && listable(element.locator)).map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: pageText(nearbyText, 1_000) }));
+      return { path: key, title: pageText(page.title, 1_000), elements };
+    });
+  return { text: JSON.stringify({ criteriaLines: lines, pages }), paths };
 }
 
-function repairInputOf(input: DraftInput, rejected: readonly Rejected[]): string {
-  return JSON.stringify({ ...(JSON.parse(modelInputOf(input)) as object), notKept: rejected.map(({ id, line, reasons }) => ({ id, line, reasons })) });
+/** A reply with each page key put back as the path it stands for. A key that stands for nothing is left as it is: no page has it. */
+export function withPaths(reply: unknown, paths: ReadonlyMap<string, string>): unknown {
+  if (typeof reply !== "object" || reply === null || !Array.isArray((reply as { proposals?: unknown }).proposals)) return reply;
+  const put = (place: unknown) => {
+    if (typeof place === "object" && place !== null && typeof (place as { path?: unknown }).path === "string") {
+      const path = paths.get((place as { path: string }).path);
+      if (path !== undefined) (place as { path: string }).path = path;
+    }
+  };
+  const copy = structuredClone(reply) as { proposals: unknown[] };
+  for (const proposal of copy.proposals) {
+    if (typeof proposal !== "object" || proposal === null) continue;
+    put((proposal as { observation?: unknown }).observation);
+    const steps = (proposal as { steps?: unknown }).steps;
+    if (Array.isArray(steps)) steps.forEach(put);
+  }
+  return copy;
 }
 
-/** What asks the model: one call, with its instructions and its input, giving back the reply as read, or nothing. */
+/** What asks the model: one ask, with its instructions and its input, giving back the reply as read, or nothing. */
 export interface Asker {
   readonly model: string;
   ask(instructions: string, input: string): Promise<unknown>;
 }
 
+/** Whether a failed attempt may be made once more: an overload, a lost connection, or the server's own error. */
+function retriable(error: unknown): boolean {
+  if (error instanceof Anthropic.APIConnectionError) return !(error instanceof Anthropic.APIConnectionTimeoutError);
+  if (error instanceof Anthropic.APIError) return error.status === 429 || error.status === 529 || (error.status !== undefined && error.status >= 500);
+  return false;
+}
+
+/** One ask at a time in this process, whichever asker makes it. */
+let asking = false;
+
 /**
- * Asks the model API, within a budget: before the call, its worst case (the prompt generously counted, all of it
- * billed as a cache write, and the whole output allowance used) must fit what is left; after it, what was billed
- * is charged. Nothing of the request or the reply is logged. One call at a time: the budget is checked before
- * each, so calls are never made side by side.
+ * Asks the model API, within a budget, in the "draft" stage of it.
+ * - The model must be one the price list names: what it costs is then known.
+ * - Before EACH attempt, its worst case must fit what is left: the prompt counted as one token a byte (a token is
+ *   never shorter than a byte), with the reply's format and the API's own framing, all of it billed as a cache
+ *   write; and the whole output allowance used.
+ * - The client makes no attempt of its own (no retries in it). A second attempt is made only after an overload, a
+ *   lost connection or a server error, and only if its own worst case still fits.
+ * - An attempt that fails or is aborted is charged its worst case: whether, and how much, it was billed is not
+ *   known. One that answers is charged what it was billed.
+ * - The whole ask is aborted at its deadline, before `draftChecks` stops waiting.
+ * - Nothing of the request or the reply is logged: the client's own logging is off, whatever the environment says,
+ *   and its address is set here, not taken from the environment.
  */
 export class ApiAsker implements Asker {
   private readonly client: Anthropic;
-  private busy = false;
+  private readonly deadlineMs: number;
 
   constructor(
     readonly model: string,
     private readonly budget: Budget,
-    options: { apiKey?: string; client?: { baseURL: string; apiKey: string } } = {},
+    options: { apiKey?: string; client?: { baseURL: string; apiKey: string }; deadlineMs?: number } = {},
   ) {
-    this.client = new Anthropic({ timeout: REQUEST_TIMEOUT_MS, maxRetries: MAX_RETRIES, ...(options.apiKey ? { apiKey: options.apiKey } : {}), ...options.client });
+    if (!Object.hasOwn(MODEL_PRICES, model)) throw new BudgetExceeded(`the model "${model}" is not in the price list, so what a call to it costs is not known`);
+    this.deadlineMs = Math.min(options.deadlineMs ?? MODEL_PROPOSER_DEADLINE_MS, MODEL_PROPOSER_DEADLINE_MS);
+    this.client = new Anthropic({ maxRetries: 0, logLevel: "off", baseURL: "https://api.anthropic.com", ...(options.apiKey ? { apiKey: options.apiKey } : {}), ...options.client });
+  }
+
+  /** The most one attempt can cost. */
+  worstCase(instructions: string, input: string): number {
+    const promptTokens = Buffer.byteLength(instructions, "utf8") + Buffer.byteLength(input, "utf8") + FORMAT_BYTES + PROMPT_OVERHEAD_TOKENS;
+    return Budget.worstCase(this.model, promptTokens, MODEL_PROPOSER_MAX_OUTPUT_TOKENS);
   }
 
   async ask(instructions: string, input: string): Promise<unknown> {
-    if (this.busy) throw new BudgetExceeded("a second call was asked for while one was being made");
-    // Three characters a token, generously; and the cut-off output allowance is never raised to fit.
-    const promptTokens = Math.ceil((instructions.length + input.length) / 3);
-    const worst = Budget.worstCase(this.model, promptTokens, MODEL_PROPOSER_MAX_OUTPUT_TOKENS);
-    const refused = this.budget.refuses(worst);
-    if (refused) throw new BudgetExceeded(refused);
-    this.busy = true;
+    if (asking) throw new BudgetExceeded("a second ask was made while one was being made");
+    asking = true;
+    this.budget.enter("draft");
+    const worst = this.worstCase(instructions, input);
+    const abort = new AbortController();
+    const deadline = setTimeout(() => abort.abort(), this.deadlineMs);
     try {
-      const response = await this.client.messages
-        .create({ model: this.model, max_tokens: MODEL_PROPOSER_MAX_OUTPUT_TOKENS, system: instructions, messages: [{ role: "user", content: input }], output_config: { format: zodOutputFormat(PROPOSER_REPLY_SHAPE) } })
-        .catch((error: unknown) => {
-          this.budget.noteError(describeApiError(error));
+      for (let attempt = 1; ; attempt++) {
+        const refused = this.budget.refuses(worst);
+        if (refused) throw new BudgetExceeded(refused);
+        let response: Anthropic.Message;
+        try {
+          const stream = this.client.messages.stream({ model: this.model, max_tokens: MODEL_PROPOSER_MAX_OUTPUT_TOKENS, system: instructions, messages: [{ role: "user", content: input }], output_config: { format: FORMAT } }, { signal: abort.signal, maxRetries: 0 });
+          response = await stream.finalMessage();
+        } catch (error) {
+          this.budget.chargeUnknown(worst);
+          this.budget.noteError(`${describeApiError(error)}; charged as its worst case ($${worst.toFixed(4)}), since what was billed is not known`);
+          if (attempt < MODEL_PROPOSER_ATTEMPTS && !abort.signal.aborted && retriable(error)) continue;
           throw error;
-        });
-      this.budget.record(response.usage, response.model);
-      if (response.stop_reason !== "end_turn") return undefined;
-      const text = response.content.find((block) => block.type === "text")?.text ?? "";
-      try {
-        return JSON.parse(text) as unknown;
-      } catch {
-        return undefined;
+        }
+        this.budget.record(response.usage, response.model);
+        if (response.stop_reason !== "end_turn") return undefined;
+        const text = response.content.find((block) => block.type === "text")?.text ?? "";
+        try {
+          return JSON.parse(text) as unknown;
+        } catch {
+          return undefined;
+        }
       }
     } finally {
-      this.busy = false;
+      clearTimeout(deadline);
+      asking = false;
     }
   }
 }
 
 /**
- * The model as a proposer. It COSTS MONEY to ask (`paid: true`), so `draftChecks` refuses it as things stand. Its
- * reply is handed back as read: the engine judges every entry of it, as it judges any proposer's.
+ * The model as a proposer. It COSTS MONEY to ask (`paid: true`), so `draftChecks` refuses it as things stand. It
+ * is asked at most twice for one draft (once, and once to repair what was not kept), each ask at most
+ * MODEL_PROPOSER_ATTEMPTS attempts, every attempt within the budget. Its reply is handed back with the page keys put
+ * back as paths: the engine judges every entry of it, as it judges any proposer's.
  */
 export class ModelProposer implements Proposer {
   readonly kind = "model" as const;
@@ -116,11 +190,20 @@ export class ModelProposer implements Proposer {
     this.label = `a model (${asker.model}), asked once, and once more to repair what was not kept`;
   }
 
-  propose(input: DraftInput): Promise<unknown> {
-    return this.asker.ask(MODEL_PROPOSER_INSTRUCTIONS, modelInputOf(input));
+  async propose(input: DraftInput): Promise<unknown> {
+    const sent = modelInputOf(input);
+    if (sent === undefined) return undefined;
+    return withPaths(await this.asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sent.text), sent.paths);
   }
 
-  repair(input: DraftInput, rejected: readonly Rejected[]): Promise<unknown> {
-    return this.asker.ask(`${MODEL_PROPOSER_INSTRUCTIONS}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep, with its reasons. Answer for those only.`, repairInputOf(input, rejected));
+  async repair(input: DraftInput, rejected: readonly Rejected[]): Promise<unknown> {
+    const sent = modelInputOf(input);
+    if (sent === undefined) return undefined;
+    // The engine's reasons may name a page's path: each is written as its key, the longest path first. The root
+    // path "/" is left as it is (it would match every slash, and it says nothing).
+    const keys = [...sent.paths].filter(([, path]) => path.length > 1).sort(([, a], [, b]) => b.length - a.length);
+    const notKept = rejected.map(({ id, line, reasons }) => ({ id, line, reasons: reasons.map((reason) => keys.reduce((text, [key, path]) => text.split(path).join(key), reason)) }));
+    const text = JSON.stringify({ ...(JSON.parse(sent.text) as object), notKept });
+    return withPaths(await this.asker.ask(`${MODEL_PROPOSER_INSTRUCTIONS}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep, with its reasons. Answer for those only.`, text), sent.paths);
   }
 }
