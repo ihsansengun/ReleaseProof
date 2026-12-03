@@ -35,6 +35,7 @@ import { checkProblems, criteriaProblems } from "../remote/check.ts";
 import { sha256Hex } from "../remote/request.ts";
 import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
+import { approvalProblems, PaidApprovalFile, type PaidApproval } from "./paid-approval.ts";
 
 // ---- limits ----------------------------------------------------------------------
 
@@ -314,6 +315,12 @@ export type NeedsJourneyApproval = {
 export type DraftOptions = {
   /** How long the proposer is waited for, each time it is asked, in milliseconds. */
   timeoutMs?: number;
+  /**
+   * The owner's approval of paid drafting, read from the file the owner wrote (paid-approval.ts). Without it, a
+   * proposer that costs money is refused. With it, only a model proposer of the approved model is asked, and only
+   * for the approved criteria text and inventory, on a local target, within the owner's standing ceilings.
+   */
+  paidApproval?: PaidApproval;
 };
 export type DraftSet = {
   /** Always this: a set of suggestions. Nothing in it is approved and nothing in it is evidence. */
@@ -327,7 +334,7 @@ export type DraftSet = {
   rejected: Rejected[];
   /** What was wrong with a reply as a whole, in fixed words. */
   replyProblems: string[];
-  proposer: { kind: Proposer["kind"]; label: string; paid: false };
+  proposer: { kind: Proposer["kind"]; label: string; paid: boolean };
   /** How often the proposer was handed back what was not kept: never more than once. */
   repairRounds: 0 | 1;
   /** The lines of the criteria text that hold text, counted. Each is in one of the five lists above. */
@@ -812,8 +819,27 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
     kind = undefined;
   }
   if ((kind !== "fixture" && kind !== "rules" && kind !== "model") || typeof label !== "string" || label.length > 200 || !seenText(label)) return { refused: "input-not-accepted", problems: ["the proposer does not say what it is"] };
-  // Nothing here asks a proposer that costs money: that is a decision of its own, taken elsewhere, by a person.
-  if (paid !== false) return { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked here"] };
+  // A proposer that costs money is asked only under the owner's approval of exactly this model, target, criteria
+  // text and inventory: a decision of its own, taken by the owner, in a file the owner wrote.
+  let approval: unknown;
+  try {
+    ({ paidApproval: approval } = options);
+  } catch {
+    return { refused: "input-not-accepted", problems: ["how drafts were asked for could not be read"] };
+  }
+  if (paid !== false) {
+    if (paid !== true || approval === undefined) return { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked without the owner's approval"] };
+    const approved = PaidApprovalFile.safeParse(approval);
+    let model: unknown;
+    try {
+      ({ model } = proposer as { model?: unknown });
+    } catch {
+      model = undefined;
+    }
+    if (!approved.success || kind !== "model" || typeof model !== "string") return { refused: "input-not-accepted", problems: ["the owner's approval, or the proposer it is for, cannot be read"] };
+    const problems = approvalProblems(approved.data, { model, target: read.input.inventory.origin, criteriaSha256: read.input.criteria.sha256, inventorySha256: read.input.inventory.sha256 });
+    if (problems.length > 0) return { refused: "input-not-accepted", problems: problems.map((problem) => `not under the owner's approval: ${problem}`) };
+  } else if (approval !== undefined) return { refused: "input-not-accepted", problems: ["an approval of paid drafting is given for a proposer that costs nothing"] };
 
   let timeoutMs: unknown;
   try {
@@ -903,7 +929,7 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
     notProposed,
     rejected,
     replyProblems: problems,
-    proposer: { kind: kind as Proposer["kind"], label, paid: false },
+    proposer: { kind: kind as Proposer["kind"], label, paid: paid === true },
     repairRounds,
     lines: context.lines.length,
     inputSha256: draftInputSha256(context.input),

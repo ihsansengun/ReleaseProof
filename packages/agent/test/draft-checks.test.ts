@@ -761,6 +761,7 @@ test("drafting imports the engine's rules and nothing that opens a browser, sign
     'import { sha256Hex } from "../remote/request.ts";',
     'import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";',
     'import { quotedNumbers } from "../validate.ts";',
+    'import { approvalProblems, PaidApprovalFile, type PaidApproval } from "./paid-approval.ts";',
   ]);
   assert.doesNotMatch(code, /\bimport\(|\brequire\(/);
   // Everything those bring with them, followed to the end: files of the engine's rules, and of the machine only what hashes and reads a file.
@@ -808,7 +809,8 @@ test("drafts are made by the command and by nothing else in the engine: no run t
   assert.ok(files.length > 20);
   const users = files.filter((file) => !file.endsWith(path.join("draft", "propose.ts")) && /draft\/propose|draftChecks|RulesProposer|FixtureProposer|DraftInventory/.test(withoutNotes(readFileSync(file, "utf8")))).map((file) => path.relative(SRC, file));
   assert.deepEqual(users, ["cli.ts"]);
-  // The command names two proposers and no model, and asks the inventory's own hash of a file before it is used.
+  // The command attaches no driver and reads nothing of the environment itself (the paid run, paid-run.ts, reads the
+  // key, under the owner's approval), and asks the inventory's own hash of a file before it is used.
   const command = /if \(command === "draft-checks"\) \{([\s\S]*?)\n  \}\n/.exec(readFileSync(path.join(SRC, "cli.ts"), "utf8"))?.[1] ?? "";
   assert.ok(command.length > 1_000);
   assert.doesNotMatch(withoutNotes(command), /Driver|driver|Anthropic|routing|process\.env/);
@@ -869,7 +871,13 @@ test("the command writes a set of suggestions from files, prints counts and hash
     const third = path.join(directory, "third.json");
     const refused: [string[], RegExp][] = [
       [["--criteria", criteria, "--proposer", "rules"], /Missing: --revision, --inventory, --out/],
-      [[...common, "--proposer", "model", "--out", third], /two proposers, "fixture" and "rules"\. Neither calls a model/],
+      [[...common, "--proposer", "someone", "--out", third], /three proposers/],
+      [[...common, "--proposer", "model", "--out", third], /needs --model <id>/],
+      [[...common, "--proposer", "model", "--model", "claude-sonnet-5-5", "--out", third], /exactly one of --paid-approval <file> .* and --print-approval-request/],
+      [[...common, "--proposer", "rules", "--model", "claude-sonnet-5-5", "--out", third], /--model is taken only with --proposer model/],
+      [[...common, "--proposer", "rules", "--paid-approval", criteria, "--out", third], /--paid-approval is taken only with --proposer model/],
+      [[...common, "--proposer", "model", "--model", "claude-sonnet-5-5", "--paid-approval", criteria, "--max-usd", "1", "--out", third], /taken only with --print-approval-request/],
+      [[...common, "--proposer", "model", "--model", "claude-sonnet-5-5", "--paid-approval", criteria, "--out", third], /No model was asked\. The run is not under the owner's approval:\n\s+- the approval file is not JSON/],
       [[...common, "--proposer", "fixture", "--out", third], /--fixture <file> is the recorded suggestions/],
       [[...common, "--proposer", "rules", "--fixture", second, "--out", third], /taken with no other/],
       [[...common, "--proposer", "rules", "--max-proposals", "many", "--out", third], /whole number/],

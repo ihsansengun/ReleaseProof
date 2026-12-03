@@ -193,8 +193,11 @@ export class ModelProposer implements Proposer {
   readonly kind = "model" as const;
   readonly paid = true as const;
   readonly label: string;
+  /** The model asked: what the owner's approval must name. */
+  readonly model: string;
 
   constructor(private readonly asker: Asker) {
+    this.model = asker.model;
     this.label = `a model (${asker.model}), asked once, and once more to repair what was not kept`;
   }
 

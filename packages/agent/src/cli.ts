@@ -22,6 +22,8 @@ import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
 import { draftChecks, DraftFixture, DraftInventory, DRAFT_LIMITS, FixtureProposer, RulesProposer, type Proposer } from "./draft/propose.ts";
+import { approvalRequest, isLocalOrigin, PAID_DRAFTING_CEILINGS } from "./draft/paid-approval.ts";
+import { openPaidDrafting } from "./draft/paid-run.ts";
 import { INVENTORY_LIMITS, inventoryPages, pageInventorySha256 } from "./remote/inventory.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
 import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";
@@ -97,7 +99,9 @@ const USAGE = `Usage:
         Exit status: 0 when an inventory was written (pages that could not be
         taken say why in it); 2 when it was refused or could not be written
   releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
-        --proposer fixture|rules [--fixture <file>] [--setups <file>]
+        --proposer fixture|rules|model [--fixture <file>] [--setups <file>]
+        [--model <id> (--paid-approval <file> | --print-approval-request
+        --max-usd <usd> --max-runs <n> --max-usd-total <usd>)]
         [--max-proposals <n>] --out <file>
         suggest approved checks for a criteria text from a page inventory.
         What is written is a set of SUGGESTIONS: nothing in it is approved,
@@ -111,7 +115,16 @@ const USAGE = `Usage:
         with each such value and step marked as the proposer's own, for a
         person to confirm, approve or replace. No model is called and nothing
         is sent anywhere: "rules" chooses elements by their words, and
-        "fixture" replays suggestions recorded earlier in --fixture <file>
+        "fixture" replays suggestions recorded earlier in --fixture <file>.
+        "model" is the one that costs money: it asks --model, and only under
+        --paid-approval <file>, an approval the OWNER wrote and saved, naming
+        exactly this model, the inventory's target (on this machine only),
+        the criteria text's and the inventory's SHA-256 and a budget (a run,
+        runs, in all; never above $1, 2 and $2). The engine never writes one:
+        --print-approval-request prints what it would have to say, asks
+        nothing and writes nothing. Every run is written into a ledger next
+        to the approval file, at its whole per-run limit, before the model is
+        asked. The API key is read from ANTHROPIC_API_KEY and never printed
         --out <file> must not exist yet, and is made readable by its owner
         alone
         --revision is the id of the criteria revision the checks are for
@@ -240,6 +253,11 @@ async function main(): Promise<number> {
       run: { type: "string" },
       "max-scenarios": { type: "string", default: "10" },
       "max-usd": { type: "string" },
+      "max-usd-total": { type: "string" },
+      "max-runs": { type: "string" },
+      model: { type: "string" },
+      "paid-approval": { type: "string" },
+      "print-approval-request": { type: "boolean", default: false },
       "max-tokens": { type: "string" },
       "max-minutes": { type: "string" },
       recording: { type: "string" },
@@ -453,16 +471,38 @@ async function main(): Promise<number> {
 
   // Suggested checks. It takes no model driver and opens no browser: it reads three files and writes one.
   if (command === "draft-checks") {
-    const need = ["criteria", "revision", "inventory", "proposer", "out"] as const;
+    // --print-approval-request asks nothing of anyone and writes nothing: it only prints what an approval would say.
+    const requestOnly = values["print-approval-request"] === true;
+    const need = requestOnly ? (["criteria", "revision", "inventory", "proposer"] as const) : (["criteria", "revision", "inventory", "proposer", "out"] as const);
     const missing = need.filter((name) => !values[name]);
     if (scenarioFile !== undefined || missing.length > 0) {
       console.error(`draft-checks needs ${need.map((name) => `--${name}`).join(", ")} and nothing else to read.${missing.length > 0 ? ` Missing: ${missing.map((name) => `--${name}`).join(", ")}.` : ""}`);
       return 2;
     }
-    // Which proposer is said here, by name, and there are two: neither costs anything, and neither asks anything of anyone.
-    if (values.proposer !== "fixture" && values.proposer !== "rules") {
-      console.error('draft-checks has two proposers, "fixture" and "rules". Neither calls a model, and there is no other here.');
+    // Which proposer is said here, by name. "fixture" and "rules" cost nothing. "model" costs money, and is asked only
+    // under an approval file the owner wrote, for exactly this model, target, criteria text, inventory and budget.
+    if (values.proposer !== "fixture" && values.proposer !== "rules" && values.proposer !== "model") {
+      console.error('draft-checks has three proposers: "fixture" and "rules", which call no model, and "model", which is asked only under the owner\'s approval file.');
       return 2;
+    }
+    const paidFlags = (["model", "paid-approval", "print-approval-request", "max-usd", "max-usd-total", "max-runs"] as const).filter((name) => values[name] !== undefined && values[name] !== false);
+    if (values.proposer !== "model" && paidFlags.length > 0) {
+      console.error(`${paidFlags.map((name) => `--${name}`).join(", ")} ${paidFlags.length === 1 ? "is" : "are"} taken only with --proposer model.`);
+      return 2;
+    }
+    if (values.proposer === "model") {
+      if (!values.model) {
+        console.error("--proposer model needs --model <id>: the one model the owner's approval names.");
+        return 2;
+      }
+      if (requestOnly === (values["paid-approval"] !== undefined)) {
+        console.error("--proposer model needs exactly one of --paid-approval <file> (the owner's approval, to draft under) and --print-approval-request (to print what such a file would say, and do nothing else).");
+        return 2;
+      }
+      if (!requestOnly && (["max-usd", "max-usd-total", "max-runs"] as const).some((name) => values[name] !== undefined)) {
+        console.error("The budget of a paid run is the one in the owner's approval file. --max-usd, --max-usd-total and --max-runs are taken only with --print-approval-request.");
+        return 2;
+      }
     }
     if ((values.proposer === "fixture") !== (values.fixture !== undefined)) {
       console.error('--fixture <file> is the recorded suggestions the "fixture" proposer replays: it is needed with that proposer, and taken with no other.');
@@ -473,12 +513,27 @@ async function main(): Promise<number> {
       console.error("--max-proposals must be a whole number of at least 1.");
       return 2;
     }
-    const out = values.out!;
-    if (await lstat(out).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT")) {
+    // The budget a request is printed with, given in full and never above the owner's standing ceilings.
+    let requested: { maxUsdPerRun: number; maxRuns: number; maxUsdTotal: number } | undefined;
+    if (requestOnly) {
+      const usd = (text: string | undefined) => (text !== undefined && /^(0|[1-9][0-9]?)(\.[0-9]{1,2})?$/.test(text) ? Number(text) : Number.NaN);
+      requested = { maxUsdPerRun: usd(values["max-usd"]), maxRuns: values["max-runs"] !== undefined && /^[1-9]$/.test(values["max-runs"]) ? Number(values["max-runs"]) : Number.NaN, maxUsdTotal: usd(values["max-usd-total"]) };
+      const { maxUsdPerRun, maxRuns, maxUsdTotal } = requested;
+      if (![maxUsdPerRun, maxRuns, maxUsdTotal].every((value) => Number.isFinite(value) && value > 0)) {
+        console.error("--print-approval-request needs the budget asked for: --max-usd <dollars a run>, --max-runs <n> and --max-usd-total <dollars in all>, each above 0 (dollars to the cent).");
+        return 2;
+      }
+      if (maxUsdPerRun > PAID_DRAFTING_CEILINGS.maxUsdPerRun || maxUsdTotal > PAID_DRAFTING_CEILINGS.maxUsdTotal || maxRuns > PAID_DRAFTING_CEILINGS.maxRuns || maxUsdPerRun > maxUsdTotal) {
+        console.error(`That budget is not one to ask for: at most $${PAID_DRAFTING_CEILINGS.maxUsdPerRun} a run, ${PAID_DRAFTING_CEILINGS.maxRuns} runs and $${PAID_DRAFTING_CEILINGS.maxUsdTotal} in all (the owner's standing limits), and no more a run than in all.`);
+        return 2;
+      }
+    }
+    const out = values.out ?? "";
+    if (!requestOnly && await lstat(out).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT")) {
       console.error("The output file is already there, or cannot be looked for. Nothing is written over.");
       return 2;
     }
-    if (!(await lstat(path.dirname(path.resolve(out))).then((found) => found.isDirectory(), () => false))) {
+    if (!requestOnly && !(await lstat(path.dirname(path.resolve(out))).then((found) => found.isDirectory(), () => false))) {
       console.error("The output file's directory is not there. Nothing was drafted.");
       return 2;
     }
@@ -523,14 +578,44 @@ async function main(): Promise<number> {
         return 2;
       }
     }
+    const run = { model: values.model ?? "", target: inventory.data.origin, criteriaSha256: sha256Hex(criteria), inventorySha256: inventory.data.sha256 };
+    if (requestOnly) {
+      if (!isLocalOrigin(run.target)) {
+        console.error("The inventory's target is not on this machine: paid drafting is approved for local synthetic data only, so no request is printed.");
+        return 2;
+      }
+      console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own.");
+      console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
+      return 0;
+    }
     let proposer: Proposer = new RulesProposer();
+    let paidRun: Exclude<ReturnType<typeof openPaidDrafting>, { problems: string[] }> | undefined;
     if (values.proposer === "fixture") {
       const text = await read("recorded suggestions", values.fixture!);
       const recorded = text === undefined ? undefined : json("recorded suggestions", text);
       if (recorded === undefined) return 2;
       proposer = new FixtureProposer(recorded.value);
+    } else if (values.proposer === "model") {
+      // Opened only now, when every file has been read and checked: the run is written into the approval's ledger here.
+      const opened = openPaidDrafting(values["paid-approval"]!, run);
+      if ("problems" in opened) {
+        console.error(`No model was asked. The run is not under the owner's approval:\n${opened.problems.map((problem) => `  - ${problem}`).join("\n")}`);
+        return 2;
+      }
+      paidRun = opened;
+      proposer = opened.proposer;
+      console.error(`Asking ${run.model} under the owner's approval: at most $${opened.approval.maxUsdPerRun} this run, ${opened.approval.maxRuns} runs and $${opened.approval.maxUsdTotal} in all.`);
     }
-    const set = await draftChecks({ criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as never, maxProposals: most }, proposer);
+    let set: Awaited<ReturnType<typeof draftChecks>>;
+    try {
+      set = await draftChecks({ criteria: { revisionId: values.revision!, sha256: run.criteriaSha256, text: criteria }, inventory: inventory.data, fixtures: fixtures as never, maxProposals: most }, proposer, paidRun === undefined ? {} : { paidApproval: paidRun.approval });
+    } finally {
+      if (paidRun !== undefined) {
+        // What was spent, as the budget counted it: every attempt that failed is counted at its worst case.
+        const spent = paidRun.close();
+        console.error(`Spent this run: $${spent.spentUsd.toFixed(4)} (as counted). Under this approval: $${spent.ledgerSpentUsd.toFixed(4)} in ${spent.ledgerRuns} run${spent.ledgerRuns === 1 ? "" : "s"}.`);
+      }
+    }
     if ("refused" in set) {
       // The engine's own sentences about what was asked for: a place in the input and a kind, nothing of a file's words.
       console.error(`Nothing was drafted:\n${set.problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);

@@ -82,19 +82,24 @@ test("the instructions forbid a value of the model's own and anything that types
 
 // ---- nothing asks it ----------------------------------------------------------------
 
-test("draftChecks refuses the model proposer, since it costs money, and the model is never asked", async () => {
+test("draftChecks refuses the model proposer without the owner's approval, since it costs money, and the model is never asked", async () => {
   let asked = 0;
   const asker: Asker = { model: "a-model", ask: () => ((asked += 1), Promise.resolve(reply)) };
   const set = await draftChecks(input, new ModelProposer(asker));
-  assert.deepEqual(set, { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked here"] });
+  assert.deepEqual(set, { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked without the owner's approval"] });
   assert.equal(asked, 0);
 });
 
-test("nothing in the engine but the proposer's own file names it: the command line offers none", () => {
+test("only the paid run names the proposer, and only the draft-checks command opens a paid run, once, under the owner's approval file", () => {
   const files = (directory: string): string[] => readdirSync(directory).flatMap((name) => (statSync(path.join(directory, name)).isDirectory() ? files(path.join(directory, name)) : [path.join(directory, name)]));
   const src = path.join(here, "..", "src");
   const naming = files(src).filter((file) => file !== path.join(src, "draft", "model-proposer.ts") && /ModelProposer|model-proposer|ApiAsker/.test(readFileSync(file, "utf8")));
-  assert.deepEqual(naming, []);
+  assert.deepEqual(naming, [path.join(src, "draft", "paid-run.ts")]);
+  const opening = files(src).filter((file) => file !== path.join(src, "draft", "paid-run.ts") && /paid-run|openPaidDrafting/.test(readFileSync(file, "utf8")));
+  assert.deepEqual(opening, [path.join(src, "cli.ts")]);
+  const cli = readFileSync(path.join(src, "cli.ts"), "utf8");
+  assert.equal(cli.match(/openPaidDrafting\(/g)?.length, 1);
+  assert.match(cli, /openPaidDrafting\(values\["paid-approval"\]!, run\)/);
 });
 
 test("a reply in the shape a model is asked for is judged like any other: here both checks are kept, each value from the criteria text", async () => {
