@@ -26,7 +26,7 @@ test("the built kit is these exact bytes: a change of the rules it carries is se
 });
 
 /** What the kit hands on, and no more. A name added here is a decision about what a control plane is given. */
-const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "bindingV2Sha256", "bindingsV2Sha256", "confirmationProblems", "interpretationOf", "questionsOf", "sha256Hex", "wordsAsked"];
+const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "checkProblems", "bindingV2Sha256", "bindingsV2Sha256", "confirmationProblems", "interpretationOf", "questionsOf", "sha256Hex", "wordsAsked"];
 
 test("the built kit carries nothing but the rules: it hands on these names, reaches for the schema library and a hash, and for nothing else", async () => {
   await buildApprovalKit(file);
@@ -65,4 +65,28 @@ test("the built kit gives the engine's answers for every approval vector", async
     assert.deepEqual(kit.FORMAT_2.problems(whole, vector.criteria), [], vector.name);
     assert.deepEqual(kit.wordsAsked(whole), wordsAsked(whole), vector.name);
   }
+});
+
+test("the built kit's rules for a check as a whole are the engine's own, for every vector and for a journey refused and taken", async () => {
+  await buildApprovalKit(file);
+  const kit = await import(pathToFileURL(file).href);
+  const { checkProblems } = await import("../src/remote/check.ts");
+  const vectors = JSON.parse(readFileSync(new URL("./vectors/approval-t1-s1.json", import.meta.url), "utf8")) as { vectors: ApprovalVector[] };
+  for (const vector of vectors.vectors) {
+    const draft = kit.BindingV2.parse(vector.draft);
+    assert.deepEqual(kit.checkProblems(draft), checkProblems(draft), vector.name);
+  }
+  // A journey whose only write comes before anything is seen is refused; seen before and after, it is taken.
+  const base = kit.BindingV2.parse(vectors.vectors[0]!.draft);
+  const reading = { path: "/account", locator: { by: "testid", value: "count" }, valueKind: "number", unit: "plain" } as const;
+  const write = [{ kind: "open", path: "/" }, { kind: "act", path: "/", locator: { by: "role", role: "button", name: "Go" }, expects: { write: "one", method: "POST", path: "/" } }];
+  const observation = { ...reading, locator: { by: "testid", value: "total" } };
+  const before = [{ kind: "see", reading, expected: { from: "literal", value: "0" } }, { kind: "see", reading: observation, expected: { from: "literal", value: "0" } }];
+  const after = [{ kind: "see", reading, expected: { from: "literal", value: "1" } }];
+  const refused = kit.BindingV2.parse({ ...base, observation, steps: [...write, ...after] });
+  const taken = kit.BindingV2.parse({ ...base, observation, steps: [...before, ...write, ...after] });
+  assert.ok(kit.checkProblems(refused).includes("its writes all come before its first condition, so nothing is seen before the journey and after it"));
+  assert.deepEqual(kit.checkProblems(refused), checkProblems(refused));
+  assert.deepEqual(kit.checkProblems(taken), []);
+  assert.deepEqual(checkProblems(taken), []);
 });
