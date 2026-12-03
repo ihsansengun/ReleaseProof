@@ -176,6 +176,8 @@ async function check(routes: Routes, bound: BindingV2 = binding(), options: { li
 function unverified(record: CheckRecord, reason: (typeof UNVERIFIED_REASONS)[number]): void {
   assert.equal(record.outcome, "unverified", `ended ${record.outcome}${record.reason ? ` (${record.reason})` : ""}`);
   assert.equal(record.reason, reason);
+  // A check that says nothing reports no value it observed: not one read before it stopped, not one of a condition.
+  assert.equal("observedValue" in record, false);
 }
 
 // ---- numbers -------------------------------------------------------------------
@@ -576,6 +578,8 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal(record.reason, undefined);
     assert.equal(record.contradictionSeen, false);
     assert.equal(record.expected, "100");
+    // The number the observation showed, as the engine read it: with a verdict, and here the expected one.
+    assert.equal(record.observedValue, "100");
     // Three readings, and one more held on its page for the approved time: read at its start and at its end.
     assert.deepEqual(record.finalReadings.map((entry) => entry.value), ["100", "100", "100", "100", "100"]);
     assert.equal(record.stepsDone, 5);
@@ -617,6 +621,9 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal(record.outcome, "failed");
     assert.equal(record.reason, undefined);
     assert.equal(record.contradictionSeen, true);
+    // What it read where 100 was approved.
+    assert.equal(record.observedValue, "50");
+    assert.equal(record.expected, "100");
     // Three readings over the approved time, and one more held on its page for the whole of it: read at its start and its end.
     assert.deepEqual(record.finalReadings.map((entry) => entry.value), ["50", "50", "50", "50", "50"]);
     assert.ok(record.finalReadings[2]!.afterMs - record.finalReadings[0]!.afterMs >= 500);
@@ -703,6 +710,8 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     });
     assert.equal(record.outcome, "failed");
     assert.deepEqual(record.finalReadings.map((entry) => entry.value), ["50", "50", "50", "50", "50"]);
+    // And what it reports observing is what the engine read, not what the page says of itself.
+    assert.equal(record.observedValue, "50");
     // The page hides the value and says it is displayed: not displayed.
     const hidden = await check({ "GET /account": (ledger) => html(`<p data-testid="balance" style="opacity:0">${ledger.balance}</p><p data-testid="count">${ledger.count}</p>${lies("100")}`) });
     unverified(hidden.record, "element-not-displayed");
@@ -874,6 +883,8 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
       const { record } = spelled[index]!;
       assert.equal(record.outcome, "unverified", JSON.stringify(shown));
       assert.equal(record.reason, "reading-not-a-number", JSON.stringify(shown));
+      // Text that is not a number is never reported as one.
+      assert.equal("observedValue" in record, false, JSON.stringify(shown));
     }
     // Nothing shown at all has no size: not displayed.
     unverified((await check({ "GET /account": (ledger) => html(`<p data-testid="balance">${ledger.balance === 100 ? "" : ledger.balance}</p><p data-testid="count">${ledger.count}</p>`) })).record, "element-not-displayed");
@@ -881,8 +892,12 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     const priced = binding({ steps: [see("count", "0")], observation: reading("/account", "price", "currency-units", "amount"), expected: { start: 0, end: 5, value: "24.99" } });
     unverified((await check({ "GET /account": (ledger) => account(ledger, `<p data-testid="price">2499</p>`) }, priced)).record, "reading-not-a-number");
     unverified((await check({ "GET /account": (ledger) => account(ledger, `<p data-testid="price">24,99</p>`) }, priced)).record, "reading-not-a-number");
-    assert.equal((await check({ "GET /account": (ledger) => account(ledger, `<p data-testid="price">$24.99</p>`) }, priced)).record.outcome, "verified");
-    assert.equal((await check({ "GET /account": (ledger) => account(ledger, `<p data-testid="price">$25.99</p>`) }, priced)).record.outcome, "failed");
+    const exact = (await check({ "GET /account": (ledger) => account(ledger, `<p data-testid="price">$24.99</p>`) }, priced)).record;
+    assert.equal(exact.outcome, "verified");
+    const over = (await check({ "GET /account": (ledger) => account(ledger, `<p data-testid="price">$25.99</p>`) }, priced)).record;
+    assert.equal(over.outcome, "failed");
+    // The number as the engine reads it, in its one plain spelling: no currency sign, nothing else of the text.
+    assert.deepEqual([exact.observedValue, over.observedValue], ["24.99", "25.99"]);
   });
 
   test("a value the check typed itself is never read: a reading is made on a page the engine has just opened", async () => {

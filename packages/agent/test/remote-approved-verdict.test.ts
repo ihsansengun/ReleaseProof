@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { ApprovedChecksRefused, approvedChecksForResult, approvedChecksOf, MAX_CHECKS_IN_A_RESULT, NOT_CARRIED_OUT } from "../src/remote/approved-verdict.ts";
+import { ApprovedChecksRefused, approvedChecksForResult, approvedChecksOf, MAX_CHECKS_IN_A_RESULT, NOT_CARRIED_OUT, OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
 import { Binding, bindingSha256, bindingsSha256, type BindingBody, type SignedSetOf } from "../src/remote/binding.ts";
 import { BindingV2, bindingsV2Sha256, bindingV2Sha256 } from "../src/remote/binding-v2.ts";
 import type { CheckRecord } from "../src/remote/check.ts";
@@ -42,6 +42,8 @@ const record = (binding: BindingV2, outcome: CheckRecord["outcome"], more: Parti
   outcome,
   ...(outcome === "unverified" ? { reason: "condition-not-met" as const } : {}),
   contradictionSeen: outcome === "failed",
+  // What the observation showed, as the runner writes it: the expected 124 when verified, another number when failed.
+  ...(outcome === "verified" ? { observedValue: "124" } : outcome === "failed" ? { observedValue: "130" } : {}),
   finalReadings: [],
   stepsDone: 1,
   writesCounted: 0,
@@ -97,7 +99,7 @@ test("what it says of itself is that it is not trusted, whatever it was handed",
   const a = one("a");
   for (const records of [[record(a, "verified")], [record(a, "failed")], []]) assert.equal(approvedChecksOf([setOf([a])], records).trusted, false);
   assert.equal(approvedChecksOf([], []).trusted, false);
-  assert.equal(approvedChecksOf([setOf([a])], [record(a, "verified")]).version, 1);
+  assert.equal(approvedChecksOf([setOf([a])], [record(a, "verified")]).version, 2);
 });
 
 test("a check of the first binding format is not carried out by this engine: it says nothing, and a record that says it was carried out is refused", () => {
@@ -211,7 +213,8 @@ test("a result carries nothing that is not what the counting gives: the whole is
   const refused: [string, Record<string, any> | unknown][] = [
     ["says it is trusted", changed((v) => (v.trusted = true))],
     ["says nothing of trust", changed((v) => delete v.trusted)],
-    ["another version", changed((v) => (v.version = 2))],
+    ["the first version, which the engine no longer writes", changed((v) => (v.version = 1))],
+    ["another version", changed((v) => (v.version = 3))],
     ["a field more", changed((v) => (v.note = "all good"))],
     ["a field more in a check", changed((v) => (v.checks[0].quote = "The balance is 124."))],
     ["a standing that is not what the checks come to", changed((v) => (v.standing = "all-verified"))],
@@ -313,6 +316,87 @@ test("a result carries nothing that is not what the counting gives: the whole is
   const shifting = good();
   Object.defineProperty(shifting, "standing", { enumerable: true, get: () => (asked++ === 0 ? "some-failed" : "all-verified") });
   assert.equal(approvedChecksForResult(shifting).standing, "some-failed");
+});
+
+test("a check that was verified or failed carries the number its own observation showed, and one that says nothing carries none", () => {
+  const [a, b, c, d] = [one("a"), one("b"), one("c"), old("d")];
+  const counted = approvedChecksOf([setOf([a, b, c]), setOfOld([d])], [record(a, "verified"), record(b, "failed"), record(c, "unverified", { contradictionSeen: true })]);
+  assert.equal(counted.version, 2);
+  const by = (id: string) => counted.checks.find((check) => check.bindingId === id)!;
+  // Verified: the expected value, in its unit's spelling. Failed: the other number every final reading showed.
+  assert.deepEqual(by("a"), { snapshotId: "rules-r3", bindingId: "a", bindingSha256: bindingV2Sha256(a), bindingFormatVersion: 2, outcome: "verified", contradictionSeen: false, observedValue: "124" });
+  assert.deepEqual(by("b"), { snapshotId: "rules-r3", bindingId: "b", bindingSha256: bindingV2Sha256(b), bindingFormatVersion: 2, outcome: "failed", contradictionSeen: true, observedValue: "130" });
+  // Unverified, not carried out, and of the first format: no value at all, not even an empty one.
+  assert.equal("observedValue" in by("c"), false);
+  assert.equal("observedValue" in by("d"), false);
+  assert.equal("observedValue" in approvedChecksOf([setOf([a])], []).checks[0]!, false);
+  // It survives being carried, written and read.
+  assert.deepEqual(approvedChecksForResult(JSON.parse(JSON.stringify(counted))), counted);
+  // A negative number, and an amount in units with its two digits, are carried as the engine reads them.
+  const owed = BindingV2.parse({ ...a, id: "owed", observation: { ...READING }, expected: { ...a.expected, value: "-5" } });
+  assert.equal(approvedChecksOf([setOf([owed])], [{ ...record(a, "verified"), bindingId: "owed", bindingSha256: bindingV2Sha256(owed), observedValue: "-5" }]).checks[0]!.observedValue, "-5");
+  const priced = BindingV2.parse({ ...a, id: "priced", observation: { ...READING, valueKind: "amount", unit: "currency-units" }, expected: { ...a.expected, value: "12.5" } });
+  const pricedRecord = (outcome: "verified" | "failed", observedValue: string) => ({ ...record(a, outcome), bindingId: "priced", bindingSha256: bindingV2Sha256(priced), observedValue });
+  assert.equal(approvedChecksOf([setOf([priced])], [pricedRecord("verified", "12.50")]).checks[0]!.observedValue, "12.50");
+  assert.equal(approvedChecksOf([setOf([priced])], [pricedRecord("failed", "12.60")]).checks[0]!.observedValue, "12.60");
+  // Not in the spelling of its unit: the expected value unpadded, a whole number for an amount in units.
+  for (const [outcome, value] of [["verified", "12.5"], ["failed", "13"], ["failed", "12.600"]] as const) assert.throws(() => approvedChecksOf([setOf([priced])], [pricedRecord(outcome, value)]), ApprovedChecksRefused, value);
+});
+
+test("a record whose observed value does not fit what its check came to is not counted at all", () => {
+  const [a, b] = [one("a"), one("b")];
+  const sets = [setOf([a, b])];
+  const refused = (made: CheckRecord, words = /observed|carries a value|outcome says/) => assert.throws(() => approvedChecksOf(sets, [record(b, "verified"), made]), (error: unknown) => error instanceof ApprovedChecksRefused && words.test((error as Error).message), JSON.stringify(made.observedValue));
+  // A check that says nothing carries no value: not one read before it stopped, not the expected one.
+  for (const value of ["124", "130", ""]) refused(record(a, "unverified", { observedValue: value }));
+  refused(record(a, "unverified", { contradictionSeen: true, observedValue: "130" }));
+  // A verdict carries its value.
+  refused(record(a, "verified", { observedValue: undefined }));
+  refused(record(a, "failed", { observedValue: undefined }));
+  // Verified is the binding's expected value, and failed is another: held against the binding, not the record.
+  refused(record(a, "verified", { observedValue: "130" }));
+  refused(record(a, "verified", { observedValue: "130", expected: "130" }));
+  refused(record(a, "failed", { observedValue: "124" }));
+  // One plain spelling, and nothing of a page's text.
+  for (const value of ["1,240", "124 ", " 124", "$124", "124 USD", "0124", "+124", "-0", "124.0", "124.00", "1.24e2", "١٢٤", "12 4", "124\n", "Balance: 124", "<b>124</b>", "abc", "NaN", "Infinity", "1".repeat(OBSERVED_VALUE_LENGTH + 1)]) {
+    refused(record(a, "failed", { observedValue: value }));
+  }
+  for (const value of [130, null, ["130"], { value: "130" }]) refused(record(a, "failed", { observedValue: value as never }));
+  // The longest one carried.
+  assert.equal(approvedChecksOf(sets, [record(b, "verified"), record(a, "failed", { observedValue: "1".repeat(OBSERVED_VALUE_LENGTH) })]).checks[0]!.observedValue, "1".repeat(OBSERVED_VALUE_LENGTH));
+  // A record that answers one value when it is judged and another when it is counted is read once.
+  let reads = 0;
+  const shifting = { ...record(a, "failed") };
+  Object.defineProperty(shifting, "observedValue", { get: () => (reads++ === 0 ? "130" : "<script>"), enumerable: true });
+  assert.equal(approvedChecksOf(sets, [record(b, "verified"), shifting]).checks[0]!.observedValue, "130");
+  assert.equal(reads, 1);
+});
+
+test("a result carries an observed value only as the counting gives it: the whole is refused otherwise", () => {
+  const [a, b, c] = [one("a"), one("b"), one("c", "limits-r1")];
+  const good = () => JSON.parse(JSON.stringify(approvedChecksOf([setOf([a, b]), setOf([c])], [record(a, "verified"), record(b, "failed"), record(c, "unverified", { contradictionSeen: true })]))) as Record<string, any>;
+  // (In sequence: c of limits-r1, unverified; a, verified; b, failed.)
+  assert.deepEqual(good().checks.map((check: Record<string, unknown>) => [check.bindingId, check.outcome, check.observedValue]), [["c", "unverified", undefined], ["a", "verified", "124"], ["b", "failed", "130"]]);
+  assert.doesNotThrow(() => approvedChecksForResult(good()));
+  const changed = (change: (value: Record<string, any>) => void) => {
+    const value = good();
+    change(value);
+    return value;
+  };
+  const because = (words: RegExp, value: unknown, name: string) => assert.throws(() => approvedChecksForResult(value), (error: unknown) => error instanceof ApprovedChecksRefused && words.test((error as Error).message), name);
+  because(/observed value do not fit/, changed((v) => (v.checks[0].observedValue = "130")), "a value on a check that says nothing");
+  because(/observed value do not fit/, changed((v) => delete v.checks[1].observedValue), "a verified check without its value");
+  because(/observed value do not fit/, changed((v) => delete v.checks[2].observedValue), "a failed check without its value");
+  // A not-carried-out check with a value, counts left as they are.
+  const notCarried = JSON.parse(JSON.stringify(approvedChecksOf([setOf([a])], []))) as Record<string, any>;
+  notCarried.checks[0].observedValue = "124";
+  because(/observed value do not fit/, notCarried, "a check not carried out with a value");
+  for (const value of ["1,240", "124 ", "$124", "0124", "-0", "-0.00", "12.5", "124.000", "Balance: 124", "<script>", "", "1".repeat(OBSERVED_VALUE_LENGTH + 1)]) because(/not what the engine counts/, changed((v) => (v.checks[2].observedValue = value)), JSON.stringify(value));
+  for (const value of [130, null, true, ["130"]]) because(/not what the engine counts/, changed((v) => (v.checks[2].observedValue = value)), JSON.stringify(value));
+  // Nothing else of a page beside it: no label, no text, no value of a condition.
+  for (const key of ["observedText", "label", "conditionValue", "expectedValue"]) because(/not what the engine counts/, changed((v) => (v.checks[2][key] = "130")), key);
+  // What the block alone can hold of a value, it holds; that a verified value is the expected one is held where the binding is.
+  assert.doesNotThrow(() => approvedChecksForResult(changed((v) => (v.checks[2].observedValue = "12.50"))));
 });
 
 test("what counts the approved checks is used by the run that carries them out, the record, the result writer and the command's printed counts; none of them refers to the envelope, and nor does the counting; and nothing in the engine says a result is trusted", () => {

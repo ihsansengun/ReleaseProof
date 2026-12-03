@@ -149,7 +149,7 @@ const butOrdinary = (counts: NetworkCounts): NetworkCounts => ({ ...counts, forw
 function holdsNothingOfARequest(record: ProtectedCheckRecord, baseUrl: string) {
   const text = JSON.stringify(record);
   for (const kept of [TOKEN, "/account", "/purchase", "/buy", new URL(baseUrl).host, new URL(baseUrl).port, CHECKPOINT_MARK_HEADER]) assert.equal(text.includes(kept), false, `the record holds ${kept}`);
-  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "finalReadings", "stepsDone", "writesCounted", "requestsSeen", "readsGivenUp", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
+  assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "observedValue", "finalReadings", "stepsDone", "writesCounted", "requestsSeen", "readsGivenUp", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
   if (record.network) assert.deepEqual(Object.keys(record.network).sort(), [...CHECKPOINT_OUTCOMES].sort());
 }
 
@@ -286,6 +286,8 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       assert.equal(record.outcome, "unverified", JSON.stringify(record));
       assert.equal(record.reason, "request-not-accounted");
       assert.ok(record.network!["refused-unmarked"] > 0);
+      // A check that lost its verdict lost the value it stood on with it.
+      assert.equal("observedValue" in record, false);
       // The application never heard of it.
       assert.deepEqual(ledger.requests.filter((line) => line.includes("ahead")), []);
       holdsNothingOfARequest(record, baseUrl);

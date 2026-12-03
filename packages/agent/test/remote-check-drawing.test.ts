@@ -109,6 +109,8 @@ async function check(pages: Pages, made = second(), options: { limitMs?: number;
 function unverified(record: CheckRecord, reason: (typeof UNVERIFIED_REASONS)[number]): void {
   assert.equal(record.outcome, "unverified", `ended ${record.outcome}${record.reason ? ` (${record.reason})` : ""}: ${JSON.stringify(record)}`);
   assert.equal(record.reason, reason, JSON.stringify(record));
+  // A check that says nothing reports no value it observed.
+  assert.equal("observedValue" in record, false, JSON.stringify(record));
 }
 const said = (record: CheckRecord) => JSON.stringify(record);
 
@@ -123,6 +125,7 @@ test("a version 2 binding is carried out, and every reading takes at least its d
   assert.equal(state.asked.filter((key) => key === "GET /account").length, 5);
   assert.ok(record.durationMs >= 5 * 2_000 + 1_000, `${record.durationMs} ms`);
   assert.deepEqual(record.finalReadings.map((one) => one.value), ["100", "100", "100", "100", "100"]);
+  assert.equal(record.observedValue, "100");
 });
 
 test("a version 2 binding is refused, and nothing is asked of the application, if it is not whole, or its text is not the text this engine renders", async () => {

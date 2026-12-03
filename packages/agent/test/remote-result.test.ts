@@ -253,10 +253,12 @@ const approved = (outcomes: ("verified" | "failed" | "unverified")[]): ApprovedC
     outcome,
     ...(outcome === "unverified" ? { reason: "condition-not-met" as const } : {}),
     contradictionSeen: outcome === "failed",
+    // The number the check's observation showed, with a verdict and only with one (the shop's planted fault: 130 where 129 was approved).
+    ...(outcome === "verified" ? { observedValue: "129" } : outcome === "failed" ? { observedValue: "130" } : {}),
   }));
   const count = (outcome: string) => outcomes.filter((one) => one === outcome).length;
   return {
-    version: 1,
+    version: 2,
     trusted: false,
     standing: count("failed") > 0 ? "some-failed" : outcomes.length > 0 && count("verified") === outcomes.length ? "all-verified" : "unverified",
     // (A run that was given no set at all, where there are no checks.)
@@ -310,7 +312,12 @@ test("a record whose approved checks are not what the engine counts still gives 
   const trusted = { ...approved(["verified"]), trusted: true } as unknown as ApprovedChecks;
   const inflated = { ...approved(["verified", "unverified"]), standing: "all-verified" } as ApprovedChecks;
   const extra = { ...approved(["verified"]), note: "<script>" } as unknown as ApprovedChecks;
-  for (const approvedChecks of [trusted, inflated, extra, null as unknown as ApprovedChecks, "all-verified" as unknown as ApprovedChecks]) {
+  // A block of the first version, as the engine wrote it before it carried observed values: it writes none now.
+  const first = { ...approved(["verified"]), version: 1 } as unknown as ApprovedChecks;
+  // Page text where a number observed stands, and a value on a check that says nothing.
+  const text = { ...approved(["failed"]), checks: approved(["failed"]).checks.map((check) => ({ ...check, observedValue: "<script>130" })) } as unknown as ApprovedChecks;
+  const unseen = { ...approved(["unverified"]), checks: approved(["unverified"]).checks.map((check) => ({ ...check, observedValue: "130" })) } as unknown as ApprovedChecks;
+  for (const approvedChecks of [trusted, inflated, extra, first, text, unseen, null as unknown as ApprovedChecks, "all-verified" as unknown as ApprovedChecks]) {
     const result = remoteResult({ ...run, approvedChecks });
     assert.equal(result.formatVersion, REMOTE_RESULT_FORMAT_VERSION);
     assert.equal("approvedChecks" in result, false);

@@ -133,6 +133,13 @@ export type CheckRecord = {
   readonly contradictionSeen: boolean;
   /** The expected value, in the one spelling of its unit. */
   readonly expected?: string;
+  /**
+   * The number the check's own observation showed at its final readings, as the engine's strict reading of
+   * numbers gave it (`readStrictNumber`): in a verified check the expected value, in a failed one the other value
+   * every final reading and the held reading showed. Present exactly when the outcome is verified or failed. It is
+   * never page text, a label, a value seen in a condition, or anything a recording or a model gave.
+   */
+  readonly observedValue?: string;
   readonly finalReadings: readonly FinalReading[];
   readonly stepsDone: number;
   readonly writesCounted: number;
@@ -617,7 +624,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     bindingId: binding.id,
     bindingSha256: hashOf(given),
   };
-  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
+  const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "observedValue" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
   const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0 } as const;
 
   // Against the criteria text first: a binding for another text is not looked at further.
@@ -843,6 +850,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const verified = tail >= 2;
     // Failed: every reading, from the first to the last after the whole approved time, the same other value.
     const contradicted = !verified && values.every((value) => value === values[0]) && values[0] !== expected;
+    // The one value a verdict stands on: the expected one, or the other one every reading showed.
+    const stood = verified ? expected : values[0]!;
     // What the page showed may be the engine's own doing, if the engine kept the page from another host.
     if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
     if (verified || contradicted) {
@@ -859,7 +868,6 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       const other = (UNVERIFIED_REASONS as readonly string[]).includes(held[1]);
       progress.finalReadings.push({ afterMs, value: held[0] }, other ? { afterMs: endMs, problem: held[1] as UnverifiedReason } : { afterMs: endMs, value: held[1] });
       if (held[0] !== expected || (!other && held[1] !== expected)) progress.contradictionSeen = true;
-      const stood = verified ? expected : values[0];
       if (held[0] !== stood || held[1] !== stood) throw new Stop("final-readings-disagree");
     }
     // Every page still open, one the application opened itself included, is closed as the engine closes its own.
@@ -874,13 +882,15 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
     // The engine kept a page from what it had registered to do on being left. Whatever that was, it was not done.
     if (watch.leaveSuppressed) throw new Stop("leave-script-suppressed");
-    if (verified) return record({ outcome: "verified", expected, ...progress });
+    // What the observation showed is reported with a verdict and only with one: the value it stands on, read at
+    // every final reading and held through the hold.
+    if (verified) return record({ outcome: "verified", expected, observedValue: stood, ...progress });
     // Or what a page shows when a read of its own was given up: a page that gives up waiting for its own
     // numbers shows what it shows without them. That is something not observed, and is never a failure. Asked
     // here, when every page is closed and everything it sent is accounted for: the held reading included. Any
     // read given up anywhere in the check counts: what one page gave up, a later page may show the lack of.
     if (contradicted && progress.readsGivenUp > 0) throw new Stop("read-given-up");
-    if (contradicted) return record({ outcome: "failed", expected, ...progress });
+    if (contradicted) return record({ outcome: "failed", expected, observedValue: stood, ...progress });
     throw new Stop("final-readings-disagree");
   } catch (error) {
     // Past its time limit, whatever stopped a check may only have been the limit: an action of the browser cut short.
