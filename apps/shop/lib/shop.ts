@@ -29,6 +29,17 @@ export const purchasePoints = (cents: number) =>
     ? Math.round(cents / 100)
     : Math.floor(cents / 100);
 
+/**
+ * A second fault for demonstrations, only in test mode: with
+ * `SHOP_PLANTED_FAULT=payment-not-settled` the card is accepted and the order
+ * is placed, but the payment is never settled (as if the provider's event were
+ * lost): the order stays pending, nothing is credited, and the customer has no
+ * paid order. A check that needs a paid order finds its starting condition
+ * unmet; it says nothing about how points are counted.
+ */
+const paymentNotSettled = () =>
+  process.env.TEST_MODE === "1" && process.env.SHOP_PLANTED_FAULT === "payment-not-settled";
+
 // ---- customers ------------------------------------------------------------
 
 function hashPassword(password: string): string {
@@ -127,7 +138,10 @@ export type CheckoutResult =
   | { ok: true; orderId: number }
   | { ok: false; reason: "empty_cart" | "payment_declined"; orderId?: number };
 
-/** Creates the order, charges the (fake) card and, on success, settles it. */
+/**
+ * Creates the order, charges the (fake) card and, on success, settles it (except
+ * with the test-only fault `payment-not-settled`, above, which leaves it pending).
+ */
 export function checkout(customerId: number, cardNumber: string): CheckoutResult {
   const cart = getCart(customerId);
   if (cart.lines.length === 0) return { ok: false, reason: "empty_cart" };
@@ -147,7 +161,7 @@ export function checkout(customerId: number, cardNumber: string): CheckoutResult
     return { ok: false, reason: "payment_declined", orderId };
   }
 
-  applyPaymentEvent({ eventId: `evt_checkout_${orderId}`, orderId, type: "payment.succeeded" });
+  if (!paymentNotSettled()) applyPaymentEvent({ eventId: `evt_checkout_${orderId}`, orderId, type: "payment.succeeded" });
   db().prepare("DELETE FROM cart_items WHERE customer_id = ?").run(customerId);
   return { ok: true, orderId };
 }
