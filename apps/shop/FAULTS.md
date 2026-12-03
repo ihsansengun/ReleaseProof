@@ -23,6 +23,10 @@ emptied, but the payment is never settled, as if the payment provider's event
 had been lost: the order stays pending, no points are credited, and the
 customer has no paid order. The points rule itself is untouched.
 
-It is there to show that a check whose starting condition is not met (here, a
-paid order) is left unverified and is never reported as a failure of the
-requirement it is for.
+It is there to show that a check that only *needs* a paid order as its starting
+condition (such as the points checks) is left unverified when that condition
+is not met, and is never reported as a failure of the requirement it is for.
+
+It does break the shop's own behaviour that an order is `paid` once its
+payment succeeds (`README.md`): a check that observes that would rightly fail
+against this shop.

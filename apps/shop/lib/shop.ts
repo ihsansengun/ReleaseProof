@@ -138,7 +138,10 @@ export type CheckoutResult =
   | { ok: true; orderId: number }
   | { ok: false; reason: "empty_cart" | "payment_declined"; orderId?: number };
 
-/** Creates the order, charges the (fake) card and, on success, settles it. */
+/**
+ * Creates the order, charges the (fake) card and, on success, settles it (except
+ * with the test-only fault `payment-not-settled`, above, which leaves it pending).
+ */
 export function checkout(customerId: number, cardNumber: string): CheckoutResult {
   const cart = getCart(customerId);
   if (cart.lines.length === 0) return { ok: false, reason: "empty_cart" };
