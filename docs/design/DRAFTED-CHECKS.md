@@ -100,7 +100,8 @@ Every line of the criteria text that holds text is in one of five lists:
 
 - `proposals`: it has at least one draft;
 - `needsConditionValue`: a proposal for it would stand but for a value only
-  the proposer states (below). These are not proposals;
+  the proposer states, or a figure another line states (below). These are
+  not proposals;
 - `needsJourneyApproval`: a proposal for it would stand but that it types
   into a field or presses something before it reads (below). These are not
   proposals either;
@@ -183,8 +184,16 @@ confirmed every such value (`bindingIfConfirmed`). It is not a draft, and
 whatever reads a draft set must not put it before an approver as one: each
 entry says so in its `kind` (`needs-condition-value-not-a-proposal`). One
 frozen list in the code says which sources let a draft stand
-(`CONDITION_VALUES_THAT_STAND`, `quote` and `line`). No caller can change
-it: there is no option for it, and the command takes none.
+(`CONDITION_VALUES_THAT_STAND`). No caller can change it: there is no
+option for it, and the command takes none.
+
+Since the owner approved the precondition design (3 December 2026,
+PRECONDITION-SUPPORT.md) that list is `quote` alone. A figure another line
+states is another statement's expected answer, which is no basis for a
+precondition, so a draft that rests on one goes into `needsConditionValue`
+too, with the condition marked "a figure another line of the criteria text
+states: another statement's answer, not a basis for a precondition". Every
+draft of the rules proposer is such a draft.
 
 ### Journeys wait for a person
 

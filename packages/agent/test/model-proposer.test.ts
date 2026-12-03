@@ -102,21 +102,29 @@ test("only the paid run names the proposer, and only the draft-checks command op
   assert.match(cli, /openPaidDrafting\(values\["paid-approval"\]!, run\)/);
 });
 
-test("a reply in the shape a model is asked for is judged like any other: here both checks are kept, each value from the criteria text", async () => {
+test("a reply in the shape a model is asked for is judged like any other: here each check takes its condition from the other statement, so both wait for a person", async () => {
   const paths = modelInputOf(input)!.paths;
   const set = (await draftChecks(input, new FixtureProposer(withPaths(reply, paths)))) as DraftSet;
   assert.ok(!("refused" in set));
-  assert.deepEqual(set.proposals.map((one) => [one.line, (one.binding as { expected: { value: string } }).expected.value]), [
-    [1, "100"],
-    [3, "129"],
+  // Each condition's value is the figure the other statement states: the reciprocal pair the owner rejected for the
+  // two shop checks. Since the owner approved docs/design/PRECONDITION-SUPPORT.md (3 December 2026) another
+  // statement's answer is no basis for a precondition, so neither is a proposal (until then both were): each waits
+  // for a person, with the value said to be what it is.
+  const ANOTHER = "a figure another line of the criteria text states: another statement's answer, not a basis for a precondition";
+  assert.deepEqual(set.proposals, []);
+  assert.deepEqual(set.needsConditionValue.map((one) => [one.line, (one.bindingIfConfirmed as { expected: { value: string } }).expected.value, one.conditions.map((condition) => [condition.suggestedValue, condition.standing])]), [
+    [1, "100", [["129", ANOTHER]]],
+    [3, "129", [["100", ANOTHER]]],
   ]);
-  assert.deepEqual(set.needsConditionValue, []);
-  // A value of the model's own is never a proposal.
+  // A value of the model's own is never a proposal either, and is said to be its own.
   const own = structuredClone(reply);
   own.proposals[0]!.steps[0]!.value = { from: "literal", value: "129" } as never;
   const waiting = (await draftChecks(input, new FixtureProposer(withPaths(own, paths)))) as DraftSet;
-  assert.deepEqual(waiting.proposals.map((one) => one.line), [3]);
-  assert.deepEqual(waiting.needsConditionValue.map((one) => one.line), [1]);
+  assert.deepEqual(waiting.proposals, []);
+  assert.deepEqual(waiting.needsConditionValue.map((one) => [one.line, one.conditions.map((condition) => condition.standing)]), [
+    [1, ["unverified suggestion of the proposer, not from the criteria"]],
+    [3, [ANOTHER]],
+  ]);
 });
 
 // ---- how it would ask, against a stand-in for the API ------------------------------

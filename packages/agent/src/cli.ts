@@ -642,7 +642,7 @@ async function main(): Promise<number> {
     console.log(`Suggested checks, from ${set.proposer.label}. They are suggestions: nothing here is approved, nothing is evidence, and no check was carried out.`);
     console.log(`  lines with text    ${set.lines}`);
     console.log(`  suggested          ${set.proposals.length}`);
-    console.log(`  waiting for a condition's value  ${set.needsConditionValue.length}  (not suggestions: a value only the proposer states is taken for nothing)`);
+    console.log(`  waiting for a condition's value  ${set.needsConditionValue.length}  (not suggestions: a value only the proposer states, or another line's figure, is taken for nothing)`);
     console.log(`  waiting for a journey's approval ${set.needsJourneyApproval.length}  (not suggestions: what is typed or pressed is approved by a person, never by the proposer)`);
     console.log(`  not suggested      ${set.notProposed.length}`);
     console.log(`  not kept           ${set.rejected.length}`);
