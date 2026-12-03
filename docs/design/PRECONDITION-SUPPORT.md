@@ -1,7 +1,10 @@
-# Precondition support: a general safeguard (design, proposed)
+# Precondition support: a general safeguard (design, approved)
 
-Status: **proposed** for the owner, 3 December 2026. Nothing here is built yet. It was reviewed
-independently twice and revised; it is not a decision of the owner's until the owner says so.
+Status: **approved to proceed** by the owner, 3 December 2026 (evening): "Approve proceeding with the general
+precondition-provenance design in #112. Each required precondition must be supported by approved setup actions,
+signed configuration or independent runtime evidence. Do not invent preconditions for read-only checks that
+require no special initial state." Building it is staged below; each stage is independently reviewed. The
+dashboard's specific refusals (`borrowed.ts`) stay until the structural rule replaces them after that review.
 
 ## The rule it serves
 
@@ -97,9 +100,14 @@ approved so far) records none: it is refused at start, with the reason, until th
    basis from the closed list (naming steps for `follows-from-steps`), recorded in the approval's answers and
    checked by the database trigger, at import and by the backend re-check.
 
-## Open point for the owner (asked once, with this design)
+## The open point, settled
 
-- Whether `own-quote-condition` may be recorded for a read-only check (making read-only checks approvable with
-  a person's basis), or read-only checks should wait.
+The owner, 3 December 2026: "Do not invent preconditions for read-only checks that require no special initial
+state." A read-only check with no `see` step needs no basis and is given no precondition. A precondition a check
+does have needs a basis from the closed list, as any other.
+
+Also settled the same day: figures written as words or in other numeral characters are read consistently where
+their meaning matters, by one reader of figures used for the flag, not by spelling-based patches; and an
+unrelated figure (a heading's number, a version label, a date) only flags, it never refuses a check by itself.
 
 Nothing here changes trusted verdicts (they stay disabled) or calls a model.
