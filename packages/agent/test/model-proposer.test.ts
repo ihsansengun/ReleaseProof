@@ -1,0 +1,258 @@
+// The model proposer: what it would send, how it would ask, what it may spend, and that nothing asks it yet.
+// No model is called: the API is a stand-in on this machine. All data is synthetic (the synthetic shop's two
+// approved statements and an inventory written by hand in the inventory's own shape).
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
+import { ApiAsker, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, withPaths, type Asker } from "../src/draft/model-proposer.ts";
+import { draftChecks, FixtureProposer, PROPOSER_REPLY_SHAPE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
+import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { sha256Hex } from "../src/remote/request.ts";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+// ---- the synthetic shop ------------------------------------------------------------
+
+const WELCOME = "A first paid order earns a welcome bonus of 100 points.";
+const BLANKET = "An order of the Wool Throw Blanket alone earns 129 points.";
+const SHOP = `${WELCOME}\n\n${BLANKET}\n`;
+const el = (value: string, kind: InventoryElement["kind"], nearbyText: string, secretField = false): InventoryElement => ({ locator: { by: "testid", value }, kind, nearbyText, secretField });
+const page = (elements: InventoryElement[], at = "/rewards", title = "Rewards"): InventoryPage => ({ path: at, title, elements, truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, otherHostBlocked: false });
+// Words as a page could hold them, with numbers in them that the input must not carry, and a path with an order's
+// number in it: the input is masked again, and names each page by a key.
+const inventory = assembled("http://localhost:3101", [
+  page([el("welcome-bonus", "number", "Welcome bonus on a first paid order: points"), el("points-wool-throw-blanket", "number", "Wool Throw Blanket $129.95 Points for this item alone"), el("points-canvas-tote-bag", "number", "Canvas Tote Bag $24.00 Points for this item alone"), el("promo-code", "field", "Promotion code", true), el("row-2041", "number", "Order 2041")]),
+  page([el("order-total", "amount", "Total $154.00")], "/orders/1042", "Order 1042 for synthetic customer"),
+]);
+const input: DraftInput = { criteria: { revisionId: "revision-1", sha256: sha256Hex(SHOP), text: SHOP }, inventory, fixtures: [], maxProposals: 10 };
+
+/** A reply a model could give: the shape of PROPOSER_REPLY_SHAPE, pages named by their keys, each condition's value taken from the other line. */
+const reply = {
+  proposals: [
+    { line: 1, id: "welcome-bonus", setup: { kind: "fresh-browser" }, steps: [{ kind: "see", path: "page-1", locator: { by: "testid", value: "points-wool-throw-blanket" }, value: { from: "line", line: 3, number: 1 } }], observation: { path: "page-1", locator: { by: "testid", value: "welcome-bonus" } }, rationale: "The element beside the words welcome bonus on a first paid order." },
+    { line: 3, id: "blanket-purchase-award", setup: { kind: "fresh-browser" }, steps: [{ kind: "see", path: "page-1", locator: { by: "testid", value: "welcome-bonus" }, value: { from: "line", line: 1, number: 1 } }], observation: { path: "page-1", locator: { by: "testid", value: "points-wool-throw-blanket" } }, rationale: "The points for the Wool Throw Blanket alone, in its row." },
+  ],
+  notProposed: [],
+};
+
+// ---- what is sent -------------------------------------------------------------------
+
+test("a model would be given the criteria lines and the inventory masked again: no secret field, no digit a page shows, no path", () => {
+  const sent = modelInputOf(input)!;
+  const shown = JSON.parse(sent.text) as { criteriaLines: { line: number; text: string }[]; pages: { path: string; title: string; elements: { locator: { value: string }; nearbyText: string }[] }[] };
+  assert.deepEqual(shown.criteriaLines, [
+    { line: 1, text: WELCOME },
+    { line: 3, text: BLANKET },
+  ]);
+  assert.deepEqual(shown.pages.map((one) => one.path), ["page-1", "page-2"]);
+  assert.deepEqual([...sent.paths], [["page-1", "/rewards"], ["page-2", "/orders/1042"]]);
+  // The secret field, and the locator with a number in it, are left out.
+  assert.deepEqual(shown.pages[0]!.elements.map((one) => one.locator.value).sort(), ["points-canvas-tote-bag", "points-wool-throw-blanket", "welcome-bonus"]);
+  assert.match(shown.pages[0]!.elements.find((one) => one.locator.value === "points-wool-throw-blanket")!.nearbyText, /Wool Throw Blanket \$#/);
+  // Every digit sent is one the criteria text states.
+  assert.deepEqual(JSON.stringify(shown.pages).match(/[0-9]+/g)?.filter((digits) => !/^[12]$/.test(digits)) ?? [], []);
+  assert.doesNotMatch(JSON.stringify(shown.pages), /129|1042|2041|154|24\.00/);
+  assert.doesNotMatch(sent.text, /promo|revision-1|sha256|localhost|orders/i);
+});
+
+test("an inventory that is not what its hash says is not sent, and nothing is asked", async () => {
+  const tampered: DraftInput = { ...input, inventory: { ...inventory, pages: inventory.pages.map((one, index) => (index === 0 ? { ...one, title: "Rewards 129" } : one)) } };
+  assert.equal(modelInputOf(tampered), undefined);
+  let asked = 0;
+  const asker: Asker = { model: "claude-sonnet-5-5", ask: () => ((asked += 1), Promise.resolve(reply)) };
+  assert.equal(await new ModelProposer(asker).propose(tampered), undefined);
+  assert.equal(asked, 0);
+});
+
+test("the page keys of a reply are put back as the paths they stand for; an unknown key is left, and no page has it", () => {
+  const back = withPaths({ ...reply, proposals: [...reply.proposals, { ...reply.proposals[0], observation: { path: "page-9", locator: { by: "testid", value: "x" } } }] }, modelInputOf(input)!.paths) as typeof reply;
+  assert.deepEqual(back.proposals.map((one) => [one.observation.path, one.steps[0]!.path]), [["/rewards", "/rewards"], ["/rewards", "/rewards"], ["page-9", "/rewards"]]);
+});
+
+test("the instructions forbid a value of the model's own and anything that types or presses, and name the reply's reasons", () => {
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Never invent a value/);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Do not propose anything that types, presses or opens anything/);
+  for (const reason of ["no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value"]) assert.ok(MODEL_PROPOSER_INSTRUCTIONS.includes(`"${reason}"`), reason);
+});
+
+// ---- nothing asks it ----------------------------------------------------------------
+
+test("draftChecks refuses the model proposer, since it costs money, and the model is never asked", async () => {
+  let asked = 0;
+  const asker: Asker = { model: "a-model", ask: () => ((asked += 1), Promise.resolve(reply)) };
+  const set = await draftChecks(input, new ModelProposer(asker));
+  assert.deepEqual(set, { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked here"] });
+  assert.equal(asked, 0);
+});
+
+test("nothing in the engine but the proposer's own file names it: the command line offers none", () => {
+  const files = (directory: string): string[] => readdirSync(directory).flatMap((name) => (statSync(path.join(directory, name)).isDirectory() ? files(path.join(directory, name)) : [path.join(directory, name)]));
+  const src = path.join(here, "..", "src");
+  const naming = files(src).filter((file) => file !== path.join(src, "draft", "model-proposer.ts") && /ModelProposer|model-proposer|ApiAsker/.test(readFileSync(file, "utf8")));
+  assert.deepEqual(naming, []);
+});
+
+test("a reply in the shape a model is asked for is judged like any other: here both checks are kept, each value from the criteria text", async () => {
+  const paths = modelInputOf(input)!.paths;
+  const set = (await draftChecks(input, new FixtureProposer(withPaths(reply, paths)))) as DraftSet;
+  assert.ok(!("refused" in set));
+  assert.deepEqual(set.proposals.map((one) => [one.line, (one.binding as { expected: { value: string } }).expected.value]), [
+    [1, "100"],
+    [3, "129"],
+  ]);
+  assert.deepEqual(set.needsConditionValue, []);
+  // A value of the model's own is never a proposal.
+  const own = structuredClone(reply);
+  own.proposals[0]!.steps[0]!.value = { from: "literal", value: "129" } as never;
+  const waiting = (await draftChecks(input, new FixtureProposer(withPaths(own, paths)))) as DraftSet;
+  assert.deepEqual(waiting.proposals.map((one) => one.line), [3]);
+  assert.deepEqual(waiting.needsConditionValue.map((one) => one.line), [1]);
+});
+
+// ---- how it would ask, against a stand-in for the API ------------------------------
+
+type Seen = { body: Record<string, unknown> };
+type Answer = { status: number; body?: unknown } | "hang";
+const message = (text: string, stop_reason = "end_turn", usage = { input_tokens: 2_000, output_tokens: 600 }) => ({ id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "text", text }], stop_reason, stop_sequence: null, usage });
+function sse(msg: ReturnType<typeof message>): string {
+  const events: [string, unknown][] = [
+    ["message_start", { type: "message_start", message: { ...msg, content: [], stop_reason: null, usage: { ...msg.usage, output_tokens: 0 } } }],
+    ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+    ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: msg.content[0]!.text } }],
+    ["content_block_stop", { type: "content_block_stop", index: 0 }],
+    ["message_delta", { type: "message_delta", delta: { stop_reason: msg.stop_reason, stop_sequence: null }, usage: { output_tokens: msg.usage.output_tokens } }],
+    ["message_stop", { type: "message_stop" }],
+  ];
+  return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+}
+async function fakeApi(answer: (n: number) => Answer): Promise<{ server: Server; url: string; seen: Seen[] }> {
+  const seen: Seen[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      seen.push({ body: JSON.parse(raw || "{}") as Record<string, unknown> });
+      const next = answer(seen.length);
+      if (next === "hang") return;
+      if (next.status !== 200) {
+        res.writeHead(next.status, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "stand-in error" } }));
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(sse(next.body as ReturnType<typeof message>));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen };
+}
+const limits = (maxUsd: number) => ({ maxTokens: 1_000_000, maxUsd, maxMinutes: 10 });
+const close = (server: Server) => (server.closeAllConnections(), server.close());
+const sentText = modelInputOf(input)!.text;
+
+test("one call: streamed, the reply's shape as its format, no retry of the client's own, what was billed charged", async () => {
+  const api = await fakeApi(() => ({ status: 200, body: message(JSON.stringify(reply)) }));
+  try {
+    const budget = new Budget(limits(0.5), DEFAULT_PRICES);
+    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
+    const got = (await new ModelProposer(asker).propose(input)) as typeof reply;
+    assert.deepEqual(got.proposals.map((one) => one.observation.path), ["/rewards", "/rewards"]);
+    assert.equal(api.seen.length, 1);
+    const body = api.seen[0]!.body as { model: string; max_tokens: number; system: string; messages: { content: string }[]; output_config: { format: unknown }; stream?: boolean };
+    assert.equal(body.model, "claude-sonnet-5-5");
+    assert.equal(body.max_tokens, MODEL_PROPOSER_MAX_OUTPUT_TOKENS);
+    assert.equal(body.system, MODEL_PROPOSER_INSTRUCTIONS);
+    assert.equal(body.messages[0]!.content, sentText);
+    assert.equal(body.stream, true);
+    assert.deepEqual(body.output_config.format, JSON.parse(JSON.stringify(zodOutputFormat(PROPOSER_REPLY_SHAPE))));
+    // Sonnet's list prices: 2000 in at $2/M, 600 out at $10/M, in the "draft" stage; the stage before is back.
+    assert.equal(Math.round(budget.costUsd() * 1e6) / 1e6, 0.01);
+    assert.equal(budget.currentStage(), "setup");
+  } finally {
+    close(api.server);
+  }
+});
+
+test("a failed attempt is charged its worst case; one more attempt at most, each checked against the budget first", async () => {
+  const api = await fakeApi(() => ({ status: 500 }));
+  try {
+    const budget = new Budget(limits(0.5), DEFAULT_PRICES);
+    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
+    const worst = asker.worstCase(MODEL_PROPOSER_INSTRUCTIONS, sentText);
+    await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText));
+    assert.equal(api.seen.length, 2);
+    assert.equal(Math.round(budget.costUsd() * 1e9), Math.round(2 * worst * 1e9));
+    // With room for only one worst case, the second attempt is refused before it is sent.
+    const tight = new Budget(limits(worst * 1.5), DEFAULT_PRICES);
+    const again = await fakeApi((n) => (n === 1 ? { status: 529 } : { status: 200, body: message(JSON.stringify(reply)) }));
+    try {
+      await assert.rejects(new ApiAsker("claude-sonnet-5-5", tight, { client: { baseURL: again.url, apiKey: "test-key-not-real" } }).ask(MODEL_PROPOSER_INSTRUCTIONS, sentText), BudgetExceeded);
+      assert.equal(again.seen.length, 1);
+    } finally {
+      close(again.server);
+    }
+  } finally {
+    close(api.server);
+  }
+});
+
+test("at its deadline the ask is aborted and charged its worst case, and not tried again", async () => {
+  const api = await fakeApi(() => "hang");
+  try {
+    const budget = new Budget(limits(0.5), DEFAULT_PRICES);
+    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 2_000 });
+    await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText));
+    assert.equal(api.seen.length, 1);
+    assert.ok(budget.costUsd() >= asker.worstCase(MODEL_PROPOSER_INSTRUCTIONS, sentText) - 1e-12);
+  } finally {
+    close(api.server);
+  }
+});
+
+test("no call is made when its worst case would pass the limit; a cut-off or unreadable reply is no reply", async () => {
+  const api = await fakeApi((n) => ({ status: 200, body: n === 1 ? message("{", "max_tokens") : message("not json") }));
+  try {
+    // 8000 output tokens at $10/M alone is $0.08: a limit of $0.05 refuses before anything is sent.
+    const poor = new ApiAsker("claude-sonnet-5-5", new Budget(limits(0.05), DEFAULT_PRICES), { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
+    await assert.rejects(poor.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText), BudgetExceeded);
+    assert.equal(api.seen.length, 0);
+    const asker = new ApiAsker("claude-sonnet-5-5", new Budget(limits(0.5), DEFAULT_PRICES), { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
+    assert.equal(await asker.ask("x", "y"), undefined);
+    assert.equal(await asker.ask("x", "y"), undefined);
+  } finally {
+    close(api.server);
+  }
+});
+
+test("one ask at a time in the process, whichever asker makes it", async () => {
+  const api = await fakeApi(() => "hang");
+  try {
+    const budget = new Budget(limits(0.5), DEFAULT_PRICES);
+    const first = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 2_000 });
+    const second = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
+    const pending = first.ask("x", "y");
+    await assert.rejects(second.ask("x", "y"), BudgetExceeded);
+    await assert.rejects(pending);
+    assert.equal(api.seen.length, 1);
+  } finally {
+    close(api.server);
+  }
+});
+
+test("the worst case counts the prompt as one token a byte, with the format: text of any script is not undercounted", () => {
+  const asker = new ApiAsker("claude-sonnet-5-5", new Budget(limits(1), DEFAULT_PRICES), { apiKey: "test-key-not-real" });
+  const latin = asker.worstCase("x", "a".repeat(3_000));
+  const cjk = asker.worstCase("x", "積".repeat(3_000));
+  assert.ok(cjk - latin >= (6_000 * 2.5) / 1_000_000 - 1e-12);
+  assert.ok(asker.worstCase("", "") > (MODEL_PROPOSER_MAX_OUTPUT_TOKENS * 10) / 1_000_000);
+});
+
+test("a model the price list does not name is refused, and a limit that is not a number is refused", () => {
+  assert.throws(() => new ApiAsker("an-unknown-model", new Budget(limits(1), DEFAULT_PRICES), { apiKey: "test-key-not-real" }), BudgetExceeded);
+  assert.throws(() => new Budget({ maxTokens: 1_000, maxUsd: Number("abc"), maxMinutes: 10 }), RangeError);
+  assert.throws(() => new Budget({ maxTokens: 1_000, maxUsd: Infinity, maxMinutes: 10 }), RangeError);
+});

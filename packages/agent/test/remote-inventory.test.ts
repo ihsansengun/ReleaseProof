@@ -320,5 +320,10 @@ test("no run and no other part of the engine takes an inventory: the command doe
   assert.ok(files.length > 20);
   // (In their code: the two parts that open pages for it say so in their notes, and take nothing from it.)
   const users = files.filter((file) => !file.endsWith(path.join("remote", "inventory.ts")) && /inventory\.ts|inventoryPages|PageInventory|pageInventorySha256/.test(readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""))).map((file) => path.relative(src, file));
-  assert.deepEqual(users, ["cli.ts"]);
+  assert.deepEqual(users.sort(), ["cli.ts", "draft/model-proposer.ts"]);
+  // The model proposer reads an inventory it is given, and takes none: it checks the hash, and masks the words
+  // again, with the inventory's own pure helpers, and imports nothing else of it.
+  const proposer = readFileSync(path.join(src, "draft", "model-proposer.ts"), "utf8");
+  assert.deepEqual(proposer.match(/^import .*inventory\.ts";$/gm), ['import { listable, pageInventorySha256, pageText } from "../remote/inventory.ts";']);
+  assert.doesNotMatch(proposer, /inventoryPages|readPagesProtected|PageLooked/);
 });

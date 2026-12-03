@@ -68,7 +68,7 @@ export type UsageSummary = {
   minutes: number;
   limits: Limits;
   prices: Prices;
-  /** Model API failures that were not cured by the client's retries. */
+  /** Model API failures: for the drivers, those the client's retries did not cure; for the model proposer, every failed attempt. */
   apiErrors: { stage: string; error: string }[];
 };
 
@@ -104,10 +104,22 @@ export class Budget {
   constructor(
     readonly limits: Limits = DEFAULT_LIMITS,
     readonly prices: Prices = DEFAULT_PRICES,
-  ) {}
+  ) {
+    // A limit that is not a number would let every call through (every comparison with NaN is false).
+    for (const [name, value] of [["maxTokens", limits.maxTokens], ["maxUsd", limits.maxUsd], ["maxMinutes", limits.maxMinutes]] as const) {
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new RangeError(`the ${name} limit must be a finite number of 0 or more (it is ${String(value)})`);
+    }
+    for (const [stage, cap] of Object.entries(limits.stageUsd ?? {})) {
+      if (typeof cap !== "number" || !Number.isFinite(cap) || cap < 0) throw new RangeError(`the ${stage} stage's limit must be a finite number of 0 or more (it is ${String(cap)})`);
+    }
+  }
 
   enter(stage: string) {
     this.stage = stage;
+  }
+
+  currentStage(): string {
+    return this.stage;
   }
 
   private current(): StageUsage {
@@ -129,6 +141,16 @@ export class Budget {
     s.outputTokens += usage.output_tokens;
     s.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
     s.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
+  }
+
+  /**
+   * Charges a call whose bill is not known (it failed or was aborted, and may have been billed all the same) at
+   * the most it could have cost. Dollars only: no tokens are counted for it, since none are known.
+   */
+  chargeUnknown(usd: number) {
+    const s = this.current();
+    s.usd += usd;
+    s.calls++;
   }
 
   noteError(error: string) {
