@@ -20,7 +20,8 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
   Fly.io spending or hosted execution without a new explicit approval." Confirmed on 3 December 2026: "No
   hosted migrations, Fly.io spending or paid-model calls are authorised." For the Chromium 159 demonstration
   and dogfooding runs the owner chose GitHub Actions (3 December 2026: "Use GitHub Actions for the real
-  Chromium 159 demonstration and dogfooding runs."), with synthetic test data only and no paid services.
+  Chromium 159 demonstration and dogfooding runs.", with among its requirements "Synthetic test data only." and
+  "No paid services or hosted database changes.").
 - Synthetic applications, accounts and payments only.
 - Every pull request: tests, type-check, CI green, and an independent review by an agent that did not write it
   (security-focused where it matters). Blockers and high findings are fixed before merging; medium and low ones
@@ -255,7 +256,7 @@ dashboard's main (commit 4575ea9): GitHub Actions run 47086898265, on a GitHub-h
 afterwards (as the owner chose for these runs), with this engine at bd55847, Playwright 1.65.2 and Chrome for
 Testing 159.0.8154.6. Before either repository's code was installed or run, the machine gave up the
 administrator's rights and its container service. No secret beyond the read-only workflow token, no model, no
-hosted service of the product touched, no paid service (the runner's minutes are GitHub Actions' own).
+hosted service of the product touched, no paid service beyond the account's GitHub Actions minutes.
 
 What happened, as the run's own transcript says it:
 
