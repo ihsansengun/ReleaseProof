@@ -236,7 +236,7 @@ function sameAmount(value: string, unit: Reading["unit"]): string[] {
  * and a date (3 December 2026: 3 and 2026) are figures like any other, and only flag.
  *
  * A number of a list ("1. ", "2) ") at the start of a line is read like any other: a line that a hard wrap
- * begins with a figure ("...points numbering\n129. They are...") looks the same, and a flag too many is the safe
+ * begins with a figure ("...items numbering\n129. They are...") looks the same, and a flag too many is the safe
  * side (a flag is not a refusal). "one" is read as a figure wherever it stands ("no one"), which can only flag
  * more. A figure is read as written, with no unit: whether it counts money in units or in hundredths is for the
  * comparison to say (`preconditionBases` compares each value as an amount in the unit of its own reading, so
@@ -244,7 +244,7 @@ function sameAmount(value: string, unit: Reading["unit"]): string[] {
  *
  * Known limits, not patched spelling by spelling (the owner's ruling): no sign (a minus is not read, and values
  * are compared without theirs); no ordinals ("first", "third"), no fractions, no "dozen" or "million", no words
- * of other languages; no digits and words together ("2 thousand" is 2); no grouping by spaces or points, so
+ * of other languages; no digits and words together ("2 thousand" is 2); no grouping by spaces or full stops, so
  * neither European thousands ("1.250" is 1.25, "4 242" is 4 and 242) nor Indian grouping ("1,00,000") is read
  * as one number; number words joined by a dash other than a hyphen ("twenty–nine" is 20 and 9); and no numerals
  * that are not decimal digits (CJK numerals, Roman numerals, superscripts, circled digits). A figure missed
@@ -364,7 +364,7 @@ const RECORDED_WORDS =
   "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved.";
 
 /**
- * What supports each precondition of a check: for every `see` step of a format-2 binding, in order, the bases
+ * What supports each precondition of a check: for every `see` step of a format-2 binding, in sequence, the bases
  * worked out in code and any figure flag, with words. Pure: the binding and the criteria text (the snapshot's,
  * whole) and nothing else. It refuses nothing and repairs nothing; where code settles nothing, or a flag stands,
  * it says a person must record a basis. A check with no `see` step gets an empty list: no precondition is
@@ -429,10 +429,10 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     const n = index + 1;
 
     // OPEN (owner decision pending): fixture-start is granted to a step before the first write AFTER the first
-    // `see`, so a step is granted it even when writes (signing in, adding to the cart, a payment) come between the
-    // fixture's setup and the first `see`: the shop journeys sign in and add to the cart before their first see.
-    // The stricter reading grants it only to values seen before any write at all. Put to the owner
-    // (docs/design/PRECONDITION-SUPPORT.md, "Open points"); left as it is until the owner decides.
+    // `see`, so a step is granted it even when writes (signing in, adding an item, paying) come between the
+    // fixture's setup and the first `see`: the demonstration journeys sign in and add an item before their first
+    // see. The stricter reading grants it only to values seen before any write at all. Put to the owner
+    // (docs/design/PRECONDITION-SUPPORT.md, its open questions); left as it is until the owner decides.
     if (binding.setup.kind === "fixture" && (firstLaterWrite === undefined || index < firstLaterWrite)) {
       worked.push({ basis: "fixture-start" });
       words.push(`fixture-start: step ${n} is seen after the check's setup (${binding.setup.method} ${binding.setup.path}), an action the owner approves as a journey item, and before the check's first write after its starting state: runtime evidence of the state that action produced.`);
