@@ -2111,7 +2111,7 @@
           "personMustRecord": true,
           "words": [
             "fixture-start, a synthetic starting state: step 1 is seen after the check's fixture (POST /api/test/customers), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Flagged: the value 1 is the figure \"1\" of the check's own quote. Another answer of the same statement is not a basis: an approver who reads it as a starting condition records own-quote-condition, with the quote's words.",
             "A basis worked out in code does not settle a flagged value by itself.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
@@ -8211,7 +8211,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 2."
           ]
         },
@@ -8231,7 +8231,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 3."
           ]
         },
@@ -8251,7 +8251,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 4."
           ]
         },
@@ -8465,7 +8465,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 2."
           ]
         },
@@ -8485,7 +8485,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 3."
           ]
         },
@@ -8680,7 +8680,7 @@
           "personMustRecord": true,
           "words": [
             "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
             "A basis worked out in code does not settle a flagged value by itself.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
@@ -8708,7 +8708,7 @@
           "personMustRecord": true,
           "words": [
             "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
             "A basis worked out in code does not settle a flagged value by itself.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
@@ -9129,7 +9129,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 2."
           ]
         },
@@ -9149,7 +9149,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 3."
           ]
         },
@@ -9169,7 +9169,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 4."
           ]
         },
@@ -9423,7 +9423,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 2."
           ]
         },
@@ -9443,7 +9443,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 3."
           ]
         },
@@ -9463,7 +9463,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 4."
           ]
         },
@@ -9762,7 +9762,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 2."
           ]
         },
@@ -9782,7 +9782,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 3."
           ]
         },
@@ -9802,7 +9802,7 @@
           "personMustRecord": false,
           "words": [
             "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
-            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
             "Settled in code: nothing for a person to record for step 4."
           ]
         },

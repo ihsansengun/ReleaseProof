@@ -39,7 +39,7 @@ test("a synthetic starting state: only a value seen after a fixture and before a
   const [paid, welcome, paidAfter] = preconditionBases(prepared.binding, prepared.criteria);
   for (const start of [paid!, welcome!]) {
     assert.deepEqual([start.seenAt, start.writesBefore, start.worked, start.settled], ["starting-state", [], [{ basis: "fixture-start" }], true]);
-    assert.match(start.words.join(" "), /^fixture-start, a synthetic starting state: step \d is seen after the check's fixture \(POST \/api\/test\/shop-state\), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created\. A synthetic starting state was set up for the test\. It is not evidence that the application did anything for a customer\./);
+    assert.match(start.words.join(" "), /^fixture-start, a synthetic starting state: step \d is seen after the check's fixture \(POST \/api\/test\/shop-state\), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created\. A synthetic starting state was set up for the test\. It is not evidence that the application did anything for its users\./);
   }
   assert.deepEqual([paidAfter!.seenAt, paidAfter!.writesBefore, paidAfter!.settled], ["after-journey-actions", [6], true]);
   // Without a fixture, a value seen before any write is a starting state that nothing set up: code settles nothing.

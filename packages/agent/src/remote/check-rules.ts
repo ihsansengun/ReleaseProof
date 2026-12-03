@@ -361,10 +361,11 @@ export type FigureFlag =
   | { flag: "own-quote"; written: string };
 
 /**
- * Where in the check a `see` step stands, which says what produced the state it shows (the owner, 3 December 2026:
- * "Distinguish fixture-created state, approved setup actions and state produced by the actual customer journey."):
+ * Where in the check a `see` step stands, which says what produced the state it shows. The owner's decision of
+ * 3 December 2026 (docs/MISSION.md, "Fixture-start") tells apart three things: state a fixture created, approved
+ * setup actions, and state the journey itself produced.
  * - `starting-state`: before any write of the check. After a fixture, the state that fixture created: a synthetic
- *   starting state, which is no evidence that the application did anything for a customer.
+ *   starting state, which is no evidence that the application did anything for the person using it.
  * - `after-setup-actions`: after one or more writes that come before the check's first `see` (signing in, adding
  *   an item: approved journey items that bring the application to where the check begins), and before the check's
  *   first write after that. What it shows may have been produced by those actions.
@@ -412,7 +413,7 @@ const RECORDED_WORDS =
  *   fixture-start cutoff and the 'synthetic starting state' label"): a step seen after a write (signing in,
  *   adding an item) is not granted it, even before the check's first `see`, since those actions may have produced
  *   what it shows. Such a step is `after-setup-actions` (`seenAt`), which code does not settle: a person records a
- *   basis. A synthetic starting state is never evidence that customer-facing functionality worked.
+ *   basis. A synthetic starting state is never evidence that what the application offers its users worked.
  * - `witnessed`: by the witness windows of `checkProblems`, the step comes after a write, and the same reading
  *   (not the observation's own element) was last seen before that write, since the write before it, with
  *   another value. It supports only the value after the write, and only once the value before is supported: by
@@ -479,7 +480,7 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
       worked.push({ basis: "fixture-start" });
       words.push(
         `fixture-start, a synthetic starting state: step ${n} is seen after the check's fixture (${binding.setup.method} ${binding.setup.path}), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.`,
-        "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+        "A synthetic starting state was set up for the test. It is not evidence that the application did anything for its users.",
       );
     }
     if (seenAt === "after-setup-actions") {
