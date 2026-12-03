@@ -31,12 +31,21 @@ import { randomBytes } from "node:crypto";
 import { selectors, type Browser, type BrowserContext, type CDPSession, type Locator, type Page, type Request } from "playwright";
 import { SECRET_FIELDS } from "../execute/capture.ts";
 import { Binding, bindingSha256, FIXTURE_KEY_PLACEHOLDER } from "./binding.ts";
-import { checkProblems, expectedInUnit, holdsValue, readStrictNumber, type BoundLocator, type Reading } from "./check-rules.ts";
-export { checkProblems, expectedInUnit, readStrictNumber } from "./check-rules.ts";
+import * as rules from "./check-rules.ts";
+import { holdsValue, type BoundLocator, type Reading } from "./check-rules.ts";
 import { BindingV2, bindingV2Sha256, FORMAT_2 } from "./binding-v2.ts";
 import { sha256Hex } from "./request.ts";
 import { asRead, beginsItem, endsSentence, NOT_EQUALITY } from "./safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
+
+/**
+ * The rules for a check as a whole, and the runner's reading of numbers, live in ./check-rules.ts (which needs no
+ * browser, so that the approval kit can carry them). They are handed on here under their own names, each by itself,
+ * as they were before they moved: the lock on what the runner hands out names them.
+ */
+export const checkProblems = rules.checkProblems;
+export const expectedInUnit = rules.expectedInUnit;
+export const readStrictNumber = rules.readStrictNumber;
 
 // ---- outcomes ------------------------------------------------------------------
 
