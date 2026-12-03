@@ -292,7 +292,16 @@ request's successive revisions, with the same outcomes.
 
 ## Remaining plan, in order
 
-**Now (the owner's priority, 3 December 2026):** the first complete, human-approved checkout journey on the
+**Now (the owner's priority, 3 December 2026, night):** a working product the owner can operate themselves.
+RPAI-45 step 6 proves the whole first-time journey on a real local stack: Create Project, Add Environment,
+Add Requirements, Approve Checks and Journey, Start Run, Review Actual Results. Alongside it, the decisions of
+that night are built: the stricter fixture-start (#115), the run-dispatch boundary refusing a target not on
+this machine in the database as well, `expectedValue` checked by the backend against the run's stored
+approval, and separate sections for prepared previews, dry runs and actual executions. Public websites are
+designed for, not run. Then model-driven planning and browser execution for the Dubai championship, with the
+paid model asked only after its spending is approved.
+
+**Before that (the owner's priority, 3 December 2026):** the first complete, human-approved checkout journey on the
 synthetic shop, by Option A of the decision record: the dashboard shows each action, input source, expected
 write and verification check of the journey for the owner to approve; the engine carries the approved
 journey out in its isolated browser through the shop's own pages; it is shown on the shop as it is and on
@@ -502,6 +511,12 @@ owner's words, from messages to the working session, also recorded on RPAI-33.
 
 | Date | Question | Decision |
 | --- | --- | --- |
+| 3 Dec 2026 (night) | Fixture-start (#115) | Approved: the stricter cutoff (a value is fixture-start only if it is seen before any write of the check) and the "synthetic starting state" label. "Distinguish fixture-created state, approved setup actions and state produced by the actual customer journey. Do not claim that fixture-created state proves customer-facing functionality worked. Preserve legitimate approved setup journeys and independently observed preconditions." #115 is completed and merged once independent review and the final CI requirements are satisfied. |
+| 3 Dec 2026 (night) | Expected values in signed results | Approved: a signed result includes `expectedValue` for approved checks. "The backend must independently compare it with the stored approval for that run. Never trust the result's own expected value. If a mismatch is found, refuse the result and record the run as errored, with a safe explanation. Do not silently lose the run." |
+| 3 Dec 2026 (night) | Prepared previews, dry runs and actual executions | Approved: separate sections for each. KAN-24 acceptance criteria 3 and 8 are updated accordingly, "preserving the original preview's no-execution and zero-spending guarantees. Prepared results must never contribute to actual test statistics." |
+| 3 Dec 2026 (night) | Public website testing (RPAI-45, Q1) | Approved: designing support for registered public environments "with proven ownership or explicit delegated authorisation", requiring "an isolated browser restricted to authorised targets". The design covers redirects, DNS changes, private-network addresses and unexpected external requests, and eventually authorised staging environments and deployment previews. "This approves design and local testing, not unrestricted public website execution or hosted deployment." |
+| 3 Dec 2026 (night) | Where the execution policy is enforced | "Enforce the current localhost-only execution policy at the database run-dispatch boundary as well as in the backend and worker. Registering an environment for future use is separate from authorising execution against it. Do not allow direct database operations to bypass the current execution restriction." |
+| 3 Dec 2026 (night) | Priority (replaces the evening's) | Complete RPAI-45 step 6 and prove the entire first-time user journey: "Create Project → Add Environment → Add Requirements → Approve Checks and Journey → Start Run → Review Actual Results." Then model-driven planning and browser execution. Cosmetic polish and non-essential dashboard enhancements are deferred. Independent reviews and merges on green CI continue. "Our immediate objective is a working product I can operate myself, followed by a convincing autonomous QA demonstration for the Dubai AI Agents Championship." Trusted verdicts stay disabled; no paid model calls, hosted migrations or infrastructure spending without explicit approval. |
 | 3 Dec 2026 (evening) | #109's README line | Remains approved; the owner posts the `/releaseproof approve-requirements` comment on the pull request themselves. |
 | 3 Dec 2026 (evening) | The general precondition safeguard (design #112) | Approved to proceed: "Each required precondition must be supported by approved setup actions, signed configuration or independent runtime evidence. Do not invent preconditions for read-only checks that require no special initial state." This settles the design's open point: a read-only check with no precondition needs none and is given none; a precondition a check does have needs a basis from the closed list. |
 | 3 Dec 2026 (evening) | Numbers written as words or in other numeral characters | "Should be handled consistently where their meaning matters, but do not continue adding individual spelling-based patches. Replace the fragile heuristic with the structural rule." One reader of figures, used by the structural rule; no further patches to `borrowed.ts`. |
