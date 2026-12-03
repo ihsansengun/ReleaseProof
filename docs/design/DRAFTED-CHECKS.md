@@ -4,7 +4,9 @@
 
 ```
 releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
-    --proposer fixture|rules [--fixture <file>] [--setups <file>]
+    --proposer fixture|rules|model [--fixture <file>] [--setups <file>]
+    [--model <id> (--paid-approval <file> | --print-approval-request
+    --max-usd <usd> --max-runs <n> --max-usd-total <usd>)]
     [--max-proposals <n>] --out <file>
 ```
 
@@ -233,7 +235,8 @@ a proposal.
 ## The two proposers that cost nothing
 
 Neither calls a model, and nothing is sent anywhere. `draftChecks` refuses a
-proposer that says it costs money to ask.
+proposer that says it costs money to ask, unless it is handed the owner's
+approval of exactly that run (below).
 
 **`fixture`** replays a reply recorded in a file. Its label is "recorded
 suggestions, no live model". What it replays is judged like any other
@@ -265,6 +268,56 @@ exactly one number:
 
 It reads "unverified" as "not verified" by rule 2. Whether that is what a
 statement means rests with the person who approves the check.
+
+## The proposer that costs money: a model, under the owner's approval file
+
+**`model`** (`src/draft/model-proposer.ts`) asks one model, at most twice (a
+proposal, then one repair), with the criteria lines and the inventory masked
+again (no secret field, no digit a page shows that the criteria text does not
+state, pages named `page-1`, `page-2`, ...). Its reply is judged like any
+other. It is asked only under an **approval file the owner wrote**
+(`src/draft/paid-approval.ts`):
+
+- The engine never writes one. `--print-approval-request` prints what it
+  would have to say, asks nothing and writes nothing. The owner reads it,
+  decides, writes their name and the date in place of the two `<...>` values
+  and saves it.
+- The file names one model (one the price list has), the inventory's target
+  (an `http` origin on this machine: local synthetic data only), the
+  SHA-256 of the criteria text and of the inventory, and a budget: the most
+  per run, the most runs, the most in all. No file can go above $1 a run, two
+  runs or $2 in all (the owner's standing limits).
+- A run whose model, target, criteria text or inventory is not the approved
+  one is refused before anything is asked; so is one without
+  `ANTHROPIC_API_KEY`. The key is never printed or written.
+- Every paid run of the account goes into ONE ledger at a fixed place
+  (`.releaseproof/paid-drafting-ledger.json` in the account's home directory
+  as the system names it, whatever HOME says; `src/draft/paid-ledger.ts`),
+  under a lock, at its whole per-run limit, before the model is asked;
+  afterwards, at what it spent, with every failed attempt counted at its
+  worst case. A run in which the model was never asked is taken out; one
+  whose ask was still going, or whose cost is not a number, stays at its
+  whole limit. The standing limits (two runs, $2) hold across every approval
+  file, so a copy of a file, or a second one, starts nothing again; each
+  file's own limits hold for the runs under it. A ledger that cannot be
+  read, or that was made and is gone, refuses every run.
+- The run's budget is the approved per-run limit. Each attempt is checked
+  against it first, at its worst case, and the client retries nothing itself.
+
+A set drafted so says `proposer.paid: true`. It is still only suggestions.
+
+**What the file and the ledger do not do.** The approval file records the
+owner's decision and binds it to one run's inputs; it does not prove who
+wrote it. Anything that can write files as the owner's account could write
+one, and could delete or rewrite the ledger. A paid call needs the owner's
+API key, so it stays the owner's own only while that key is in no
+environment an agent runs in: the owner gives it in their own terminal, for
+the one command. If the key is in an agent's environment (a shell profile,
+say), the approval file is no barrier, and only the ledger bounds what is
+spent. That no agent working on this project writes an approval file is a
+rule of conduct, not something the code enforces. A signature by a key of the owner's (as criteria approvals
+have, `src/remote/authority.ts`) would close that gap, and is the owner's
+decision to ask for.
 
 ## Limits
 
