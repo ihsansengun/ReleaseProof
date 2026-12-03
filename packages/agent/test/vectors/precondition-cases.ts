@@ -116,6 +116,8 @@ export function preconditionCases(): PreconditionCase[] {
   const CENTS = "The amount charged is 2499 cents.";
   const FEE = "The first paid order is charged 100 cents.";
   const DELIVERY = "The delivery fee is $1.00.";
+  const WHOLE_TOTAL = "The order total is $2499.";
+  const ONE_CENT = "The service fee is 1 cent.";
   const PRICED = "A first order of $24.99 earns a welcome bonus of 100 points.";
   // A known limit of the reader of figures, not patched spelling by spelling: a decimal comma.
   const shopWithDecimalComma = `${SHOP_WELCOME}\n\nThe Wool Throw Blanket costs 24,99 EUR.\n`;
@@ -277,6 +279,24 @@ export function preconditionCases(): PreconditionCase[] {
         before: [["paid-orders-count", "0"], ["charged-cents", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"]],
       }),
       expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 7)] [] settled"],
+    },
+    {
+      name: "the same figure in another unit is flagged: 2499 in hundredths against an expected $2499 in units",
+      criteria: `${WHOLE_TOTAL}\n`,
+      binding: journey(`${WHOLE_TOTAL}\n`, {
+        id: "whole-total-with-cents-figure", statement: WHOLE_TOTAL, expected: "2499", observed: "order-total", observedUnit: "currency-units",
+        before: [["order-total", "0.00", "currency-units"], ["total-cents", "0", "currency-hundredths"]], after: [["total-cents", "2499", "currency-hundredths"]],
+      }),
+      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 2499: [witnessed(write 11, before 8)] [own-expected] person"],
+    },
+    {
+      name: "the same figure in another unit is flagged: 1 in units against an expected 1 in hundredths",
+      criteria: `${ONE_CENT}\n`,
+      binding: journey(`${ONE_CENT}\n`, {
+        id: "one-cent-with-units-figure", statement: ONE_CENT, expected: "1", observed: "fee-cents", observedUnit: "currency-hundredths",
+        before: [["fee-cents", "0", "currency-hundredths"], ["credit", "0.00", "currency-units"]], after: [["credit", "1", "currency-units"]],
+      }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0.00: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 8)] [own-expected] person"],
     },
     {
       name: "a count is no amount in units either: a balance of 100 against a value expected as $1.00 is not flagged",

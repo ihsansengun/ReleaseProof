@@ -67,6 +67,10 @@ test("each step says in words what supports it and what a person must do", () =>
   assert.match(preconditionBases(mirrorInUnits.binding, mirrorInUnits.criteria).at(-1)!.words.join(" "), /Flagged: the value 24\.99, read in currency-units, is the same amount as the value this check expects to read, 2499 in currency-hundredths\./);
   const sameFigure = byName("flagged as the same figure");
   assert.match(preconditionBases(sameFigure.binding, sameFigure.criteria).at(-1)!.words.join(" "), /Flagged: the value 100, read in plain, is the same figure as the value this check expects to read, 100 in currency-hundredths\./);
+  const figureInUnits = byName("2499 in hundredths against an expected $2499 in units");
+  assert.match(preconditionBases(figureInUnits.binding, figureInUnits.criteria).at(-1)!.words.join(" "), /Flagged: the value 2499, read in currency-hundredths, is the same figure as the value this check expects to read, 2499 in currency-units, in another unit\./);
+  const figureInHundredths = byName("1 in units against an expected 1 in hundredths");
+  assert.match(preconditionBases(figureInHundredths.binding, figureInHundredths.criteria).at(-1)!.words.join(" "), /Flagged: the value 1, read in currency-units, is the same figure as the value this check expects to read, 1 in currency-hundredths, in another unit\./);
   const ownPrice = byName("another figure of the check's own quote in units");
   const ownPriceStep = preconditionBases(ownPrice.binding, ownPrice.criteria).at(-1)!;
   assert.deepEqual(ownPriceStep.flags, [{ flag: "own-quote", written: "24.99" }]);

@@ -46,8 +46,9 @@ text states, or the check's own expected value**, is flagged (a comparison of nu
 Each value is compared as an amount in the unit of its own reading, as the engine's `holdsValue` takes money:
 2499 read in hundredths equals a stated 24.99, and 24.99 read in units a stated 2499 (a figure of the text carries
 no unit, so either count of it may be meant, and a flag too many is the safe side). The check's own expected
-value carries the unit of its observation: it is met by the same amount where both are money (2499 hundredths
-and 24.99 units; not 2499.00 units and 24.99 units), and by the same figure where either is a plain number (a
+value carries the unit of its observation: it is met by the same figure in whatever units (2499 hundredths and
+2499.00 units), and by the same amount where both are money (2499 hundredths and 24.99 units; not 2499.00 units
+and 24.99 units). A plain number is a count, no amount: it meets the expected value only as the same figure (a
 count of 1 is not 100 hundredths).
 For a flagged precondition, `witnessed` and `fixture-start` do not settle it by themselves: the approver must
 record a basis from the list, and the page shows which line's figure it equals. This is what stops a witnessed

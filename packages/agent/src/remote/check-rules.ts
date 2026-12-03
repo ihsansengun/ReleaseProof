@@ -223,15 +223,20 @@ function sameAmount(value: string, unit: Reading["unit"]): string[] {
   return [plain];
 }
 
+/** An amount of money counted in hundredths, in plain decimal form without sign. */
+const inHundredths = (value: string, unit: Reading["unit"]) => (unit === "currency-units" ? shiftTwo(plainDecimal(value), true) : plainDecimal(value));
+
 /**
- * Whether two values read in units of their own state the same thing: two amounts of money are the same amount
- * (both counted in hundredths: 2499 hundredths and 24.99 units are, 2499.00 units and 24.99 units are not); where
- * either is a plain number, a count is no amount, and the two are compared as the figures they are.
+ * Whether two values read in units of their own state the same thing. They do if they are the same figure, in
+ * whatever units (a figure the same in two units may be one value read in a unit that was not meant: a flag too
+ * many is the safe side). Two amounts of money also do if they are the same amount (both counted in hundredths:
+ * 2499 hundredths and 24.99 units are; 2499.00 units and 24.99 units are not). A plain number is a count, no
+ * amount: it meets another value only as the same figure.
  */
 function sameValue(one: string, oneUnit: Reading["unit"], other: string, otherUnit: Reading["unit"]): boolean {
-  const hundredths = (value: string, unit: Reading["unit"]) => (unit === "currency-units" ? shiftTwo(plainDecimal(value), true) : plainDecimal(value));
-  if (oneUnit === "plain" || otherUnit === "plain") return plainDecimal(one) === plainDecimal(other);
-  return hundredths(one, oneUnit) === hundredths(other, otherUnit);
+  if (plainDecimal(one) === plainDecimal(other)) return true;
+  if (oneUnit === "plain" || otherUnit === "plain") return false;
+  return inHundredths(one, oneUnit) === inHundredths(other, otherUnit);
 }
 
 /**
@@ -395,9 +400,9 @@ const RECORDED_WORDS =
  *   value as an amount in the unit of its own reading: a value read in hundredths meets the figure of the same
  *   amount in units (2499 and "24.99"), a value read in units meets the figure in hundredths (24.99 and "2499"):
  *   a figure of the text carries no unit, so either count of it may be meant, and a flag too many is the safe
- *   side. The check's own expected value carries the unit of its observation, so it is met only by the same
- *   amount (both money) or the same figure (either a plain number), not by every form of one against every form
- *   of the other.
+ *   side. The check's own expected value carries the unit of its observation, so it is met by the same figure in
+ *   whatever units, or by the same amount where both are money, not by every form of one against every form of
+ *   the other.
  */
 export function preconditionBases(binding: BindingV2, criteria: string): PreconditionOfStep[] {
   const { steps } = binding;
@@ -483,9 +488,9 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
       flags.push({ flag: "another-line", line, written: figure.written });
       words.push(`Flagged: the value ${step.expected.value} equals the figure "${figure.written}" that line ${line} of the criteria text states${counted(figure.value)}. Another statement's answer is not a basis for a precondition.`);
     }
-    // The check's own expected value, in the unit of its observation: the same amount if both are money, the same
-    // figure if either is a plain number. Not every form of one against every form of the other: 2499.00 units is
-    // not 24.99 units, and a count of 1 is not 100 hundredths.
+    // The check's own expected value, in the unit of its observation: the same figure in whatever units, or the same
+    // amount if both are money. Not every form of one against every form of the other: 2499.00 units is not 24.99
+    // units, and a count of 1 is not 100 hundredths.
     if (sameValue(step.expected.value, step.reading.unit, binding.expected.value, binding.observation.unit)) {
       flags.push({ flag: "own-expected" });
       const { unit } = step.reading;
@@ -493,9 +498,11 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
       words.push(
         unit === other
           ? `Flagged: the value ${step.expected.value} is the value this check expects to read.`
-          : unit !== "plain" && other !== "plain"
-            ? `Flagged: the value ${step.expected.value}, read in ${unit}, is the same amount as the value this check expects to read, ${binding.expected.value} in ${other}.`
-            : `Flagged: the value ${step.expected.value}, read in ${unit}, is the same figure as the value this check expects to read, ${binding.expected.value} in ${other}.`,
+          : unit === "plain" || other === "plain"
+            ? `Flagged: the value ${step.expected.value}, read in ${unit}, is the same figure as the value this check expects to read, ${binding.expected.value} in ${other}.`
+            : inHundredths(step.expected.value, unit) === inHundredths(binding.expected.value, other)
+              ? `Flagged: the value ${step.expected.value}, read in ${unit}, is the same amount as the value this check expects to read, ${binding.expected.value} in ${other}.`
+              : `Flagged: the value ${step.expected.value}, read in ${unit}, is the same figure as the value this check expects to read, ${binding.expected.value} in ${other}, in another unit.`,
       );
     }
     const place = step.expected.from === "quote" ? { start: step.expected.start, end: step.expected.end } : undefined;
