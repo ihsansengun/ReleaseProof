@@ -1,7 +1,7 @@
 # Precondition support: a general safeguard (design, proposed)
 
 Status: **proposed** for the owner, 3 December 2026. Nothing here is built yet. It was reviewed
-independently once and revised; it is not a decision of the owner's until the owner says so.
+independently twice and revised; it is not a decision of the owner's until the owner says so.
 
 ## The rule it serves
 
@@ -34,10 +34,10 @@ on the list, and cannot be.
 
 | Basis | What it means | Who settles it |
 | --- | --- | --- |
-| `witnessed` | The reading is seen **after** an approved write of the check, with a value other than the one it was seen with **before** that write (the engine's witness windows in `checkProblems`), and the value before is itself supported (a `fixture-start`, or an earlier `witnessed`). It supports only the value after the write. | Worked out in code. |
+| `witnessed` | The reading is seen **after** an approved write of the check, with a value other than the one it was seen with **before** that write (the engine's witness windows in `checkProblems`), and the value before is itself supported (a `fixture-start`, an earlier `witnessed`, or a basis the approver recorded). It supports only the value after the write. | Worked out in code. |
 | `fixture-start` | The reading is seen after the check's setup, which is a fixture **action the owner approves as a journey item**, and before the check's first write after its starting state: runtime evidence of the state that approved action produced. | Worked out in code. |
-| `follows-from-steps` | The value follows from named approved steps of the check (for the blanket journey: "one product, one blanket" follows from steps 5 and 6, the one add-to-cart, and step 11, the one payment). | The approver records it, naming the steps. |
-| `own-quote-condition` | The quoted statement itself states the value as a **starting condition** ("a first paid order" → one paid order), not as another answer it expects. | The approver records it. |
+| `follows-from-steps` | The value is fixed by what named approved steps of the check do (how many things were added or paid), not by a rule of the application that a statement states (for the blanket journey: "one product, one blanket" is fixed by steps 5 and 6, the one add-to-cart, and step 11, the one payment; a welcome bonus of 100 is not: that is the application's rule, which a statement states). | The approver records it, naming the steps. |
+| `own-quote-condition` | The quoted statement itself states the value as a **starting condition** ("a first paid order" → one paid order), not as another answer it expects. | The approver records it, with the words of the quote that state the condition. |
 | `signed-configuration` | A value from signed configuration. | Later, when there is any. |
 
 **When a basis worked out in code is not enough.** A value that **equals a figure another line of the criteria
@@ -48,6 +48,8 @@ record a basis from the list, and the page shows which line's figure it equals. 
 pair (welcome 0 → 100 seen before reading purchase points, and the reverse) and a mirror element (a balance
 going 0 → 100 as a precondition of the 100-point check, which would turn a real failure into "unverified").
 
+**What the flag cannot catch.** A value derived from figures (a balance 0 → 229, which is 100 + 129) matches no stated figure, so a witness settles it. It can only turn a real failure into "unverified", never into a pass, and its literal value already went through a person (a literal never stands as a proposal). The page says so under such a step: "a witnessed value that depends on what this check reads can hide a failure as Unverified".
+
 **Not a basis, and never enough:** another statement's expected answer; a value a page merely shows with
 nothing claimed about it; a fixture's free-text description in the application's manifest (the manifest is
 the application's, approved by nobody: DRAFTED-CHECKS.md, REQUIREMENT-AUTHORITY.md). The owner approves the
@@ -57,7 +59,8 @@ setup **action**; the state it produces is then observed, not taken from its des
 the approver is asked for one; it is approved only when every precondition has one, recorded with the approval
 (as the journey items are), checked again by the database trigger and the backend's re-check at start, and at
 import. A precondition with no basis keeps the check out, with the reason in words; the statement stays
-Unverified; nothing is invented to fill the gap.
+Unverified; nothing is invented to fill the gap. An approval made before the bases existed (the shop journeys
+approved so far) records none: it is refused at start, with the reason, until the check is approved again.
 
 ## The shop journeys under this rule
 
