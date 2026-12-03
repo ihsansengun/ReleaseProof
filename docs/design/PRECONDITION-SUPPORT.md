@@ -1,7 +1,7 @@
 # Precondition support: a general safeguard (design, proposed)
 
-Status: **proposed** for the owner, 3 December 2026. Nothing here is built yet. It is to be reviewed
-independently before any of it is built, and is not a decision of the owner's until the owner says so.
+Status: **proposed** for the owner, 3 December 2026. Nothing here is built yet. It was reviewed
+independently once and revised; it is not a decision of the owner's until the owner says so.
 
 ## The rule it serves
 
@@ -24,81 +24,79 @@ figure, and for B the reverse. Nothing in the check establishes that B's figure 
 it is B's expected answer, used as proof that a precondition of A holds. That is exactly what the rule forbids,
 and it is what the owner rejected for the two shop checks and dogfooding statements 1 and 2.
 
-## The safeguard: every precondition carries its support, worked out in code
+## The safeguard: every precondition records one basis, from a closed list
 
-For every `see` step, the engine works out, **mechanically and from the binding alone (and the criteria text)**,
-which of these supports it has. A precondition may have more than one.
+(Revised after an independent review of the first draft, which found that it refused a legitimate shop journey
+and let the reciprocal pattern back in through "witnessed" readings.)
 
-1. **Witnessed by an approved action of the check** (`witnessed`). The same reading is seen with one value
-   before an approved write of the check and with another value after it (the engine's existing witness rule
-   in `checkProblems`: "a reading other than the observation's is seen before it with one value and after it
-   with another"). The check itself produces the evidence: for the shop journeys, `paid-orders-count` 0 before
-   paying and 1 after.
-2. **The starting state of an approved setup** (`setup`). The check's setup is a declared fixture of the
-   application's manifest (approved configuration), the step is seen before the journey's first write after the
-   starting state, and the approver confirms, as one item of the journey, that the value follows from the
-   fixture's declared description (for the shop: "A customer with no orders and no loyalty history" supports
-   `paid-orders-count` 0 and points credited 0). The engine cannot read meaning into a description, so this is
-   always a confirmation a person makes, shown with the fixture's words; it is never assumed.
-3. **Seen at run time with nothing claimed about it** is *not* a support by itself: a page showing a value is
-   runtime evidence only that the page shows it, and a precondition's job is to say what must hold. So a
-   precondition that is neither witnessed nor from an approved setup needs a basis of its own:
-4. **An approver's own condition, with its basis** (`approver-basis`). The value is written in the check and
-   the approver confirms a basis that is not another statement's expected answer: an approved requirement that
-   states it as a starting condition, or signed configuration. Shown as a question to answer, like the engine's
-   existing confirmations; the answer is recorded with the approval. (Not built in the first stage: see below.)
+Every `see` step of a check must have **one basis**, from this closed list. "Line N of the criteria text" is not
+on the list, and cannot be.
 
-And one classification that is **never a support by itself**:
+| Basis | What it means | Who settles it |
+| --- | --- | --- |
+| `witnessed` | The reading is seen **after** an approved write of the check, with a value other than the one it was seen with **before** that write (the engine's witness windows in `checkProblems`), and the value before is itself supported (a `fixture-start`, or an earlier `witnessed`). It supports only the value after the write. | Worked out in code. |
+| `fixture-start` | The reading is seen after the check's setup, which is a fixture **action the owner approves as a journey item**, and before the check's first write after its starting state: runtime evidence of the state that approved action produced. | Worked out in code. |
+| `follows-from-steps` | The value follows from named approved steps of the check (for the blanket journey: "one product, one blanket" follows from steps 5 and 6, the one add-to-cart, and step 11, the one payment). | The approver records it, naming the steps. |
+| `own-quote-condition` | The quoted statement itself states the value as a **starting condition** ("a first paid order" → one paid order), not as another answer it expects. | The approver records it. |
+| `signed-configuration` | A value from signed configuration. | Later, when there is any. |
 
-- **Another statement's figure** (`other-statement`): the value is a number another line of the criteria text
-  states. It is recorded so that a person sees it, and it does no harm alongside a real support (a witnessed
-  count that happens to equal another statement's figure is still witnessed). Alone, it is not enough.
+**When a basis worked out in code is not enough.** A value that **equals a figure another line of the criteria
+text states, or the check's own expected value**, is flagged (a comparison of numbers, as the dashboard's
+`borrowed.ts` already makes; matches on 0 and 1 will be common, which is why it is a flag and not a refusal).
+For a flagged precondition, `witnessed` and `fixture-start` do not settle it by themselves: the approver must
+record a basis from the list, and the page shows which line's figure it equals. This is what stops a witnessed
+pair (welcome 0 → 100 seen before reading purchase points, and the reverse) and a mirror element (a balance
+going 0 → 100 as a precondition of the 100-point check, which would turn a real failure into "unverified").
 
-**The rule, in code:** a check is shown for approval only if **every** precondition has at least one of
-`witnessed`, `setup` (confirmed), `approver-basis` (confirmed). A precondition whose only support is
-`other-statement`, or that has none, keeps the check out, with the reason in words: "this precondition's value
-is only line N's expected answer; nothing in the check establishes it". The statement stays Unverified unless a
-person gives the check a real support; nothing is invented to fill the gap.
+**Not a basis, and never enough:** another statement's expected answer; a value a page merely shows with
+nothing claimed about it; a fixture's free-text description in the application's manifest (the manifest is
+the application's, approved by nobody: DRAFTED-CHECKS.md, REQUIREMENT-AUTHORITY.md). The owner approves the
+setup **action**; the state it produces is then observed, not taken from its description.
 
-## Why this does not break legitimate existing checks
+**The rule, in code:** a check is shown for approval only if every precondition has a basis that settles it, or
+the approver is asked for one; it is approved only when every precondition has one, recorded with the approval
+(as the journey items are), checked again by the database trigger and the backend's re-check at start, and at
+import. A precondition with no basis keeps the check out, with the reason in words; the statement stays
+Unverified; nothing is invented to fill the gap.
 
-- **The shop journeys** (dashboard PR 50): every precondition is witnessed (paid orders 0 → 1; points credited
-  0 → n are the observation, which the engine already requires to be seen with another value before the write)
-  or is the fixture's starting state (0 paid orders, 0 points). They stand.
-- **The issuer and approval vectors** of the engine (test/vectors): they test the binding format, signing and
-  issuing, and some take another statement's figure as a precondition. The safeguard is applied where a check
-  is **proposed, shown and approved** (drafting, the approval kit, the dashboard's approval page and its
-  backend re-check), not in the binding format's validity (`FORMAT_2.problems`) or the issuer. The vectors stay
-  valid bindings; they would simply not be approvable as checks of a real requirement, which they are not.
-- **The specific refusals** stay as they are (dashboard `borrowed.ts`, the shop and dogfooding statements): they
-  are a narrower rule, and the general one agrees with them on those checks.
+## The shop journeys under this rule
 
-What it does change, and the owner should know before it is built:
+- `paid-orders-count` 0 and the points credited 0, seen after the fixture and before paying: `fixture-start`,
+  matching no figure of another line (the statements state 100 and 129) and not the check's own (100, 129).
+- `paid-orders-count` 1 after paying: `witnessed` (0 before, itself `fixture-start`).
+- The blanket check's `latest-order-line-count` 1 and `latest-order-quantity-wool-throw-blanket` 1, after paying:
+  not on the page before a paid order, so neither `witnessed` nor `fixture-start`. The approver records
+  `follows-from-steps` (one add-to-cart, one payment) or `own-quote-condition` ("an order of the Wool Throw Blanket
+  alone"). They stand once recorded.
 
-- **The engine's rules proposer** draws every condition from another line (its only way to state a value: an
-  inventory holds no values). Under this rule none of its read-only drafts stands as an ordinary proposal by
-  itself any more. They move to a list apart, "needs a supported precondition", beside `needsConditionValue`,
-  for a person to support or leave. Journeys (which can witness their own preconditions) are unaffected. The
-  model proposer is held to the same rule.
-- **Read-only checks** (no write) can then stand only with `approver-basis`, so stage 2 is what makes them
-  possible again.
+## What else it changes, and does not
+
+- **Drafting:** `"line"` leaves `CONDITION_VALUES_THAT_STAND` (draft/propose.ts), so a draft whose condition is
+  another line's figure goes to the existing `needsConditionValue` list, for a person, instead of standing as a
+  proposal. The rules proposer's read-only drafts all go there. A read-only check can still be approved, with a
+  recorded basis (`own-quote-condition` most often). A condition taken from the check's own quote is not
+  automatically a basis either: the same statement's other expected answer ("2 verified and 1 unverified") is
+  the same circularity within one statement, so it too needs the approver's `own-quote-condition`.
+- **The engine's vectors** stay valid bindings: the rule applies where checks are proposed, shown, approved and
+  started, not to the binding format (`FORMAT_2.problems`) or the issuer. The engine's runner does not enforce
+  it; while the dashboard is the only way to approve, that is enough. Another control plane would have to apply
+  it too.
+- **The specific refusals** stay (dashboard `borrowed.ts`: the shop statements, dogfooding statements 1, 2, 8).
 
 ## Stages
 
-1. **Engine:** a pure `preconditionSupport(binding, criteria)` in `check-rules.ts`, handed on in the approval
-   kit, returning for each `see` step its supports (`witnessed`, `setup-candidate`, `other-statement`) and the
-   words for each. Drafting moves drafts whose preconditions lack a support out of `proposals`. Vectors for
-   each case, including the shop journeys and a reciprocal pair. No change to the binding format.
-2. **Dashboard:** the approval page shows, under each verification item of a check, its support in words; a
-   `setup` support is a confirmation item the approver ticks, recorded in the approval's answers (and checked by
-   the database trigger and the backend re-check like the journey items); a check with an unsupported
-   precondition is refused on the page, at import and at start, with the reason. The specific refusals stay.
-3. **Later, if the owner wants it:** `approver-basis`, a confirmation with a stated basis, for read-only checks.
+1. **Engine:** in `check-rules.ts` (engine #110), a pure `preconditionBases(binding, criteria)` giving, for
+   each `see` step, the bases worked out in code and any flag (which line's figure, or the check's own value),
+   with words; handed on in the approval kit (rebuilt, new pinned hash). `"line"` out of
+   `CONDITION_VALUES_THAT_STAND`. Vectors for each case: the shop journeys, a witnessed reciprocal pair, a mirror
+   element, a read-only check, a quote's own second answer.
+2. **Dashboard:** under each verification item, its basis in words; where none is settled in code, a choice of
+   basis from the closed list (naming steps for `follows-from-steps`), recorded in the approval's answers and
+   checked by the database trigger, at import and by the backend re-check.
 
-## Open points for the owner (asked once, with this design)
+## Open point for the owner (asked once, with this design)
 
-- Whether `setup` support should be a confirmation the approver ticks (proposed) or follow from the fixture
-  being approved configuration without a separate tick.
-- Whether read-only checks should wait for stage 3, or stage 3 should come with stage 2.
+- Whether `own-quote-condition` may be recorded for a read-only check (making read-only checks approvable with
+  a person's basis), or read-only checks should wait.
 
 Nothing here changes trusted verdicts (they stay disabled) or calls a model.
