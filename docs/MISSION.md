@@ -15,7 +15,9 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 - **Trusted verdicts stay disabled** until the owner approves activation. `verdictsTrusted` is never true.
 - No production deployment, no customer access, no real credentials or data, and no new spending (paid model
   calls, hosting) without the owner's approval. Fly.io: one test approved, limit $0.50, app `releaseproof-runner`
-  only; blocked until the owner configures an app-specific token.
+  only; blocked until the owner configures an app-specific token. On 2 December 2026 the owner wrote "No Fly.io
+  spending is authorised" (RPAI-33, comment 10180). Whether that withdraws the earlier $0.50 test is for the
+  owner to say; until then nothing is spent on Fly.io.
 - Synthetic applications, accounts and payments only.
 - Every pull request: tests, type-check, CI green, and an independent review by an agent that did not write it
   (security-focused where it matters). Blockers and high findings are fixed before merging; medium and low ones
@@ -236,7 +238,8 @@ The owner's decisions are recorded verbatim on RPAI-33 (comments 10180 and 10181
 - Trusted verdicts stay disabled.
 
 Done: the page inventory (#98, main 3aa462b), after four rounds of independent security review. The last
-found no blocker or high issue, and its remaining findings are fixed in the follow-up to #98.
+found no blocker or high issue. Its remaining findings, and those of the review of the follow-up (#99), are
+fixed or documented in the follow-ups.
 
 ## Remaining plan, in order
 
@@ -572,7 +575,8 @@ the dashboard changes of the table above; it was not gone through item by item f
   them.
 - Activation of trusted verdicts (never without explicit approval).
 - A budget for paid model calls, when the workflow needs them.
-- The Fly.io token for the approved hosting test.
+- The Fly.io hosting test: whether the owner's "No Fly.io spending is authorised" (2 December 2026) withdraws
+  the earlier $0.50 approval; if it stands, the token for it.
 - Branch protection: make `test` and `isolation` required checks on `main` (recommended, not yet set).
 
 Open for the owner as of 1 December 2026, after the result envelope's stages were merged and the end-to-end

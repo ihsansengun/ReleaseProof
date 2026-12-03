@@ -588,7 +588,9 @@ was looked at, and a page can say anything.
   - not inside anything that holds something other than words a person
     reads on the page: a script, a style, a template, a `noscript`, a field
     of any kind (`input`, `textarea`, `select`, `option`, `datalist`,
-    anything `contenteditable`, anything with the role of a field), a frame,
+    anything `contenteditable` or made editable by its style
+    (`-webkit-user-modify`), the whole page when it is in `designMode`,
+    anything with the role of a field), a frame,
     an object, the head; nor inside anything marked `hidden` or
     `aria-hidden`; and
   - drawn: it has a box with a width and a height, on the page and not off
@@ -596,7 +598,8 @@ was looked at, and a page can say anything.
     drawn (what a closed `details` holds is not, other than its summary,
     whether the text is wrapped in an element or stands directly in it);
     and nothing above it is not displayed, has no opacity, has transparent
-    text, is clipped, or is cut down to a point with its overflow hidden.
+    text (by colour or text fill, in any colour notation, or with an
+    alpha of a hundredth or less), is clipped, or is cut down to a point with its overflow hidden.
     "Above it" is as it is drawn: text or an element placed into a slot of
     an open shadow tree is judged by that slot and what holds it in the
     shadow tree, not only by the element it is written in.
@@ -696,7 +699,10 @@ was looked at, and a page can say anything.
   larger than a point (the hidden slides of a carousel), text off the right
   or the bottom of the page or fixed below the window, text scaled down to
   almost nothing, text made invisible by a filter or a mask, text of an
-  opacity or a colour only just above none, and SVG text with no fill.
+  opacity or a colour only just above a hundredth, and SVG text with no
+  fill. An element that holds an element made editable by its style alone
+  is still read to tell a number from words (its own text, never more than
+  whether it is a number).
 - The token rule judges one word at a time. A secret shown in groups of a
   few characters (a two-factor secret in groups of four, a key in groups of
   hex digits), or a token parted by spaces, passes it in pieces, with its
