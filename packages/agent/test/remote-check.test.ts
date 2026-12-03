@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
 import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
+import { OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
 import { carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readStrictNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
@@ -898,6 +899,15 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal(over.outcome, "failed");
     // The number as the engine reads it, in its one plain spelling: no currency sign, nothing else of the text.
     assert.deepEqual([exact.observedValue, over.observedValue], ["24.99", "25.99"]);
+    // A number is read only while it is legible: at most 40 letters drawn. Longer, the check says nothing (never a
+    // failure, never an error of the run), and carries no value. So no value carried comes near the result's limit.
+    const long = (digits: number) => check({ "GET /account": (ledger) => html(`<p data-testid="balance">${ledger.balance === 100 ? "9".repeat(digits) : ledger.balance}</p><p data-testid="count">${ledger.count}</p>`) });
+    // (Twenty digits stand for a long one carried: each letter drawn is checked, which takes its time.)
+    const [atLimit, overLimit] = await each([20, 41], long);
+    assert.equal(atLimit!.record.outcome, "failed", JSON.stringify({ reason: atLimit!.record.reason, readings: atLimit!.record.finalReadings }));
+    assert.equal(atLimit!.record.observedValue, "9".repeat(20));
+    assert.ok(40 < OBSERVED_VALUE_LENGTH);
+    unverified(overLimit!.record, "element-not-displayed");
   });
 
   test("a value the check typed itself is never read: a reading is made on a page the engine has just opened", async () => {

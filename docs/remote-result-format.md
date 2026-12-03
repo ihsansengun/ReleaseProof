@@ -100,8 +100,10 @@ What a reader must hold to:
   that was not made, or was not a number, included) carries none. It is never
   page text, a label, a value seen in a condition on the way, or anything a
   recording or a model gave. The engine refuses a record that breaks any of
-  this; a number that cannot be spelled within 64 characters is refused, not
-  cut (the run then ends in error over its approved checks). That a verified
+  this, and never cuts a value. A number is read only while it is legible (at
+  most 40 letters drawn), and a check whose number would be longer than 64
+  characters says nothing (`reading-not-a-number`) without making the run an
+  error, so no record carries one. That a verified
   value is the expected one is held against the binding when the checks are
   counted: the block alone carries no expected value.
 - The engine writes this block only in the shape its own counting gives, and

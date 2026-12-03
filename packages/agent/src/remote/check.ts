@@ -50,6 +50,13 @@ export const readStrictNumber = rules.readStrictNumber;
 // ---- outcomes ------------------------------------------------------------------
 
 /** Why a check is unverified. A fixed list: a record never holds free text. */
+/**
+ * The longest number, as spelled, that a verdict may stand on: the longest a signed result carries as the value
+ * observed (the tests hold the two to one length). A page that shows a longer one in the approved place shows no
+ * number the engine counts: that check is unverified (reading-not-a-number), and the rest of the run goes on.
+ */
+const LONGEST_NUMBER = 64;
+
 export const UNVERIFIED_REASONS = [
   /** The binding breaks a rule. It was not carried out. */
   "binding-refused",
@@ -852,6 +859,9 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const contradicted = !verified && values.every((value) => value === values[0]) && values[0] !== expected;
     // The one value a verdict stands on: the expected one, or the other one every reading showed.
     const stood = verified ? expected : values[0]!;
+    // A number longer than a result may carry is none the engine counts: the check says nothing (never errors the run).
+    // (None can be read: a reading of more than LEGIBLE.mostLetters letters is not displayed. This holds if that changes.)
+    if (stood.length > LONGEST_NUMBER) throw new Stop("reading-not-a-number");
     // What the page showed may be the engine's own doing, if the engine kept the page from another host.
     if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
     if (verified || contradicted) {

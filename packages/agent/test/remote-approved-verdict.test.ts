@@ -341,6 +341,15 @@ test("a check that was verified or failed carries the number its own observation
   assert.equal(approvedChecksOf([setOf([priced])], [pricedRecord("failed", "12.60")]).checks[0]!.observedValue, "12.60");
   // Not in the spelling of its unit: the expected value unpadded, a whole number for an amount in units.
   for (const [outcome, value] of [["verified", "12.5"], ["failed", "13"], ["failed", "12.600"]] as const) assert.throws(() => approvedChecksOf([setOf([priced])], [pricedRecord(outcome, value)]), ApprovedChecksRefused, value);
+  // An amount in hundredths is a whole number: 12900 is carried as it is read, and 129.00 is no spelling of it.
+  const cents = BindingV2.parse({ ...a, id: "cents", observation: { ...READING, valueKind: "amount", unit: "currency-hundredths" }, expected: { ...a.expected, value: "12900" } });
+  const centsRecord = (outcome: "verified" | "failed", observedValue: string) => ({ ...record(a, outcome), bindingId: "cents", bindingSha256: bindingV2Sha256(cents), observedValue });
+  assert.equal(approvedChecksOf([setOf([cents])], [centsRecord("verified", "12900")]).checks[0]!.observedValue, "12900");
+  assert.equal(approvedChecksOf([setOf([cents])], [centsRecord("failed", "13000")]).checks[0]!.observedValue, "13000");
+  for (const [outcome, value] of [["verified", "129.00"], ["failed", "130.00"], ["failed", "129"]] as const) {
+    if (value === "129") assert.equal(approvedChecksOf([setOf([cents])], [centsRecord(outcome, value)]).checks[0]!.observedValue, "129");
+    else assert.throws(() => approvedChecksOf([setOf([cents])], [centsRecord(outcome, value)]), ApprovedChecksRefused, value);
+  }
 });
 
 test("a record whose observed value does not fit what its check came to is not counted at all", () => {
