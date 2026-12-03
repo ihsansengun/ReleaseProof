@@ -1687,7 +1687,7 @@ test("the runner is called by one part of the engine and by no run directly, and
     // (And what counts the approved checks of a run, which reads the runner's records: a tripwire of its own holds who uses that.)
     // (And what carries the approved checks of a run out, which names the runner's record and asks it how long a
     // check may take, and calls nothing else of it: held below. Its tests name the record too.)
-    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && !file.endsWith(path.join("draft", "propose.ts")) && !file.endsWith("draft-checks.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
   // The page inventory takes the runner's reading of numbers, its limits, its rule for a path, its rule for
@@ -1698,6 +1698,17 @@ test("the runner is called by one part of the engine and by no run directly, and
   assert.deepEqual(inventory.match(/^import .* from "\.\/check\.ts";$/gm), ['import { CHECK_LIMITS, readStrictNumber, staticPathProblems, UNSEEN_IN_TEXT, type PageLooked, type UnverifiedReason } from "./check.ts";']);
   assert.doesNotMatch(inventory, /carryOutCheck|lookAtPage/);
   for (const file of files) if (file.startsWith(src) && file !== runner && !file.endsWith(path.join("remote", "protected-check.ts"))) assert.doesNotMatch(await readFile(file, "utf8"), /lookAtPage/, `${path.relative(root, file)} opens a page to look at`);
+  // Drafting takes two things of the runner's and no more: its two sets of rules for a binding, which are asked of
+  // a binding and the criteria text alone and need no browser. It asks them of a suggestion before it keeps it,
+  // so that nothing is suggested that the runner would refuse outright. It does not call the runner, opens no
+  // page and has no browser to hand anything: every line of its code that names anything of the runner's is here.
+  // (Its test names the two, to hold the same line.)
+  const drafting = (await readFile(path.join(src, "draft", "propose.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(drafting.split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
+    'import { checkProblems, criteriaProblems } from "../remote/check.ts";',
+    "const whenCarriedOut = [...criteriaProblems(whole, criteria), ...checkProblems(whole)];",
+  ]);
+  assert.doesNotMatch(drafting, /carryOutCheck|lookAtPage|playwright|chromium|Browser\b|newContext|newPage|\.goto\(|launch/);
   // What carries the approved checks of a run out takes two things of the runner's and no more: the type of its
   // record, and how long a check may take. It does not call the runner: it has no browser to hand it.
   const carrying = (await readFile(path.join(src, "remote", "approved-run.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");

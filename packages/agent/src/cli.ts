@@ -21,11 +21,12 @@ import { headline } from "./report/readiness.ts";
 import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
-import { INVENTORY_LIMITS, inventoryPages } from "./remote/inventory.ts";
+import { draftChecks, DraftFixture, DraftInventory, DRAFT_LIMITS, FixtureProposer, RulesProposer, type Proposer } from "./draft/propose.ts";
+import { INVENTORY_LIMITS, inventoryPages, pageInventorySha256 } from "./remote/inventory.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
 import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";
 import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
-import { loadRemoteRequest, RemoteRequestRefused } from "./remote/request.ts";
+import { loadRemoteRequest, RemoteRequestRefused, sha256Hex } from "./remote/request.ts";
 import { Scenario, Step, type RunReport, type ScenarioResult } from "./schema.ts";
 
 const USAGE = `Usage:
@@ -95,6 +96,31 @@ const USAGE = `Usage:
         readable by its owner alone
         Exit status: 0 when an inventory was written (pages that could not be
         taken say why in it); 2 when it was refused or could not be written
+  releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
+        --proposer fixture|rules [--fixture <file>] [--setups <file>]
+        [--max-proposals <n>] --out <file>
+        suggest approved checks for a criteria text from a page inventory.
+        What is written is a set of SUGGESTIONS: nothing in it is approved,
+        nothing in it is evidence, and no check is carried out. A proposer
+        says which line could be read where; the engine builds each check
+        itself, takes each expected value from the criteria text, and keeps
+        only what its own rules for approval have nothing against and what
+        names nothing outside the inventory. A check whose condition rests on
+        a value only the proposer states, or that types into a field or
+        presses anything (a journey), is not a suggestion: it is listed apart,
+        with each such value and step marked as the proposer's own, for a
+        person to confirm, approve or replace. No model is called and nothing
+        is sent anywhere: "rules" chooses elements by their words, and
+        "fixture" replays suggestions recorded earlier in --fixture <file>
+        --out <file> must not exist yet, and is made readable by its owner
+        alone
+        --revision is the id of the criteria revision the checks are for
+        --setups <file> lists the setups the application offers
+        ([{ "name", "method", "path", "body", "fields" }]); without it a
+        suggestion can only start from a new browser
+        The file must not exist yet: nothing is written over
+        Exit status: 0 when a set was written (it may hold no suggestion);
+        2 when it was refused or could not be written
 
 Options:
   --driver api|bridge|recorded   how the model is attached (default api)
@@ -236,6 +262,13 @@ async function main(): Promise<number> {
       "max-pages": { type: "string" },
       "max-elements": { type: "string" },
       "max-seconds": { type: "string" },
+      criteria: { type: "string" },
+      revision: { type: "string" },
+      inventory: { type: "string" },
+      proposer: { type: "string" },
+      fixture: { type: "string" },
+      setups: { type: "string" },
+      "max-proposals": { type: "string" },
     },
   });
   const [command, scenarioFile] = positionals;
@@ -414,6 +447,113 @@ async function main(): Promise<number> {
     console.log(`Inventory of ${inventory.pages.length} ${inventory.pages.length === 1 ? "page" : "pages"}, taken with no model. It is not evidence and establishes nothing.`);
     inventory.pages.forEach((page, index) => console.log(`  page ${index + 1}  ${page.notTaken !== undefined ? page.notReached === true ? "not reached (the time for the whole inventory was over)" : `not taken (${page.notTaken})` : `${page.elements.length} listed${page.truncated ? ", cut at a limit" : ""}`}`));
     console.log(`sha256 ${inventory.sha256}`);
+    console.log(`Written to ${out}.`);
+    return 0;
+  }
+
+  // Suggested checks. It takes no model driver and opens no browser: it reads three files and writes one.
+  if (command === "draft-checks") {
+    const need = ["criteria", "revision", "inventory", "proposer", "out"] as const;
+    const missing = need.filter((name) => !values[name]);
+    if (scenarioFile !== undefined || missing.length > 0) {
+      console.error(`draft-checks needs ${need.map((name) => `--${name}`).join(", ")} and nothing else to read.${missing.length > 0 ? ` Missing: ${missing.map((name) => `--${name}`).join(", ")}.` : ""}`);
+      return 2;
+    }
+    // Which proposer is said here, by name, and there are two: neither costs anything, and neither asks anything of anyone.
+    if (values.proposer !== "fixture" && values.proposer !== "rules") {
+      console.error('draft-checks has two proposers, "fixture" and "rules". Neither calls a model, and there is no other here.');
+      return 2;
+    }
+    if ((values.proposer === "fixture") !== (values.fixture !== undefined)) {
+      console.error('--fixture <file> is the recorded suggestions the "fixture" proposer replays: it is needed with that proposer, and taken with no other.');
+      return 2;
+    }
+    const most = values["max-proposals"] === undefined ? DRAFT_LIMITS.proposals : /^[1-9][0-9]{0,5}$/.test(values["max-proposals"]) ? Number(values["max-proposals"]) : Number.NaN;
+    if (!Number.isSafeInteger(most)) {
+      console.error("--max-proposals must be a whole number of at least 1.");
+      return 2;
+    }
+    const out = values.out!;
+    if (await lstat(out).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT")) {
+      console.error("The output file is already there, or cannot be looked for. Nothing is written over.");
+      return 2;
+    }
+    if (!(await lstat(path.dirname(path.resolve(out))).then((found) => found.isDirectory(), () => false))) {
+      console.error("The output file's directory is not there. Nothing was drafted.");
+      return 2;
+    }
+    // Each file is read whole, within a size, and what it holds is never printed: only which file could not be taken.
+    const read = async (what: string, file: string): Promise<string | undefined> => {
+      try {
+        const found = await lstat(file);
+        if (!found.isFile() || found.size > 4_000_000) throw new Error("not taken");
+        return await readFile(file, "utf8");
+      } catch {
+        console.error(`The ${what} could not be read: it is not a file that is there, or it is too large.`);
+        return undefined;
+      }
+    };
+    const json = (what: string, text: string): { value: unknown } | undefined => {
+      try {
+        return { value: JSON.parse(text) as unknown };
+      } catch {
+        console.error(`The ${what} is not JSON.`);
+        return undefined;
+      }
+    };
+    const criteria = await read("criteria text", values.criteria!);
+    const inventoryText = await read("inventory", values.inventory!);
+    if (criteria === undefined || inventoryText === undefined) return 2;
+    const inventoryRead = json("inventory", inventoryText);
+    if (inventoryRead === undefined) return 2;
+    const inventory = DraftInventory.safeParse(inventoryRead.value);
+    // An inventory says of itself what it holds. One that was changed after it was taken is not the one that was taken.
+    if (!inventory.success || pageInventorySha256(inventory.data as Parameters<typeof pageInventorySha256>[0]) !== inventory.data.sha256) {
+      console.error("The inventory is not one this engine wrote, or was changed since: its shape or its hash does not hold.");
+      return 2;
+    }
+    let fixtures: unknown = [];
+    if (values.setups !== undefined) {
+      const text = await read("list of setups", values.setups);
+      const listed = text === undefined ? undefined : json("list of setups", text);
+      if (listed === undefined) return 2;
+      fixtures = listed.value;
+      if (!Array.isArray(fixtures) || !fixtures.every((entry) => DraftFixture.safeParse(entry).success)) {
+        console.error('The list of setups is not a list of { "name", "method", "path", "body", "fields" }.');
+        return 2;
+      }
+    }
+    let proposer: Proposer = new RulesProposer();
+    if (values.proposer === "fixture") {
+      const text = await read("recorded suggestions", values.fixture!);
+      const recorded = text === undefined ? undefined : json("recorded suggestions", text);
+      if (recorded === undefined) return 2;
+      proposer = new FixtureProposer(recorded.value);
+    }
+    const set = await draftChecks({ criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as never, maxProposals: most }, proposer);
+    if ("refused" in set) {
+      // The engine's own sentences about what was asked for: a place in the input and a kind, nothing of a file's words.
+      console.error(`Nothing was drafted:\n${set.problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+      return 2;
+    }
+    try {
+      await writeFile(out, `${JSON.stringify(set, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    } catch {
+      console.error("The set could not be written. Nothing is written over a file that is there.");
+      return 2;
+    }
+    // What is printed may end up in a log that leaves the machine: counts, the engine's fixed words and hashes. No line, no path, nothing a proposer said.
+    console.log(`Suggested checks, from ${set.proposer.label}. They are suggestions: nothing here is approved, nothing is evidence, and no check was carried out.`);
+    console.log(`  lines with text    ${set.lines}`);
+    console.log(`  suggested          ${set.proposals.length}`);
+    console.log(`  waiting for a condition's value  ${set.needsConditionValue.length}  (not suggestions: a value only the proposer states is taken for nothing)`);
+    console.log(`  waiting for a journey's approval ${set.needsJourneyApproval.length}  (not suggestions: what is typed or pressed is approved by a person, never by the proposer)`);
+    console.log(`  not suggested      ${set.notProposed.length}`);
+    console.log(`  not kept           ${set.rejected.length}`);
+    if (set.replyProblems.length > 0) console.log(`  the proposer's reply was not read whole (${set.replyProblems.length} ${set.replyProblems.length === 1 ? "reason" : "reasons"}, in the file)`);
+    console.log(`criteria sha256  ${sha256Hex(criteria)}`);
+    console.log(`inventory sha256 ${inventory.data.sha256}`);
+    console.log(`input sha256     ${set.inputSha256}`);
     console.log(`Written to ${out}.`);
     return 0;
   }

@@ -277,7 +277,12 @@ test("the safeguard is used by the runner, for its three questions, and by the s
   // And the second binding format, which works out the questions an approver must have been asked. No run uses it.
   // And the approval kit, which hands on the safeguard's version number to a control plane and takes nothing else
   // from it: remote-binding.test.ts holds the kit's lines exactly. No run uses the kit.
-  assert.deepEqual(uses, [path.join("remote", "approval-kit.ts"), path.join("remote", "binding-v2.ts"), path.join("remote", "check.ts")]);
+  // And drafting, which writes the safeguard's version number into the bindings it suggests and takes nothing else
+  // from it: the questions are asked of the second binding format, not here. No run uses it.
+  assert.deepEqual(uses, [path.join("draft", "propose.ts"), path.join("remote", "approval-kit.ts"), path.join("remote", "binding-v2.ts"), path.join("remote", "check.ts")]);
+  const drafting = readFileSync(path.join(src, "draft", "propose.ts"), "utf8");
+  assert.deepEqual(drafting.match(/^.*safeguard\.ts.*$/gm), ['import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";']);
+  assert.doesNotMatch(drafting, /wordingHits|WORDING_KINDS|WORDINGS\b|asRead|NOT_EQUALITY/);
   assert.deepEqual(readFileSync(path.join(src, "remote", "approval-kit.ts"), "utf8").match(/^.*safeguard.*$/gim), ['export { SAFEGUARD_VERSION } from "./safeguard.ts";']);
   const second = readFileSync(path.join(src, "remote", "binding-v2.ts"), "utf8");
   assert.equal((second.match(/safeguard\.ts/g) ?? []).length, 1);
