@@ -50,13 +50,6 @@ export const readStrictNumber = rules.readStrictNumber;
 // ---- outcomes ------------------------------------------------------------------
 
 /** Why a check is unverified. A fixed list: a record never holds free text. */
-/**
- * The longest number, as spelled, that a verdict may stand on: the longest a signed result carries as the value
- * observed (the tests hold the two to one length). A page that shows a longer one in the approved place shows no
- * number the engine counts: that check is unverified (reading-not-a-number), and the rest of the run goes on.
- */
-const LONGEST_NUMBER = 64;
-
 export const UNVERIFIED_REASONS = [
   /** The binding breaks a rule. It was not carried out. */
   "binding-refused",
@@ -461,6 +454,12 @@ const HOLDS = `function (hit) {
 
 /** Limits of the engine's own, which are not the application's settling time. They only ever end a check as unverified. */
 export const CHECK_LIMITS = {
+  /**
+   * The longest number, as spelled, that a verdict may stand on: the longest a signed result carries as the value
+   * observed (the result format takes its limit from this one). A page that shows a longer one in the approved
+   * place shows no number the engine counts: that check is unverified (reading-not-a-number), and the run goes on.
+   */
+  longestNumber: 64,
   /** One action of the browser. */
   actionMs: 10_000,
   /** How long a page must have no request in flight to be at rest. */
@@ -861,7 +860,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const stood = verified ? expected : values[0]!;
     // A number longer than a result may carry is none the engine counts: the check says nothing (never errors the run).
     // (None can be read: a reading of more than LEGIBLE.mostLetters letters is not displayed. This holds if that changes.)
-    if (stood.length > LONGEST_NUMBER) throw new Stop("reading-not-a-number");
+    if (stood.length > CHECK_LIMITS.longestNumber) throw new Stop("reading-not-a-number");
     // What the page showed may be the engine's own doing, if the engine kept the page from another host.
     if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
     if (verified || contradicted) {

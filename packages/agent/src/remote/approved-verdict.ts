@@ -27,7 +27,7 @@
 import { z } from "zod";
 import { BINDING_FORMAT_VERSION, bindingSha256, bindingsSha256, type Binding, type BindingBody, type SignedSetOf } from "./binding.ts";
 import { BINDING_FORMAT_VERSION_2, bindingsV2Sha256, bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";
-import { expectedInUnit, UNVERIFIED_REASONS, type CheckRecord, type UnverifiedReason } from "./check.ts";
+import { CHECK_LIMITS, expectedInUnit, UNVERIFIED_REASONS, type CheckRecord, type UnverifiedReason } from "./check.ts";
 
 // ---- what the approved checks come to -------------------------------------------
 
@@ -87,7 +87,8 @@ export type ApprovedChecks = {
  * refused, never cut.
  */
 export const OBSERVED_VALUE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]{2})?$/;
-export const OBSERVED_VALUE_LENGTH = 64;
+/** The runner's own limit: a value it may stand a verdict on is always one a result can carry. */
+export const OBSERVED_VALUE_LENGTH = CHECK_LIMITS.longestNumber;
 const isObservedValue = (value: unknown): value is string => typeof value === "string" && value.length <= OBSERVED_VALUE_LENGTH && OBSERVED_VALUE.test(value) && !/^-[0.]*$/.test(value);
 
 /**

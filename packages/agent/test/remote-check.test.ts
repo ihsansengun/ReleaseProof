@@ -13,7 +13,7 @@ import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
 import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
 import { OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
-import { carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readStrictNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
+import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readStrictNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
 
@@ -907,6 +907,8 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     assert.equal(atLimit!.record.outcome, "failed", JSON.stringify({ reason: atLimit!.record.reason, readings: atLimit!.record.finalReadings }));
     assert.equal(atLimit!.record.observedValue, "9".repeat(20));
     assert.ok(40 < OBSERVED_VALUE_LENGTH);
+    // The runner stands a verdict on no longer number than a result carries: one limit, not two.
+    assert.equal(CHECK_LIMITS.longestNumber, OBSERVED_VALUE_LENGTH);
     unverified(overLimit!.record, "element-not-displayed");
   });
 
