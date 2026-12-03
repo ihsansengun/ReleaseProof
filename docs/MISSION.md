@@ -14,10 +14,14 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 - Never report Passed where the proof is missing. Unknown or incomplete is Unverified.
 - **Trusted verdicts stay disabled** until the owner approves activation. `verdictsTrusted` is never true.
 - No production deployment, no customer access, no real credentials or data, and no new spending (paid model
-  calls, hosting) without the owner's approval. Fly.io: one test approved, limit $0.50, app `releaseproof-runner`
-  only; blocked until the owner configures an app-specific token. On 2 December 2026 the owner wrote "No Fly.io
-  spending is authorised" (RPAI-33, comment 10180). Whether that withdraws the earlier $0.50 test is for the
-  owner to say; until then nothing is spent on Fly.io.
+  calls, hosting) without the owner's approval. Fly.io: the earlier conditional $0.50 test is withdrawn. In the
+  owner's words, in a message to the working session on 2 December 2026 (after RPAI-33 comment 10183, and
+  recorded on RPAI-33 since): "The earlier conditional $0.50 Fly.io experiment is no longer authorised. No
+  Fly.io spending or hosted execution without a new explicit approval." Confirmed on 3 December 2026: "No
+  hosted migrations, Fly.io spending or paid-model calls are authorised." For the Chromium 159 demonstration
+  and dogfooding runs the owner chose GitHub Actions (3 December 2026: "Use GitHub Actions for the real
+  Chromium 159 demonstration and dogfooding runs.", with among its requirements "Synthetic test data only." and
+  "No paid services or hosted database changes.").
 - Synthetic applications, accounts and payments only.
 - Every pull request: tests, type-check, CI green, and an independent review by an agent that did not write it
   (security-focused where it matters). Blockers and high findings are fixed before merging; medium and low ones
@@ -73,6 +77,10 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | An owner's start of a run, in the dashboard | A migration on the local database (`20261206000100`): a signed-in owner of a workspace starts a run of approved checks for an environment of a project of that workspace, and the backend's login can dispatch such a run and no other, once, within two minutes, with exactly the criteria revisions and approvals the owner named, through the unchanged dispatch. The older role `run_dispatcher` (no login) is unchanged and may still dispatch any queued run. Applied to no hosted database | dashboard #39, merged (commit 3c3d3f9), on a local database only |
 | The backend's issuing library and a local worker, in the dashboard | The backend checks every stored approval again with the engine's rules, builds the engine's own statements with the carried issuer kit, signs with one control-plane key (a local value; no production credential was made), asks the engine's own acceptance of the bytes it writes, and writes a job; a local worker process takes the job, has the engine carry it out, and reports. Guards inside the backend's process are not a boundary against other code in that process: a hosted key needs a signing process of its own (the owner's decision when hosting is proposed) | dashboard #40, merged (commit 37858ec) |
 | The start page and the first dogfooding run, in the dashboard | A page on which a signed-in owner starts a run of approved checks; what a run page says of a start that was never dispatched and of a dispatch with nothing recorded; scripts that have the product read counts on its own dashboard's preview for the owner's three approved statements. The run made was a stand-in: with no Docker on the machine, and so no local Supabase stack, no real sign-in and no real data interface, signing in and the approval screen were stood in for at the database, and it says so. Nothing is trusted | dashboard #41, merged (commit e63d73f) |
+| Page inventory and drafted checks (no model) | The engine lists what a page shows, in its isolated browser (`inventory`; not evidence, digits masked), and drafts checks from approved criteria and an inventory with its own rules (`draft-checks --proposer rules`: no model, no cost; approves nothing). A draft whose condition value no approved line states waits for a person or is not proposed (`no-condition-value`) | merged (#98, #99, #100, #102) |
+| The synthetic shop's rewards page and a planted fault | `/rewards`, open without signing in: the welcome bonus (`welcome-bonus`, 100) and the points an order of one item alone earns (`points-<product>`, one per whole dollar: the Wool Throw Blanket at $129.95 earns 129). A planted fault, in test mode only (`SHOP_PLANTED_FAULT=points-rounding`), rounds to the nearest dollar instead | merged (#101) |
+| Chromium 159 | Playwright 1.65.2 (Chromium 159): a read the page finished is reported finished, where Chromium 153 reported a `no-store` read as given up. Chromium 159 drops `unload` listeners by default; the isolated browser turns that back off (`--disable-features=DeprecateUnload`) and a run that sees the deprecation counts leave-time scripts as unaccounted (fails closed). The dashboard pins this engine and image (dashboard #44) | merged (#103, commit bd55847) |
+| The first ReleaseProof-on-ReleaseProof run, in GitHub Actions | See "The first dogfooding run (3 December 2026)" below. The engine drafted checks with its rules for the owner's approved dogfooding statements 1 and 2 and none for 8; its isolated Chromium 159 carried them out against the dashboard's preview and against a copy with one planted fault; six scenarios agreed with the rules. Approvals were TEST-ONLY fixtures; nothing is trusted | dashboard #45 (commit 4575ea9); run 47086898265 |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -240,6 +248,46 @@ The owner's decisions are recorded verbatim on RPAI-33 (comments 10180 and 10181
 Done: the page inventory (#98, main 3aa462b), after four rounds of independent security review. The last
 found no blocker or high issue. Its remaining findings, and those of the review of the follow-up (#99), are
 fixed or documented in the follow-ups.
+
+## The first dogfooding run (3 December 2026)
+
+The dashboard's workflow "Dogfood" (`.github/workflows/dogfood.yml`, dashboard #45) was started by hand on the
+dashboard's main (commit 4575ea9): GitHub Actions run 47086898265, on a GitHub-hosted runner thrown away
+afterwards (as the owner chose for these runs), with this engine at bd55847, Playwright 1.65.2 and Chrome for
+Testing 159.0.8154.6. Before either repository's code was installed or run, the machine gave up the
+administrator's rights and its container service. No secret beyond the read-only workflow token, no model, no
+hosted service of the product touched, no paid service beyond the account's GitHub Actions minutes.
+
+What happened, as the run's own transcript says it:
+
+- The engine took an inventory of the two pages the approved statements name, in its isolated browser, and
+  its rules drafted: for statement 1, on the results page of the prepared run "Checkout loyalty points", first
+  see `count-not-verified` show 1, then read `count-verified` and compare it with 2; for statement 2, the
+  same page, first see `count-verified` show 2, then read `count-not-verified` and compare it with 1. For
+  statement 8 they proposed nothing (`no-condition-value`: no other approved line states a value on the
+  overview). The dashboard's own review code raised no question about the two, and they were stored, with
+  the source "model" (the dashboard had then no word for a check its rules drafted; see the limits).
+- The correct preview: both checks observed to hold (not trusted).
+- The copy with one planted fault (the verified count shows 3 where the prepared run has 2): statement 1's
+  check observed to fail with another value seen; statement 2's check unverified because its condition was not
+  met, not failed.
+- Signatures altered, unauthorised starts, a double start and worker failures: each as the rules expect.
+- The evidence (transcript, summary, the engine's drafting and result files, the reports, screenshots that are
+  labelled not evidence) is the run's artifact `dogfood-47086898265-1`, kept until 2 January 2027. It is
+  published only when the run's own search for secrets is clean.
+
+Its limits, as the run states them: the approvals of the criteria revision and of the two checks are
+TEST-ONLY APPROVAL FIXTURES written by the script, not the owner's authorisation, and nobody reviewed the
+checks; the database is a plain PostgreSQL with a stand-in for the parts of Supabase the migrations rely on,
+so signing in, choosing the requirements and starting from the page were stood in by SQL as a synthetic owner;
+one machine, so the backend, the worker and the engine are not separated; the start sequence ran in the
+script's own process, not in the dashboard's server; the two checks the rules drafted were stored with the
+source "model", as if a model had written them (to be corrected: rule-based proposals and model-generated
+plans are kept apart, the owner's priority of 3 December 2026); a run whose worker was killed outright
+(scenario 6, a2) stays `running` and nothing closes it; statement 8 has no check and stays unverified; the
+result does not state how the browser was isolated; one check was observed to fail on the planted fault, and
+the run's verdict was Unverified; nothing is trusted. Before, the workflow ran three times on the pull
+request's successive revisions, with the same outcomes.
 
 ## Remaining plan, in order
 
@@ -439,6 +487,26 @@ the dashboard changes of the table above; it was not gone through item by item f
 
 ## Decisions the owner still has to make
 
+- **Decided, 3 December 2026** (the owner's message after the first dogfooding run):
+  - "I confirm that 129 points is the Wool Throw Blanket's purchase award, excluding the 100-point first-order
+    welcome bonus. An eligible first paid order of the blanket alone therefore earns 229 total points." And:
+    "Prepare proposed checks for the two previously approved shop requirement statements. Keep the purchase
+    award and welcome bonus separate, and do not manufacture my approval of specific bindings." The two
+    statements are the ones the owner approved in messages to the working session on 2 and 3 December 2026
+    (recorded on RPAI-33 since): "I approve both proposed synthetic-shop demonstration statements as written",
+    and then "Keep these exact approved source statements, without numbered prefixes: 'A first paid order
+    earns a welcome bonus of 100 points.' 'An order of the Wool Throw Blanket alone earns 129 points.'" (The
+    Canvas Tote Bag statements of 1 December 2026, below, are a separate pair.)
+  - Dogfooding statement 8 stays Unverified for now. Statement 9 is not approved and statement 8 is not
+    reinterpreted; its exact wording and a possible revised requirement are to be shown to the owner later.
+  - Real owner approvals are made on local Supabase on the owner's own machine, through the dashboard. The
+    owner's approval is never simulated.
+  - "No hosted migrations, Fly.io spending or paid-model calls are authorised."
+  - Next priorities, in the owner's words: "Make the actual Start Run and approval workflow usable.
+    Demonstrate a genuine owner-approved dogfooding run. Complete real AI model-driven test planning and
+    browser execution for the Dubai championship. Preserve the distinction between rule-based proposals and
+    model-generated plans. Keep trusted verdicts disabled."
+
 - **Decided, 29 November 2026. Binding format V2, stage 4a:** the strictest practical sampling rule within
   the current architecture (choice (a)); the limit stays documented: sampling proves what was observed at
   particular times, not what remained visible between readings, and nothing may claim an uninterrupted
@@ -575,8 +643,7 @@ the dashboard changes of the table above; it was not gone through item by item f
   them.
 - Activation of trusted verdicts (never without explicit approval).
 - A budget for paid model calls, when the workflow needs them.
-- The Fly.io hosting test: whether the owner's "No Fly.io spending is authorised" (2 December 2026) withdraws
-  the earlier $0.50 approval; if it stands, the token for it.
+- The Fly.io hosting test: withdrawn by the owner on 2 December 2026 (see "Standing rules").
 - Branch protection: make `test` and `isolation` required checks on `main` (recommended, not yet set).
 
 Open for the owner as of 1 December 2026, after the result envelope's stages were merged and the end-to-end
@@ -587,8 +654,11 @@ review was made. Each is open. None is answered here, and no answer is assumed:
 - Whether the existing token path should refuse very large and very small numbers, as the worker path now
   does. It has the same expansion of a number into a long text as before, and was left unchanged to preserve
   the format it supports.
-- The demonstration against the deliberately faulty shop reports Unverified, not Failed. So detection of a
-  genuine defect as Failed is not yet demonstrated.
+- The demonstration against the deliberately faulty shop reports Unverified, not Failed (on Chromium 153).
+  So detection of a genuine defect as Failed is not yet demonstrated. Since 3 December 2026, on Chromium 159,
+  in the first dogfooding run one check was observed to fail on a planted fault in the dashboard, with another
+  value seen, and the run's verdict was Unverified (untrusted; a planted fault, not a defect the product
+  discovered). The shop demonstration has not been run again on Chromium 159.
 - Applying migrations to a hosted database.
 - A budget for paid model calls.
 - Hosted execution.
