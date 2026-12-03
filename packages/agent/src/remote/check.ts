@@ -1504,6 +1504,10 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
       });
   });
   context.on("weberror", () => void (watch.wrong ??= "page-error"));
+  // A browser that refuses `unload` listeners (Chromium's DeprecateUnload) registers none, so none is found where
+  // listeners are asked for, and it says only that it refused one. A page that tried to register one meant to do
+  // something as it is left: the check is not to go on as if it had not. (The isolated browser registers them.)
+  context.on("console", (message) => void (/\bunload is not allowed\b/.test(message.text()) && (watch.leaveSuppressed = true)));
   return watch;
 }
 

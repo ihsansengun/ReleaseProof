@@ -526,6 +526,27 @@ Today: if any frame of a page the engine closes has a listener for
 from running and the check ends `leave-script-suppressed`. **That stays the
 rule, for version 2 as for version 1.** Version 2 has no field about it.
 
+**Chromium's `unload` deprecation (3 December 2026).** From Chromium 158/159
+(Playwright 1.65), Chromium refuses `unload` listeners by default
+(`DeprecateUnload`). It registers none, so none is found where listeners are
+asked for, and it only reports "unload is not allowed in this document". A page
+with an `unload` beacon then ended *verified* (found by the engine's own test
+when Playwright was moved to 1.65.2). Two changes keep the rule:
+
+- The isolated browser is started with `DeprecateUnload` disabled, added to
+  the browser library's own `--disable-features` list
+  (`isolated-confined.mjs`), so `unload` listeners are registered, seen and run
+  on leaving as before. The leave tests of the protected browser cover a beacon
+  sent on `unload`.
+- In any other browser, the browser's report that it refused an `unload`
+  listener counts as such a listener (`check.ts`): the check ends
+  `leave-script-suppressed`. A page can print that text itself, which only
+  takes its own verdict away.
+
+Playwright 1.65 also reports a request still in flight as failed once its frame
+loads a new document or is removed (independent review of the move, finding
+M1). Every path that reaches leaves the check unverified, never verified.
+
 The first draft of this note proposed approving exact named requests that a
 page may send when hidden, observed by hiding the page while it is still
 open. The independent review tried it, and the result is recorded here so

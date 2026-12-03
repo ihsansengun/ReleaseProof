@@ -476,10 +476,12 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     ["a request that outlives the page", `fetch('/${TOKEN}/left', { method: 'POST', keepalive: true, body: 'x' })`],
     ["an ordinary request", `fetch('/${TOKEN}/left', { method: 'POST', body: 'x' })`],
     ["a read that outlives the page, of an address the application acts on", `fetch('/${TOKEN}/left?do=1', { keepalive: true })`],
+    // Chromium now refuses `unload` listeners by default; the isolated browser is started so that it registers them.
+    ["a beacon, on unload", `navigator.sendBeacon('/${TOKEN}/left', 'x')`, "unload"],
   ] as const) {
     test(`a page that writes as it is left, by ${how}, never has its check verified or failed`, async () => {
       let left = 0;
-      const sends = `<script>addEventListener("pagehide", () => { ${send} })</script>`;
+      const sends = `<script>addEventListener("${(how.endsWith("on unload") ? "unload" : "pagehide")}", () => { ${send} })</script>`;
       const { baseUrl, server } = await app({
         account: sends,
         more: (key, _request, response) => {
