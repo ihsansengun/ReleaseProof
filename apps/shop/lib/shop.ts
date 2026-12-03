@@ -218,7 +218,7 @@ export type PaidOrderSummary = {
   welcomePointsCredited: number;
 };
 
-/** The customer's most recent paid order: what it holds and the points recorded as credited for it, or null. */
+/** The customer's paid order with the highest order number (the one placed last of those paid): what it holds and the points recorded as credited for it, or null. */
 export function getLatestPaidOrder(customerId: number): PaidOrderSummary | null {
   const d = db();
   const paid = d
@@ -249,5 +249,9 @@ export function getLatestPaidOrder(customerId: number): PaidOrderSummary | null 
   };
 }
 
-/** A product's name as a test id: lower case, words joined by hyphens. */
-export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** A name as a test id, the same on every page: lower case words joined by hyphens, with nothing else in it. */
+export const slug = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z]+/g, "-")
+    .replace(/^-|-$/g, "");

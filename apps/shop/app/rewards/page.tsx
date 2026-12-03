@@ -1,11 +1,4 @@
-import { getProducts, money, purchasePoints, WELCOME_POINTS } from "@/lib/shop";
-
-/** A name as a test id: lower case words joined by hyphens, with nothing else in it. */
-const slug = (name: string) =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z]+/g, "-")
-    .replace(/^-|-$/g, "");
+import { getProducts, money, purchasePoints, slug, WELCOME_POINTS } from "@/lib/shop";
 
 /**
  * The loyalty programme, open to anyone. Every number on it is worked out by the

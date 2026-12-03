@@ -16,12 +16,12 @@ checkout and see their orders on the account overview.
   that credit points.
 - Each order keeps what it held when it was placed: its products and their
   quantities.
-- The account overview shows the latest paid order: how many of the
-  customer's orders are paid, the products the latest one holds and their
-  quantities, and the points recorded as credited for it, purchase points
-  and welcome bonus apart.
-- `GET /api/account` returns the signed-in customer, their orders and their
-  loyalty transactions as JSON.
+- The account overview shows the latest paid order (of the customer's paid
+  orders, the one placed last): how many of the customer's orders are paid,
+  the products it holds and their quantities, and the points recorded as
+  credited for it, purchase points and welcome bonus apart.
+- `GET /api/account` returns the signed-in customer, their orders, their
+  loyalty transactions and their latest paid order as JSON.
 
 ## Running
 

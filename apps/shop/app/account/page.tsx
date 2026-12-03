@@ -37,18 +37,27 @@ export default async function AccountPage({
           <p>
             Paid orders: <strong data-testid="paid-orders-count">{account.latestPaid.paidOrders}</strong>
           </p>
-          <p>
-            Order #{account.latestPaid.id}, {money(account.latestPaid.totalCents)}, holds{" "}
-            <strong data-testid="latest-order-line-count">{account.latestPaid.lines.length}</strong>{" "}
-            {account.latestPaid.lines.length === 1 ? "product" : "products"}:
-          </p>
-          <ul>
-            {account.latestPaid.lines.map((l) => (
-              <li key={l.productId}>
-                {l.name} × <span data-testid={`latest-order-quantity-${slug(l.name)}`}>{l.quantity}</span>
-              </li>
-            ))}
-          </ul>
+          {account.latestPaid.lines.length === 0 ? (
+            // An order placed before orders kept their products: what it held is not known, and is not shown as nothing.
+            <p>
+              Order #{account.latestPaid.id}, {money(account.latestPaid.totalCents)}: what it holds was not recorded.
+            </p>
+          ) : (
+            <>
+              <p>
+                Order #{account.latestPaid.id}, {money(account.latestPaid.totalCents)}, holds{" "}
+                <strong data-testid="latest-order-line-count">{account.latestPaid.lines.length}</strong>{" "}
+                {account.latestPaid.lines.length === 1 ? "product" : "products"}:
+              </p>
+              <ul>
+                {account.latestPaid.lines.map((l) => (
+                  <li key={l.productId}>
+                    {l.name} × <span data-testid={`latest-order-quantity-${slug(l.name)}`}>{l.quantity}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <p>
             Points credited for this order: purchase points{" "}
             <strong data-testid="latest-order-purchase-points">{account.latestPaid.purchasePointsCredited}</strong>,
