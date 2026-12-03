@@ -14,10 +14,13 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 - Never report Passed where the proof is missing. Unknown or incomplete is Unverified.
 - **Trusted verdicts stay disabled** until the owner approves activation. `verdictsTrusted` is never true.
 - No production deployment, no customer access, no real credentials or data, and no new spending (paid model
-  calls, hosting) without the owner's approval. Fly.io: the earlier conditional $0.50 test is withdrawn (the
-  owner, 2 December 2026: "The earlier conditional $0.50 Fly.io experiment is no longer authorised. No Fly.io
-  spending or hosted execution without a new explicit approval."). Confirmed on 3 December 2026: "No hosted
-  migrations, Fly.io spending or paid-model calls are authorised."
+  calls, hosting) without the owner's approval. Fly.io: the earlier conditional $0.50 test is withdrawn. In the
+  owner's words, in a message to the working session on 2 December 2026 (after RPAI-33 comment 10183, and
+  recorded on RPAI-33 since): "The earlier conditional $0.50 Fly.io experiment is no longer authorised. No
+  Fly.io spending or hosted execution without a new explicit approval." Confirmed on 3 December 2026: "No
+  hosted migrations, Fly.io spending or paid-model calls are authorised." For the Chromium 159 demonstration
+  and dogfooding runs the owner chose GitHub Actions (3 December 2026: "Use GitHub Actions for the real
+  Chromium 159 demonstration and dogfooding runs."), with synthetic test data only and no paid services.
 - Synthetic applications, accounts and payments only.
 - Every pull request: tests, type-check, CI green, and an independent review by an agent that did not write it
   (security-focused where it matters). Blockers and high findings are fixed before merging; medium and low ones
@@ -248,10 +251,11 @@ fixed or documented in the follow-ups.
 ## The first dogfooding run (3 December 2026)
 
 The dashboard's workflow "Dogfood" (`.github/workflows/dogfood.yml`, dashboard #45) was started by hand on the
-dashboard's main (commit 4575ea9): GitHub Actions run 47086898265, on a GitHub-hosted machine thrown away
-afterwards, with this engine at bd55847, Playwright 1.65.2 and Chrome for Testing 159.0.8154.6. Before
-anything was installed the machine gave up the administrator's rights and its container service. No secret,
-no model, nothing hosted, no cost.
+dashboard's main (commit 4575ea9): GitHub Actions run 47086898265, on a GitHub-hosted runner thrown away
+afterwards (as the owner chose for these runs), with this engine at bd55847, Playwright 1.65.2 and Chrome for
+Testing 159.0.8154.6. Before either repository's code was installed or run, the machine gave up the
+administrator's rights and its container service. No secret beyond the read-only workflow token, no model, no
+hosted service of the product touched, no paid service (the runner's minutes are GitHub Actions' own).
 
 What happened, as the run's own transcript says it:
 
@@ -260,7 +264,8 @@ What happened, as the run's own transcript says it:
   see `count-not-verified` show 1, then read `count-verified` and compare it with 2; for statement 2, the
   same page, first see `count-verified` show 2, then read `count-not-verified` and compare it with 1. For
   statement 8 they proposed nothing (`no-condition-value`: no other approved line states a value on the
-  overview). The dashboard's own review code raised no question about the two, and they were stored.
+  overview). The dashboard's own review code raised no question about the two, and they were stored, with
+  the source "model" (the dashboard had then no word for a check its rules drafted; see the limits).
 - The correct preview: both checks observed to hold (not trusted).
 - The copy with one planted fault (the verified count shows 3 where the prepared run has 2): statement 1's
   check observed to fail with another value seen; statement 2's check unverified because its condition was not
@@ -274,9 +279,14 @@ Its limits, as the run states them: the approvals of the criteria revision and o
 TEST-ONLY APPROVAL FIXTURES written by the script, not the owner's authorisation, and nobody reviewed the
 checks; the database is a plain PostgreSQL with a stand-in for the parts of Supabase the migrations rely on,
 so signing in, choosing the requirements and starting from the page were stood in by SQL as a synthetic owner;
-one machine, so the backend, the worker and the engine are not separated; statement 8 has no check and stays
-unverified; the result does not state how the browser was isolated; nothing is trusted. Earlier, the same
-workflow ran three times on its pull request with the same outcomes.
+one machine, so the backend, the worker and the engine are not separated; the start sequence ran in the
+script's own process, not in the dashboard's server; the two checks the rules drafted were stored with the
+source "model", as if a model had written them (to be corrected: rule-based proposals and model-generated
+plans are kept apart, the owner's priority of 3 December 2026); a run whose worker was killed outright
+(scenario 6, a2) stays `running` and nothing closes it; statement 8 has no check and stays unverified; the
+result does not state how the browser was isolated; one check was observed to fail on the planted fault, and
+the run's verdict was Unverified; nothing is trusted. Before, the workflow ran three times on the pull
+request's successive revisions, with the same outcomes.
 
 ## Remaining plan, in order
 
@@ -478,10 +488,14 @@ the dashboard changes of the table above; it was not gone through item by item f
 
 - **Decided, 3 December 2026** (the owner's message after the first dogfooding run):
   - "I confirm that 129 points is the Wool Throw Blanket's purchase award, excluding the 100-point first-order
-    welcome bonus. An eligible first paid order of the blanket alone therefore earns 229 total points." The
-    shop statements approved earlier stand word for word: "A first paid order earns a welcome bonus of 100
-    points." and "An order of the Wool Throw Blanket alone earns 129 points." Checks for them are to be
-    proposed, keeping the purchase award and the welcome bonus separate; the owner approves the bindings.
+    welcome bonus. An eligible first paid order of the blanket alone therefore earns 229 total points." And:
+    "Prepare proposed checks for the two previously approved shop requirement statements. Keep the purchase
+    award and welcome bonus separate, and do not manufacture my approval of specific bindings." The two
+    statements are the ones the owner approved in messages to the working session on 2 and 3 December 2026
+    (recorded on RPAI-33 since): "I approve both proposed synthetic-shop demonstration statements as written",
+    and then "Keep these exact approved source statements, without numbered prefixes: 'A first paid order
+    earns a welcome bonus of 100 points.' 'An order of the Wool Throw Blanket alone earns 129 points.'" (The
+    Canvas Tote Bag statements of 1 December 2026, below, are a separate pair.)
   - Dogfooding statement 8 stays Unverified for now. Statement 9 is not approved and statement 8 is not
     reinterpreted; its exact wording and a possible revised requirement are to be shown to the owner later.
   - Real owner approvals are made on local Supabase on the owner's own machine, through the dashboard. The
@@ -640,9 +654,10 @@ review was made. Each is open. None is answered here, and no answer is assumed:
   does. It has the same expansion of a number into a long text as before, and was left unchanged to preserve
   the format it supports.
 - The demonstration against the deliberately faulty shop reports Unverified, not Failed (on Chromium 153).
-  Since 3 December 2026, on Chromium 159, the first dogfooding run reports a planted fault in the dashboard as
-  failed with another value seen (untrusted, a planted fault, not a defect the product discovered); the shop
-  demonstration has not been run again on Chromium 159.
+  So detection of a genuine defect as Failed is not yet demonstrated. Since 3 December 2026, on Chromium 159,
+  in the first dogfooding run one check was observed to fail on a planted fault in the dashboard, with another
+  value seen, and the run's verdict was Unverified (untrusted; a planted fault, not a defect the product
+  discovered). The shop demonstration has not been run again on Chromium 159.
 - Applying migrations to a hosted database.
 - A budget for paid model calls.
 - Hosted execution.
