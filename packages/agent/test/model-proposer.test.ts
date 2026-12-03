@@ -169,8 +169,9 @@ test("one call: streamed, the reply's shape as its format, no retry of the clien
     assert.equal(body.messages[0]!.content, sentText);
     assert.equal(body.stream, true);
     assert.deepEqual(body.output_config.format, JSON.parse(JSON.stringify(zodOutputFormat(PROPOSER_REPLY_SHAPE))));
-    // Sonnet's list prices: 2000 in at $2/M, 600 out at $10/M, in the "draft" stage.
+    // Sonnet's list prices: 2000 in at $2/M, 600 out at $10/M, in the "draft" stage; the stage before is back.
     assert.equal(Math.round(budget.costUsd() * 1e6) / 1e6, 0.01);
+    assert.equal(budget.currentStage(), "setup");
   } finally {
     close(api.server);
   }
@@ -203,7 +204,7 @@ test("at its deadline the ask is aborted and charged its worst case, and not tri
   const api = await fakeApi(() => "hang");
   try {
     const budget = new Budget(limits(0.5), DEFAULT_PRICES);
-    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 300 });
+    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 2_000 });
     await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText));
     assert.equal(api.seen.length, 1);
     assert.ok(budget.costUsd() >= asker.worstCase(MODEL_PROPOSER_INSTRUCTIONS, sentText) - 1e-12);
@@ -231,7 +232,7 @@ test("one ask at a time in the process, whichever asker makes it", async () => {
   const api = await fakeApi(() => "hang");
   try {
     const budget = new Budget(limits(0.5), DEFAULT_PRICES);
-    const first = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 400 });
+    const first = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 2_000 });
     const second = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
     const pending = first.ask("x", "y");
     await assert.rejects(second.ask("x", "y"), BudgetExceeded);
@@ -253,4 +254,5 @@ test("the worst case counts the prompt as one token a byte, with the format: tex
 test("a model the price list does not name is refused, and a limit that is not a number is refused", () => {
   assert.throws(() => new ApiAsker("an-unknown-model", new Budget(limits(1), DEFAULT_PRICES), { apiKey: "test-key-not-real" }), BudgetExceeded);
   assert.throws(() => new Budget({ maxTokens: 1_000, maxUsd: Number("abc"), maxMinutes: 10 }), RangeError);
+  assert.throws(() => new Budget({ maxTokens: 1_000, maxUsd: Infinity, maxMinutes: 10 }), RangeError);
 });

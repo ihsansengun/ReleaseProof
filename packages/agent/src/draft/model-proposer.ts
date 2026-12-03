@@ -29,6 +29,8 @@ export const MODEL_PROPOSER_MAX_OUTPUT_TOKENS = 8_000;
 export const MODEL_PROPOSER_DEADLINE_MS = DRAFT_LIMITS.answerMs - 10_000;
 /** At most this many attempts for one ask: the second only after an overload, a lost connection or a server error. */
 export const MODEL_PROPOSER_ATTEMPTS = 2;
+/** How long a second attempt waits first. */
+const RETRY_WAIT_MS = 3_000;
 /** What the API adds to a prompt of its own (its framing of the system text, the message and the format), counted generously. */
 const PROMPT_OVERHEAD_TOKENS = 2_000;
 // The format as plain JSON, without the helper's own parsing: an unreadable reply is then no reply, read here, and
@@ -114,7 +116,8 @@ let asking = false;
  *   lost connection or a server error, and only if its own worst case still fits.
  * - An attempt that fails or is aborted is charged its worst case: whether, and how much, it was billed is not
  *   known. One that answers is charged what it was billed.
- * - The whole ask is aborted at its deadline, before `draftChecks` stops waiting.
+ * - The whole ask is aborted at its deadline, before `draftChecks` stops waiting AT ITS DEFAULT WAIT. Whatever asks
+ *   with a shorter wait must give a shorter `deadlineMs` (the command line, once wired, gives draftChecks' own).
  * - Nothing of the request or the reply is logged: the client's own logging is off, whatever the environment says,
  *   and its address is set here, not taken from the environment.
  */
@@ -129,7 +132,7 @@ export class ApiAsker implements Asker {
   ) {
     if (!Object.hasOwn(MODEL_PRICES, model)) throw new BudgetExceeded(`the model "${model}" is not in the price list, so what a call to it costs is not known`);
     this.deadlineMs = Math.min(options.deadlineMs ?? MODEL_PROPOSER_DEADLINE_MS, MODEL_PROPOSER_DEADLINE_MS);
-    this.client = new Anthropic({ maxRetries: 0, logLevel: "off", baseURL: "https://api.anthropic.com", ...(options.apiKey ? { apiKey: options.apiKey } : {}), ...options.client });
+    this.client = new Anthropic({ maxRetries: 0, logLevel: "off", openTelemetry: false, baseURL: "https://api.anthropic.com", ...(options.apiKey ? { apiKey: options.apiKey } : {}), ...options.client });
   }
 
   /** The most one attempt can cost. */
@@ -140,13 +143,17 @@ export class ApiAsker implements Asker {
 
   async ask(instructions: string, input: string): Promise<unknown> {
     if (asking) throw new BudgetExceeded("a second ask was made while one was being made");
-    asking = true;
-    this.budget.enter("draft");
-    const worst = this.worstCase(instructions, input);
+    const stage = this.budget.currentStage();
     const abort = new AbortController();
     const deadline = setTimeout(() => abort.abort(), this.deadlineMs);
     try {
+      asking = true;
+      this.budget.enter("draft");
+      const worst = this.worstCase(instructions, input);
       for (let attempt = 1; ; attempt++) {
+        // A second attempt waits a moment first (an overload is seldom over at once), within the deadline.
+        if (attempt > 1) await new Promise<void>((resolve) => (abort.signal.aborted ? resolve() : (setTimeout(resolve, RETRY_WAIT_MS), abort.signal.addEventListener("abort", () => resolve(), { once: true }))));
+        if (abort.signal.aborted) throw new BudgetExceeded("the ask's deadline passed before its second attempt");
         const refused = this.budget.refuses(worst);
         if (refused) throw new BudgetExceeded(refused);
         let response: Anthropic.Message;
@@ -170,6 +177,7 @@ export class ApiAsker implements Asker {
       }
     } finally {
       clearTimeout(deadline);
+      this.budget.enter(stage);
       asking = false;
     }
   }
@@ -199,10 +207,8 @@ export class ModelProposer implements Proposer {
   async repair(input: DraftInput, rejected: readonly Rejected[]): Promise<unknown> {
     const sent = modelInputOf(input);
     if (sent === undefined) return undefined;
-    // The engine's reasons may name a page's path: each is written as its key, the longest path first. The root
-    // path "/" is left as it is (it would match every slash, and it says nothing).
-    const keys = [...sent.paths].filter(([, path]) => path.length > 1).sort(([, a], [, b]) => b.length - a.length);
-    const notKept = rejected.map(({ id, line, reasons }) => ({ id, line, reasons: reasons.map((reason) => keys.reduce((text, [key, path]) => text.split(path).join(key), reason)) }));
+    // The engine's reasons name a step or a field ("step 2 names a page..."), never a page's path.
+    const notKept = rejected.map(({ id, line, reasons }) => ({ id, line, reasons }));
     const text = JSON.stringify({ ...(JSON.parse(sent.text) as object), notKept });
     return withPaths(await this.asker.ask(`${MODEL_PROPOSER_INSTRUCTIONS}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep, with its reasons. Answer for those only.`, text), sent.paths);
   }
