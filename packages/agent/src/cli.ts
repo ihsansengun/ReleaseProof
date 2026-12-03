@@ -15,7 +15,7 @@ import { runScenario } from "./execute/run.ts";
 import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadPullRequestFile } from "./ingest/github.ts";
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
 import { retestRun, runPipeline } from "./pipeline.ts";
-import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "./budget.ts";
+import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES, MODEL_PRICES } from "./budget.ts";
 import { RecordedDriver } from "./drivers/recorded.ts";
 import { headline } from "./report/readiness.ts";
 import { coverage } from "./report/run.ts";
@@ -499,6 +499,14 @@ async function main(): Promise<number> {
         console.error("--proposer model needs exactly one of --paid-approval <file> (the owner's approval, to draft under) and --print-approval-request (to print what such a file would say, and do nothing else).");
         return 2;
       }
+      if (requestOnly && (["out", "setups", "max-proposals", "fixture"] as const).some((name) => values[name] !== undefined)) {
+        console.error("--print-approval-request prints a request and drafts nothing: --out, --setups, --max-proposals and --fixture are not taken with it.");
+        return 2;
+      }
+      if (requestOnly && !Object.hasOwn(MODEL_PRICES, values.model)) {
+        console.error("That model is not in the engine's price list, so what a call to it costs is not known, and no approval of it is asked for.");
+        return 2;
+      }
       if (!requestOnly && (["max-usd", "max-usd-total", "max-runs"] as const).some((name) => values[name] !== undefined)) {
         console.error("The budget of a paid run is the one in the owner's approval file. --max-usd, --max-usd-total and --max-runs are taken only with --print-approval-request.");
         return 2;
@@ -613,7 +621,8 @@ async function main(): Promise<number> {
       if (paidRun !== undefined) {
         // What was spent, as the budget counted it: every attempt that failed is counted at its worst case.
         const spent = paidRun.close();
-        console.error(`Spent this run: $${spent.spentUsd.toFixed(4)} (as counted). Under this approval: $${spent.ledgerSpentUsd.toFixed(4)} in ${spent.ledgerRuns} run${spent.ledgerRuns === 1 ? "" : "s"}.`);
+        const ledger = "problem" in spent.ledger ? `the ledger could not be read back (${spent.ledger.problem})` : `under this approval $${spent.ledger.approval.spentUsd.toFixed(4)} in ${spent.ledger.approval.runs} run${spent.ledger.approval.runs === 1 ? "" : "s"}; in all $${spent.ledger.all.spentUsd.toFixed(4)} in ${spent.ledger.all.runs}`;
+        console.error(`Spent this run: $${spent.spentUsd.toFixed(4)} (as counted)${spent.stillAsking ? ", with an ask still going: the run stays in the ledger at its whole limit" : ""}. The ledger says: ${ledger}.`);
       }
     }
     if ("refused" in set) {
@@ -624,7 +633,7 @@ async function main(): Promise<number> {
     try {
       await writeFile(out, `${JSON.stringify(set, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     } catch {
-      console.error("The set could not be written. Nothing is written over a file that is there.");
+      console.error(`The set could not be written. Nothing is written over a file that is there.${paidRun !== undefined ? " The run was paid for all the same, and is in the ledger." : ""}`);
       return 2;
     }
     // What is printed may end up in a log that leaves the machine: counts, the engine's fixed words and hashes. No line, no path, nothing a proposer said.

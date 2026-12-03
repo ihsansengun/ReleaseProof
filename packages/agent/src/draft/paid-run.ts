@@ -1,23 +1,28 @@
 // The one place a paid drafting run is opened: under the owner's approval file, with the ledger that holds every
-// run to it, a budget of the approved per-run limit, and the API key from the environment (never printed, never
-// written). Used by the draft-checks command with `--proposer model`, and by nothing else.
+// paid run of this account (paid-ledger.ts), a budget of the approved per-run limit, and the API key from the
+// environment (never printed, never written). Used by the draft-checks command with `--proposer model`, and by
+// nothing else.
 import { lstatSync, readFileSync } from "node:fs";
 import { Budget, DEFAULT_PRICES } from "../budget.ts";
 import { sha256Hex } from "../remote/request.ts";
 import { ApiAsker, ModelProposer } from "./model-proposer.ts";
 import { approvalProblems, PaidApprovalFile, type PaidApproval, type PaidRun } from "./paid-approval.ts";
-import { ledgerOf, startPaidRun } from "./paid-ledger.ts";
+import { defaultLedgerFile, ledgerOf, startPaidRun, type LedgerState } from "./paid-ledger.ts";
 
 export type PaidDrafting = {
   proposer: ModelProposer;
   approval: PaidApproval;
   budget: Budget;
-  /** Writes what the run spent into the ledger, and says what the ledger now holds. */
-  close(): { spentUsd: number; ledgerSpentUsd: number; ledgerRuns: number };
+  /** Writes how the run ended into the ledger, and says what the ledger now holds. */
+  close(): { spentUsd: number; stillAsking: boolean; ledger: LedgerState | { problem: string } };
 };
 
+/** For the tests alone: where the ledger is, and the asker (a stand-in API). The command gives neither. */
+export type PaidDraftingOptions = { ledgerFile?: string; askerFor?: (model: string, budget: Budget, apiKey: string) => ApiAsker };
+
 /** Opens a paid drafting run, or says every reason it may not be: nothing is asked of anyone before this succeeds. */
-export function openPaidDrafting(approvalFile: string, run: PaidRun, environment: NodeJS.ProcessEnv = process.env): PaidDrafting | { problems: string[] } {
+export function openPaidDrafting(approvalFile: string, run: PaidRun, environment: NodeJS.ProcessEnv = process.env, options: PaidDraftingOptions = {}): PaidDrafting | { problems: string[] } {
+  const ledgerFile = options.ledgerFile ?? defaultLedgerFile();
   let bytes: Buffer;
   try {
     const found = lstatSync(approvalFile);
@@ -42,10 +47,11 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun, environment
   if (key.trim() === "") problems.push("there is no ANTHROPIC_API_KEY in the environment");
   if (problems.length > 0) return { problems };
   const approvalSha256 = sha256Hex(bytes.toString("utf8"));
-  const started = startPaidRun(approvalFile, approvalSha256, approval.data);
+  const started = startPaidRun(approvalSha256, approval.data, run, ledgerFile);
   if ("problem" in started) return { problems: [started.problem] };
   const budget = new Budget({ maxUsd: approval.data.maxUsdPerRun, maxTokens: 2_000_000, maxMinutes: 10 }, DEFAULT_PRICES);
-  const proposer = new ModelProposer(new ApiAsker(run.model, budget, { apiKey: key }));
+  const asker = (options.askerFor ?? ((model, within, apiKey) => new ApiAsker(model, within, { apiKey })))(run.model, budget, key);
+  const proposer = new ModelProposer(asker);
   let closed = false;
   return {
     proposer,
@@ -53,10 +59,10 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun, environment
     budget,
     close() {
       const spentUsd = budget.costUsd();
-      if (!closed) started.finish(spentUsd, budget.total().calls > 0);
+      const stillAsking = asker.busy;
+      if (!closed) started.finish({ spentUsd, asked: asker.attempts > 0, stillAsking });
       closed = true;
-      const ledger = ledgerOf(approvalFile, approvalSha256);
-      return "problem" in ledger ? { spentUsd, ledgerSpentUsd: Number.NaN, ledgerRuns: Number.NaN } : { spentUsd, ledgerSpentUsd: ledger.spentUsd, ledgerRuns: ledger.runs };
+      return { spentUsd, stillAsking, ledger: ledgerOf(approvalSha256, ledgerFile) };
     },
   };
 }

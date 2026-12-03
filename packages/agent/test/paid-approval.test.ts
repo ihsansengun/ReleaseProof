@@ -7,9 +7,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ModelProposer, type Asker } from "../src/draft/model-proposer.ts";
+import { createServer } from "node:http";
+import { ApiAsker, ModelProposer, type Asker } from "../src/draft/model-proposer.ts";
 import { approvalProblems, approvalRequest, isLocalOrigin, OWNER_STATEMENT, PaidApprovalFile, type PaidApproval, type PaidRun } from "../src/draft/paid-approval.ts";
-import { ledgerFileOf, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
+import { ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
 import { openPaidDrafting } from "../src/draft/paid-run.ts";
 import { draftChecks, RulesProposer, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement } from "../src/remote/inventory.ts";
@@ -71,73 +72,129 @@ test("only an origin on this machine, over http and with nothing after it, is a 
 
 // ---- the ledger -----------------------------------------------------------------------
 
+const ledgerIn = (directory: string) => path.join(directory, "home", ".releaseproof", "paid-drafting-ledger.json");
+const started = (sha: string, approved: PaidApproval, file: string) => {
+  const one = startPaidRun(sha, approved, run, file);
+  assert.ok(!("problem" in one), "problem" in one ? one.problem : "");
+  return one;
+};
+const asked = (spentUsd: number) => ({ spentUsd, asked: true, stillAsking: false });
+
 test("the ledger counts each run at its whole limit before it is asked, then at what it spent; two runs and $1 in all, then no more", inDirectory((directory) => {
-  const { file, sha256 } = saved(directory, approval);
-  const first = startPaidRun(file, sha256, approval);
-  assert.ok(!("problem" in first));
-  assert.deepEqual(ledgerOf(file, sha256), { spentUsd: 0.5, runs: 1 });
-  first.finish(0.2134, true);
-  assert.deepEqual(ledgerOf(file, sha256), { spentUsd: 0.2134, runs: 1 });
+  const file = ledgerIn(directory);
+  const sha = "a".repeat(64);
+  const first = started(sha, approval, file);
+  assert.deepEqual(ledgerOf(sha, file), { all: { spentUsd: 0.5, runs: 1 }, approval: { spentUsd: 0.5, runs: 1 } });
+  first.finish(asked(0.2134));
+  assert.deepEqual(ledgerOf(sha, file), { all: { spentUsd: 0.2134, runs: 1 }, approval: { spentUsd: 0.2134, runs: 1 } });
   // A run cut off before it finishes stays counted at its whole limit.
-  const second = startPaidRun(file, sha256, approval);
-  assert.ok(!("problem" in second));
-  assert.deepEqual(ledgerOf(file, sha256), { spentUsd: 0.7134, runs: 2 });
-  assert.deepEqual(startPaidRun(file, sha256, approval), { problem: "the approved 2 runs have been made" });
-  const kept = JSON.parse(readFileSync(ledgerFileOf(file), "utf8")) as { runs: { finished: boolean }[] };
-  assert.deepEqual(kept.runs.map((one) => one.finished), [true, false]);
+  started(sha, approval, file);
+  assert.deepEqual(ledgerOf(sha, file), { all: { spentUsd: 0.7134, runs: 2 }, approval: { spentUsd: 0.7134, runs: 2 } });
+  assert.deepEqual(startPaidRun(sha, approval, run, file), { problem: "the owner's standing limit of 2 paid runs in all has been reached" });
+  const kept = JSON.parse(readFileSync(file, "utf8")) as { runs: { finished: boolean; model: string; inventorySha256: string }[] };
+  assert.deepEqual(kept.runs.map((one) => [one.finished, one.model, one.inventorySha256]), [[true, "claude-sonnet-5-5", inventory.sha256], [false, "claude-sonnet-5-5", inventory.sha256]]);
 }));
 
-test("the total holds across runs: a run is not started when its whole limit would go past what is left", inDirectory((directory) => {
+test("an approval's own limits hold: one run of $0.75 leaves no room for another under a total of $1", inDirectory((directory) => {
+  const file = ledgerIn(directory);
   const wide: PaidApproval = { ...approval, maxUsdPerRun: 0.75 };
-  const { file, sha256 } = saved(directory, wide);
-  const first = startPaidRun(file, sha256, wide);
-  assert.ok(!("problem" in first));
-  first.finish(0.3, true);
-  assert.deepEqual(startPaidRun(file, sha256, wide), { problem: "$0.3000 has been spent of $1, and one more run may spend up to $0.75" });
+  started("a".repeat(64), wide, file).finish(asked(0.3));
+  assert.deepEqual(startPaidRun("a".repeat(64), wide, run, file), { problem: "$0.3000 has been spent of the approved $1, and one more run may spend up to $0.75" });
+  const once: PaidApproval = { ...approval, maxRuns: 1 };
+  started("b".repeat(64), once, path.join(directory, "other.json")).finish(asked(0.1));
+  assert.deepEqual(startPaidRun("b".repeat(64), once, run, path.join(directory, "other.json")), { problem: "the approved 1 run has been made" });
 }));
 
-test("a run in which the model was never asked is not counted; one that was asked is, even at nothing", inDirectory((directory) => {
-  const { file, sha256 } = saved(directory, approval);
-  const refused = startPaidRun(file, sha256, approval);
-  assert.ok(!("problem" in refused));
-  refused.finish(0, false);
-  assert.deepEqual(ledgerOf(file, sha256), { spentUsd: 0, runs: 0 });
-  const asked = startPaidRun(file, sha256, approval);
-  assert.ok(!("problem" in asked));
-  asked.finish(0, true);
-  assert.deepEqual(ledgerOf(file, sha256), { spentUsd: 0, runs: 1 });
+test("a copy of the approval file, or a second approval, starts nothing again: the standing limits hold across all of them", inDirectory((directory) => {
+  const file = ledgerIn(directory);
+  started("a".repeat(64), approval, file).finish(asked(0.2));
+  started("b".repeat(64), approval, file).finish(asked(0.2));
+  // A third approval file (a copy, or one written anew) has no runs of its own, and still no run is started.
+  assert.deepEqual(ledgerOf("c".repeat(64), file), { all: { spentUsd: 0.4, runs: 2 }, approval: { spentUsd: 0, runs: 0 } });
+  assert.deepEqual(startPaidRun("c".repeat(64), approval, run, file), { problem: "the owner's standing limit of 2 paid runs in all has been reached" });
 }));
 
-test("a ledger that cannot be read, or that is of another approval file, refuses every run and is never started again", inDirectory((directory) => {
-  const { file, sha256 } = saved(directory, approval);
-  writeFileSync(ledgerFileOf(file), "{");
-  assert.deepEqual(startPaidRun(file, sha256, approval), { problem: "the ledger of this approval cannot be read, so no run is started under it" });
-  writeFileSync(ledgerFileOf(file), JSON.stringify({ kind: "releaseproof-paid-drafting-ledger", approvalSha256: "0".repeat(64), runs: [] }));
-  assert.deepEqual(startPaidRun(file, sha256, approval), { problem: "the ledger is of another approval file (the file was changed after a run): no run is started under it" });
-  assert.equal(readFileSync(ledgerFileOf(file), "utf8").includes("0".repeat(64)), true);
+test("a run never asked is not counted; one asked is, even at nothing; one still asking, or with a cost that is not a number, stays at its whole limit", inDirectory((directory) => {
+  const file = ledgerIn(directory);
+  const sha = "a".repeat(64);
+  started(sha, approval, file).finish({ spentUsd: 0, asked: false, stillAsking: false });
+  assert.deepEqual(ledgerOf(sha, file), { all: { spentUsd: 0, runs: 0 }, approval: { spentUsd: 0, runs: 0 } });
+  started(sha, approval, file).finish(asked(0));
+  assert.deepEqual(ledgerOf(sha, file), { all: { spentUsd: 0, runs: 1 }, approval: { spentUsd: 0, runs: 1 } });
+  started(sha, approval, file).finish({ spentUsd: 0, asked: false, stillAsking: true });
+  assert.deepEqual(ledgerOf(sha, file), { all: { spentUsd: 0.5, runs: 2 }, approval: { spentUsd: 0.5, runs: 2 } });
+
+  const other = path.join(directory, "nan.json");
+  started(sha, approval, other).finish({ spentUsd: Number.NaN, asked: true, stillAsking: false });
+  assert.deepEqual(ledgerOf(sha, other), { all: { spentUsd: 0.5, runs: 1 }, approval: { spentUsd: 0.5, runs: 1 } });
+}));
+
+test("a ledger that cannot be read, that was taken away, or that is locked refuses every run", inDirectory((directory) => {
+  const file = ledgerIn(directory);
+  const sha = "a".repeat(64);
+  started(sha, approval, file).finish(asked(0.1));
+  writeFileSync(file, "{");
+  assert.deepEqual(startPaidRun(sha, approval, run, file), { problem: "the ledger of paid drafting cannot be read, so no run is started" });
+  rmSync(file);
+  assert.deepEqual(startPaidRun(sha, approval, run, file), { problem: "the ledger of paid drafting is not there, though one was made: no run is started until it is put back" });
+  const fresh = path.join(directory, "fresh", "ledger.json");
+  started(sha, approval, fresh);
+  writeFileSync(`${fresh}.lock`, "");
+  const locked = startPaidRun(sha, approval, run, fresh);
+  assert.ok("problem" in locked && /is locked/.test(locked.problem));
 }));
 
 // ---- opening a paid run ---------------------------------------------------------------
 
 test("a paid run is opened only with the owner's completed approval of this run and a key, and nothing is written before that", inDirectory((directory) => {
   const key = { ANTHROPIC_API_KEY: "test-key-not-real" };
+  const ledgerFile = ledgerIn(directory);
   const { file } = saved(directory, approval);
   const problemsOf = (opened: ReturnType<typeof openPaidDrafting>) => ("problems" in opened ? opened.problems : []);
-  assert.deepEqual(problemsOf(openPaidDrafting(file, run, {})), ["there is no ANTHROPIC_API_KEY in the environment"]);
-  assert.deepEqual(problemsOf(openPaidDrafting(file, { ...run, inventorySha256: "0".repeat(64) }, key)), ["the inventory is not the approved one"]);
-  assert.deepEqual(problemsOf(openPaidDrafting(saved(directory, approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }), "request.json").file, run, key)), ["the approval is the engine's request, not completed by the owner"]);
-  assert.deepEqual(problemsOf(openPaidDrafting(saved(directory, { ...approval, note: "x" }, "odd.json").file, run, key)), ["the approval file is not an approval of paid drafting as the owner writes one (see --print-approval-request)"]);
-  assert.deepEqual(problemsOf(openPaidDrafting(path.join(directory, "none.json"), run, key)), ["the approval file could not be read: it is not a file that is there, or it is too large"]);
+  const open = (approvalFile: string, of: PaidRun, environment: NodeJS.ProcessEnv) => openPaidDrafting(approvalFile, of, environment, { ledgerFile });
+  assert.deepEqual(problemsOf(open(file, run, {})), ["there is no ANTHROPIC_API_KEY in the environment"]);
+  assert.deepEqual(problemsOf(open(file, { ...run, inventorySha256: "0".repeat(64) }, key)), ["the inventory is not the approved one"]);
+  assert.deepEqual(problemsOf(open(saved(directory, approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }), "request.json").file, run, key)), ["the approval is the engine's request, not completed by the owner"]);
+  assert.deepEqual(problemsOf(open(saved(directory, { ...approval, note: "x" }, "odd.json").file, run, key)), ["the approval file is not an approval of paid drafting as the owner writes one (see --print-approval-request)"]);
+  assert.deepEqual(problemsOf(open(path.join(directory, "none.json"), run, key)), ["the approval file could not be read: it is not a file that is there, or it is too large"]);
   // Not one ledger was written by any of these.
-  assert.deepEqual(readdirSync(directory).filter((name) => name.endsWith(".ledger.json")), []);
+  assert.ok(!existsSync(ledgerFile));
 
-  const opened = openPaidDrafting(file, run, key);
+  const opened = open(file, run, key);
   assert.ok(!("problems" in opened));
   assert.equal(opened.proposer.model, "claude-sonnet-5-5");
   assert.equal(opened.budget.limits.maxUsd, 0.5);
-  assert.equal(JSON.parse(readFileSync(ledgerFileOf(file), "utf8")).runs.length, 1);
+  assert.equal(JSON.parse(readFileSync(ledgerFile, "utf8")).runs.length, 1);
   // Closed without asking: nothing was spent, and the run is not counted.
-  assert.deepEqual(opened.close(), { spentUsd: 0, ledgerSpentUsd: 0, ledgerRuns: 0 });
+  const closed = opened.close();
+  assert.deepEqual([closed.spentUsd, closed.stillAsking, closed.ledger], [0, false, { all: { spentUsd: 0, runs: 0 }, approval: { spentUsd: 0, runs: 0 } }]);
+}));
+
+test("a run that asked a stand-in API, which refused, is counted at the attempt's worst case", inDirectory(async (directory) => {
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "stand-in refusal" } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const ledgerFile = ledgerIn(directory);
+    const { file } = saved(directory, approval);
+    const opened = openPaidDrafting(file, run, { ANTHROPIC_API_KEY: "test-key-not-real" }, { ledgerFile, askerFor: (model, budget) => new ApiAsker(model, budget, { client: { baseURL: url, apiKey: "test-key-not-real" }, deadlineMs: 5_000 }) });
+    assert.ok(!("problems" in opened));
+    const set = await draftChecks(input, opened.proposer, { paidApproval: opened.approval });
+    assert.ok(!("refused" in set));
+    const closed = opened.close();
+    assert.ok(closed.spentUsd > 0.05 && closed.spentUsd < 0.5, String(closed.spentUsd));
+    assert.equal(closed.stillAsking, false);
+    assert.deepEqual(closed.ledger, { all: { spentUsd: closed.spentUsd, runs: 1 }, approval: { spentUsd: closed.spentUsd, runs: 1 } });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 }));
 
 // ---- drafting under it ----------------------------------------------------------------
@@ -162,9 +219,12 @@ test("draftChecks asks a model only under an approval of exactly this run, and s
 
 // ---- the command ----------------------------------------------------------------------
 
-const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", path.join(SRC, "cli.ts"), "draft-checks", ...args], { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env: { ...process.env, ANTHROPIC_API_KEY: "" } });
+// Each run with a home of its own, so that the ledger at its fixed place is the test's, and with no key.
+let home = "";
+const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", path.join(SRC, "cli.ts"), "draft-checks", ...args], { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env: { ...process.env, HOME: home, ANTHROPIC_API_KEY: "" } });
 
 test("the command prints the request for the owner to decide on, asks nothing and writes nothing", inDirectory((directory) => {
+  home = path.join(directory, "home");
   const criteria = path.join(directory, "criteria.md");
   writeFileSync(criteria, SHOP);
   const taken = path.join(directory, "inventory.json");
@@ -175,6 +235,7 @@ test("the command prints the request for the owner to decide on, asks nothing an
   assert.deepEqual(JSON.parse(printed.stdout), approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }));
   assert.match(printed.stderr, /Nothing was asked and nothing was written/);
   assert.deepEqual(readdirSync(directory).sort(), ["criteria.md", "inventory.json"]);
+  assert.ok(!existsSync(home));
 
   const refused: [string[], RegExp][] = [
     [[...common], /needs the budget asked for/],
@@ -182,6 +243,8 @@ test("the command prints the request for the owner to decide on, asks nothing an
     [[...common, "--max-usd", "0.50", "--max-runs", "3", "--max-usd-total", "1"], /not one to ask for/],
     [[...common, "--max-usd", "0.50", "--max-runs", "2", "--max-usd-total", "2.50"], /not one to ask for/],
     [[...common, "--max-usd", "0.123", "--max-runs", "2", "--max-usd-total", "1"], /needs the budget asked for/],
+    [[...common, "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1", "--out", path.join(directory, "x.json")], /drafts nothing: --out/],
+    [[...common.map((one) => (one === "claude-sonnet-5-5" ? "a-model" : one)), "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1"], /not in the engine's price list/],
   ];
   for (const [args, said] of refused) {
     const one = cli(...args);
@@ -198,6 +261,7 @@ test("the command prints the request for the owner to decide on, asks nothing an
 }));
 
 test("the command refuses a paid run without a key, before any ledger is written or anything is asked", inDirectory((directory) => {
+  home = path.join(directory, "home");
   const criteria = path.join(directory, "criteria.md");
   writeFileSync(criteria, SHOP);
   const taken = path.join(directory, "inventory.json");
@@ -208,5 +272,5 @@ test("the command refuses a paid run without a key, before any ledger is written
   assert.equal(one.status, 2);
   assert.match(one.stderr, /No model was asked\. The run is not under the owner's approval:\n\s+- there is no ANTHROPIC_API_KEY in the environment/);
   assert.ok(!existsSync(out));
-  assert.ok(!existsSync(ledgerFileOf(file)));
+  assert.ok(!existsSync(path.join(home, ".releaseproof")));
 }));

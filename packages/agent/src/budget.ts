@@ -195,11 +195,12 @@ export class Budget {
     const over = this.exceeded();
     if (over) return over;
     const cost = this.costUsd();
-    if (cost + worstCaseUsd > this.limits.maxUsd) {
+    // Written so that a cost that is not a number refuses, as every comparison with one is false.
+    if (!(cost + worstCaseUsd <= this.limits.maxUsd)) {
       return `cost limit of $${this.limits.maxUsd} would be passed by the next model call (about $${cost.toFixed(2)} spent, up to $${worstCaseUsd.toFixed(2)} more)`;
     }
     const cap = this.limits.stageUsd?.[this.stage];
-    if (cap !== undefined && this.current().usd + worstCaseUsd > cap) {
+    if (cap !== undefined && !(this.current().usd + worstCaseUsd <= cap)) {
       return `the ${this.stage} stage's limit of $${cap} would be passed by the next model call (about $${this.current().usd.toFixed(2)} spent in it)`;
     }
     return undefined;

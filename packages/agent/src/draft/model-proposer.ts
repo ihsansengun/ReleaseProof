@@ -124,6 +124,17 @@ let asking = false;
 export class ApiAsker implements Asker {
   private readonly client: Anthropic;
   private readonly deadlineMs: number;
+  private started = 0;
+
+  /** How many attempts were begun: counted BEFORE a request is sent, so one that is never answered is counted. */
+  get attempts(): number {
+    return this.started;
+  }
+
+  /** Whether an ask is still going (its request may be in flight, and billed). */
+  get busy(): boolean {
+    return asking;
+  }
 
   constructor(
     readonly model: string,
@@ -157,6 +168,7 @@ export class ApiAsker implements Asker {
         const refused = this.budget.refuses(worst);
         if (refused) throw new BudgetExceeded(refused);
         let response: Anthropic.Message;
+        this.started++;
         try {
           const stream = this.client.messages.stream({ model: this.model, max_tokens: MODEL_PROPOSER_MAX_OUTPUT_TOKENS, system: instructions, messages: [{ role: "user", content: input }], output_config: { format: FORMAT } }, { signal: abort.signal, maxRetries: 0 });
           response = await stream.finalMessage();
