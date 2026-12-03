@@ -44,8 +44,11 @@ on the list, and cannot be.
 text states, or the check's own expected value**, is flagged (a comparison of numbers, as the dashboard's
 `borrowed.ts` already makes; matches on 0 and 1 will be common, which is why it is a flag and not a refusal).
 Each value is compared as an amount in the unit of its own reading, as the engine's `holdsValue` takes money:
-2499 read in hundredths equals a stated 24.99 and the check's own expected 24.99 in units, and 24.99 read in
-units equals a stated 2499. Where it is doubtful, it flags: a flag too many is the safe side.
+2499 read in hundredths equals a stated 24.99, and 24.99 read in units a stated 2499 (a figure of the text carries
+no unit, so either count of it may be meant, and a flag too many is the safe side). The check's own expected
+value carries the unit of its observation: it is met by the same amount where both are money (2499 hundredths
+and 24.99 units; not 2499.00 units and 24.99 units), and by the same figure where either is a plain number (a
+count of 1 is not 100 hundredths).
 For a flagged precondition, `witnessed` and `fixture-start` do not settle it by themselves: the approver must
 record a basis from the list, and the page shows which line's figure it equals. This is what stops a witnessed
 pair (welcome 0 → 100 seen before reading purchase points, and the reverse) and a mirror element (a balance
@@ -57,7 +60,7 @@ going 0 → 100 as a precondition of the 100-point check, which would turn a rea
 `check-rules.ts`): a number at the start of a line is read like any other, since a list's number and a figure that
 a hard wrap puts there ("...points numbering" / "129. They are...") look the same. Some spellings are not read as
 the figure they state: European thousands ("1.250" is read as 1.25) and grouping by spaces, Indian grouping
-("1,00,000"), number words joined by a dash other than a hyphen ("twenty–nine"), digits and words together
+("1,00,000"), a decimal comma ("24,99" is read as 24 and 99, "1.234,56" as 1.234 and 56), number words joined by a dash other than a hyphen ("twenty–nine"), digits and words together
 ("2 thousand"), ordinals, fractions, words of other languages, and numerals that are not decimal digits (CJK and
 Roman numerals, superscripts, circled digits). These are not patched spelling by spelling (the owner's ruling):
 the structural rule covers them. A missed figure is not flagged, but that settles nothing by itself: a step is

@@ -62,7 +62,15 @@ test("each step says in words what supports it and what a person must do", () =>
   assert.deepEqual(chargedInUnits.flags, [{ flag: "another-line", line: 3, written: "2499" }]);
   assert.match(chargedInUnits.words.join(" "), /Flagged: the value 24\.99 equals the figure "2499" that line 3 of the criteria text states, as the same amount counted in hundredths \(the value is read in currency-units\)\./);
   const mirror = byName("mirror element read in hundredths");
-  assert.match(preconditionBases(mirror.binding, mirror.criteria).at(-1)!.words.join(" "), /Flagged: the value 2499, read in currency-hundredths, matches the value this check expects to read, 24\.99 in currency-units, as the same figure or as the same amount counted in units or in hundredths\./);
+  assert.match(preconditionBases(mirror.binding, mirror.criteria).at(-1)!.words.join(" "), /Flagged: the value 2499, read in currency-hundredths, is the same amount as the value this check expects to read, 24\.99 in currency-units\./);
+  const mirrorInUnits = byName("mirror element read in units");
+  assert.match(preconditionBases(mirrorInUnits.binding, mirrorInUnits.criteria).at(-1)!.words.join(" "), /Flagged: the value 24\.99, read in currency-units, is the same amount as the value this check expects to read, 2499 in currency-hundredths\./);
+  const sameFigure = byName("flagged as the same figure");
+  assert.match(preconditionBases(sameFigure.binding, sameFigure.criteria).at(-1)!.words.join(" "), /Flagged: the value 100, read in plain, is the same figure as the value this check expects to read, 100 in currency-hundredths\./);
+  const ownPrice = byName("another figure of the check's own quote in units");
+  const ownPriceStep = preconditionBases(ownPrice.binding, ownPrice.criteria).at(-1)!;
+  assert.deepEqual(ownPriceStep.flags, [{ flag: "own-quote", written: "24.99" }]);
+  assert.match(ownPriceStep.words.join(" "), /Flagged: the value 2499 is the figure "24\.99" of the check's own quote, as the same amount counted in units \(the value is read in currency-hundredths\)\./);
   const quoted = byName("in a new browser");
   assert.match(preconditionBases(quoted.binding, quoted.criteria)[0]!.words.join(" "), /Flagged: the value 1 is the figure "1" of the check's own quote\. Another answer of the same statement is not a basis/);
 });

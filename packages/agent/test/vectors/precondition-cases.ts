@@ -113,6 +113,12 @@ export function preconditionCases(): PreconditionCase[] {
   // Another statement hard-wrapped so that its figure begins a line, as a number of a list would.
   const shopWrapped = `${SHOP_WELCOME}\n\nAn order of the Wool Throw Blanket alone earns points numbering\n129. They are credited once it is paid.\n`;
   const headedZero = headed("# Release 0, 3 December 2026");
+  const CENTS = "The amount charged is 2499 cents.";
+  const FEE = "The first paid order is charged 100 cents.";
+  const DELIVERY = "The delivery fee is $1.00.";
+  const PRICED = "A first order of $24.99 earns a welcome bonus of 100 points.";
+  // A known limit of the reader of figures, not patched spelling by spelling: a decimal comma.
+  const shopWithDecimalComma = `${SHOP_WELCOME}\n\nThe Wool Throw Blanket costs 24,99 EUR.\n`;
   const readOnly = (statement: string, expected: string, path: string, observed: string, seen: string, value: string, id: string) => bound(DOGFOOD, statement, expected, { id, setup: { kind: "fresh-browser" }, steps: [{ kind: "see", reading: at(path, seen), expected: { from: "literal", value } }], observation: at(path, observed) });
 
   return [
@@ -244,6 +250,63 @@ export function preconditionCases(): PreconditionCase[] {
       criteria: shopWrapped,
       binding: journey(shopWrapped, reciprocal),
       expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 129: [witnessed(write 12, before 9)] [another-line:4] person"],
+    },
+    {
+      name: "a mirror element read in units against a value expected in hundredths: 24.99 in units is the check's own 2499 cents, and is flagged",
+      criteria: `${CENTS}\n`,
+      binding: journey(`${CENTS}\n`, {
+        id: "charged-cents-with-units-mirror", statement: CENTS, expected: "2499", observed: "charged-cents", observedUnit: "currency-hundredths",
+        before: [["charged-cents", "0", "currency-hundredths"], ["order-total", "0.00", "currency-units"]], after: [["order-total", "24.99", "currency-units"]],
+      }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0.00: [fixture-start] [] settled", "step 12 = 24.99: [witnessed(write 11, before 8)] [own-expected] person"],
+    },
+    {
+      name: "money of another amount is not the check's own value: 2499.00 in units against an expected 24.99 in units is not flagged",
+      criteria: `${ORDER_TOTAL}\n`,
+      binding: journey(`${ORDER_TOTAL}\n`, {
+        id: "order-total-with-another-amount", statement: ORDER_TOTAL, expected: "24.99", observed: "order-total", observedUnit: "currency-units",
+        before: [["order-total", "0.00", "currency-units"], ["store-credit", "0.00", "currency-units"]], after: [["store-credit", "2499.00", "currency-units"]],
+      }),
+      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0.00: [fixture-start] [] settled", "step 12 = 2499.00: [witnessed(write 11, before 8)] [] settled"],
+    },
+    {
+      name: "a count is no amount: a count of 1 against a value expected as 100 in hundredths is not flagged",
+      criteria: `${FEE}\n`,
+      binding: journey(`${FEE}\n`, {
+        id: "fee-with-paid-count", statement: FEE, expected: "100", observed: "charged-cents", observedUnit: "currency-hundredths",
+        before: [["paid-orders-count", "0"], ["charged-cents", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"]],
+      }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 1: [witnessed(write 11, before 7)] [] settled"],
+    },
+    {
+      name: "a count is no amount in units either: a balance of 100 against a value expected as $1.00 is not flagged",
+      criteria: `${DELIVERY}\n`,
+      binding: journey(`${DELIVERY}\n`, {
+        id: "delivery-fee-with-balance", statement: DELIVERY, expected: "1.00", observed: "delivery-fee", observedUnit: "currency-units",
+        before: [["delivery-fee", "0.00", "currency-units"], ["points-balance", "0"]], after: [["points-balance", "100"]],
+      }),
+      expected: ["step 7 = 0.00: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 100: [witnessed(write 11, before 8)] [] settled"],
+    },
+    {
+      name: "a count that is the same figure as a value expected in hundredths: a balance of 100 against an expected 100 cents is flagged as the same figure",
+      criteria: `${FEE}\n`,
+      binding: journey(`${FEE}\n`, {
+        id: "fee-with-balance-figure", statement: FEE, expected: "100", observed: "charged-cents", observedUnit: "currency-hundredths",
+        before: [["charged-cents", "0", "currency-hundredths"], ["points-balance", "0"]], after: [["points-balance", "100"]],
+      }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 12 = 100: [witnessed(write 11, before 8)] [own-expected] person"],
+    },
+    {
+      name: "money read in hundredths that is another figure of the check's own quote in units: 2499 against the quote's $24.99 is flagged as the quote's",
+      criteria: `${PRICED}\n`,
+      binding: journey(`${PRICED}\n`, { ...WELCOME, id: "welcome-with-own-price", statement: PRICED, before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 2499: [witnessed(write 12, before 9)] [own-quote] person"],
+    },
+    {
+      name: "a known limit, pinned: a decimal comma (\"24,99\") is read as 24 and 99, so 2499 hundredths charged is not flagged and code settles it",
+      criteria: shopWithDecimalComma,
+      binding: journey(shopWithDecimalComma, { ...WELCOME, id: "welcome-witnessing-amount-decimal-comma", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
+      expected: ["step 7 = 0: [fixture-start] [] settled", "step 8 = 0: [fixture-start] [] settled", "step 9 = 0: [fixture-start] [] settled", "step 13 = 1: [witnessed(write 12, before 7)] [] settled", "step 14 = 2499: [witnessed(write 12, before 9)] [] settled"],
     },
   ];
 }

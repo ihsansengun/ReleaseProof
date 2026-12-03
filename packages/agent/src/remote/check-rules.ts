@@ -224,6 +224,17 @@ function sameAmount(value: string, unit: Reading["unit"]): string[] {
 }
 
 /**
+ * Whether two values read in units of their own state the same thing: two amounts of money are the same amount
+ * (both counted in hundredths: 2499 hundredths and 24.99 units are, 2499.00 units and 24.99 units are not); where
+ * either is a plain number, a count is no amount, and the two are compared as the figures they are.
+ */
+function sameValue(one: string, oneUnit: Reading["unit"], other: string, otherUnit: Reading["unit"]): boolean {
+  const hundredths = (value: string, unit: Reading["unit"]) => (unit === "currency-units" ? shiftTwo(plainDecimal(value), true) : plainDecimal(value));
+  if (oneUnit === "plain" || otherUnit === "plain") return plainDecimal(one) === plainDecimal(other);
+  return hundredths(one, oneUnit) === hundredths(other, otherUnit);
+}
+
+/**
  * THE ONE READER OF FIGURES, for the flag of `preconditionBases`: what figures a text states, by their value. It
  * flags; it never refuses anything by itself. It reads:
  *   - digits of any script (Unicode's decimal digits, \p{Nd}: ASCII, Arabic-Indic, Eastern Arabic-Indic,
@@ -246,7 +257,7 @@ function sameAmount(value: string, unit: Reading["unit"]): string[] {
  * are compared without theirs); no ordinals ("first", "third"), no fractions, no "dozen" or "million", no words
  * of other languages; no digits and words together ("2 thousand" is 2); no grouping by spaces or full stops, so
  * neither European thousands ("1.250" is 1.25, "1 000" is 1 and 0) nor Indian grouping ("1,00,000") is read
- * as one number; number words joined by a dash other than a hyphen ("twenty–nine" is 20 and 9); and no numerals
+ * as one number; no decimal comma ("24,99" is 24 and 99, "1.234,56" is 1.234 and 56); number words joined by a dash other than a hyphen ("twenty–nine" is 20 and 9); and no numerals
  * that are not decimal digits (CJK numerals, Roman numerals, superscripts, circled digits). A figure missed
  * this way is not flagged, but that settles nothing by itself: a step is settled in code only by a basis
  * worked out in code (`fixture-start` or `witnessed`), and a value with no such basis waits for a person to
@@ -382,9 +393,11 @@ const RECORDED_WORDS =
  *   or another figure of its own quote (or is taken from the quote by place). A flagged step is never settled by
  *   code: a person records a basis. Figures are compared as numbers (`statedFigures`), without sign, and each
  *   value as an amount in the unit of its own reading: a value read in hundredths meets the figure of the same
- *   amount in units (2499 and "24.99"), a value read in units meets the figure in hundredths (24.99 and "2499"),
- *   and the check's own expected value is taken in the unit of its observation. Where that is doubtful it flags:
- *   a flag too many is the safe side.
+ *   amount in units (2499 and "24.99"), a value read in units meets the figure in hundredths (24.99 and "2499"):
+ *   a figure of the text carries no unit, so either count of it may be meant, and a flag too many is the safe
+ *   side. The check's own expected value carries the unit of its observation, so it is met only by the same
+ *   amount (both money) or the same figure (either a plain number), not by every form of one against every form
+ *   of the other.
  */
 export function preconditionBases(binding: BindingV2, criteria: string): PreconditionOfStep[] {
   const { steps } = binding;
@@ -403,8 +416,6 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
   // The quote's own figures, but for the one it expects (a figure that touches the expected value's place).
   const expectedAt = binding.expected;
   const ownFigures = statedFigures(quote).filter((figure) => figure.end <= expectedAt.start || figure.start >= expectedAt.end);
-  // The check's own expected value as the figures that state it, in the unit of its observation.
-  const expected = sameAmount(binding.expected.value, binding.observation.unit);
 
   const writes = steps.map((_step, index) => index).filter((index) => {
     const step = steps[index]!;
@@ -472,10 +483,20 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
       flags.push({ flag: "another-line", line, written: figure.written });
       words.push(`Flagged: the value ${step.expected.value} equals the figure "${figure.written}" that line ${line} of the criteria text states${counted(figure.value)}. Another statement's answer is not a basis for a precondition.`);
     }
-    if (amounts.some((amount) => expected.includes(amount))) {
+    // The check's own expected value, in the unit of its observation: the same amount if both are money, the same
+    // figure if either is a plain number. Not every form of one against every form of the other: 2499.00 units is
+    // not 24.99 units, and a count of 1 is not 100 hundredths.
+    if (sameValue(step.expected.value, step.reading.unit, binding.expected.value, binding.observation.unit)) {
       flags.push({ flag: "own-expected" });
-      const same = amounts[0] === expected[0] && step.reading.unit === binding.observation.unit;
-      words.push(same ? `Flagged: the value ${step.expected.value} is the value this check expects to read.` : `Flagged: the value ${step.expected.value}, read in ${step.reading.unit}, matches the value this check expects to read, ${binding.expected.value} in ${binding.observation.unit}, as the same figure or as the same amount counted in units or in hundredths.`);
+      const { unit } = step.reading;
+      const other = binding.observation.unit;
+      words.push(
+        unit === other
+          ? `Flagged: the value ${step.expected.value} is the value this check expects to read.`
+          : unit !== "plain" && other !== "plain"
+            ? `Flagged: the value ${step.expected.value}, read in ${unit}, is the same amount as the value this check expects to read, ${binding.expected.value} in ${other}.`
+            : `Flagged: the value ${step.expected.value}, read in ${unit}, is the same figure as the value this check expects to read, ${binding.expected.value} in ${other}.`,
+      );
     }
     const place = step.expected.from === "quote" ? { start: step.expected.start, end: step.expected.end } : undefined;
     const ownMatches = ownFigures.filter((figure) => amounts.includes(figure.value) && (place === undefined || figure.end <= place.start || figure.start >= place.end));
