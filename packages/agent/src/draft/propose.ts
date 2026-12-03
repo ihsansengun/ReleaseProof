@@ -229,6 +229,11 @@ export type ModelProposal = z.infer<typeof Proposal>;
 const Said = z.strictObject({ line: Count, reason: z.enum(SAID_BY_PROPOSER), note: z.string().max(DRAFT_LIMITS.noteLength) });
 /** The whole of a proposer's reply. */
 export type ProposerReply = { proposals: ModelProposal[]; notProposed: z.infer<typeof Said>[] };
+/**
+ * The shape of a whole reply, for telling a model what to answer with. A reply is still judged entry by entry
+ * below, as any other proposer's is: this shape decides nothing about what is kept.
+ */
+export const PROPOSER_REPLY_SHAPE = z.strictObject({ proposals: z.array(Proposal).max(DRAFT_LIMITS.replyEntries), notProposed: z.array(Said).max(DRAFT_LIMITS.replyEntries) });
 
 /** A proposal that was not kept, as it is handed back for the one repair. */
 export type Rejected = { id: string; line?: number; reasons: string[] };
