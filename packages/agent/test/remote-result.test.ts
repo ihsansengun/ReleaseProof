@@ -255,10 +255,12 @@ const approved = (outcomes: ("verified" | "failed" | "unverified")[]): ApprovedC
     contradictionSeen: outcome === "failed",
     // The number the check's observation showed, with a verdict and only with one (the shop's planted fault: 130 where 129 was approved).
     ...(outcome === "verified" ? { observedValue: "129" } : outcome === "failed" ? { observedValue: "130" } : {}),
+    // What the approved binding expects, on every check of the second format.
+    expectedValue: "129",
   }));
   const count = (outcome: string) => outcomes.filter((one) => one === outcome).length;
   return {
-    version: 2,
+    version: 3,
     trusted: false,
     standing: count("failed") > 0 ? "some-failed" : outcomes.length > 0 && count("verified") === outcomes.length ? "all-verified" : "unverified",
     // (A run that was given no set at all, where there are no checks.)

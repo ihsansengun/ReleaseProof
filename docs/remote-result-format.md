@@ -67,11 +67,11 @@ trusted (below).
 
 | Field | Meaning |
 | --- | --- |
-| `version` | `2`. The engine writes no other. (Until 3 December 2026 it wrote `1`: the same block without `observedValue`. A reader that knows only `1` refuses a block of `2`, and must not read it as one.) |
+| `version` | `3`. The engine writes no other. (Version `2` is the same block without `expectedValue`, and version `1` the same without `observedValue` either. A reader refuses a version it does not know, and must not read one as another.) |
 | `trusted` | **`false`, always, for now.** Nothing in the engine can write another value. |
 | `standing` | `all-verified` (at least one check, and every one verified), `some-failed` (at least one failed) or `unverified` (anything else, an empty run included). |
 | `sets[]` | `{ snapshotId, snapshotSha256, bindingsSha256, bindingFormatVersion, bindingCount }`: each signed set, by its hashes. In the sequence of `snapshotId`. |
-| `checks[]` | `{ snapshotId, bindingId, bindingSha256, bindingFormatVersion, outcome, reason?, contradictionSeen, observedValue? }`. One for every binding of every set. `outcome` is `verified`, `failed` or `unverified`; `reason` is present exactly when it is `unverified`, and is one of the runner's fixed reasons or `not-carried-out`; `observedValue` is present exactly when it is `verified` or `failed` (below). In the sequence of `snapshotId`, then `bindingId`. |
+| `checks[]` | `{ snapshotId, bindingId, bindingSha256, bindingFormatVersion, outcome, reason?, contradictionSeen, observedValue?, expectedValue? }`. One for every binding of every set. `outcome` is `verified`, `failed` or `unverified`; `reason` is present exactly when it is `unverified`, and is one of the runner's fixed reasons or `not-carried-out`; `observedValue` is present exactly when it is `verified` or `failed`; `expectedValue` is present exactly when `bindingFormatVersion` is `2`, whatever the outcome (below). In the sequence of `snapshotId`, then `bindingId`. |
 | `counts` | `{ total, verified, failed, unverified }`, of `checks`. |
 
 What a reader must hold to:
@@ -105,7 +105,23 @@ What a reader must hold to:
   characters says nothing (`reading-not-a-number`) without making the run an
   error, so no record carries one. That a verified
   value is the expected one is held against the binding when the checks are
-  counted: the block alone carries no expected value.
+  counted.
+- `expectedValue` (since version 3; the owner's decision of 3 December 2026,
+  night) is the value the approved binding expects, in the spelling of its
+  observation's unit: the spelling of `observedValue`. The engine reads it
+  from the signed binding the check rested on, never from what the runner
+  recorded. It is on every check of a binding of format version 2, a check
+  that was not carried out included (it was approved to expect that value),
+  and on none of format version 1. In a `verified` check `observedValue` is
+  this value; in a `failed` one it is another value in the same spelling. The
+  engine refuses a block that breaks any of this.
+- **A reader never takes `expectedValue` on the result's word.** It is the
+  engine's statement of what was approved. "The backend must independently
+  compare it with the stored approval for that run. Never trust the result's
+  own expected value. If a mismatch is found, refuse the result and record
+  the run as errored, with a safe explanation. Do not silently lose the run."
+  (The owner, 3 December 2026, night.) What a check expected is shown from the
+  stored approval, as before; `expectedValue` is what it is held to.
 - The engine writes this block only in the shape its own counting gives, and
   consistent with itself. A record whose block is anything else (it says it
   is trusted, its counts or standing are not those of its checks, a check or
