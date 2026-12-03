@@ -46,7 +46,8 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun, environment
   const key = environment.ANTHROPIC_API_KEY ?? "";
   if (key.trim() === "") problems.push("there is no ANTHROPIC_API_KEY in the environment");
   if (problems.length > 0) return { problems };
-  const approvalSha256 = sha256Hex(bytes.toString("utf8"));
+  // The approval is known by what it says, not by its bytes: saving it again with other spacing is the same approval.
+  const approvalSha256 = sha256Hex(JSON.stringify(approval.data, Object.keys(approval.data).sort()));
   const started = startPaidRun(approvalSha256, approval.data, run, ledgerFile);
   if ("problem" in started) return { problems: [started.problem] };
   const budget = new Budget({ maxUsd: approval.data.maxUsdPerRun, maxTokens: 2_000_000, maxMinutes: 10 }, DEFAULT_PRICES);

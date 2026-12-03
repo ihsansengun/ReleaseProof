@@ -1,5 +1,6 @@
 // THE LEDGER of paid drafting: every paid run this machine's account has made, under every approval file, in ONE
-// file at a fixed place (`~/.releaseproof/paid-drafting-ledger.json`), so that copying an approval file, or writing
+// file at a fixed place (`.releaseproof/paid-drafting-ledger.json` in the account's home directory, as the
+// system's account database names it: setting HOME does not move it), so that copying an approval file, or writing
 // a second one, starts nothing from nothing: the owner's standing limits (at most two runs and $2 in all,
 // docs/MISSION.md) hold across all of them, and each approval's own limits hold for the runs under it.
 //
@@ -10,8 +11,10 @@
 // when it ended stays at its whole limit. Every read-check-write is done under a lock file of its own.
 //
 // What this does not do: stop a process running as the same account from deleting or rewriting the ledger. It is
-// a record that holds against mistakes and against a run made twice, not against someone set on forging it. A
-// ledger that is not there while its directory is, or that cannot be read, refuses every run.
+// a record that holds against mistakes and against a run made twice, not against someone set on forging it
+// (removing the whole `.releaseproof` directory starts it again). A ledger that is gone while the marker written
+// beside it when it was made is there, or that cannot be read, refuses every run. The ceilings are per account on
+// one machine, not per API key.
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -20,7 +23,7 @@ import { z } from "zod";
 import { PAID_DRAFTING_CEILINGS, Sha256, type PaidApproval, type PaidRun } from "./paid-approval.ts";
 
 /** The one ledger of this account, at a fixed place. */
-export const defaultLedgerFile = () => path.join(os.homedir(), ".releaseproof", "paid-drafting-ledger.json");
+export const defaultLedgerFile = () => path.join(os.userInfo().homedir, ".releaseproof", "paid-drafting-ledger.json");
 
 const Run = z.strictObject({
   id: z.string().uuid(),
@@ -42,7 +45,7 @@ export type LedgerState = { all: Spent; approval: Spent };
 
 function read(file: string): Ledger | { problem: string } {
   if (!existsSync(file)) {
-    // A directory with no ledger in it is a ledger that was taken away: it is never started again from nothing.
+    // A ledger whose marker is there was made, and has been taken away: it is never started again from nothing.
     if (existsSync(path.dirname(file)) && existsSync(`${file}.made`)) return { problem: "the ledger of paid drafting is not there, though one was made: no run is started until it is put back" };
     return { kind: "releaseproof-paid-drafting-ledger", version: 2, runs: [] };
   }
@@ -69,7 +72,8 @@ function locked<T>(file: string, work: () => T): T | { problem: string } {
   for (let tries = 0; fd === undefined; tries++) {
     try {
       fd = openSync(lock, "wx", 0o600);
-    } catch {
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== "EEXIST") return { problem: `the ledger of paid drafting cannot be locked (${lock}): it is not a place this account can write to` };
       if (tries >= 50) return { problem: `the ledger of paid drafting is locked (${lock}): another run is writing to it, or one stopped while it did; remove the lock file only when no run is going` };
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
@@ -119,7 +123,9 @@ export function startPaidRun(approvalSha256: string, approval: PaidApproval, run
     finish(end: RunEnd) {
       // A run whose ask is still going, or whose cost is not a number, stays at its whole limit, unfinished.
       if (end.stillAsking || !Number.isFinite(end.spentUsd)) return;
-      const done = locked(file, () => {
+      let done: { ok: true } | { problem: string };
+      try {
+        done = locked(file, () => {
         const ledger = read(file);
         if ("problem" in ledger) return ledger;
         const index = ledger.runs.findIndex((one) => one.id === id);
@@ -129,7 +135,10 @@ export function startPaidRun(approvalSha256: string, approval: PaidApproval, run
         else ledger.runs[index] = { ...ledger.runs[index]!, usd: Math.max(end.spentUsd, 0), finished: true };
         write(file, ledger);
         return { ok: true as const };
-      });
+        });
+      } catch {
+        done = { problem: "the ledger could not be written" };
+      }
       // What cannot be written leaves the run at its whole limit, which is the most it could have spent.
       void done;
     },

@@ -122,9 +122,11 @@ const USAGE = `Usage:
         the criteria text's and the inventory's SHA-256 and a budget (a run,
         runs, in all; never above $1, 2 and $2). The engine never writes one:
         --print-approval-request prints what it would have to say, asks
-        nothing and writes nothing. Every run is written into a ledger next
-        to the approval file, at its whole per-run limit, before the model is
-        asked. The API key is read from ANTHROPIC_API_KEY and never printed
+        nothing and writes nothing. Every paid run of this account is written
+        into one ledger (~/.releaseproof/paid-drafting-ledger.json), at its
+        whole per-run limit, before the model is asked; the limits of $2 and
+        2 runs hold across every approval file. The API key is read from
+        ANTHROPIC_API_KEY and never printed
         --out <file> must not exist yet, and is made readable by its owner
         alone
         --revision is the id of the criteria revision the checks are for

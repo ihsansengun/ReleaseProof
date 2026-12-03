@@ -291,7 +291,8 @@ other. It is asked only under an **approval file the owner wrote**
   one is refused before anything is asked; so is one without
   `ANTHROPIC_API_KEY`. The key is never printed or written.
 - Every paid run of the account goes into ONE ledger at a fixed place
-  (`~/.releaseproof/paid-drafting-ledger.json`, `src/draft/paid-ledger.ts`),
+  (`.releaseproof/paid-drafting-ledger.json` in the account's home directory
+  as the system names it, whatever HOME says; `src/draft/paid-ledger.ts`),
   under a lock, at its whole per-run limit, before the model is asked;
   afterwards, at what it spent, with every failed attempt counted at its
   worst case. A run in which the model was never asked is taken out; one
@@ -308,10 +309,13 @@ A set drafted so says `proposer.paid: true`. It is still only suggestions.
 **What the file and the ledger do not do.** The approval file records the
 owner's decision and binds it to one run's inputs; it does not prove who
 wrote it. Anything that can write files as the owner's account could write
-one, and could delete or rewrite the ledger. What keeps a paid call the
-owner's own is that it needs the owner's API key, which the owner gives in
-their own terminal, and that no agent working on this project writes an
-approval file. A signature by a key of the owner's (as criteria approvals
+one, and could delete or rewrite the ledger. A paid call needs the owner's
+API key, so it stays the owner's own only while that key is in no
+environment an agent runs in: the owner gives it in their own terminal, for
+the one command. If the key is in an agent's environment (a shell profile,
+say), the approval file is no barrier, and only the ledger bounds what is
+spent. That no agent working on this project writes an approval file is a
+rule of conduct, not something the code enforces. A signature by a key of the owner's (as criteria approvals
 have, `src/remote/authority.ts`) would close that gap, and is the owner's
 decision to ask for.
 

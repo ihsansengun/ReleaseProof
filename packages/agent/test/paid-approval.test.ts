@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { ApiAsker, ModelProposer, type Asker } from "../src/draft/model-proposer.ts";
 import { approvalProblems, approvalRequest, isLocalOrigin, OWNER_STATEMENT, PaidApprovalFile, type PaidApproval, type PaidRun } from "../src/draft/paid-approval.ts";
-import { ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
+import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
 import { openPaidDrafting } from "../src/draft/paid-run.ts";
 import { draftChecks, RulesProposer, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement } from "../src/remote/inventory.ts";
@@ -146,6 +146,18 @@ test("a ledger that cannot be read, that was taken away, or that is locked refus
 
 // ---- opening a paid run ---------------------------------------------------------------
 
+test("an approval saved again with other spacing is the same approval: its own limits still hold", inDirectory((directory) => {
+  const ledgerFile = ledgerIn(directory);
+  const once: PaidApproval = { ...approval, maxRuns: 1 };
+  const key = { ANTHROPIC_API_KEY: "test-key-not-real" };
+  const first = openPaidDrafting(saved(directory, once, "once.json").file, run, key, { ledgerFile });
+  assert.ok(!("problems" in first));
+  // The first run is counted at its whole limit until it is closed.
+  const spaced = path.join(directory, "spaced.json");
+  writeFileSync(spaced, JSON.stringify(once));
+  assert.deepEqual(openPaidDrafting(spaced, run, key, { ledgerFile }), { problems: ["the approved 1 run has been made"] });
+}));
+
 test("a paid run is opened only with the owner's completed approval of this run and a key, and nothing is written before that", inDirectory((directory) => {
   const key = { ANTHROPIC_API_KEY: "test-key-not-real" };
   const ledgerFile = ledgerIn(directory);
@@ -219,12 +231,14 @@ test("draftChecks asks a model only under an approval of exactly this run, and s
 
 // ---- the command ----------------------------------------------------------------------
 
-// Each run with a home of its own, so that the ledger at its fixed place is the test's, and with no key.
+// With no key, and a HOME of its own (which does not move the ledger: the ledger of this account must be as it was).
 let home = "";
+const realLedger = () => (existsSync(defaultLedgerFile()) ? readFileSync(defaultLedgerFile(), "utf8") : null);
 const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", path.join(SRC, "cli.ts"), "draft-checks", ...args], { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env: { ...process.env, HOME: home, ANTHROPIC_API_KEY: "" } });
 
 test("the command prints the request for the owner to decide on, asks nothing and writes nothing", inDirectory((directory) => {
   home = path.join(directory, "home");
+  const ledgerBefore = realLedger();
   const criteria = path.join(directory, "criteria.md");
   writeFileSync(criteria, SHOP);
   const taken = path.join(directory, "inventory.json");
@@ -236,6 +250,7 @@ test("the command prints the request for the owner to decide on, asks nothing an
   assert.match(printed.stderr, /Nothing was asked and nothing was written/);
   assert.deepEqual(readdirSync(directory).sort(), ["criteria.md", "inventory.json"]);
   assert.ok(!existsSync(home));
+  assert.equal(realLedger(), ledgerBefore);
 
   const refused: [string[], RegExp][] = [
     [[...common], /needs the budget asked for/],
@@ -262,6 +277,7 @@ test("the command prints the request for the owner to decide on, asks nothing an
 
 test("the command refuses a paid run without a key, before any ledger is written or anything is asked", inDirectory((directory) => {
   home = path.join(directory, "home");
+  const before = realLedger();
   const criteria = path.join(directory, "criteria.md");
   writeFileSync(criteria, SHOP);
   const taken = path.join(directory, "inventory.json");
@@ -273,4 +289,5 @@ test("the command refuses a paid run without a key, before any ledger is written
   assert.match(one.stderr, /No model was asked\. The run is not under the owner's approval:\n\s+- there is no ANTHROPIC_API_KEY in the environment/);
   assert.ok(!existsSync(out));
   assert.ok(!existsSync(path.join(home, ".releaseproof")));
+  assert.equal(realLedger(), before);
 }));

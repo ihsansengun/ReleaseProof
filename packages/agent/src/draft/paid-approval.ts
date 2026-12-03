@@ -8,8 +8,9 @@
 // asked.
 //
 // The file records the owner's decision; it does not prove who wrote it (anything that can write files as the
-// owner's account could write one). What keeps a paid call the owner's own is the owner's API key, given in the
-// owner's own terminal; no agent writes an approval file. See docs/design/DRAFTED-CHECKS.md.
+// owner's account could write one). A paid call stays the owner's own only while the owner's API key is in no
+// environment an agent runs in; that no agent writes an approval file is a rule of conduct, not enforced here.
+// See docs/design/DRAFTED-CHECKS.md.
 //
 // The budget holds across runs through a ledger (paid-ledger.ts). This file reads and writes nothing: drafting
 // (propose.ts) checks an approval with it, and stays a thing that writes nothing.
