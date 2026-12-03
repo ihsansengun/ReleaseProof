@@ -200,6 +200,8 @@ const record = (binding: Binding | BindingV2, outcome: Recorded["outcome"]): Rec
   outcome,
   ...(outcome === "unverified" ? { reason: "condition-not-met" as const } : {}),
   contradictionSeen: outcome === "failed",
+  // The number the check's observation showed: the approved 100 when verified, another when failed, none otherwise.
+  ...(outcome === "verified" ? { observedValue: "100" } : outcome === "failed" ? { observedValue: "150" } : {}),
   finalReadings: [],
   stepsDone: 1,
   writesCounted: 0,

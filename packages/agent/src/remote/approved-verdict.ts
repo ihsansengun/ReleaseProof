@@ -14,6 +14,11 @@
  * One thing, and pure: the standing of each approved check and of the run,
  * counted over THE SIGNED SETS and never over anything a plan lists.
  *
+ * The block is of version 2 (owner's decision of 3 December 2026): beside what each check came to, a check that
+ * was verified or failed carries the number its own observation showed at its final readings (`observedValue`),
+ * as the engine's strict reading of numbers gave it, in one plain decimal spelling. Nothing else of a page is
+ * carried: no text, no label, no value of a condition. The engine writes no block of version 1 any more.
+ *
  * (The envelope a worker signs its result in stood here until stage E1 of
  * docs/design/RESULT-ENVELOPE.md. It is in envelope.ts now, which loads no
  * browser. This note is the one mention of it left here: no code in this
@@ -22,7 +27,7 @@
 import { z } from "zod";
 import { BINDING_FORMAT_VERSION, bindingSha256, bindingsSha256, type Binding, type BindingBody, type SignedSetOf } from "./binding.ts";
 import { BINDING_FORMAT_VERSION_2, bindingsV2Sha256, bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";
-import { UNVERIFIED_REASONS, type CheckRecord, type UnverifiedReason } from "./check.ts";
+import { CHECK_LIMITS, expectedInUnit, UNVERIFIED_REASONS, type CheckRecord, type UnverifiedReason } from "./check.ts";
 
 // ---- what the approved checks come to -------------------------------------------
 
@@ -45,10 +50,17 @@ export type ApprovedCheck = {
    * was verified it is a value that arrived within the approved time and then stayed.
    */
   readonly contradictionSeen: boolean;
+  /**
+   * The number the check's own observation showed at its final readings, in the browser that reached nothing but
+   * the target, in plain decimal form (`OBSERVED_VALUE`). Present exactly when the outcome is verified or failed:
+   * in a verified check it is the expected value, in its unit's spelling; in a failed one, another value. A check
+   * that says nothing carries none: a reading that was not made, or not read as a number, says nothing.
+   */
+  readonly observedValue?: string;
 };
 
 export type ApprovedChecks = {
-  readonly version: 1;
+  readonly version: 2;
   /**
    * Whether what is said below may be taken as a statement about the approved
    * requirements. The constant false: nothing here can say otherwise, and
@@ -66,6 +78,18 @@ export type ApprovedChecks = {
   readonly checks: readonly ApprovedCheck[];
   readonly counts: { readonly total: number; readonly verified: number; readonly failed: number; readonly unverified: number };
 };
+
+/**
+ * The one spelling of a number a check may carry as what it observed: the plain decimal form the engine's strict
+ * reading gives (an optional minus, digits without a leading nought or a separator, and a part of exactly two
+ * digits for an amount in units), no unit, no sign of a currency, no space, and no minus on nothing. At most
+ * `OBSERVED_VALUE_LENGTH` characters: a number spelled longer is not carried, and a check that would carry one is
+ * refused, never cut.
+ */
+export const OBSERVED_VALUE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]{2})?$/;
+/** The runner's own limit: a value it may stand a verdict on is always one a result can carry. */
+export const OBSERVED_VALUE_LENGTH = CHECK_LIMITS.longestNumber;
+const isObservedValue = (value: unknown): value is string => typeof value === "string" && value.length <= OBSERVED_VALUE_LENGTH && OBSERVED_VALUE.test(value) && !/^-[0.]*$/.test(value);
 
 /**
  * What was handed over cannot be counted: a set that is not a set (not the one its hash says, two for one
@@ -90,7 +114,11 @@ const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
  * refuses the whole. A record
  * for a binding that is in no signed set, a second record for one binding, or
  * a record whose outcome and reason do not fit, refuses the whole: nothing is
- * counted from a pile that holds something that should not be there.
+ * counted from a pile that holds something that should not be there. So does a
+ * record whose observed value does not fit: one that says nothing and carries a
+ * value, one with a verdict and without one, a value not in the one plain
+ * spelling, a verified check whose value is not its binding's expected value
+ * (in the unit of its observation), and a failed one whose value is.
  *
  *   all-verified: at least one check, and every check of every set verified.
  *   some-failed:  at least one check failed.
@@ -131,11 +159,11 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
       known.set(hash, { snapshotId: set.snapshotId, binding, first });
     }
   }
-  type Read = { outcome: ApprovedCheck["outcome"]; reason?: UnverifiedReason; contradictionSeen: boolean };
+  type Read = { outcome: ApprovedCheck["outcome"]; reason?: UnverifiedReason; contradictionSeen: boolean; observedValue?: string };
   const recorded = new Map<string, Read>();
   for (const record of records) {
     // Each field is read once, and what was read is what is judged and what is given back.
-    const [bindingId, hash, outcome, reason, contradictionSeen] = [record.bindingId, record.bindingSha256, record.outcome, record.reason, record.contradictionSeen];
+    const [bindingId, hash, outcome, reason, contradictionSeen, observedValue] = [record.bindingId, record.bindingSha256, record.outcome, record.reason, record.contradictionSeen, record.observedValue];
     const of = typeof hash === "string" ? known.get(hash) : undefined;
     if (!of || of.binding.id !== bindingId) throw new ApprovedChecksRefused("a record is for a check that is in no signed set");
     if (recorded.has(hash)) throw new ApprovedChecksRefused("there are two records for one check");
@@ -148,14 +176,28 @@ function counted(given: readonly SignedSetOf<BindingBody>[], records: readonly C
     // A check that failed saw a contradiction: a record of a failure that saw none is not one the runner wrote.
     // (One that was verified may have seen one: a value that arrived within the approved time, and stayed.)
     if (outcome === "failed" && !contradictionSeen) throw new ApprovedChecksRefused("a record does not say what its check came to");
-    recorded.set(hash, { outcome, ...(reason === undefined ? {} : { reason }), contradictionSeen });
+    // The value observed: with a verdict and only with one, in the one plain spelling, and the binding's own
+    // expected value exactly when the check was verified. Held to the binding itself, never to what the record
+    // says was expected.
+    if (outcome === "unverified") {
+      if (observedValue !== undefined) throw new ApprovedChecksRefused("a record of a check that says nothing carries a value");
+    } else {
+      if (!isObservedValue(observedValue)) throw new ApprovedChecksRefused("a record does not say what its check observed");
+      const unit = of.binding.observation.unit;
+      const expected = expectedInUnit(of.binding.expected.value, unit);
+      // In the spelling of the observation's own unit, as the engine reads it: an amount in units with its two
+      // digits after the point, any other with none.
+      if (expectedInUnit(observedValue, unit) !== observedValue) throw new ApprovedChecksRefused("a record does not say what its check observed");
+      if (expected === undefined || (outcome === "verified") !== (observedValue === expected)) throw new ApprovedChecksRefused("a record's observed value is not what its outcome says");
+    }
+    recorded.set(hash, { outcome, ...(reason === undefined ? {} : { reason }), contradictionSeen, ...(observedValue === undefined ? {} : { observedValue }) });
   }
   const checks: ApprovedCheck[] = [...known.entries()]
     .map(([hash, { snapshotId, binding, first }]): ApprovedCheck => {
       const record = recorded.get(hash);
       const base = { snapshotId, bindingId: binding.id, bindingSha256: hash, bindingFormatVersion: first ? BINDING_FORMAT_VERSION : BINDING_FORMAT_VERSION_2 };
       if (!record) return { ...base, outcome: "unverified", reason: NOT_CARRIED_OUT, contradictionSeen: false };
-      return { ...base, outcome: record.outcome, ...(record.reason === undefined ? {} : { reason: record.reason }), contradictionSeen: record.contradictionSeen };
+      return { ...base, outcome: record.outcome, ...(record.reason === undefined ? {} : { reason: record.reason }), contradictionSeen: record.contradictionSeen, ...(record.observedValue === undefined ? {} : { observedValue: record.observedValue }) };
     })
     .sort((a, b) => byCodeUnit(a.snapshotId, b.snapshotId) || byCodeUnit(a.bindingId, b.bindingId));
   return comeTo(
@@ -173,7 +215,7 @@ function comeTo(sets: ApprovedChecks["sets"], checks: readonly ApprovedCheck[]):
   const counts = { total: checks.length, verified: count("verified"), failed: count("failed"), unverified: count("unverified") };
   const standing = counts.failed > 0 ? "some-failed" : counts.total > 0 && counts.verified === counts.total ? "all-verified" : "unverified";
   return {
-    version: 1,
+    version: 2,
     trusted: false,
     standing,
     sets,
@@ -192,7 +234,7 @@ export const MAX_CHECKS_IN_A_RESULT = 500;
 
 /** The shape of what `approvedChecksOf` gives, as a result carries it. Nothing else may stand in it. */
 const ApprovedChecksShape = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   trusted: z.literal(false),
   standing: z.enum(["all-verified", "some-failed", "unverified"]),
   sets: z.array(z.strictObject({ snapshotId: Id, snapshotSha256: Hash, bindingsSha256: Hash, bindingFormatVersion: FormatVersion, bindingCount: z.number().int().min(0).max(MAX_CHECKS_IN_A_RESULT) })).max(MAX_CHECKS_IN_A_RESULT),
@@ -206,6 +248,7 @@ const ApprovedChecksShape = z.strictObject({
         outcome: z.enum(["verified", "failed", "unverified"]),
         reason: z.enum([...UNVERIFIED_REASONS, NOT_CARRIED_OUT] as [string, ...string[]]).optional(),
         contradictionSeen: z.boolean(),
+        observedValue: z.string().refine(isObservedValue).optional(),
       }),
     )
     .max(MAX_CHECKS_IN_A_RESULT),
@@ -225,7 +268,12 @@ const ApprovedChecksShape = z.strictObject({
  * or a standing that are not what the checks listed come to; a check of a snapshot with no set, of another
  * format than its set, listed twice, or out of sequence; a set whose count is not the number of its checks; an
  * outcome and a reason that do not fit; a failure that saw no contradiction; two checks of one name; two
- * sets of one hash; an empty set whose hash is not the hash of nothing.
+ * sets of one hash; an empty set whose hash is not the hash of nothing; an observed value on a check that says
+ * nothing, none on one that was verified or failed, or one in any spelling but the one plain form.
+ *
+ * Nor can this hold that a verified check's value is its binding's expected value, or that a failed one's is
+ * not: the expected value is in the binding, and the binding is not here. `approvedChecksOf` holds that,
+ * against the binding, and is the only maker of what a run hands on.
  */
 export function approvedChecksForResult(given: unknown): ApprovedChecks {
   const refuse = (why: string): never => {
@@ -249,6 +297,8 @@ export function approvedChecksForResult(given: unknown): ApprovedChecks {
     if (!set || set.bindingFormatVersion !== check.bindingFormatVersion) refuse("a check is of no set listed");
     if ((check.outcome === "unverified") !== (check.reason !== undefined)) refuse("an outcome and its reason do not fit");
     if (check.outcome === "failed" && !check.contradictionSeen) refuse("a failure saw no contradiction");
+    // A value with a verdict and only with one: a check that says nothing observed nothing it may report.
+    if ((check.outcome === "unverified") !== (check.observedValue === undefined)) refuse("an outcome and its observed value do not fit");
     // Version 1 is not carried out by this engine: such a check says so, or that it was not carried out, and nothing else.
     if (check.bindingFormatVersion === BINDING_FORMAT_VERSION && (check.outcome !== "unverified" || (check.reason !== "version-1-not-carried-out" && check.reason !== NOT_CARRIED_OUT) || check.contradictionSeen)) refuse("a check of the first format says it was carried out");
     if (check.bindingFormatVersion !== BINDING_FORMAT_VERSION && check.reason === "version-1-not-carried-out") refuse("an outcome and its reason do not fit");
@@ -268,6 +318,7 @@ export function approvedChecksForResult(given: unknown): ApprovedChecks {
       outcome: check.outcome,
       ...(check.reason === undefined ? {} : { reason: check.reason as ApprovedCheckReason }),
       contradictionSeen: check.contradictionSeen,
+      ...(check.observedValue === undefined ? {} : { observedValue: check.observedValue }),
     })),
   );
   const { counts } = stated;

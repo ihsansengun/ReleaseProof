@@ -20,6 +20,9 @@ checkout and see their orders on the account overview.
   orders, the one placed last): how many of the customer's orders are paid,
   the products it holds and their quantities, and the points recorded as
   credited for it, purchase points and welcome bonus apart.
+- The account overview also shows the points recorded as credited to the
+  customer in all, purchase points and welcome bonus apart, before any order
+  is paid as after.
 - `GET /api/account` returns the signed-in customer, their orders, their
   loyalty transactions and their latest paid order as JSON.
 

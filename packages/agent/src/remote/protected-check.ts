@@ -197,7 +197,9 @@ export async function carryOutProtectedCheck({ applicationAuthorities, ...option
     const why = notAccounted(network, record.requestsSeen);
     // A check that already says nothing keeps its own reason. One that had come to a verdict loses it.
     if (why === undefined || record.outcome === "unverified") return { ...record, network };
-    return { ...record, outcome: "unverified", reason: why, network };
+    // And with the verdict, the value it stood on: a check that says nothing reports no value.
+    const { observedValue: _dropped, ...rest } = record;
+    return { ...rest, outcome: "unverified", reason: why, network };
   } finally {
     await held.started();
     await held.tidy();

@@ -1,5 +1,5 @@
 import { requireCustomer } from "@/lib/session";
-import { getAccount, money, slug } from "@/lib/shop";
+import { getAccount, getCreditedInAll, money, slug } from "@/lib/shop";
 
 export default async function AccountPage({
   searchParams,
@@ -8,6 +8,7 @@ export default async function AccountPage({
 }) {
   const customer = await requireCustomer();
   const account = getAccount(customer.id);
+  const creditedInAll = getCreditedInAll(customer.id);
   const { order } = await searchParams;
 
   return (
@@ -25,6 +26,11 @@ export default async function AccountPage({
       <h2>Loyalty</h2>
       <p>
         Loyalty balance: <strong data-testid="loyalty-balance">{account.balance}</strong> points
+      </p>
+      <p>
+        Points credited to you in all: purchase points{" "}
+        <strong data-testid="purchase-points-credited">{creditedInAll.purchase}</strong>, welcome bonus{" "}
+        <strong data-testid="welcome-points-credited">{creditedInAll.welcome}</strong>.
       </p>
 
       <h2>Latest paid order</h2>

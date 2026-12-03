@@ -231,6 +231,8 @@ const lines = [
           `   check ${check.bindingId} (binding ${check.bindingSha256.slice(0, 16)}…)`,
           `   outcome: ${OUTCOME[check.outcome]}${check.reason ? `. Reason (${check.reason}): ${REASON[check.reason] ?? "a reason this script has no words for"}` : ""}. An observation, ${NOT_TRUSTED.toLowerCase()}.`,
           `   another value than the approved one seen in a final reading: ${check.contradictionSeen ? (check.outcome === "unverified" ? "yes. In an unverified check this is \"a contradiction was seen, preconditions not established\". It is not a failure" : "yes") : "no"}.`,
+          // The number the engine read at the check's own element, carried by the result with a verdict and only with one.
+          ...(check.observedValue === undefined ? [] : [`   the number the engine read where the check looks, at its final readings: ${check.observedValue}${binding ? ` (approved: ${binding.expected.value})` : ""}.`]),
           "",
         ];
       })),
