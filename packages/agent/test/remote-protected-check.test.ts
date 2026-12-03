@@ -471,17 +471,23 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
-  for (const [how, send] of [
-    ["a beacon", `navigator.sendBeacon('/${TOKEN}/left', 'x')`],
+  const beacon = `navigator.sendBeacon('/${TOKEN}/left', 'x')`;
+  for (const [how, sends] of [
+    ["a beacon", beacon],
     ["a request that outlives the page", `fetch('/${TOKEN}/left', { method: 'POST', keepalive: true, body: 'x' })`],
     ["an ordinary request", `fetch('/${TOKEN}/left', { method: 'POST', body: 'x' })`],
     ["a read that outlives the page, of an address the application acts on", `fetch('/${TOKEN}/left?do=1', { keepalive: true })`],
-    // Chromium now refuses `unload` listeners by default; the isolated browser is started so that it registers them.
-    ["a beacon, on unload", `navigator.sendBeacon('/${TOKEN}/left', 'x')`, "unload"],
-  ] as const) {
+  ].map(([how, send]) => [how!, `<script>addEventListener("pagehide", () => { ${send} })</script>`]).concat([
+    // Chromium now refuses `unload` listeners by default; the isolated browser is started so that it registers them,
+    // however they are registered, and in a frame as in the page.
+    ["a beacon, on unload", `<script>addEventListener("unload", () => { ${beacon} })</script>`],
+    ["a beacon, on unload, as the window's own handler", `<script>window.onunload = () => { ${beacon} }</script>`],
+    ["a beacon, on unload, as the page's body says", `<body onunload="${beacon}">`],
+    ["a beacon, on unload, in a frame", `<iframe srcdoc="<script>addEventListener('unload', () => { ${beacon} })</script>"></iframe>`],
+    ["a beacon, as the page is hidden", `<script>document.addEventListener("visibilitychange", () => { ${beacon} })</script>`],
+  ]) as [string, string][]) {
     test(`a page that writes as it is left, by ${how}, never has its check verified or failed`, async () => {
       let left = 0;
-      const sends = `<script>addEventListener("${(how.endsWith("on unload") ? "unload" : "pagehide")}", () => { ${send} })</script>`;
       const { baseUrl, server } = await app({
         account: sends,
         more: (key, _request, response) => {
