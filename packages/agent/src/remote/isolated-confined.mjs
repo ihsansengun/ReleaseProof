@@ -105,6 +105,16 @@ try {
 
 // The browser keeps what it writes in the one place there is for it, whatever place it was told outside.
 const told = browserArguments.filter((argument) => !argument.startsWith("--user-data-dir="));
+// What a page registers for being left (`unload` among it) is registered, and so can be seen, judged and run as it
+// was before Chromium began to refuse `unload` listeners by default (DeprecateUnload): a page's wish to act as it is
+// left is never hidden from the engine by the browser. Chromium obeys only the last --disable-features, so the name
+// is joined to that one (the browser library's own list), or given alone where there is none.
+{
+  const end = told.includes("--") ? told.indexOf("--") : told.length;
+  const last = told.slice(0, end).findLastIndex((argument) => argument.startsWith("--disable-features="));
+  if (last === -1) told.splice(end, 0, "--disable-features=DeprecateUnload");
+  else told[last] = `${told[last]},DeprecateUnload`;
+}
 // A browser told to go without its own sandbox is not started here.
 if (told.some((argument) => /^--?no-sandbox(=|$)/.test(argument))) refuse();
 // As a user with no rights in here, told nothing of the engine's, with what it speaks to the engine through

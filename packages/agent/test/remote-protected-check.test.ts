@@ -471,15 +471,23 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
-  for (const [how, send] of [
-    ["a beacon", `navigator.sendBeacon('/${TOKEN}/left', 'x')`],
+  const beacon = `navigator.sendBeacon('/${TOKEN}/left', 'x')`;
+  for (const [how, sends] of [
+    ["a beacon", beacon],
     ["a request that outlives the page", `fetch('/${TOKEN}/left', { method: 'POST', keepalive: true, body: 'x' })`],
     ["an ordinary request", `fetch('/${TOKEN}/left', { method: 'POST', body: 'x' })`],
     ["a read that outlives the page, of an address the application acts on", `fetch('/${TOKEN}/left?do=1', { keepalive: true })`],
-  ] as const) {
+  ].map(([how, send]) => [how!, `<script>addEventListener("pagehide", () => { ${send} })</script>`]).concat([
+    // Chromium now refuses `unload` listeners by default; the isolated browser is started so that it registers them,
+    // however they are registered, and in a frame as in the page.
+    ["a beacon, on unload", `<script>addEventListener("unload", () => { ${beacon} })</script>`],
+    ["a beacon, on unload, as the window's own handler", `<script>window.onunload = () => { ${beacon} }</script>`],
+    ["a beacon, on unload, as the page's body says", `<body onunload="${beacon}">`],
+    ["a beacon, on unload, in a frame", `<iframe srcdoc="<script>addEventListener('unload', () => { ${beacon} })</script>"></iframe>`],
+    ["a beacon, as the page is hidden", `<script>document.addEventListener("visibilitychange", () => { ${beacon} })</script>`],
+  ]) as [string, string][]) {
     test(`a page that writes as it is left, by ${how}, never has its check verified or failed`, async () => {
       let left = 0;
-      const sends = `<script>addEventListener("pagehide", () => { ${send} })</script>`;
       const { baseUrl, server } = await app({
         account: sends,
         more: (key, _request, response) => {
@@ -683,6 +691,32 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       // The other value was seen, and the record says so; it is not called a failure.
       assert.equal(record.contradictionSeen, true);
       assert.ok(record.readsGivenUp > 0);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("a read the page finishes is not given up, though its answer may not be stored: a contradiction on such a page is a failure", async () => {
+    // As a framework's prefetches are answered: whole, in parts, and marked not to be stored. The page reads each
+    // to the end, and keeps asking while the check goes on. (Chromium 153, Playwright 1.63's, full build and
+    // headless shell alike, reported every such read as given up after the page had read it whole: measured,
+    // 3 December 2026. A page that does nothing wrong could then only end unverified, read-given-up.)
+    const fresh = `<script>{ let i = 0; const ask = () => { if (i >= 12) return; i += 1; fetch('/${TOKEN}/fresh?' + i, { headers: { rsc: '1' } }).then(async (answer) => { const reader = answer.body.getReader(); for (;;) { if ((await reader.read()).done) break; } }); setTimeout(ask, 25); }; addEventListener("load", () => setTimeout(ask, 20)); }</script>`;
+    const { baseUrl, server } = await app({
+      account: fresh,
+      purchase: (held) => void (held.count += 1),
+      more: (key, _request, response) => {
+        if (key !== `GET /${TOKEN}/fresh`) return false;
+        response.writeHead(200, { "content-type": "text/plain", "cache-control": "private, no-cache, no-store, max-age=0, must-revalidate" });
+        response.write("x".repeat(20));
+        setTimeout(() => (response.write("x".repeat(580)), setTimeout(() => response.end(), 3)), 3);
+        return true;
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.deepEqual([record.outcome, record.reason, record.readsGivenUp], ["failed", undefined, 0], JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
     } finally {
       await close(server);
     }
