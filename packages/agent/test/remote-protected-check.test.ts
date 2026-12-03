@@ -688,6 +688,32 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
+  test("a read the page finishes is not given up, though its answer may not be stored: a contradiction on such a page is a failure", async () => {
+    // As a framework's prefetches are answered: whole, in parts, and marked not to be stored. The page reads each
+    // to the end, and keeps asking while the check goes on. (Chromium 153, Playwright 1.63's, full build and
+    // headless shell alike, reported every such read as given up after the page had read it whole: measured,
+    // 3 December 2026. A page that does nothing wrong could then only end unverified, read-given-up.)
+    const fresh = `<script>{ let i = 0; const ask = () => { if (i >= 12) return; i += 1; fetch('/${TOKEN}/fresh?' + i, { headers: { rsc: '1' } }).then(async (answer) => { const reader = answer.body.getReader(); for (;;) { if ((await reader.read()).done) break; } }); setTimeout(ask, 25); }; addEventListener("load", () => setTimeout(ask, 20)); }</script>`;
+    const { baseUrl, server } = await app({
+      account: fresh,
+      purchase: (held) => void (held.count += 1),
+      more: (key, _request, response) => {
+        if (key !== `GET /${TOKEN}/fresh`) return false;
+        response.writeHead(200, { "content-type": "text/plain", "cache-control": "private, no-cache, no-store, max-age=0, must-revalidate" });
+        response.write("x".repeat(20));
+        setTimeout(() => (response.write("x".repeat(580)), setTimeout(() => response.end(), 3)), 3);
+        return true;
+      },
+    });
+    try {
+      const record = await carry(baseUrl);
+      assert.deepEqual([record.outcome, record.reason, record.readsGivenUp], ["failed", undefined, 0], JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+    } finally {
+      await close(server);
+    }
+  });
+
   test("a write given up, and a part of the page given up, stop the check as before", async () => {
     for (const page of [
       `<script>{ const stop = new AbortController(); fetch('/${TOKEN}/purchase', { method: 'POST', signal: stop.signal }).catch(() => {}); stop.abort(); }</script>`,
