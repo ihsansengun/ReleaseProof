@@ -215,8 +215,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -234,8 +234,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -515,8 +515,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -534,8 +534,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -582,7 +582,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 13 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 13 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -601,7 +601,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 14 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 14 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         }
@@ -853,8 +853,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -872,8 +872,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -891,8 +891,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -1208,8 +1208,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -1227,8 +1227,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -1246,8 +1246,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -1563,8 +1563,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -1582,8 +1582,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -1601,8 +1601,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -1821,7 +1821,7 @@
           "personMustRecord": true,
           "words": [
             "Flagged: the value 1 equals the figure \"1\" that line 3 of the criteria text states. Another statement's answer is not a basis for a precondition.",
-            "Step 1 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 1 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         }
@@ -1910,7 +1910,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 1 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 1 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         }
@@ -2007,7 +2007,7 @@
           "personMustRecord": true,
           "words": [
             "Flagged: the value 1 is the figure \"1\" of the check's own quote. Another answer of the same statement is not a basis: an approver who reads it as a starting condition records own-quote-condition, with the quote's words.",
-            "Step 1 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 1 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         }
@@ -2110,7 +2110,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "fixture-start, a synthetic starting state: step 1 is seen after the check's fixture (POST /api/test/customers), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created.",
+            "fixture-start, a synthetic starting state: step 1 is seen after the check's fixture (POST /api/test/customers), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
             "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
             "Flagged: the value 1 is the figure \"1\" of the check's own quote. Another answer of the same statement is not a basis: an approver who reads it as a starting condition records own-quote-condition, with the quote's words.",
             "A basis worked out in code does not settle a flagged value by itself.",
@@ -2333,8 +2333,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -2352,8 +2352,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -2388,7 +2388,7 @@
       ]
     },
     {
-      "name": "a heading's figure that happens to equal a precondition: flagged only, never a refusal; a person records a basis for that step alone",
+      "name": "a heading's figure that happens to equal a precondition: flagged only, never a refusal; the witnessed step it flags needs a recorded basis of its own",
       "criteria": "# Release 1, version 2.1, 3 December 2026\n\nA first paid order earns a welcome bonus of 100 points.\n",
       "binding": {
         "formatVersion": 2,
@@ -2601,8 +2601,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -2620,8 +2620,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -2909,8 +2909,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -2928,8 +2928,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -2947,8 +2947,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -3264,8 +3264,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -3283,8 +3283,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -3302,8 +3302,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -3374,7 +3374,7 @@
       ]
     },
     {
-      "name": "a witness whose value before is flagged waits for that step's recorded basis",
+      "name": "a witness whose value before is flagged waits for that step's recorded basis (that value is seen after setup actions here, so it needs one anyway: the case without sign-in below shows the flag alone doing it)",
       "criteria": "# Release 0, 3 December 2026\n\nA first paid order earns a welcome bonus of 100 points.\n",
       "binding": {
         "formatVersion": 2,
@@ -3593,9 +3593,9 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -3619,9 +3619,9 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -3869,8 +3869,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -3888,8 +3888,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4175,8 +4175,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4194,8 +4194,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4213,8 +4213,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4530,8 +4530,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4549,8 +4549,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4568,8 +4568,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4932,8 +4932,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4951,8 +4951,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -4970,8 +4970,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -5048,7 +5048,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 18 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 18 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         }
@@ -5321,9 +5321,9 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -5347,9 +5347,9 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -5658,8 +5658,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -5677,8 +5677,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -5696,8 +5696,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -5981,8 +5981,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -6000,8 +6000,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -6255,8 +6255,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -6274,8 +6274,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -6523,8 +6523,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -6542,8 +6542,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -6791,8 +6791,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -6810,8 +6810,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7065,8 +7065,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7084,8 +7084,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7339,8 +7339,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7358,8 +7358,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7607,8 +7607,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7626,8 +7626,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7913,8 +7913,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7932,8 +7932,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 8 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -7951,8 +7951,8 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 9 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
+            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -8022,7 +8022,7 @@
       ]
     },
     {
-      "name": "a known limit, pinned: a decimal comma (\"24,99\") is read as 24 and 99, so 2499 hundredths charged is not flagged",
+      "name": "a known limit, pinned: a decimal comma (\"24,99\") is read as 24 and 99, so 2499 hundredths charged is not flagged, and where its value before is a synthetic starting state code settles it",
       "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nThe Wool Throw Blanket costs 24,99 EUR.\n",
       "binding": {
         "formatVersion": 2,
@@ -8044,76 +8044,18 @@
         "setup": {
           "kind": "fixture",
           "method": "POST",
-          "path": "/api/test/customers",
+          "path": "/api/test/shop-state",
           "body": "{\"key\":\"{{key}}\"}"
         },
         "steps": [
           {
             "kind": "open",
-            "path": "/login"
-          },
-          {
-            "kind": "fill",
-            "path": "/login",
-            "locator": {
-              "by": "role",
-              "role": "textbox",
-              "name": "Email"
-            },
-            "value": {
-              "from": "fixture",
-              "field": "email"
-            }
-          },
-          {
-            "kind": "fill",
-            "path": "/login",
-            "locator": {
-              "by": "role",
-              "role": "textbox",
-              "name": "Password"
-            },
-            "value": {
-              "from": "fixture",
-              "field": "password"
-            }
-          },
-          {
-            "kind": "act",
-            "path": "/login",
-            "locator": {
-              "by": "role",
-              "role": "button",
-              "name": "Sign in"
-            },
-            "expects": {
-              "write": "one",
-              "method": "POST",
-              "path": "/login"
-            }
-          },
-          {
-            "kind": "open",
-            "path": "/"
-          },
-          {
-            "kind": "act",
-            "path": "/",
-            "locator": {
-              "by": "role",
-              "role": "button",
-              "name": "Add Wool Throw Blanket to cart"
-            },
-            "expects": {
-              "write": "one",
-              "method": "POST",
-              "path": "/"
-            }
+            "path": "/stats"
           },
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "paid-orders-count"
@@ -8129,7 +8071,7 @@
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "welcome-points-credited"
@@ -8145,7 +8087,7 @@
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "charged"
@@ -8160,11 +8102,11 @@
           },
           {
             "kind": "open",
-            "path": "/checkout"
+            "path": "/buy/wool-throw-blanket"
           },
           {
             "kind": "fill",
-            "path": "/checkout",
+            "path": "/buy/wool-throw-blanket",
             "locator": {
               "by": "role",
               "role": "textbox",
@@ -8177,7 +8119,7 @@
           },
           {
             "kind": "act",
-            "path": "/checkout",
+            "path": "/buy/wool-throw-blanket",
             "locator": {
               "by": "role",
               "role": "button",
@@ -8186,13 +8128,13 @@
             "expects": {
               "write": "one",
               "method": "POST",
-              "path": "/checkout"
+              "path": "/buy/wool-throw-blanket"
             }
           },
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "paid-orders-count"
@@ -8208,7 +8150,7 @@
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "charged"
@@ -8223,264 +8165,7 @@
           }
         ],
         "observation": {
-          "path": "/account",
-          "locator": {
-            "by": "testid",
-            "value": "welcome-points-credited"
-          },
-          "valueKind": "number",
-          "unit": "plain"
-        },
-        "expected": {
-          "start": 44,
-          "end": 47,
-          "value": "100"
-        },
-        "comparison": {
-          "operator": "equals"
-        },
-        "affirmed": "equals-not-bound-not-change",
-        "governing": {
-          "spans": [],
-          "nothingElse": "nothing-else-governs"
-        },
-        "confirmations": [],
-        "safeguardVersion": 1,
-        "drawing": {
-          "within": 2
-        },
-        "templateVersion": 1,
-        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
-      },
-      "bases": [
-        {
-          "step": 7,
-          "value": "0",
-          "from": "literal",
-          "seenAt": "after-setup-actions",
-          "writesBefore": [
-            4,
-            6
-          ],
-          "worked": [],
-          "flags": [],
-          "settled": false,
-          "personMustRecord": true,
-          "words": [
-            "Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 7 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
-            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
-          ]
-        },
-        {
-          "step": 8,
-          "value": "0",
-          "from": "literal",
-          "seenAt": "after-setup-actions",
-          "writesBefore": [
-            4,
-            6
-          ],
-          "worked": [],
-          "flags": [],
-          "settled": false,
-          "personMustRecord": true,
-          "words": [
-            "Step 8 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 8 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
-            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
-          ]
-        },
-        {
-          "step": 9,
-          "value": "0",
-          "from": "literal",
-          "seenAt": "after-setup-actions",
-          "writesBefore": [
-            4,
-            6
-          ],
-          "worked": [],
-          "flags": [],
-          "settled": false,
-          "personMustRecord": true,
-          "words": [
-            "Step 9 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.",
-            "Step 9 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
-            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
-          ]
-        },
-        {
-          "step": 13,
-          "value": "1",
-          "from": "literal",
-          "seenAt": "after-journey-actions",
-          "writesBefore": [
-            4,
-            6,
-            12
-          ],
-          "worked": [
-            {
-              "basis": "witnessed",
-              "write": 12,
-              "before": 7,
-              "valueBefore": "0"
-            }
-          ],
-          "flags": [],
-          "settled": false,
-          "waitsOn": 7,
-          "personMustRecord": false,
-          "words": [
-            "witnessed: step 13 is seen after the write of step 12 with 1, and step 7 saw the same reading with 0 before that write. It supports only the value after the write.",
-            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
-            "The value step 7 saw before that write is not settled by code: this witness holds once step 7 has a recorded basis."
-          ]
-        },
-        {
-          "step": 14,
-          "value": "2499",
-          "from": "literal",
-          "seenAt": "after-journey-actions",
-          "writesBefore": [
-            4,
-            6,
-            12
-          ],
-          "worked": [
-            {
-              "basis": "witnessed",
-              "write": 12,
-              "before": 9,
-              "valueBefore": "0"
-            }
-          ],
-          "flags": [],
-          "settled": false,
-          "waitsOn": 9,
-          "personMustRecord": false,
-          "words": [
-            "witnessed: step 14 is seen after the write of step 12 with 2499, and step 9 saw the same reading with 0 before that write. It supports only the value after the write.",
-            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
-            "The value step 9 saw before that write is not settled by code: this witness holds once step 9 has a recorded basis."
-          ]
-        }
-      ]
-    },
-    {
-      "name": "a journey whose fixture prepares the session and the cart: its starting values are seen before any write, a synthetic starting state (fixture-start), and code settles them and the witnessed paid order",
-      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nAn order of the Wool Throw Blanket alone earns 129 points.\n",
-      "binding": {
-        "formatVersion": 2,
-        "id": "welcome-prepared-by-fixture",
-        "snapshotId": "revision-1",
-        "snapshotSha256": "700a678ed6f58f1e4c3770a5df1d22939d0e2dd34517d971bda3dc9247e744c9",
-        "quote": {
-          "start": 0,
-          "end": 55
-        },
-        "locale": "en-US",
-        "timezone": "UTC",
-        "background": [],
-        "tolerated": [],
-        "settling": {
-          "within": 2,
-          "readings": 3
-        },
-        "setup": {
-          "kind": "fixture",
-          "method": "POST",
-          "path": "/api/test/customers",
-          "body": "{\"key\":\"{{key}}\",\"signedIn\":true,\"cart\":[\"wool-throw-blanket\"]}"
-        },
-        "steps": [
-          {
-            "kind": "open",
-            "path": "/account"
-          },
-          {
-            "kind": "see",
-            "reading": {
-              "path": "/account",
-              "locator": {
-                "by": "testid",
-                "value": "paid-orders-count"
-              },
-              "valueKind": "number",
-              "unit": "plain"
-            },
-            "expected": {
-              "from": "literal",
-              "value": "0"
-            }
-          },
-          {
-            "kind": "see",
-            "reading": {
-              "path": "/account",
-              "locator": {
-                "by": "testid",
-                "value": "welcome-points-credited"
-              },
-              "valueKind": "number",
-              "unit": "plain"
-            },
-            "expected": {
-              "from": "literal",
-              "value": "0"
-            }
-          },
-          {
-            "kind": "open",
-            "path": "/checkout"
-          },
-          {
-            "kind": "fill",
-            "path": "/checkout",
-            "locator": {
-              "by": "role",
-              "role": "textbox",
-              "name": "Card number"
-            },
-            "value": {
-              "from": "literal",
-              "text": "4242 4242 4242 4242"
-            }
-          },
-          {
-            "kind": "act",
-            "path": "/checkout",
-            "locator": {
-              "by": "role",
-              "role": "button",
-              "name": "Pay now"
-            },
-            "expects": {
-              "write": "one",
-              "method": "POST",
-              "path": "/checkout"
-            }
-          },
-          {
-            "kind": "see",
-            "reading": {
-              "path": "/account",
-              "locator": {
-                "by": "testid",
-                "value": "paid-orders-count"
-              },
-              "valueKind": "number",
-              "unit": "plain"
-            },
-            "expected": {
-              "from": "literal",
-              "value": "1"
-            }
-          }
-        ],
-        "observation": {
-          "path": "/account",
+          "path": "/stats",
           "locator": {
             "by": "testid",
             "value": "welcome-points-credited"
@@ -8525,7 +8210,7 @@
           "settled": true,
           "personMustRecord": false,
           "words": [
-            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/customers), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created.",
+            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
             "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
             "Settled in code: nothing for a person to record for step 2."
           ]
@@ -8545,7 +8230,261 @@
           "settled": true,
           "personMustRecord": false,
           "words": [
-            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/customers), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created.",
+            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 3."
+          ]
+        },
+        {
+          "step": 4,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 4."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "1",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 7,
+              "before": 2,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 8 is seen after the write of step 7 with 1, and step 2 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 9,
+          "value": "2499",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 7,
+              "before": 4,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 9 is seen after the write of step 7 with 2499, and step 4 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 9."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a journey that needs no sign-in, after a fixture that sets its state up: its starting values are seen on a public page before any write, a synthetic starting state (fixture-start), and code settles them and the witnessed paid order",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nAn order of the Wool Throw Blanket alone earns 129 points.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-without-sign-in",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "700a678ed6f58f1e4c3770a5df1d22939d0e2dd34517d971bda3dc9247e744c9",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/shop-state",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/stats"
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/buy/wool-throw-blanket"
+          },
+          {
+            "kind": "fill",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/buy/wool-throw-blanket"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/stats",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 2,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 2."
+          ]
+        },
+        {
+          "step": 3,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
             "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
             "Settled in code: nothing for a person to record for step 3."
           ]
@@ -8582,7 +8521,7 @@
       "criteria": "# Release 0, 3 December 2026\n\nA first paid order earns a welcome bonus of 100 points.\n",
       "binding": {
         "formatVersion": 2,
-        "id": "welcome-prepared-flagged-start",
+        "id": "welcome-without-sign-in-flagged-start",
         "snapshotId": "revision-1",
         "snapshotSha256": "c1e068abbdef74d017fea9a7d96c42a0c5b4e8f2b124ee030227df8c71d927d2",
         "quote": {
@@ -8600,18 +8539,18 @@
         "setup": {
           "kind": "fixture",
           "method": "POST",
-          "path": "/api/test/customers",
-          "body": "{\"key\":\"{{key}}\",\"signedIn\":true,\"cart\":[\"wool-throw-blanket\"]}"
+          "path": "/api/test/shop-state",
+          "body": "{\"key\":\"{{key}}\"}"
         },
         "steps": [
           {
             "kind": "open",
-            "path": "/account"
+            "path": "/stats"
           },
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "paid-orders-count"
@@ -8627,7 +8566,7 @@
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "welcome-points-credited"
@@ -8642,11 +8581,11 @@
           },
           {
             "kind": "open",
-            "path": "/checkout"
+            "path": "/buy/wool-throw-blanket"
           },
           {
             "kind": "fill",
-            "path": "/checkout",
+            "path": "/buy/wool-throw-blanket",
             "locator": {
               "by": "role",
               "role": "textbox",
@@ -8659,7 +8598,7 @@
           },
           {
             "kind": "act",
-            "path": "/checkout",
+            "path": "/buy/wool-throw-blanket",
             "locator": {
               "by": "role",
               "role": "button",
@@ -8668,13 +8607,13 @@
             "expects": {
               "write": "one",
               "method": "POST",
-              "path": "/checkout"
+              "path": "/buy/wool-throw-blanket"
             }
           },
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "paid-orders-count"
@@ -8689,7 +8628,7 @@
           }
         ],
         "observation": {
-          "path": "/account",
+          "path": "/stats",
           "locator": {
             "by": "testid",
             "value": "welcome-points-credited"
@@ -8740,7 +8679,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/customers), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created.",
+            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
             "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
             "A basis worked out in code does not settle a flagged value by itself.",
@@ -8768,7 +8707,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/customers), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created.",
+            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
             "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
             "Flagged: the value 0 equals the figure \"0\" that line 1 of the criteria text states. Another statement's answer is not a basis for a precondition.",
             "A basis worked out in code does not settle a flagged value by itself.",
@@ -8829,12 +8768,12 @@
         "steps": [
           {
             "kind": "open",
-            "path": "/account"
+            "path": "/stats"
           },
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "paid-orders-count"
@@ -8850,7 +8789,7 @@
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "welcome-points-credited"
@@ -8865,11 +8804,11 @@
           },
           {
             "kind": "open",
-            "path": "/checkout"
+            "path": "/buy/wool-throw-blanket"
           },
           {
             "kind": "fill",
-            "path": "/checkout",
+            "path": "/buy/wool-throw-blanket",
             "locator": {
               "by": "role",
               "role": "textbox",
@@ -8882,7 +8821,7 @@
           },
           {
             "kind": "act",
-            "path": "/checkout",
+            "path": "/buy/wool-throw-blanket",
             "locator": {
               "by": "role",
               "role": "button",
@@ -8891,13 +8830,13 @@
             "expects": {
               "write": "one",
               "method": "POST",
-              "path": "/checkout"
+              "path": "/buy/wool-throw-blanket"
             }
           },
           {
             "kind": "see",
             "reading": {
-              "path": "/account",
+              "path": "/stats",
               "locator": {
                 "by": "testid",
                 "value": "paid-orders-count"
@@ -8912,7 +8851,7 @@
           }
         ],
         "observation": {
-          "path": "/account",
+          "path": "/stats",
           "locator": {
             "by": "testid",
             "value": "welcome-points-credited"
@@ -8953,7 +8892,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 2 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 2 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -8968,7 +8907,7 @@
           "settled": false,
           "personMustRecord": true,
           "words": [
-            "Step 3 has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.",
+            "Step 3 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
             "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         },
@@ -8996,6 +8935,944 @@
             "witnessed: step 7 is seen after the write of step 6 with 1, and step 2 saw the same reading with 0 before that write. It supports only the value after the write.",
             "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
             "The value step 2 saw before that write is not settled by code: this witness holds once step 2 has a recorded basis."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a witnessed reciprocal pair without sign-in: the purchase points seen 0 then 129 are witnessed from a settled starting state, and 129 is still a person's, for it is the figure line 3 states",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nAn order of the Wool Throw Blanket alone earns 129 points.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-witnessing-purchase-points-without-sign-in",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "700a678ed6f58f1e4c3770a5df1d22939d0e2dd34517d971bda3dc9247e744c9",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/shop-state",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/stats"
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "purchase-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/buy/wool-throw-blanket"
+          },
+          {
+            "kind": "fill",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/buy/wool-throw-blanket"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "purchase-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "129"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/stats",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 2,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 2."
+          ]
+        },
+        {
+          "step": 3,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 3."
+          ]
+        },
+        {
+          "step": 4,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 4."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "1",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 7,
+              "before": 2,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 8 is seen after the write of step 7 with 1, and step 2 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 9,
+          "value": "129",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 7,
+              "before": 4,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "another-line",
+              "line": 3,
+              "written": "129"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "witnessed: step 9 is seen after the write of step 7 with 129, and step 4 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Flagged: the value 129 equals the figure \"129\" that line 3 of the criteria text states. Another statement's answer is not a basis for a precondition.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a mirror element without sign-in: a balance seen 0 then 100 is witnessed from a settled starting state, and 100 is still a person's, for it is the check's own expected value",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nAn order of the Wool Throw Blanket alone earns 129 points.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-with-balance-mirror-without-sign-in",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "700a678ed6f58f1e4c3770a5df1d22939d0e2dd34517d971bda3dc9247e744c9",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/shop-state",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/stats"
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "loyalty-balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/buy/wool-throw-blanket"
+          },
+          {
+            "kind": "fill",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/buy/wool-throw-blanket"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "loyalty-balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "100"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/stats",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 2,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 2."
+          ]
+        },
+        {
+          "step": 3,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 3."
+          ]
+        },
+        {
+          "step": 4,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 4."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "1",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 7,
+              "before": 2,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 8 is seen after the write of step 7 with 1, and step 2 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 9,
+          "value": "100",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 7,
+              "before": 4,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [
+            {
+              "flag": "own-expected"
+            }
+          ],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "witnessed: step 9 is seen after the write of step 7 with 100, and step 4 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Flagged: the value 100 is the value this check expects to read.",
+            "A basis worked out in code does not settle a flagged value by itself.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "several witness windows without sign-in: a chain of witnesses from a settled starting state is settled link by link, and a sight two writes back witnesses nothing",
+      "criteria": "A first paid order earns a welcome bonus of 100 points.\n\nAn order of the Wool Throw Blanket alone earns 129 points.\n",
+      "binding": {
+        "formatVersion": 2,
+        "id": "welcome-paid-twice-without-sign-in",
+        "snapshotId": "revision-1",
+        "snapshotSha256": "700a678ed6f58f1e4c3770a5df1d22939d0e2dd34517d971bda3dc9247e744c9",
+        "quote": {
+          "start": 0,
+          "end": 55
+        },
+        "locale": "en-US",
+        "timezone": "UTC",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 2,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/api/test/shop-state",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/stats"
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "welcome-points-credited"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "points-balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/buy/wool-throw-blanket"
+          },
+          {
+            "kind": "fill",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/buy/wool-throw-blanket"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/buy/wool-throw-blanket"
+          },
+          {
+            "kind": "fill",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "textbox",
+              "name": "Card number"
+            },
+            "value": {
+              "from": "literal",
+              "text": "4242 4242 4242 4242"
+            }
+          },
+          {
+            "kind": "act",
+            "path": "/buy/wool-throw-blanket",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Pay now"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/buy/wool-throw-blanket"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "paid-orders-count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "2"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/stats",
+              "locator": {
+                "by": "testid",
+                "value": "points-balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "229"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/stats",
+          "locator": {
+            "by": "testid",
+            "value": "welcome-points-credited"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 44,
+          "end": 47,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 2
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "bases": [
+        {
+          "step": 2,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 2 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 2."
+          ]
+        },
+        {
+          "step": 3,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 3 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 3."
+          ]
+        },
+        {
+          "step": 4,
+          "value": "0",
+          "from": "literal",
+          "seenAt": "starting-state",
+          "writesBefore": [],
+          "worked": [
+            {
+              "basis": "fixture-start"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "fixture-start, a synthetic starting state: step 4 is seen after the check's fixture (POST /api/test/shop-state), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.",
+            "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
+            "Settled in code: nothing for a person to record for step 4."
+          ]
+        },
+        {
+          "step": 8,
+          "value": "1",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 7,
+              "before": 2,
+              "valueBefore": "0"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 8 is seen after the write of step 7 with 1, and step 2 saw the same reading with 0 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 8."
+          ]
+        },
+        {
+          "step": 12,
+          "value": "2",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7,
+            11
+          ],
+          "worked": [
+            {
+              "basis": "witnessed",
+              "write": 11,
+              "before": 8,
+              "valueBefore": "1"
+            }
+          ],
+          "flags": [],
+          "settled": true,
+          "personMustRecord": false,
+          "words": [
+            "witnessed: step 12 is seen after the write of step 11 with 2, and step 8 saw the same reading with 1 before that write. It supports only the value after the write.",
+            "A witnessed value that depends on what this check reads can hide a failure as Unverified.",
+            "Settled in code: nothing for a person to record for step 12."
+          ]
+        },
+        {
+          "step": 13,
+          "value": "229",
+          "from": "literal",
+          "seenAt": "after-journey-actions",
+          "writesBefore": [
+            7,
+            11
+          ],
+          "worked": [],
+          "flags": [],
+          "settled": false,
+          "personMustRecord": true,
+          "words": [
+            "Step 13 has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.",
+            "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved."
           ]
         }
       ]

@@ -403,8 +403,12 @@ const RECORDED_WORDS =
  * proposed, shown, approved and started.)
  *
  * - `fixture-start` (a synthetic starting state): the check's setup is a fixture (an action the owner approves as
- *   a journey item), and the step comes before ANY write of the check, so it is runtime evidence of the state that
- *   fixture created and of nothing else. The owner approved this cutoff on 3 December 2026 ("Approve the stricter
+ *   a journey item), and the step comes before ANY write the check declares (an `act` step that expects one write),
+ *   so it is runtime evidence of the state that fixture created, as far as the check's declared writes go: an `act`
+ *   that declares no write, or a request the binding lists as background, may still come before it (whether such an
+ *   act ends the starting state too is put to the owner). The engine's runner calls the fixture outside any
+ *   browser and opens a browser with nothing stored, so a journey that must sign in first never sees a starting
+ *   state of this kind once its sign-in is a declared write. The owner approved this cutoff on 3 December 2026 ("Approve the stricter
  *   fixture-start cutoff and the 'synthetic starting state' label"): a step seen after a write (signing in,
  *   adding an item) is not granted it, even before the check's first `see`, since those actions may have produced
  *   what it shows. Such a step is `after-setup-actions` (`seenAt`), which code does not settle: a person records a
@@ -470,16 +474,16 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     const seenAt: SeenAt = firstWrite === undefined || index < firstWrite ? "starting-state" : firstLaterWrite === undefined || index < firstLaterWrite ? "after-setup-actions" : "after-journey-actions";
     const listed = (numbers: number[]) => (numbers.length === 1 ? `step ${numbers[0]}` : `steps ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`);
 
-    // The stricter cutoff, approved by the owner on 3 December 2026: only a value seen before any write of the check.
+    // The stricter cutoff, approved by the owner on 3 December 2026: only a value seen before any write the check declares.
     if (binding.setup.kind === "fixture" && seenAt === "starting-state") {
       worked.push({ basis: "fixture-start" });
       words.push(
-        `fixture-start, a synthetic starting state: step ${n} is seen after the check's fixture (${binding.setup.method} ${binding.setup.path}), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created.`,
+        `fixture-start, a synthetic starting state: step ${n} is seen after the check's fixture (${binding.setup.method} ${binding.setup.path}), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created.`,
         "A synthetic starting state was set up for the test. It is not evidence that the application did anything for a customer.",
       );
     }
     if (seenAt === "after-setup-actions") {
-      words.push(`Step ${n} is seen after the setup actions of ${listed(writesBefore)}, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.`);
+      words.push(`Step ${n} is seen after ${listed(writesBefore)}, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.`);
     }
 
     // The witness window: the last write before this step, and the last sight of the same reading before that
@@ -544,7 +548,7 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     const settled = holds && flags.length === 0;
     const pending = !settled && flags.length === 0 && waitsOn !== undefined;
     const personMustRecord = !settled && !pending;
-    if (worked.length === 0) words.push(`Step ${n} has no basis worked out in code: it is neither seen after a fixture before any write of the check, nor seen to change across a write.`);
+    if (worked.length === 0) words.push(`Step ${n} has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.`);
     if (flags.length > 0 && worked.length > 0) words.push("A basis worked out in code does not settle a flagged value by itself.");
     if (settled) words.push(`Settled in code: nothing for a person to record for step ${n}.`);
     if (personMustRecord) words.push(RECORDED_WORDS);

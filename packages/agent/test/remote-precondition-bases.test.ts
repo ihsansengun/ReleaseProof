@@ -35,11 +35,11 @@ test("the list of bases is closed, and no line of the criteria text is on it", (
 
 test("a synthetic starting state: only a value seen after a fixture and before any write, and it is never said to show that the application worked", () => {
   const byName = (part: string) => preconditionCases().find((one) => one.name.includes(part))!;
-  const prepared = byName("fixture prepares the session and the cart");
+  const prepared = byName("a journey that needs no sign-in, after a fixture that sets its state up");
   const [paid, welcome, paidAfter] = preconditionBases(prepared.binding, prepared.criteria);
   for (const start of [paid!, welcome!]) {
     assert.deepEqual([start.seenAt, start.writesBefore, start.worked, start.settled], ["starting-state", [], [{ basis: "fixture-start" }], true]);
-    assert.match(start.words.join(" "), /^fixture-start, a synthetic starting state: step \d is seen after the check's fixture \(POST \/api\/test\/customers\), an action the owner approves as a journey item, and before any write of the check: runtime evidence of the state that fixture created\. A synthetic starting state was set up for the test\. It is not evidence that the application did anything for a customer\./);
+    assert.match(start.words.join(" "), /^fixture-start, a synthetic starting state: step \d is seen after the check's fixture \(POST \/api\/test\/shop-state\), an action the owner approves as a journey item, and before any write the check declares: runtime evidence of the state that fixture created\. A synthetic starting state was set up for the test\. It is not evidence that the application did anything for a customer\./);
   }
   assert.deepEqual([paidAfter!.seenAt, paidAfter!.writesBefore, paidAfter!.settled], ["after-journey-actions", [6], true]);
   // Without a fixture, a value seen before any write is a starting state that nothing set up: code settles nothing.
@@ -62,7 +62,7 @@ test("each step says in words what supports it and what a person must do", () =>
   // The stricter cutoff the owner approved on 3 December 2026: seen after signing in and adding to the cart, the
   // starting values are no synthetic starting state, and a person records a basis for them.
   assert.deepEqual([paidBefore!.seenAt, paidBefore!.writesBefore, paidBefore!.worked], ["after-setup-actions", [4, 6], []]);
-  assert.match(paidBefore!.words.join(" "), /^Step 7 is seen after the setup actions of steps 4 and 6, before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions\. Code does not settle it\./);
+  assert.match(paidBefore!.words.join(" "), /^Step 7 is seen after steps 4 and 6, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions\. Code does not settle it\./);
   assert.match(paidBefore!.words.join(" "), /A person must record a basis for it from the list/);
   assert.equal(paidBefore!.personMustRecord, true);
   assert.deepEqual([paidAfter!.seenAt, paidAfter!.waitsOn], ["after-journey-actions", 7]);

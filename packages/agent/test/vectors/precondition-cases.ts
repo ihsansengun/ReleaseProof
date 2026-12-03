@@ -5,7 +5,7 @@
 //
 // Each case says, for each `see` step in order: where it is seen (at the starting state, after the setup actions
 // before the check's first sight, or after the journey's own actions), the bases worked out in code ("fixture-start",
-// a synthetic starting state seen before any write, or "witnessed" by the
+// a synthetic starting state seen before any write the check declares, or "witnessed" by the
 // write of a step and an earlier sight), the flags ("another-line:N", "own-expected", "own-quote"), and the outcome
 // ("settled" by code, "person" must record a basis, or "waits-on:N" until step N has a recorded basis).
 import { AFFIRMED, BindingV2, NOTHING_ELSE_GOVERNS } from "../../src/remote/binding-v2.ts";
@@ -20,8 +20,8 @@ const SHOP = `${SHOP_WELCOME}\n\n${SHOP_BLANKET}\n`;
 
 const role = (name: string, kind: "textbox" | "button") => ({ by: "role" as const, role: kind, name });
 type Unit = "plain" | "currency-units" | "currency-hundredths";
-const reading = (value: string, unit: Unit = "plain") => ({ path: "/account", locator: { by: "testid" as const, value }, valueKind: unit === "plain" ? ("number" as const) : ("amount" as const), unit });
-const see = (value: string, shown: string, unit: Unit = "plain") => ({ kind: "see" as const, reading: reading(value, unit), expected: { from: "literal" as const, value: shown } });
+const reading = (value: string, unit: Unit = "plain", path = "/account") => ({ path, locator: { by: "testid" as const, value }, valueKind: unit === "plain" ? ("number" as const) : ("amount" as const), unit });
+const see = (value: string, shown: string, unit: Unit = "plain", path = "/account") => ({ kind: "see" as const, reading: reading(value, unit, path), expected: { from: "literal" as const, value: shown } });
 const PREPARATION = [
   { kind: "open", path: "/login" },
   { kind: "fill", path: "/login", locator: role("Email", "textbox"), value: { from: "fixture", field: "email" } },
@@ -36,12 +36,22 @@ const PAYMENT = [
   { kind: "act", path: "/checkout", locator: role("Pay now", "button"), expects: { write: "one", method: "POST", path: "/checkout" } },
 ];
 const FIXTURE = { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}"}' };
-const PREPARED_FIXTURE = { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}","signedIn":true,"cart":["wool-throw-blanket"]}' };
+// A journey that needs no sign-in. The engine's runner calls a fixture outside any browser and then opens a browser
+// with nothing stored, so a fixture can set state up but cannot sign a browser in: a starting state is seen before
+// any write only where a page shows it without signing in. Here the fixture sets the test's shop state up, a public
+// page (/stats) shows it, and the item is bought as a guest, on its own page, in one write.
+const PUBLIC_FIXTURE = { kind: "fixture", method: "POST", path: "/api/test/shop-state", body: '{"key":"{{key}}"}' };
+const PUBLIC_PAGE = "/stats";
+const GUEST_PAYMENT = [
+  { kind: "open", path: "/buy/wool-throw-blanket" },
+  { kind: "fill", path: "/buy/wool-throw-blanket", locator: role("Card number", "textbox"), value: { from: "literal", text: "4242 4242 4242 4242" } },
+  { kind: "act", path: "/buy/wool-throw-blanket", locator: role("Pay now", "button"), expects: { write: "one", method: "POST", path: "/buy/wool-throw-blanket" } },
+];
 
 /** A sight of a reading: its test id, the value shown, and its unit when it is not a plain number. */
 type Sight = [testId: string, value: string, unit?: Unit];
 /** `then` are further payments, each followed by what is seen after it: several witness windows. */
-type Journey = { id: string; statement: string; expected: string; observed: string; observedUnit?: Unit; before: Sight[]; after: Sight[]; then?: Sight[][]; setup?: unknown; preparedByFixture?: boolean };
+type Journey = { id: string; statement: string; expected: string; observed: string; observedUnit?: Unit; before: Sight[]; after: Sight[]; then?: Sight[][]; setup?: unknown; withoutSignIn?: boolean };
 
 /** A format-2 binding as an approver would sign it, but for its hash of the text shown, which nothing here reads. */
 function bound(criteria: string, statement: string, expected: string, rest: { id: string; setup: unknown; steps: unknown[]; observation: unknown }, quoted = false): BindingV2 {
@@ -60,15 +70,18 @@ function bound(criteria: string, statement: string, expected: string, rest: { id
 
 /**
  * A journey as the shop's are written: sign in and add the item (the setup actions), see the starting values, pay,
- * see what paying did. `preparedByFixture`: a journey whose fixture leaves the customer signed in with the item in
- * the cart, so that its starting values are seen before any write (the account page is opened, nothing more).
+ * see what paying did. `withoutSignIn`: the same readings on a public page after a fixture that sets the state up
+ * (PUBLIC_FIXTURE), and each payment a guest's, in one write: its starting values are seen before any write.
  */
 function journey(criteria: string, one: Journey): BindingV2 {
+  const page = one.withoutSignIn ? PUBLIC_PAGE : "/account";
+  const payment = one.withoutSignIn ? GUEST_PAYMENT : PAYMENT;
+  const sights = (list: Sight[]) => list.map(([testId, value, unit]) => see(testId, value, unit, page));
   return bound(criteria, one.statement, one.expected, {
     id: one.id,
-    setup: one.setup ?? (one.preparedByFixture ? PREPARED_FIXTURE : FIXTURE),
-    steps: [...(one.preparedByFixture ? [{ kind: "open", path: "/account" }] : PREPARATION), ...one.before.map((sight) => see(...sight)), ...PAYMENT, ...one.after.map((sight) => see(...sight)), ...(one.then ?? []).flatMap((sights) => [...PAYMENT, ...sights.map((sight) => see(...sight))])],
-    observation: reading(one.observed, one.observedUnit),
+    setup: one.setup ?? (one.withoutSignIn ? PUBLIC_FIXTURE : FIXTURE),
+    steps: [...(one.withoutSignIn ? [{ kind: "open", path: PUBLIC_PAGE }] : PREPARATION), ...sights(one.before), ...payment, ...sights(one.after), ...(one.then ?? []).flatMap((list) => [...payment, ...sights(list)])],
+    observation: reading(one.observed, one.observedUnit, page),
   });
 }
 
@@ -200,7 +213,7 @@ export function preconditionCases(): PreconditionCase[] {
       expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
     },
     {
-      name: "a heading's figure that happens to equal a precondition: flagged only, never a refusal; a person records a basis for that step alone",
+      name: "a heading's figure that happens to equal a precondition: flagged only, never a refusal; the witnessed step it flags needs a recorded basis of its own",
       criteria: headed("# Release 1, version 2.1, 3 December 2026"),
       binding: journey(headed("# Release 1, version 2.1, 3 December 2026"), WELCOME),
       expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [another-line:1] person"],
@@ -218,7 +231,7 @@ export function preconditionCases(): PreconditionCase[] {
       expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 129 (after journey): [witnessed(write 12, before 9)] [another-line:3] person"],
     },
     {
-      name: "a witness whose value before is flagged waits for that step's recorded basis",
+      name: "a witness whose value before is flagged waits for that step's recorded basis (that value is seen after setup actions here, so it needs one anyway: the case without sign-in below shows the flag alone doing it)",
       criteria: headed("# Release 0, 3 December 2026"),
       binding: journey(headed("# Release 0, 3 December 2026"), WELCOME),
       expected: ["step 7 = 0 (after setup): [] [another-line:1] person", "step 8 = 0 (after setup): [] [another-line:1] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
@@ -332,28 +345,48 @@ export function preconditionCases(): PreconditionCase[] {
       expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 2499 (after journey): [witnessed(write 12, before 9)] [own-quote] person"],
     },
     {
-      name: "a known limit, pinned: a decimal comma (\"24,99\") is read as 24 and 99, so 2499 hundredths charged is not flagged",
+      name: "a known limit, pinned: a decimal comma (\"24,99\") is read as 24 and 99, so 2499 hundredths charged is not flagged, and where its value before is a synthetic starting state code settles it",
       criteria: shopWithDecimalComma,
-      binding: journey(shopWithDecimalComma, { ...WELCOME, id: "welcome-witnessing-amount-decimal-comma", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
-      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 9 = 0 (after setup): [] [] person", "step 13 = 1 (after journey): [witnessed(write 12, before 7)] [] waits-on:7", "step 14 = 2499 (after journey): [witnessed(write 12, before 9)] [] waits-on:9"],
+      binding: journey(shopWithDecimalComma, { ...WELCOME, id: "welcome-witnessing-amount-decimal-comma", withoutSignIn: true, before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["charged", "0", "currency-hundredths"]], after: [["paid-orders-count", "1"], ["charged", "2499", "currency-hundredths"]] }),
+      expected: ["step 2 = 0 (start): [fixture-start] [] settled", "step 3 = 0 (start): [fixture-start] [] settled", "step 4 = 0 (start): [fixture-start] [] settled", "step 8 = 1 (after journey): [witnessed(write 7, before 2)] [] settled", "step 9 = 2499 (after journey): [witnessed(write 7, before 4)] [] settled"],
     },
     {
-      name: "a journey whose fixture prepares the session and the cart: its starting values are seen before any write, a synthetic starting state (fixture-start), and code settles them and the witnessed paid order",
+      name: "a journey that needs no sign-in, after a fixture that sets its state up: its starting values are seen on a public page before any write, a synthetic starting state (fixture-start), and code settles them and the witnessed paid order",
       criteria: SHOP,
-      binding: journey(SHOP, { ...WELCOME, id: "welcome-prepared-by-fixture", preparedByFixture: true }),
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-without-sign-in", withoutSignIn: true }),
       expected: ["step 2 = 0 (start): [fixture-start] [] settled", "step 3 = 0 (start): [fixture-start] [] settled", "step 7 = 1 (after journey): [witnessed(write 6, before 2)] [] settled"],
     },
     {
       name: "a synthetic starting state does not settle a flagged value by itself: a start seen before any write that equals another line's figure",
       criteria: headedZero,
-      binding: journey(headedZero, { ...WELCOME, id: "welcome-prepared-flagged-start", preparedByFixture: true }),
+      binding: journey(headedZero, { ...WELCOME, id: "welcome-without-sign-in-flagged-start", withoutSignIn: true }),
       expected: ["step 2 = 0 (start): [fixture-start] [another-line:1] person", "step 3 = 0 (start): [fixture-start] [another-line:1] person", "step 7 = 1 (after journey): [witnessed(write 6, before 2)] [] waits-on:2"],
     },
     {
       name: "no fixture: a value seen before any write is a starting state, but nothing a fixture created, and code settles nothing",
       criteria: SHOP,
-      binding: journey(SHOP, { ...WELCOME, id: "welcome-in-a-new-browser", setup: { kind: "fresh-browser" }, preparedByFixture: true }),
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-in-a-new-browser", setup: { kind: "fresh-browser" }, withoutSignIn: true }),
       expected: ["step 2 = 0 (start): [] [] person", "step 3 = 0 (start): [] [] person", "step 7 = 1 (after journey): [witnessed(write 6, before 2)] [] waits-on:2"],
+    },
+    // The flag alone, where everything else is settled: a witnessed value that is another line's figure, or the
+    // check's own expected value, stays with a person while the value before it is settled in code.
+    {
+      name: "a witnessed reciprocal pair without sign-in: the purchase points seen 0 then 129 are witnessed from a settled starting state, and 129 is still a person's, for it is the figure line 3 states",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...reciprocal, id: "welcome-witnessing-purchase-points-without-sign-in", withoutSignIn: true }),
+      expected: ["step 2 = 0 (start): [fixture-start] [] settled", "step 3 = 0 (start): [fixture-start] [] settled", "step 4 = 0 (start): [fixture-start] [] settled", "step 8 = 1 (after journey): [witnessed(write 7, before 2)] [] settled", "step 9 = 129 (after journey): [witnessed(write 7, before 4)] [another-line:3] person"],
+    },
+    {
+      name: "a mirror element without sign-in: a balance seen 0 then 100 is witnessed from a settled starting state, and 100 is still a person's, for it is the check's own expected value",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-with-balance-mirror-without-sign-in", withoutSignIn: true, before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["loyalty-balance", "0"]], after: [["paid-orders-count", "1"], ["loyalty-balance", "100"]] }),
+      expected: ["step 2 = 0 (start): [fixture-start] [] settled", "step 3 = 0 (start): [fixture-start] [] settled", "step 4 = 0 (start): [fixture-start] [] settled", "step 8 = 1 (after journey): [witnessed(write 7, before 2)] [] settled", "step 9 = 100 (after journey): [witnessed(write 7, before 4)] [own-expected] person"],
+    },
+    {
+      name: "several witness windows without sign-in: a chain of witnesses from a settled starting state is settled link by link, and a sight two writes back witnesses nothing",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-paid-twice-without-sign-in", withoutSignIn: true, before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["points-balance", "0"]], after: [["paid-orders-count", "1"]], then: [[["paid-orders-count", "2"], ["points-balance", "229"]]] }),
+      expected: ["step 2 = 0 (start): [fixture-start] [] settled", "step 3 = 0 (start): [fixture-start] [] settled", "step 4 = 0 (start): [fixture-start] [] settled", "step 8 = 1 (after journey): [witnessed(write 7, before 2)] [] settled", "step 12 = 2 (after journey): [witnessed(write 11, before 8)] [] settled", "step 13 = 229 (after journey): [] [] person"],
     },
   ];
 }
