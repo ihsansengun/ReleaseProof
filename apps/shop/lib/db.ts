@@ -29,6 +29,14 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS order_items (
+  order_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  price_cents INTEGER NOT NULL,
+  quantity INTEGER NOT NULL,
+  PRIMARY KEY (order_id, product_id)
+);
 CREATE TABLE IF NOT EXISTS payment_events (
   event_id TEXT PRIMARY KEY,
   order_id INTEGER NOT NULL,

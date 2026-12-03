@@ -55,9 +55,9 @@ export function deleteCustomerByEmail(email: string): void {
     | undefined;
   if (!row) return;
   const d = db();
-  d.prepare(
-    "DELETE FROM payment_events WHERE order_id IN (SELECT id FROM orders WHERE customer_id = ?)",
-  ).run(row.id);
+  for (const table of ["payment_events", "order_items"]) {
+    d.prepare(`DELETE FROM ${table} WHERE order_id IN (SELECT id FROM orders WHERE customer_id = ?)`).run(row.id);
+  }
   for (const table of ["cart_items", "orders", "loyalty_transactions"]) {
     d.prepare(`DELETE FROM ${table} WHERE customer_id = ?`).run(row.id);
   }
@@ -136,6 +136,11 @@ export function checkout(customerId: number, cardNumber: string): CheckoutResult
     .prepare("INSERT INTO orders (customer_id, total_cents, status) VALUES (?, ?, 'pending')")
     .run(customerId, cart.subtotalCents);
   const orderId = Number(res.lastInsertRowid);
+  // What the order holds, as it was when it was placed: the cart's lines, kept with the order.
+  const line = db().prepare(
+    "INSERT INTO order_items (order_id, product_id, name, price_cents, quantity) VALUES (?, ?, ?, ?, ?)",
+  );
+  for (const l of cart.lines) line.run(orderId, l.productId, l.name, l.priceCents, l.quantity);
 
   if (cardNumber.replace(/\D/g, "") !== SUCCESS_CARD) {
     db().prepare("UPDATE orders SET status = 'payment_failed' WHERE id = ?").run(orderId);
@@ -199,5 +204,54 @@ export function getAccount(customerId: number) {
   const orders = d
     .prepare("SELECT id, total_cents AS totalCents, status FROM orders WHERE customer_id = ? ORDER BY id")
     .all(customerId) as { id: number; totalCents: number; status: string }[];
-  return { balance: balance.balance, transactions, orders };
+  return { balance: balance.balance, transactions, orders, latestPaid: getLatestPaidOrder(customerId) };
 }
+
+export type PaidOrderSummary = {
+  /** How many of the customer's orders are paid. */
+  paidOrders: number;
+  id: number;
+  totalCents: number;
+  lines: { productId: number; name: string; quantity: number }[];
+  /** The points credited to the customer for this order, as recorded, by reason. */
+  purchasePointsCredited: number;
+  welcomePointsCredited: number;
+};
+
+/** The customer's paid order with the highest order number (the one placed last of those paid): what it holds and the points recorded as credited for it, or null. */
+export function getLatestPaidOrder(customerId: number): PaidOrderSummary | null {
+  const d = db();
+  const paid = d
+    .prepare("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status = 'paid'")
+    .get(customerId) as { n: number };
+  const order = d
+    .prepare(
+      "SELECT id, total_cents AS totalCents FROM orders WHERE customer_id = ? AND status = 'paid' ORDER BY id DESC LIMIT 1",
+    )
+    .get(customerId) as { id: number; totalCents: number } | undefined;
+  if (!order) return null;
+  const lines = d
+    .prepare("SELECT product_id AS productId, name, quantity FROM order_items WHERE order_id = ? ORDER BY product_id")
+    .all(order.id) as { productId: number; name: string; quantity: number }[];
+  const credited = (reason: string) =>
+    (
+      d
+        .prepare("SELECT COALESCE(SUM(points), 0) AS points FROM loyalty_transactions WHERE order_id = ? AND reason = ?")
+        .get(order.id, reason) as { points: number }
+    ).points;
+  return {
+    paidOrders: paid.n,
+    id: order.id,
+    totalCents: order.totalCents,
+    lines,
+    purchasePointsCredited: credited("purchase"),
+    welcomePointsCredited: credited("welcome"),
+  };
+}
+
+/** A name as a test id, the same on every page: lower case words joined by hyphens, with nothing else in it. */
+export const slug = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z]+/g, "-")
+    .replace(/^-|-$/g, "");
