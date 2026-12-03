@@ -501,6 +501,11 @@ owner's words, from messages to the working session, also recorded on RPAI-33.
 
 | Date | Question | Decision |
 | --- | --- | --- |
+| 3 Dec 2026 (later) | The shop README's requirement lines of #107 and #109 | Approved by the owner in a message to the working session: "I approve the exact four README requirement changes from PRs #107 and #109 for the synthetic shop. Record this owner decision and use the project's proper requirements-approval process. Do not represent approval as evidence that implementation passed." The four: the three lines of #107 (an order keeps what it held; the account overview shows the latest paid order; `GET /api/account` also returns the latest paid order) and the one line of #109 (the account overview also shows the points credited in all, by reason). The proper record is the owner's own `/releaseproof approve-requirements <commit> <change hash>` comment on each pull request, posted from the owner's GitHub account: an AI agent cannot post it for them. An approved requirement is not evidence that the shop meets it. |
+| 3 Dec 2026 (later) | Preconditions taken from another statement, in general | Keep the specific refusals of the rejected shop and dogfooding checks. No blanket, product-wide ban on checks that reference other observations. The general rule: "every precondition must be independently supported by approved setup actions or permitted runtime evidence. Another requirement's expected answer alone is not proof that a precondition holds." A general safeguard is to be designed and independently reviewed, without breaking legitimate existing checks. |
+| 3 Dec 2026 (later) | What a journey's approval page shows | Every setup action, field, value source, button press, expected write and check, each listed; nothing pre-approved. |
+| 3 Dec 2026 (later) | The dogfooding harness | Move it away from the rejected reciprocal-precondition checks, without weakening its existing security or failure scenarios. |
+| 3 Dec 2026 (later) | What the checkout journey must show | Correct shop: 129 purchase points and 100 welcome points. Planted fault: 130 purchase points, so the purchase check fails, while the independently established welcome-bonus check still holds. Then model-driven testing for the competition (paid calls still need the final spending approval). |
 | 3 Dec 2026 | Whose approvals are real | A genuine local owner account for the owner's own approvals (dashboard #48). `owner-a@releaseproof.test` is for clearly labelled synthetic test fixtures only, and seeded approvals are never attributed to the owner. |
 | 3 Dec 2026 | The shop checks' reciprocal preconditions | Rejected. "Each check must have independently justified preconditions based on approved requirements and observable application state. For the welcome bonus, verify a first simulated paid order occurred. For blanket purchase points, verify the relevant order and its contents. Do not treat labels displaying 100 and 129 as proof that the awards were credited." Applied in dashboard #49. |
 | 3 Dec 2026 | The model proposer | Approved to implement with Claude Sonnet 5.5, at most $0.50 per run and two runs, $1.00 combined, behind an explicit owner-supplied approval file bound to the model, target, criteria hash, inventory hash and budget; local synthetic data only; no hosted execution (built in #106). |
@@ -518,8 +523,16 @@ owner's approval is never simulated or attributed to a fixture; no paid model ca
 production migration without separate approval.
 
 **Not decisions, and so not blockers:** the owner's own acts of approval (a criteria revision, a check, a
-journey, the shop README's new requirement lines of #107 through `/releaseproof approve-requirements`). They
-are asked for when the thing to approve exists, shown word for word, and are never made on the owner's behalf.
+journey, a requirement change through `/releaseproof approve-requirements`). They are asked for when the thing
+to approve exists, shown word for word, and are never made on the owner's behalf.
+
+**A gap in how requirement changes were merged, and the rule from now on.** A requirement document on the
+default branch is the protected revision the QA stage trusts. #107 was merged by the working session on green CI
+before the owner had approved its README lines (the owner approved them afterwards, above), so for a time those
+lines stood as protected text that no owner had approved. Following the owner's instruction to use the proper
+process, a pull request that changes a document a manifest lists (`docs:`) is not merged by the working session
+until the owner's `/releaseproof approve-requirements` comment for its change, as it stands, is on the pull
+request. For #107, already merged, the owner's comment on it is the record after the fact.
 
 ## Decisions the owner has made, in detail (earlier entries)
 
