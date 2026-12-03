@@ -67,11 +67,11 @@ trusted (below).
 
 | Field | Meaning |
 | --- | --- |
-| `version` | `1`. |
+| `version` | `2`. The engine writes no other. (Until 3 December 2026 it wrote `1`: the same block without `observedValue`. A reader that knows only `1` refuses a block of `2`, and must not read it as one.) |
 | `trusted` | **`false`, always, for now.** Nothing in the engine can write another value. |
 | `standing` | `all-verified` (at least one check, and every one verified), `some-failed` (at least one failed) or `unverified` (anything else, an empty run included). |
 | `sets[]` | `{ snapshotId, snapshotSha256, bindingsSha256, bindingFormatVersion, bindingCount }`: each signed set, by its hashes. In the sequence of `snapshotId`. |
-| `checks[]` | `{ snapshotId, bindingId, bindingSha256, bindingFormatVersion, outcome, reason?, contradictionSeen }`. One for every binding of every set. `outcome` is `verified`, `failed` or `unverified`; `reason` is present exactly when it is `unverified`, and is one of the runner's fixed reasons or `not-carried-out`. In the sequence of `snapshotId`, then `bindingId`. |
+| `checks[]` | `{ snapshotId, bindingId, bindingSha256, bindingFormatVersion, outcome, reason?, contradictionSeen, observedValue? }`. One for every binding of every set. `outcome` is `verified`, `failed` or `unverified`; `reason` is present exactly when it is `unverified`, and is one of the runner's fixed reasons or `not-carried-out`; `observedValue` is present exactly when it is `verified` or `failed` (below). In the sequence of `snapshotId`, then `bindingId`. |
 | `counts` | `{ total, verified, failed, unverified }`, of `checks`. |
 
 What a reader must hold to:
@@ -88,6 +88,24 @@ What a reader must hold to:
   whatever now has the same name.
 - `contradictionSeen` in a check that is `unverified` is "a contradiction
   was seen, preconditions not established". It is not a failure.
+- `observedValue` is the number the check's own approved element showed at
+  its final readings, in the browser that reaches nothing but the target, as
+  the engine's strict reading of numbers read it: a string in one plain
+  decimal spelling (`^-?(0|[1-9][0-9]*)(\.[0-9]{2})?$`, at most 64
+  characters, never `-0`; two digits after the point exactly for an amount
+  in units, none otherwise). No separator, unit, currency sign or space.
+  In a `verified` check it is the binding's expected value in that spelling;
+  in a `failed` one it is the other value every final reading showed, and
+  `contradictionSeen` is `true`. A check that is `unverified` (a reading
+  that was not made, or was not a number, included) carries none. It is never
+  page text, a label, a value seen in a condition on the way, or anything a
+  recording or a model gave. The engine refuses a record that breaks any of
+  this, and never cuts a value. A number is read only while it is legible (at
+  most 40 letters drawn), and a check whose number would be longer than 64
+  characters says nothing (`reading-not-a-number`) without making the run an
+  error, so no record carries one. That a verified
+  value is the expected one is held against the binding when the checks are
+  counted: the block alone carries no expected value.
 - The engine writes this block only in the shape its own counting gives, and
   consistent with itself. A record whose block is anything else (it says it
   is trusted, its counts or standing are not those of its checks, a check or

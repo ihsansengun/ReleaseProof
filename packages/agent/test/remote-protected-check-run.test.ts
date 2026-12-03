@@ -197,18 +197,19 @@ test("a remote run carries its approved checks out for real, after its scenarios
     assert.equal(result.executionStatus, "completed");
     assert.equal("endedEarly" in result, false);
     assert.doesNotMatch(text + readFileSync(path.join(dir, "remote-run.json"), "utf8"), /"(trusted|verdictsTrusted)":\s*true/);
-    const outcomes = result.approvedChecks!.checks.map((check) => [check.outcome, check.reason, check.contradictionSeen]);
+    const outcomes = result.approvedChecks!.checks.map((check) => [check.outcome, check.reason, check.contradictionSeen, check.observedValue]);
     const journey = requests.filter((request) => request.includes("/journey/"));
     if (can) {
       // The first journey is as approved. The second finds one purchase already made: a precondition is unmet,
-      // which says nothing of the requirement and is no failure.
-      assert.deepEqual(outcomes, [["verified", undefined, false], ["unverified", "condition-not-met", false]]);
+      // which says nothing of the requirement and is no failure. The first carries the number it read; the second
+      // carries none, not even the one its unmet condition showed.
+      assert.deepEqual(outcomes, [["verified", undefined, false, "100"], ["unverified", "condition-not-met", false, undefined]]);
       assert.equal(result.approvedChecks!.standing, "unverified");
       assert.deepEqual(result.approvedChecks!.counts, { total: 2, verified: 1, failed: 0, unverified: 1 });
       assert.equal(journey.filter((request) => request === "POST /journey/purchase").length, 1, "the application took one purchase, the first check's");
     } else {
       // No other browser is tried: the checks say nothing, and nothing of theirs reached the application.
-      assert.deepEqual(outcomes, [["unverified", "browser-not-had", false], ["unverified", "browser-not-had", false]]);
+      assert.deepEqual(outcomes, [["unverified", "browser-not-had", false, undefined], ["unverified", "browser-not-had", false, undefined]]);
       assert.deepEqual(journey, []);
       assert.notEqual(result.verdict, "errored");
     }
