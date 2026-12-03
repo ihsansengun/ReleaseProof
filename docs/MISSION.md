@@ -291,6 +291,14 @@ request's successive revisions, with the same outcomes.
 
 ## Remaining plan, in order
 
+**Now (the owner's priority, 3 December 2026):** the first complete, human-approved checkout journey on the
+synthetic shop, by Option A of the decision record: the dashboard shows each action, input source, expected
+write and verification check of the journey for the owner to approve; the engine carries the approved
+journey out in its isolated browser through the shop's own pages; it is shown on the shop as it is and on
+the planted points fault. The dashboard's import form applies the owner command's validation, and the
+dogfooding checks lose their reciprocal preconditions. Trusted verdicts stay disabled. Then the paid model
+proposes checks for the journey's pages, once the owner approves the spending.
+
 1. The shop demonstration as a repeatable script (done, #67), and the whole chain from a signed approval to a
    signed result (done, #74).
 2. The protected path over https (done, #72: three parts together against stand-in applications; the shop
@@ -485,7 +493,35 @@ since. Nobody has proposed any of it, none of it is started, and it is the owner
 Not carried into the list of gates above: the review's shorter list of things that "should" be fixed. Some of it is done in
 the dashboard changes of the table above; it was not gone through item by item for this record.
 
-## Decisions the owner still has to make
+## The owner's decision record (settled: not to be put to the owner again)
+
+Each entry is settled. It is not to be presented to the owner as open, or as a blocker, unless genuinely new
+information changes it; if it does, the new information is stated with the question. Quotations are the
+owner's words, from messages to the working session, also recorded on RPAI-33.
+
+| Date | Question | Decision |
+| --- | --- | --- |
+| 3 Dec 2026 | Whose approvals are real | A genuine local owner account for the owner's own approvals (dashboard #48). `owner-a@releaseproof.test` is for clearly labelled synthetic test fixtures only, and seeded approvals are never attributed to the owner. |
+| 3 Dec 2026 | The shop checks' reciprocal preconditions | Rejected. "Each check must have independently justified preconditions based on approved requirements and observable application state. For the welcome bonus, verify a first simulated paid order occurred. For blanket purchase points, verify the relevant order and its contents. Do not treat labels displaying 100 and 129 as proof that the awards were credited." Applied in dashboard #49. |
+| 3 Dec 2026 | The model proposer | Approved to implement with Claude Sonnet 5.5, at most $0.50 per run and two runs, $1.00 combined, behind an explicit owner-supplied approval file bound to the model, target, criteria hash, inventory hash and budget; local synthetic data only; no hosted execution (built in #106). |
+| 3 Dec 2026 | How a shop check gets its paid order | **Option A.** "Use the actual customer-facing shop pages: create a synthetic customer, sign in, add the Wool Throw Blanket, complete simulated checkout and verify the recorded purchase and points." Not a test-only setup that writes the order. |
+| 3 Dec 2026 | When the paid model is asked | "Wait until the journey is ready and meaningful checks can be proposed. No paid calls are authorised yet." The final spending approval is asked for then, with the exact command and the verified cost controls, and not before. |
+| 3 Dec 2026 | The dashboard's import form | "Apply the same validation to the import form and backend as the owner command. Rejected reciprocal-precondition checks must not become approvable through another entry point." |
+| 3 Dec 2026 | Dogfooding statements 1 and 2 | "Remove reciprocal preconditions. Each check must depend on independently established, approved conditions. If those conditions cannot be established, leave the check Unverified rather than inventing a replacement." |
+| 3 Dec 2026 | Dogfooding statements 8 and 9 | Statement 8 stays Unverified, not reinterpreted; statement 9 is not approved. |
+| 3 Dec 2026 | The 129 points | 129 is the Wool Throw Blanket's purchase award, excluding the 100-point first-order welcome bonus; an eligible first paid order of the blanket alone earns 229 in all. The two shop statements stay as approved, word for word. |
+| 3 Dec 2026 | Where real approvals are made | Local Supabase on the owner's own machine, through the dashboard. The owner's approval is never simulated. No hosted migrations, Fly.io spending or paid-model calls. |
+| 2 Dec 2026 | Journeys | Drafting covers pages reached directly; a journey (setup, fill, act) needs a person's explicit approval, of each action, input source, expected write and verification check. |
+
+Standing, whatever the entries above say: trusted verdicts stay disabled; an AI agent cannot approve; the
+owner's approval is never simulated or attributed to a fixture; no paid model call, hosted execution or
+production migration without separate approval.
+
+**Not decisions, and so not blockers:** the owner's own acts of approval (a criteria revision, a check, a
+journey, the shop README's new requirement lines of #107 through `/releaseproof approve-requirements`). They
+are asked for when the thing to approve exists, shown word for word, and are never made on the owner's behalf.
+
+## Decisions the owner has made, in detail (earlier entries)
 
 - **Decided, 3 December 2026** (the owner's message after the first dogfooding run):
   - "I confirm that 129 points is the Wool Throw Blanket's purchase award, excluding the 100-point first-order
