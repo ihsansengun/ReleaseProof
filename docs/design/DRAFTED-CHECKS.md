@@ -670,7 +670,11 @@ puts the key's value in the arguments of `env`: on Linux every account can
 read a process's arguments (`/proc/<pid>/cmdline`), and exec auditing
 (auditd, eBPF tools, the endpoint security of a managed Mac) records them,
 often off the machine. Two forms keep it off any command line, and both
-were checked to give the command exactly the three names:
+were checked to give the command exactly the three names from an ordinary
+environment. Where the shell was started with a name that is not a shell
+variable's (one with a `-` in it, say) or with an exported variable marked
+read-only, the bash form cannot remove it; the command is then refused, the
+name said, and nothing is sent:
 
 - **The key stays in the shell's environment** (bash), started from
   `packages/agent`:

@@ -89,8 +89,12 @@ test("the instructions forbid a value of the model's own, allow a journey only a
 test("the instructions tell the model what the engine keeps: only a value the checked line states lets a check be proposed", () => {
   // The engine's rule (propose.ts): a condition's value stands only if the quoted line states it.
   assert.deepEqual([...CONDITION_VALUES_THAT_STAND], ["quote"]);
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /\{"from":"quote","number":n\} when the checked line itself states it\. Only such a check can be proposed\./);
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /A value another line of the criteria text states \(\{"from":"line",[^)]*\) is that statement's expected answer, not proof of the page's starting state, and a value of your own \(\{"from":"literal"\}\) is a guess: a check with either is not proposed, it waits for a person to state the value\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /\{"from":"quote","number":n\}, where n is another number the checked line itself states, as the state the page is in before the value it reads, never the number the check reads and never another answer the line expects\. Only such a check can be proposed\./);
+  // A line that states one number has no condition of its own: the model is not steered to see that number on another
+  // element (a mirror element, docs/design/PRECONDITION-SUPPORT.md), which could only turn a real failure into unverified.
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Where the checked line states no such number, propose no check for it: say so in "notProposed" with "no-condition-value"\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /A value another line of the criteria text states \(\{"from":"line",[^)]*\) is that statement's expected answer, and a value of your own \(\{"from":"literal"\}\) is a guess: a check with either is not proposed, it waits for a person to state the value\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Never invent a value: the only values are the numbers the checked line states\./);
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /where the input says "strict": true, no number is shown at all/);
 });
 
