@@ -86,10 +86,13 @@ const USAGE = `Usage:
         journey ran to its end (every step done, the check verified or
         failed), the listed pages are opened, each with a plain read, in
         the browser context that journey ran in, so signed in if it signed
-        in. Nothing that holds a value of the check's fixture or a text it
-        typed is listed (counted instead); other words a signed-in page
-        shows are. The check can lose its verdict for what a page sends
-        that the page does not account for, and never gain one; where
+        in. What holds a value of the check's fixture or a text it typed
+        is left out (counted instead) as far as a filter of known values
+        can: docs/check-runner.md says what it misses. Other words a
+        signed-in page shows are listed. What the file may be used for
+        beyond this machine is the owner's open decision (D1). The check
+        can lose its verdict for what a page sends that the page does not
+        account for, and never gain one; where
         every page accounts for itself, the check, its record and the
         result are what they would be without it. The list is bound to the
         run and to that check by its hash, and written to the file, which
@@ -684,7 +687,7 @@ async function main(): Promise<number> {
       }
       console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own.");
       // Said, and decided by nobody here: whether such an inventory may be sent to a paid model is the owner's open decision.
-      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the context it ran in. Values of the check's fixture answer and texts it typed were left out of it; other words of the synthetic fixture account's own details that a page behind a sign-in shows (a name the application keeps, for one) can be in it as words near an element. Whether such an inventory may be sent to a paid model is an open decision of the owner's (D1). The approval would bind the inventory's SHA-256, which covers the journey.");
+      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can: a value split inside a word across elements, glued to other letters, spread over more than 512 characters where a text is cut, or shown in another encoding or spelling can remain; and other words of the synthetic fixture account's own details that a page behind a sign-in shows (a name the application keeps, for one) can be in it as words near an element. What the file may be used for beyond this machine, sending it to a paid model among them, is an open decision of the owner's (D1). The approval would bind the inventory's SHA-256, which covers the journey.");
       console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
       return 0;
     }

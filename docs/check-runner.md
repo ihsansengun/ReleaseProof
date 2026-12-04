@@ -760,10 +760,13 @@ answer held more than 1,000 values or was nested deeper than 16
 run's either way. A file that could not be written whole is removed (one
 that was there already is never touched).
 
-**What the journey used is left out.** The check holds every value of its
-fixture's answer (each string and number in it) and every text it typed.
-The pages are handed a test of whether a text holds one of those values,
-never the values (`packages/agent/src/remote/journey-values.ts`).
+**What the journey used is filtered out, as far as a filter can.** This is
+a best-effort filter of the values the journey is known to have used, not
+a guarantee that the file holds nothing of the account. The check holds
+every value of its fixture's answer (each string and number in it) and
+every text it typed. The pages are handed a test of whether a text holds
+one of those values, never the values
+(`packages/agent/src/remote/journey-values.ts`).
 
 - *The comparison.* Value and text are both put in one Unicode form
   (NFKC), case-folded, and stripped of everything that is not a letter or
@@ -772,8 +775,17 @@ never the values (`packages/agent/src/remote/journey-values.ts`).
   written as `#`, as the file writes a page's text. A value of four
   characters or more in that form is looked for anywhere in the text; a
   shorter one as a whole word, or words standing next to each other
-  (`Amy` in `Hi, AMY!` and in `A<b>my</b>`, not in `Amyloid`). It finds
-  more than the value; that is meant.
+  (`Amy` in `Hi, AMY!` and in `A<b>my</b>`, not in `Amyloid`).
+- *Parts of a value.* Each value is also split at every character that
+  is not a letter or a digit, and each part of three characters or more
+  is looked for as a whole word (six or more: anywhere, too). So
+  `zebracorn@example.test` is also looked for as `zebracorn`, `example`
+  and `test`, and a value a page shows in pieces, one per element, is
+  found in each piece that is a whole part of it. A text with such a word
+  in it is left out whether it shows the value or not.
+- *Numbers.* A value or part that is nothing but numbers (`0`, `42`,
+  `100`) is not looked for: the file writes no number, only `#`.
+- It finds more than the values; that is meant.
 - *Before anything is cut.* The page's reader hands back every text it
   cuts 512 characters longer than it keeps, on the side it cuts it on (the
   margin is the one number it is given; it is given no value), and the
@@ -788,21 +800,36 @@ never the values (`packages/agent/src/remote/journey-values.ts`).
   handed back and as kept, and its locator and nearby text as written. A
   title is blanked if it holds one, as the page had it or as it is
   written.
+- *Elements apart.* The page's reader joins the text nodes of an element
+  as they stand, so `<span>Amy</span><span>Lee</span>` is `AmyLee` in the
+  file, as before. For the test alone, it also hands back each text with
+  a space between every two text nodes (`Amy Lee`), so the words of
+  elements next to each other are words apart there; both are tested.
+  What is written, and the hashes, do not change.
 
 Each page says how many of its texts were left out
 (`skippedJourneyValue`, a number, on every page of such an inventory;
-hashed only where it is there). Also not caught: a value shown with more
-than 512 characters of other text inside it at a cut; a value shorter than
-four characters glued to other letters (`asAmy`); a value the page shows
-in a form other than its own letters (another encoding, a transliteration,
-a number written in words). An element whose words hold a number that is
-one of the fixture's values is left out, though the number itself would
-be written as `#`. **Not covered:** words the
-application shows that were neither typed by the check nor in its
-fixture's answer: a display name kept by the application for a seeded
-account, for one, is listed like any other words. Whether an inventory
-holding such words may be sent to a paid model is the owner's open
-decision D1, and it is not decided here.
+hashed only where it is there).
+
+**What the filter does not catch.**
+
+- a value split inside a word across elements: in
+  `<span>zebra</span><span>corn</span>` the element holding both is left
+  out, each span alone is listed;
+- a value glued to other letters inside one text node, where it is
+  shorter than four characters (`asAmy`) or the part of it that is glued
+  is shorter than six (`mytest` for `zebracorn@example.test`);
+- a value spread over more than 512 characters of other text where a text
+  is cut;
+- a value the page shows in another encoding, or transliterated, or in
+  other words (a number written out);
+- any text the application shows that the journey did not type and its
+  fixture's answer does not hold: a display name the application keeps
+  for the seeded account, for one, is listed like any other words.
+
+What the file may be used for beyond the local machine, sending it to a
+paid model among them, is the owner's open decision D1, and it is not
+decided here.
 
 **What it changes of the check.** Each page is held as above (a write is
 held and not sent and ends that page; other hosts are blocked; nothing is

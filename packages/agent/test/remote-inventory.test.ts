@@ -243,7 +243,11 @@ test("a journey's values are compared as letters and digits only, in one form an
   for (const separator of ["", " ", "\n", "\u00a0", " | ", "\u200b", ".", "-", "\t \t", "\u2028"]) {
     for (const text of [`Jane${separator}Fixture`, `JANE${separator}FIXTURE`, `jane${separator}fixture`, `Signed in as jAnE${separator}fIxTuRe, welcome`]) assert.equal(test(text), true, JSON.stringify(text));
   }
-  assert.equal(test("re@example.test"), false, "a part of a value is not the value: the margin is what keeps a part from being written");
+  // A part of a value between characters that are not letters or digits, three characters or more, as a whole
+  // word ("example", "test", "fixture"); six or more, anywhere too. A piece of one inside a word is not looked for:
+  // the margin is what keeps such a piece from being written.
+  for (const text of ["re@example.test", "an example", "TEST", "fixture-free", "Fixtures", "the jane way"]) assert.equal(test(text), true, text);
+  for (const text of ["ure@exam", "testing", "janet", "xamp"]) assert.equal(test(text), false, text);
   assert.equal(test("Ｊａｎｅ Ｆｉｘｔｕｒｅ"), true);
   assert.equal(test("i̇stanbul and İSTANBUL"), true);
   // A short one: as whole words, joined or not, never inside a word.
@@ -253,8 +257,12 @@ test("a journey's values are compared as letters and digits only, in one form an
   // neither, and is found once it is written, as "KQ # X": what is written is tested too.)
   for (const text of ["ab12", "AB12", "code ab12 here", "ab #", "AB 99", "ab#", "Kq7x", "Kq#x", "KQ # X", "kq x"]) assert.equal(test(text), true, text);
   for (const text of ["abc", "lab 13", "kqxz"]) assert.equal(test(text), false, text);
-  // A number alone, as typed; nothing of it is ever written but "#". A value with no letter or digit is not looked for.
-  assert.equal(test("Order 12345"), true);
+  // A value, or a part of one, that is nothing but numbers is not looked for: the file writes none, only "#". Nor
+  // is a value with no letter or digit.
+  for (const text of ["Order 12345", "12345", "Total 12 345"]) assert.equal(test(text), false, text);
+  assert.equal(journeyValueTest(["0", "42", "100", "٤٢", "Ⅻ", "一二"])!("0 items, 42 left, 100%, ٤٢, 一二"), false);
+  assert.equal(journeyValueTest(["Unit 42"])!("Unit 7"), true, "a value's words are looked for, its numbers are not");
+  assert.equal(journeyValueTest(["42-100", "7 500,25"])!("42 to 100, then 42-100 and 7 500,25"), false);
   assert.equal(test("!!"), false);
   assert.equal(test(""), false);
   // A value longer than the longest that can be held against a page's text gives no test at all.
@@ -315,7 +323,8 @@ test("after a journey, nothing that holds a value the journey used is listed, ho
   // None of it is anywhere in the file, in any case or spacing: not in a locator, a title or a text.
   const file = JSON.stringify(inventory);
   for (const value of [/jane\W*fixture/i, /example\W*test/i, /gift\W*wrap/i, /rose\W*street/i]) assert.doesNotMatch(file, value);
-  assert.equal(journeyValueIn(file), false);
+  // (Of what pages wrote: the origin is the target's, and "app.example" holds a part of the email's domain.)
+  assert.equal(journeyValueIn(JSON.stringify(inventory.pages)), false);
   // The page was asked with numbers only, the margin among them: nothing of a value is handed to it.
   assert.deepEqual(questions, [[SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs, JOURNEY_TEXT_MARGIN]]);
 

@@ -362,6 +362,10 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, 
     }
     return false;
   };
+  // The texts of the element under way as they are with a space between every two text nodes, where that is not
+  // as they are kept (with a margin only): for the test of a journey's values alone, so that the words of elements
+  // that stand next to each other are words apart there ("Amy" and "Lee" of two spans). Never kept.
+  let apart = [];
   // A text is kept to "most" characters from its start (or, "fromEnd", from its end), and handed back "widen"
   // characters longer on the side it is cut on (above). With a margin, a text that is cut short anywhere else where
   // that could fall inside what is handed back (a text node too long to be taken whole, or more text nodes than are
@@ -370,12 +374,16 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, 
     if (!node) return "";
     const wide = most + widen;
     let held = "";
+    // The same, with a space before every text node; and how many text nodes with words were taken. What is kept of it
+    // is as long as what is kept above, and one more for each text node after the first (a space each, at most).
+    let spaced = "";
+    let pieces = 0;
     // Where in what is held the last text node that was cut short begins, or -1; and whether the walk stopped with text nodes left.
     let cutAt = -1;
     let left = false;
     const take = (textNode) => {
       const data = dataOf(textNode);
-      if (!/\\S/.test(data)) { held += " "; return; }
+      if (!/\\S/.test(data)) { held += " "; spaced += " "; return; }
       const parent = parentElementOf(textNode);
       const drawnIn = above(textNode);
       if (!parent || !drawnIn || typeOf(drawnIn) !== 1 || !shown(drawnIn) || !visible(parent) || folded(textNode)) return;
@@ -386,7 +394,10 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, 
       for (let index = 0; index < rects.length && index < 8 && !drawn; index++) drawn = rects[index].width > 0 && rects[index].height > 0 && rects[index].right + scrollX > 0 && rects[index].bottom + scrollY > 0;
       if (!drawn) return;
       if (data.length > wide * 4) cutAt = held.length;
-      held += fromEnd ? data.slice(-wide * 4) : data.slice(0, wide * 4);
+      const piece = fromEnd ? data.slice(-wide * 4) : data.slice(0, wide * 4);
+      held += piece;
+      spaced += " " + piece;
+      pieces += 1;
     };
     const kind = typeOf(node);
     if (kind === 3) take(node);
@@ -399,7 +410,14 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, 
     const one = held.replace(/\\s+/g, " ").trim();
     if (widen > 0 && !fromEnd && (left || cutAt >= 0) && one.length <= wide) return "";
     if (widen > 0 && fromEnd && (left || (cutAt >= 0 && held.slice(cutAt).replace(/\\s+/g, " ").trim().length <= wide))) return "";
-    return fromEnd ? one.slice(-wide) : one.slice(0, wide);
+    const kept = fromEnd ? one.slice(-wide) : one.slice(0, wide);
+    if (widen > 0) {
+      const two = spaced.replace(/\\s+/g, " ").trim();
+      const longer = wide + Math.max(0, pieces - 1);
+      const tested = fromEnd ? two.slice(-longer) : two.slice(0, longer);
+      if (tested !== kept && !apart.includes(tested)) apart.push(tested);
+    }
+    return kept;
   };
   const out = { title: String(titleOf(doc) || "").slice(0, 2000 + widen), candidates: [], more: false };
   const HEAD = "h1, h2, h3, h4, h5, h6, legend, caption, [role=heading]";
@@ -500,6 +518,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, 
       else if (tag === "input") role = has(el, "list") ? "combobox" : (BY_TYPE[type] || "textbox");
     }
     const field = kind === "field";
+    apart = [];
     // What it holds as words of its own: of a field, nothing, whatever kind of field it is.
     const own = field ? "" : tag === "input" ? (PRESSED.includes(type) && type !== "image" ? said(el, "value") : "") : words(el, 200);
     let name = byIds(attr(el, "aria-labelledby")) || said(el, "aria-label");
@@ -510,7 +529,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, 
     // Not of an element that holds a field: its shown text would hold what the field holds.
     const holdsField = (() => { try { return designed || editable(el) || all(el, FIELDS).length > 0; } catch (error) { return true; } })();
     if (valuePlace && kind === "other" && !holdsField) { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }
-    out.candidates.push({ place, kind, marks, role, roleText: String(attr(el, "role") || "").slice(0, 200 + widen), name: name.slice(0, 200 + widen), secret: matches(el, secret), valuePlace, read, own, near: near(el, field) });
+    out.candidates.push({ place, kind, marks, role, roleText: String(attr(el, "role") || "").slice(0, 200 + widen), name: name.slice(0, 200 + widen), secret: matches(el, secret), valuePlace, read, own, near: near(el, field), apart });
   }
   return out;
 }`;
@@ -518,12 +537,17 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, 
 /**
  * One element as the page handed it back. Its texts (`name`, `own`, `near`) are as they are kept, cut here to their
  * lengths; `widened` holds the texts it was cut from, as they came (`margin` longer than what is kept, where they
- * were cut), with what the page wrote as its role: they are for the test of a journey's values and for nothing else.
+ * were cut), with what the page wrote as its role, and after a journey the same texts with a space between every two
+ * text nodes they were read from where that differs: they are for the test of a journey's values and for nothing else.
  */
 type Candidate = { place: string; kind: "field" | "button" | "link" | "other"; marks: string[]; role: string; name: string; secret: boolean; valuePlace: boolean; read: string; own: string; near: string[]; widened: string[] };
 
 /** The most a name, an element's own words, or a text near it is kept to, in UTF-16 code units, as the page's reader keeps them. */
 const SAID_LENGTH = 200;
+/** The most texts with a space between their text nodes the reader hands back for one element (it reads at most eleven). */
+const APART_MOST = 24;
+/** The longest of those: what is kept of a text and its margin, and a space for each of the 400 text nodes it reads at most. */
+const apartLength = (margin: number) => SAID_LENGTH + margin + 400;
 
 /**
  * What the page handed back, held to its shape: anything in it that is not as the function above writes it is
@@ -555,6 +579,13 @@ export function candidatesOf(answer: unknown, margin = 0): { title: string; cand
       return fits ? [{ keep: keep as number, text: text as string }] : [];
     }).slice(0, 6);
     const cut = ({ keep, text }: { keep: number; text: string }) => (keep < 0 ? text.slice(keep) : text.slice(0, keep)).trim();
+    // The element's texts with a space between every two text nodes (after a journey): all of them, as the reader
+    // writes them, or the element is dropped, since a text that is kept would then be held against too little.
+    const apart = said.apart === undefined ? [] : Array.isArray(said.apart) && said.apart.length <= APART_MOST && said.apart.every((item) => typeof item === "string" && item.length <= apartLength(margin)) ? (said.apart as string[]) : undefined;
+    if (apart === undefined) {
+      dropped = true;
+      continue;
+    }
     kept.push({
       place: said.place,
       kind,
@@ -566,7 +597,7 @@ export function candidatesOf(answer: unknown, margin = 0): { title: string; cand
       read: string(said.read),
       own: own.slice(0, SAID_LENGTH),
       near: near.map(cut).filter((text) => text !== ""),
-      widened: [string(said.roleText, SAID_LENGTH + margin), name, ...near.map(({ text }) => text), own],
+      widened: [string(said.roleText, SAID_LENGTH + margin), name, ...near.map(({ text }) => text), own, ...apart],
     });
   }
   return { title: typeof title === "string" ? title : "", candidates: kept, more: more === true || dropped || candidates.length > INVENTORY_LIMITS.candidates };
@@ -604,8 +635,10 @@ type Taken = Pick<InventoryPage, "title" | "elements" | "truncated" | "skippedAm
  *   - The title is blanked if it holds one: as the page had it, or as it is written.
  *   - An element is left out if any of its texts holds one, each alone or all of them together (so that a value
  *     split between two of them is found): its test ids, what the page wrote as its role, its name, its own words
- *     and the texts near it as the page handed them back, the same as they are kept, and its locator and its
- *     nearby text as they are written (taking out a token or writing a number as `#` can bring a value together).
+ *     and the texts near it as the page handed them back, and again with a space between every two text nodes
+ *     they were read from (so that the words of elements next to each other are words apart: "Amy" in the
+ *     "AmyLee" of two spans), the same as they are kept, and its locator and its nearby text as they are written
+ *     (taking out a token or writing a number as `#` can bring a value together).
  * Each element left out and a title blanked counts one (`skippedJourneyValue`).
  */
 async function takePage(page: PageLooked, mostElements: number): Promise<Taken> {

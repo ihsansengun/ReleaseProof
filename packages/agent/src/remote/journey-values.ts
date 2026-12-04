@@ -16,9 +16,21 @@
  *   - A shorter one is looked for as whole words only: a word of the text, or words that stand next to each
  *     other and together are the value ("Amy" in "Hi, AMY!" and in "A my", not in "Amyloid"). Inside a word it
  *     would be found in almost any text.
- *   - A value with no letter and no digit in it has nothing to be looked for by, and is not.
+ *   - Each part of a value between characters that are not letters or digits ("zebracorn", "example" and "test"
+ *     of "zebracorn@example.test") is looked for too: as a whole word if it is three characters or more, and
+ *     anywhere in the text as well if it is six or more. So a value a page shows in pieces, one in each of the
+ *     elements that stand next to each other, is found in each piece that is a whole part of it.
+ *   - A form, or a part, with nothing in it but numbers is not looked for: the inventory writes no number, so no
+ *     text it writes holds one. Nor is one with no letter and no digit in it, which has nothing to be found by.
  * It finds more than the value: a text that holds the same letters and digits in a row, whatever stands between
- * them, holds it here. That is meant. Leaving out too much is the price; a value written out is not.
+ * them, holds it here, and so does one with a word that is a part of it. That is meant. Leaving out too much is the
+ * price; a value written out is not.
+ *
+ * IT IS A FILTER OF THE VALUES THE JOURNEY IS KNOWN TO HAVE USED, AS FAR AS IT GOES, and no more: it does not find a
+ * value split inside a word between two elements in either piece alone; one glued to other letters inside one text
+ * where it is shorter than four characters, or the part of it glued is shorter than six; one spread over more than
+ * `JOURNEY_TEXT_MARGIN` characters where a text is cut; or one shown in another encoding or spelling. And it knows
+ * nothing of what the application shows that the journey did not type and its fixture did not answer.
  *
  * WHAT IT DOES NOT SEE. Only a text it is handed: a test of the parts of a text that was cut short is a test of
  * those parts. So a page's reader hands back every text it cuts `JOURNEY_TEXT_MARGIN` characters longer than it
@@ -55,9 +67,15 @@ export const JOURNEY_VALUE_LONGEST = 256;
 export const JOURNEY_TEXT_MARGIN = 512;
 /** A value shorter than this, in the form it is compared in, is looked for as whole words only. */
 export const JOURNEY_VALUE_WITHIN_WORDS = 4;
+/** A part of a value at least this long, in the form it is compared in, is looked for as a whole word. */
+export const JOURNEY_VALUE_PART_SHORTEST = 3;
+/** A part of a value at least this long is also looked for anywhere in a text. */
+export const JOURNEY_VALUE_PART_WITHIN = 6;
 
 const NOT_LETTER_OR_DIGIT = /[^\p{L}\p{N}]+/gu;
 const folded = (text: string): string => text.normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKC");
+/** A form with nothing in it but what the inventory writes as `#`: no text the inventory writes can hold it. */
+const ONLY_NUMBERS = new RegExp(String.raw`^${NUMERAL}+$`, "u");
 
 /** A text in the form values are compared in: one form, case-folded, with nothing in it but letters and digits. */
 export function comparedForm(text: string): string {
@@ -75,17 +93,29 @@ function wordsOf(text: string): string[] {
  */
 export function journeyValueTest(values: readonly string[]): ((text: string) => boolean) | undefined {
   if (values.some((value) => value.length > JOURNEY_VALUE_LONGEST)) return undefined;
-  const forms = new Set<string>();
-  for (const value of values) for (const form of [comparedForm(value), comparedForm(numbersWritten(value))]) if (form !== "") forms.add(form);
-  const within = [...forms].filter((form) => form.length >= JOURNEY_VALUE_WITHIN_WORDS);
-  const whole = new Set([...forms].filter((form) => form.length < JOURNEY_VALUE_WITHIN_WORDS));
+  const anywhere = new Set<string>();
+  const whole = new Set<string>();
+  const sought = (form: string) => form !== "" && !ONLY_NUMBERS.test(form);
+  for (const value of values) {
+    for (const written of [value, numbersWritten(value)]) {
+      const form = comparedForm(written);
+      if (sought(form)) (form.length >= JOURNEY_VALUE_WITHIN_WORDS ? anywhere : whole).add(form);
+      for (const part of wordsOf(written)) {
+        if (!sought(part) || part.length < JOURNEY_VALUE_PART_SHORTEST) continue;
+        whole.add(part);
+        if (part.length >= JOURNEY_VALUE_PART_WITHIN) anywhere.add(part);
+      }
+    }
+  }
+  const within = [...anywhere];
   return (text: string): boolean => {
     if (typeof text !== "string" || text === "") return false;
     const compared = comparedForm(text);
     if (within.some((form) => compared.includes(form))) return true;
     if (whole.size === 0) return false;
-    // A word, or words next to each other, that together are a short value. (Words are joined only while they
-    // are shorter together than a value looked for inside words: no short value is longer.)
+    // A word that is a short value or a part of one, or words next to each other that together are a short value.
+    // (Words are joined only while they are shorter together than a value looked for inside words: no short value
+    // is longer.)
     const words = wordsOf(text);
     for (let at = 0; at < words.length; at++) {
       let joined = "";

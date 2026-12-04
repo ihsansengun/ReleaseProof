@@ -1126,6 +1126,45 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     for (const held of [/jane\W*fixture/i, /example\W*test/i, /\bamy\b/i, /ab\W*(12|#)/i, /istanbul/i]) assert.doesNotMatch(file, held);
   });
 
+  test("a value shown in pieces, one in each of elements that stand next to each other, is found in each piece that is a whole part of it, with or without space between them; a value that is only a number is not looked for", async () => {
+    const fixture = { email: "zebracorn@example.test", first: "Amy", last: "Lee", name: "Quill Zebedee", count: 42, code: "100", zero: 0 };
+    // The pieces a value is shown in, at the edges of its parts, in two elements and in three.
+    const SPLITS: [string, string[]][] = [
+      ["zebracorn@example.test", ["zebracorn", "@example.test"]],
+      ["zebracorn@example.test", ["zebracorn@", "example.test"]],
+      ["zebracorn@example.test", ["zebracorn@example", ".test"]],
+      ["zebracorn@example.test", ["zebracorn@example.", "test"]],
+      ["zebracorn@example.test", ["zebracorn", "@example", ".test"]],
+      ["zebracorn@example.test", ["zebracorn@", "example.", "test"]],
+      ["Quill Zebedee", ["Quill", "Zebedee"]],
+      ["Quill Zebedee", ["QUILL ", "zebedee"]],
+    ];
+    const BETWEEN = ["", " ", "\n  "];
+    const letters = "fghkmnpqrv";
+    const split = BETWEEN.flatMap((between, at) => SPLITS.map(([, pieces], kind) => `<div data-testid="g${letters[at]}${letters[kind]}">${pieces.map((piece, index) => `<span data-testid="s${letters[at]}${letters[kind]}${letters[index]}">${piece}</span>`).join(between)}</div>`)).join("");
+    const pieces = SPLITS.reduce((all, [, one]) => all + one.length, 0) * BETWEEN.length;
+    const { taken, record } = await afterAFixture(fixture, {
+      // The reviewer's two: the texts of two spans, written as one word; and a value at a natural edge in two elements.
+      react: `<p data-testid="kept">Nothing here</p><div data-testid="names"><span>Amy</span><span>Lee</span></div><h3><span>Amy</span><span>Lee</span></h3><i>-</i><span data-testid="under">ok</span>`,
+      split: `<p><span data-testid="user">zebracorn</span><span data-testid="domain">@example.test</span></p>`,
+      table: split,
+      // A number the fixture answered is shown, and is written as "#" if at all: what shows it is listed.
+      numbers: `<p data-testid="items">42 items</p><p data-testid="hundred">Page 100</p><p data-testid="nil">0</p><p data-testid="named">Quill Zebedee</p>`,
+    });
+    assert.equal(record.outcome, "verified", JSON.stringify(record));
+    assert.ok(taken, "an inventory was taken");
+    const [react, user, table, numbers] = taken.pages;
+    assert.deepEqual([listedOn(react!), react!.skippedJourneyValue], [["testid:kept"], 2]);
+    assert.deepEqual([listedOn(user!), user!.skippedJourneyValue], [[], 2]);
+    // Every piece and every element that holds the pieces is left out.
+    assert.deepEqual([listedOn(table!), table!.skippedJourneyValue], [[], pieces + SPLITS.length * BETWEEN.length]);
+    assert.deepEqual([listedOn(numbers!).sort(), numbers!.skippedJourneyValue], [["testid:hundred", "testid:items", "testid:nil"], 1]);
+    // Nothing of a value, nor a part of one, is in what the pages are written as.
+    const pages = JSON.stringify(taken.pages);
+    assert.equal(journeyValueTest(Object.values(fixture).map(String))!(pages), false, pages);
+    assert.doesNotMatch(pages, /zebracorn|example|\btest\b|\bamy|\blee\b|quill|zebedee/i);
+  });
+
   test("a value is found whatever stands between its words and in whatever case, in an element's own words, in a heading and in what stands before it", async () => {
     const SEPARATORS = ["", " ", "<br>", " | ", "\n", "&nbsp;"];
     const CASES: [string, string][] = [["Quill", "Zebedee"], ["QUILL", "ZEBEDEE"], ["quill", "zebedee"], ["qUiLl", "ZeBeDeE"]];
