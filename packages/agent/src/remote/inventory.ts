@@ -12,9 +12,10 @@
  * journey, in the context that journey ran in (its cookies and storage): only if the journey ran to its end, and
  * with what it was taken after (`afterJourney`: the run, and that check's id and hash, and nothing of what the
  * check came to) inside what is hashed (`afterJourneyInventory`, which the run uses). Pages are held to the same
- * rules either way; after a journey, nothing is listed that holds a value the journey used (a value of its
- * fixture's answer, or a text it typed), which the page is handed a test of, never the values (`takePage`). Words
- * a signed-in page shows that were neither are listed like any other.
+ * rules either way; after a journey, an element or title is left out where it holds, as far as a best-effort
+ * filter can tell, a value the journey used (a value of its fixture's answer, or a text it typed), which the page
+ * is handed a test of, never the values (`takePage`; docs/check-runner.md lists what the filter does not catch).
+ * Words a signed-in page shows that were neither are listed like any other.
  *
  * What it is held to:
  *   - Only the pages the caller lists, each a static path of the one target, by the rule the `open`
@@ -626,8 +627,9 @@ type Taken = Pick<InventoryPage, "title" | "elements" | "truncated" | "skippedAm
 /**
  * Looks at one open page: asks it for what a locator might name, and lists what the runner's own finder finds once, where it was said to be.
  *
- * On a page opened after an approved journey (`page.journeyValueIn` is there), nothing is listed that holds a value
- * the journey used (journey-values.ts says how one is looked for), and the test is asked BEFORE anything is cut or
+ * On a page opened after an approved journey (`page.journeyValueIn` is there), nothing is listed that the test finds
+ * a value the journey used in (journey-values.ts says how one is looked for; it is a best-effort filter, and
+ * docs/check-runner.md lists what it does not catch), and the test is asked BEFORE anything is cut or
  * reduced, and of what is written too:
  *   - The page's reader is asked to hand back every text it cuts `JOURNEY_TEXT_MARGIN` characters longer than it
  *     keeps, on the side it cuts it on, and only the reader's answer is cut here, after the test: a value no longer

@@ -821,6 +821,9 @@ hashed only where it is there).
   is shorter than six (`mytest` for `zebracorn@example.test`);
 - a value spread over more than 512 characters of other text where a text
   is cut;
+- a part of a value shorter than three characters shown on its own (`Ed`
+  and `Ng` of `Ed Ng`, each in a link of its own);
+- a value the application itself shows cut short (`zebrac…`);
 - a value the page shows in another encoding, or transliterated, or in
   other words (a number written out);
 - any text the application shows that the journey did not type and its
