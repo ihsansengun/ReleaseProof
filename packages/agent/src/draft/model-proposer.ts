@@ -129,7 +129,9 @@ export const MODEL_CLIENT_ENVIRONMENT: readonly string[] = Object.freeze([
  * routes the request through the proxy HTTPS_PROXY names, where it could be read and changed after the engine
  * checked it), --tls-keylog, and a configuration file of Node's (--experimental-config-file,
  * --experimental-default-config-file), which can set either without its being among the options. An option is found as Node reads it: NODE_OPTIONS split at spaces outside quotes,
- * quotes dropped, and "_" in an option's name read as "-". A paid run is refused while any is set, by name, its
+ * quotes dropped, and "_" in an option's name read as "-". Node finds the two configuration-file options as it
+ * reads a configuration file, not as it reads its options: among all of the process's arguments, those after the
+ * script too, by the start of their name; so they are looked for there, likewise. A paid run is refused while any is set, by name, its
  * value never read out. And whatever turns a proxy on, a request is not sent while the network's own fetch is set
  * to send it through anything but its plain agent (`plainDispatcher`). Not refused, and the machine's own
  * (docs/design/DRAFTED-CHECKS.md): which certificate authorities it trusts, and code it is told to load first.
@@ -171,13 +173,26 @@ const optionName = (token: string) => {
   return name.startsWith("--") ? `--${name.slice(2).replaceAll("_", "-")}` : name;
 };
 
-/** What of Node's own settings, by name, would let a request be routed or read elsewhere: none means none. */
-export function nodeNetworkSteering(environment: Readonly<Record<string, string | undefined>>, execArgv: readonly string[]): string[] {
+/**
+ * The options that tell Node to read a configuration file of its own. Node's reader of such a file looks for them
+ * among all of the process's arguments, after the script as well as before it, and by the start of their name
+ * (`--experimental-default-config-file-x` reads one too), so they are looked for in the same way.
+ */
+const NODE_CONFIG_FILE_OPTIONS: readonly string[] = Object.freeze(["--experimental-config-file", "--experimental-default-config-file"]);
+
+/**
+ * What of Node's own settings, by name, would let a request be routed or read elsewhere: none means none.
+ * `execArgv` is the options Node was started with (process.execArgv); `argv` is all of the process's arguments
+ * (process.argv), in which Node's reader of a configuration file looks for the options that name one.
+ */
+export function nodeNetworkSteering(environment: Readonly<Record<string, string | undefined>>, execArgv: readonly string[], argv: readonly string[] = []): string[] {
   const set = NODE_NETWORK_ENVIRONMENT.filter((name) => environment[name] !== undefined);
   const inOptions = new Set(nodeOptionTokens(environment.NODE_OPTIONS ?? "").map(optionName));
   const started = new Set(execArgv.map(optionName));
+  const namesConfigFile = (option: string) => (token: string) => token.startsWith(option) || optionName(token).startsWith(option);
   for (const option of NODE_NETWORK_OPTIONS) if (inOptions.has(option)) set.push(`${option} in NODE_OPTIONS`);
-  for (const option of NODE_NETWORK_OPTIONS) if (started.has(option)) set.push(`${option} among the options Node was started with`);
+  for (const option of NODE_NETWORK_OPTIONS) if (started.has(option) || (NODE_CONFIG_FILE_OPTIONS.includes(option) && execArgv.some(namesConfigFile(option)))) set.push(`${option} among the options Node was started with`);
+  for (const option of NODE_CONFIG_FILE_OPTIONS) if (argv.some(namesConfigFile(option))) set.push(`${option} among the process's arguments`);
   return set;
 }
 

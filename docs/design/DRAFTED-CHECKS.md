@@ -474,7 +474,12 @@ never by value, while `NODE_TLS_REJECT_UNAUTHORIZED` or `NODE_USE_ENV_PROXY`
 is set, or `--use-env-proxy` or `--tls-keylog` is in `NODE_OPTIONS` or among
 the options Node was started with, or Node was told to read a configuration
 file of its own (`--experimental-config-file`,
-`--experimental-default-config-file`), which can set either. An option is found as Node reads it:
+`--experimental-default-config-file`), which can set either. Node looks for
+those two where its reader of such a file does: among all of the process's
+arguments, after the script as well as before it, by the start of their name
+(`-- --experimental-config-file=k.json` after the command reads `k.json`). So
+the engine looks for them there too, and refuses on any argument that starts
+with either name. An option is found as Node reads it:
 `NODE_OPTIONS` split at spaces outside quotes, quotes dropped wherever they
 are, and `_` in an option's name read as `-` (`--use_env_proxy` is
 `--use-env-proxy`). And however a proxy was turned on, a request is not sent

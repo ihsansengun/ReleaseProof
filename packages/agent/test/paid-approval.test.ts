@@ -677,8 +677,8 @@ test("what Node itself could read to send a request through a proxy, or to a ser
   const ends = "set, which Node could read to send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file: no paid run is made while";
   try {
     assert.deepEqual([...NODE_NETWORK_ENVIRONMENT], ["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY"]);
-    const refusedFor = (environment: Record<string, string>, execArgv: string[] = []) => {
-      const opened = openPaidDrafting(file, run, { ...KEY, ...environment }, { ledgerFile, askerFor: api.askerFor, execArgv });
+    const refusedFor = (environment: Record<string, string>, execArgv: string[] = [], argv: string[] = []) => {
+      const opened = openPaidDrafting(file, run, { ...KEY, ...environment }, { ledgerFile, askerFor: api.askerFor, execArgv, argv });
       assert.ok("problems" in opened);
       assert.ok(opened.problems.every((problem) => !problem.includes(VALUE)));
       return opened.problems;
@@ -690,12 +690,17 @@ test("what Node itself could read to send a request through a proxy, or to a ser
     for (const started of [["--import", "tsx", "--use-env-proxy"], ["--use_env_proxy"]]) assert.deepEqual(refusedFor({}, started), [`--use-env-proxy among the options Node was started with is ${ends} it is set, whatever its value (not printed)`]);
     assert.deepEqual(refusedFor({}, ["--tls-keylog=/tmp/keys"]), [`--tls-keylog among the options Node was started with is ${ends} it is set, whatever its value (not printed)`]);
     // A configuration file of Node's can set either without its being among the options.
-    for (const started of [["--experimental-default-config-file"], ["--experimental-config-file=node.config.json"], ["--experimental_config_file", "node.config.json"]]) assert.equal(refusedFor({}, started).length, 1, started.join(" "));
+    for (const started of [["--experimental-default-config-file"], ["--experimental-config-file=node.config.json"], ["--experimental_config_file", "node.config.json"], ["--experimental-default-config-file-x"]]) assert.equal(refusedFor({}, started).length, 1, started.join(" "));
+    // Node's reader of such a file finds the option among all of the process's arguments, after the script too, by the start of its name.
+    const script = ["/usr/bin/node", "/a/cli.ts", "draft-checks", "--proposer", "model"];
+    for (const [option, after] of [["--experimental-config-file", ["--", "--experimental-config-file=k.json"]], ["--experimental-config-file", ["--experimental-config-file", "k.json"]], ["--experimental-default-config-file", ["--", "--experimental-default-config-file"]], ["--experimental-default-config-file", ["--experimental-default-config-file-anything"]]] as const) {
+      assert.deepEqual(refusedFor({}, [], [...script, ...after]), [`${option} among the process's arguments is ${ends} it is set, whatever its value (not printed)`], after.join(" "));
+    }
     assert.deepEqual(NODE_NETWORK_OPTIONS, ["--use-env-proxy", "--tls-keylog", "--experimental-config-file", "--experimental-default-config-file"]);
     assert.deepEqual(refusedFor({ NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: "--use-env-proxy" }).map((problem) => problem.split(" set, which")[0]), ["NODE_USE_ENV_PROXY, --use-env-proxy in NODE_OPTIONS are"]);
     // Not refused: which authorities the machine trusts, a proxy Node's fetch does not use, another option alike in name.
     for (const [index, environment] of [{ NODE_EXTRA_CA_CERTS: "/a/ca.pem" }, { NODE_OPTIONS: "--use-openssl-ca --max-old-space-size=4096" }, { NODE_OPTIONS: "--use-system-ca --no-use-env-proxy" }, { NODE_OPTIONS: '--title="--use-env-proxy"' }, { HTTPS_PROXY: "http://127.0.0.1:9" }].entries()) {
-      const opened = openPaidDrafting(file, run, { ...KEY, ...environment }, { ledgerFile: ledgerIn(path.join(directory, `elsewhere-${index}`)), askerFor: api.askerFor, execArgv: ["--use-openssl-ca"] });
+      const opened = openPaidDrafting(file, run, { ...KEY, ...environment }, { ledgerFile: ledgerIn(path.join(directory, `elsewhere-${index}`)), askerFor: api.askerFor, execArgv: ["--use-openssl-ca"], argv: ["/usr/bin/node", "/a/cli.ts", "draft-checks", "--proposer", "model", "--config", "a-config-file.json"] });
       assert.ok(!("problems" in opened), JSON.stringify(environment));
       opened.close();
     }

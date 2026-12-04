@@ -42,7 +42,7 @@ export type PaidDrafting = {
 };
 
 /** For the tests alone: where the ledger is, and the asker (with a stand-in API behind its one way out). The command gives neither. */
-export type PaidDraftingOptions = { ledgerFile?: string; askerFor?: (model: string, budget: Budget, apiKey: string) => ApiAsker; /** The options Node was started with: process.execArgv unless given. */ execArgv?: readonly string[] };
+export type PaidDraftingOptions = { ledgerFile?: string; askerFor?: (model: string, budget: Budget, apiKey: string) => ApiAsker; /** The options Node was started with: process.execArgv unless given. */ execArgv?: readonly string[]; /** All of the process's arguments: process.argv unless given. */ argv?: readonly string[] };
 
 /**
  * Opens a paid drafting run, or says every reason it may not be: nothing is asked of anyone, and nothing is written
@@ -80,7 +80,7 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun & PaidAsks, 
   const steering = MODEL_CLIENT_ENVIRONMENT.filter((name) => environment[name] !== undefined);
   if (steering.length > 0) problems.push(`${steering.join(", ")} ${steering.length === 1 ? "is" : "are"} set in the environment, which the model client could read to change where a request goes, how it is authenticated or what it carries: no paid run is made while ${steering.length === 1 ? "it is" : "any of them is"} set, whatever ${steering.length === 1 ? "its value" : "their values"} (not printed)`);
   // What Node itself would read to route the request elsewhere or not verify where it goes: refused by name likewise.
-  const routing = nodeNetworkSteering(environment, options.execArgv ?? process.execArgv);
+  const routing = nodeNetworkSteering(environment, options.execArgv ?? process.execArgv, options.argv ?? process.argv);
   if (routing.length > 0) problems.push(`${routing.join(", ")} ${routing.length === 1 ? "is" : "are"} set, which Node could read to send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file: no paid run is made while ${routing.length === 1 ? "it is" : "any of them is"} set, whatever ${routing.length === 1 ? "its value" : "their values"} (not printed)`);
   if (problems.length > 0) return { problems };
   // The approval is known by what it says, not by its bytes: saving it again with other spacing is the same approval.
