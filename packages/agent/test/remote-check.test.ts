@@ -1696,7 +1696,9 @@ test("the runner is called by one part of the engine and by no run directly, and
   // What the runner hands out, by name. A new name is a new way in: it is added here, on purpose, or not at all.
   const exported = [...(await readFile(runner, "utf8")).matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort();
   assert.equal(exported.length, [...(await readFile(runner, "utf8")).matchAll(/^export\b/gm)].length, "every export of the runner is one this test can name");
-  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "staticPathProblems", "stayedNumber"]);
+  // (`journeyValueForm` and `JOURNEY_VALUE_SHORTEST`: the form a journey's values are compared in for the inventory
+  // after it, and the shortest looked for. Pure, and named for the inventory's test; the values are never handed out.)
+  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "JOURNEY_VALUE_SHORTEST", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "journeyValueForm", "lookAtPage", "lookedAway", "readStrictNumber", "staticPathProblems", "stayedNumber"]);
   assert.doesNotMatch(await readFile(runner, "utf8"), /^export \{|^export \*|^export default/m, "the runner hands nothing out under another name");
   const refers = new RegExp(`/check(\\.[cm]?[jt]s)?["'\`]|\\b(?:${exported.join("|")})\\b`);
   // Every place code lives, not only the engine's own source: nothing anywhere calls the runner but its tests.
@@ -1788,7 +1790,8 @@ test("the runner is called by one part of the engine and by no run directly, and
     "if (options.afterJourney === undefined) {",
     "if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === \"verified\" || made.outcome === \"failed\")) {",
     "const [hook, released] = [options.afterJourney, options.released];",
-    ".then(() => hook(made, (path, limitMs, look) => lookedAt({ journey }, { released, baseUrl: options.baseUrl, path, limitMs }, look)))",
+    // (Each page there is handed a test of whether a text holds a value the journey used, and not the values.)
+    ".then(() => hook(made, (path, limitMs, look) => lookedAt({ journey }, { released, baseUrl: options.baseUrl, path, limitMs, journeyValueIn }, look)))",
     "return lookedAt({ browser: options.browser }, options, look);",
     "async function lookedAt<T>(",
   ]);
@@ -1798,7 +1801,7 @@ test("the runner is called by one part of the engine and by no run directly, and
   const protectedText = (await readFile(path.join(src, "remote", "protected-check.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(protectedText.split("\n").map((line) => line.trim()).filter((line) => /lookAtPage\(|lookHere\b|afterJourney: hook/.test(line)), [
     ": async (record, lookHere) => {",
-    "await inventory.read(afterJourney.paths, afterJourney.pageLimitMs, performance.now() + totalMs, (path, limitMs) => lookHere(path, limitMs, afterJourney.look));",
+    "await inventory.read(afterJourney.paths, afterJourney.pageLimitMs, until, (path, limitMs) => lookHere(path, limitMs, afterJourney.look));",
     "const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released, ...(hook === undefined ? {} : { afterJourney: hook }) });",
     "await reader.read(options.paths, options.pageLimitMs, until, (path, limitMs) => lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs }, look));",
   ]);

@@ -12,7 +12,9 @@
  * journey, in the context that journey ran in (its cookies and storage): only if the journey ran to its end, and
  * with what it was taken after (`afterJourney`: the run, and that check's id and hash, and nothing of what the
  * check came to) inside what is hashed (`afterJourneyInventory`, which the run uses). Pages are held to the same
- * rules either way.
+ * rules either way; after a journey, nothing is listed that holds a value the journey used (a value of its
+ * fixture's answer, or a text it typed), which the page is handed a test of, never the values (`takePage`). Words
+ * a signed-in page shows that were neither are listed like any other.
  *
  * What it is held to:
  *   - Only the pages the caller lists, each a static path of the one target, by the rule the `open`
@@ -96,6 +98,12 @@ export type InventoryPage = {
   skippedAmbiguous: number;
   skippedWithDigits: number;
   skippedUnaddressable: number;
+  /**
+   * Only in an inventory taken after an approved journey, where it is on every page: how many texts of the page
+   * were left out for holding a value that journey used (a value of its fixture's answer, or a text it typed),
+   * each element left out and a title blanked counting one. A number, and nothing of what was left out.
+   */
+  skippedJourneyValue?: number;
   /** The page asked for something of another host, which was blocked: it may show less than it otherwise would. */
   otherHostBlocked: boolean;
   /** Present when nothing of the page was taken: the reason, in the words a check that stopped there would give. */
@@ -526,12 +534,32 @@ export function describedAs(candidate: Candidate, locator: InventoryLocator): In
   return { locator, kind, nearbyText: pageText([...new Set(words)].join(" | "), INVENTORY_LIMITS.textLength), secretField: candidate.secret };
 }
 
-type Taken = Pick<InventoryPage, "title" | "elements" | "truncated" | "skippedAmbiguous" | "skippedWithDigits" | "skippedUnaddressable">;
+type Taken = Pick<InventoryPage, "title" | "elements" | "truncated" | "skippedAmbiguous" | "skippedWithDigits" | "skippedUnaddressable" | "skippedJourneyValue">;
 
-/** Looks at one open page: asks it for what a locator might name, and lists what the runner's own finder finds once, where it was said to be. */
+/**
+ * Looks at one open page: asks it for what a locator might name, and lists what the runner's own finder finds once, where it was said to be.
+ *
+ * On a page opened after an approved journey (`page.journeyValueIn` is there), nothing is listed that holds a value
+ * the journey used: an element is left out if its locator (any part of it) or its nearby text holds one, or if
+ * the page's words it was described from do; the title is blanked if it holds one, as written or as the page had
+ * it. Each is counted (`skippedJourneyValue`). The test is asked of the text as the page had it and as it is
+ * written here, so that neither the taking out of a token nor the writing of a number as `#` hides a value.
+ */
 async function takePage(page: PageLooked, mostElements: number): Promise<Taken> {
   const answer = candidatesOf(await page.ask(COLLECT, SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs));
-  const taken: Taken = { title: pageText(answer?.title, INVENTORY_LIMITS.titleLength), elements: [], truncated: answer === undefined || answer.more, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0 };
+  const journeyValueIn = page.journeyValueIn;
+  const holds = (texts: readonly string[]) => journeyValueIn !== undefined && texts.some((text) => journeyValueIn(text));
+  const title = pageText(answer?.title, INVENTORY_LIMITS.titleLength);
+  const titleHolds = holds([typeof answer?.title === "string" ? answer.title.slice(0, INVENTORY_LIMITS.titleLength * 16) : "", title]);
+  const taken: Taken = {
+    title: titleHolds ? "" : title,
+    elements: [],
+    truncated: answer === undefined || answer.more,
+    skippedAmbiguous: 0,
+    skippedWithDigits: 0,
+    skippedUnaddressable: 0,
+    ...(journeyValueIn === undefined ? {} : { skippedJourneyValue: titleHolds ? 1 : 0 }),
+  };
   const listed = new Set<string>();
   const until = performance.now() + INVENTORY_LIMITS.listMs;
   for (const candidate of answer?.candidates ?? []) {
@@ -561,7 +589,10 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
     const key = JSON.stringify(chosen);
     if (chosen !== undefined && !listed.has(key)) {
       listed.add(key);
-      taken.elements.push(describedAs(candidate, chosen));
+      const element = describedAs(candidate, chosen);
+      // After a journey: nothing that holds a value it used, in what is written or in what that was made from.
+      if (holds([...encodedLocator(chosen), element.nearbyText, ...candidate.near, candidate.own])) taken.skippedJourneyValue! += 1;
+      else taken.elements.push(element);
     } else if (withDigits) taken.skippedWithDigits += 1;
     else if (ambiguous) taken.skippedAmbiguous += 1;
     else if (leftOut || candidate.kind !== "other") taken.skippedUnaddressable += 1;
@@ -573,7 +604,8 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
 
 const encodedLocator = (locator: InventoryLocator) => (locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name]);
 const encodedElement = (element: InventoryElement) => [encodedLocator(element.locator), element.kind, element.nearbyText, element.secretField];
-const encodedPage = (page: InventoryPage) => [page.path, page.title, page.elements.map(encodedElement), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, page.notReached === true];
+// (`skippedJourneyValue` is hashed only where it is there, last: an inventory without it is hashed as it always was.)
+const encodedPage = (page: InventoryPage) => [page.path, page.title, page.elements.map(encodedElement), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, page.notReached === true, ...(page.skippedJourneyValue === undefined ? [] : [page.skippedJourneyValue])];
 
 /**
  * The hash of an inventory: of its origin and its pages, every field of every page and element in a fixed
@@ -709,9 +741,13 @@ export async function inventoryPages(options: InventoryOptions): Promise<PageInv
 /** The pages as they were read, one for each path, in the sequence of the paths. */
 type PagesRead = Extract<Awaited<ReturnType<typeof readPagesProtected<Taken>>>, { pages: unknown }>["pages"];
 
-/** Each path's page of an inventory, from what was read of it: what was taken, or why nothing was. */
-function pagesOf(paths: readonly string[], read: PagesRead): InventoryPage[] {
-  const nothing = { title: "", elements: [], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, otherHostBlocked: false };
+/**
+ * Each path's page of an inventory, from what was read of it: what was taken, or why nothing was. After a journey
+ * every page says how many of its texts were left out for holding a value the journey used: none, of a page that
+ * was not taken.
+ */
+function pagesOf(paths: readonly string[], read: PagesRead, afterJourney = false): InventoryPage[] {
+  const nothing = { title: "", elements: [], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, ...(afterJourney ? { skippedJourneyValue: 0 } : {}), otherHostBlocked: false };
   return paths.map((path, index): InventoryPage => {
     const page = read[index];
     if (page === undefined) return { path, ...nothing, notTaken: "engine-error" };
@@ -732,8 +768,12 @@ export function afterJourneyInventory(origin: string, paths: readonly string[], 
     paths: [...paths],
     pageLimitMs: INVENTORY_LIMITS.pageMs,
     mostMs: INVENTORY_LIMITS.totalMs,
-    look: (page: PageLooked): Promise<unknown> => takePage(page, INVENTORY_LIMITS.elementsPerPage),
+    /**
+     * A page is looked at only with the test of whether a text holds a value the journey used: one handed over
+     * without it gives nothing (`engine-error`), so that no page after a journey is listed unfiltered.
+     */
+    look: (page: PageLooked): Promise<unknown> => (page.journeyValueIn === undefined ? Promise.reject(new Error("no test of the journey's values")) : takePage(page, INVENTORY_LIMITS.elementsPerPage)),
     /** What was read is what `look` made of each page, and nothing else is handed back for one. */
-    assemble: (read: readonly unknown[]): PageInventory => assembled(origin, pagesOf(paths, read as PagesRead), INVENTORY_LIMITS.totalBytes, journey),
+    assemble: (read: readonly unknown[]): PageInventory => assembled(origin, pagesOf(paths, read as PagesRead, true), INVENTORY_LIMITS.totalBytes, journey),
   };
 }

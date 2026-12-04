@@ -3,7 +3,7 @@ import { parse as parseYaml } from "yaml";
 import type { AuthorityInputs } from "./ingest/context.ts";
 import { AUTHORITY_FILE, readProtectedRef, sameAsRevision } from "./protected.ts";
 import { Authority, NO_AUTHORITY } from "./sources.ts";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -86,12 +86,16 @@ const USAGE = `Usage:
         journey ran to its end (every step done, the check verified or
         failed), the listed pages are opened, each with a plain read, in
         the browser context that journey ran in, so signed in if it signed
-        in. The check, its record and the result are what they would be
-        without it. The list is bound to the run and to that check by its
-        hash, and written to the file, which must not exist yet and is made
-        readable by its owner alone. Where the journey did not run to its
-        end or the browser could not be had, no file is written and one
-        line says so; the exit status is the run's. It is not evidence.
+        in. Nothing that holds a value of the check's fixture or a text it
+        typed is listed (counted instead); other words a signed-in page
+        shows are. The check can lose its verdict for what a page sends
+        that the page does not account for, and never gain one; where
+        every page accounts for itself, the check, its record and the
+        result are what they would be without it. The list is bound to the
+        run and to that check by its hash, and written to the file, which
+        must not exist yet and is made readable by its owner alone. Where
+        no page was opened, no file is written and one line says why; the
+        exit status is the run's. It is not evidence.
         Anything wrong with the three is refused before the run is claimed
   releaseproof check-remote-request <request.json> --integrity-only
         format, target and hashes only. Authority is NOT checked
@@ -472,7 +476,14 @@ async function main(): Promise<number> {
       if (inventoryAfter !== undefined) {
         const taken = inventoryTaken as PageInventory | { readonly notTaken: InventoryNotTaken } | undefined;
         if (taken === undefined || "notTaken" in taken) {
-          const why = { "journey-not-completed": "the approved check's journey did not run to its end", "browser-not-had": "the browser that can reach nothing but the target could not be had", "no-time-left": "not enough of the run's time was left for it and for the checks after it", "check-not-carried-out": "the approved check was not carried out" } as const;
+          const why = {
+            "journey-not-completed": "the approved check's journey did not run to its end",
+            "browser-not-had": "the browser that can reach nothing but the target could not be had",
+            "no-time-left": "not enough of the run's time was left for it and for the checks after it",
+            "journey-not-accounted-for": "what the browser sent for the approved check did not come to rest, or was not accounted for, so no page was opened after it",
+            "check-not-carried-out": "the approved check was not carried out",
+            "not-assembled": "what was read of the pages could not be put together as an inventory",
+          } as const;
           console.log(`No inventory was taken after the journey: ${why[taken?.notTaken ?? "check-not-carried-out"]}. Nothing was written to the inventory's file.`);
         } else {
           try {
@@ -481,7 +492,9 @@ async function main(): Promise<number> {
             taken.pages.forEach((page, index) => console.log(`  page ${index + 1}  ${page.notTaken !== undefined ? page.notReached === true ? "not reached (the time for the whole inventory was over)" : `not taken (${page.notTaken})` : `${page.elements.length} listed${page.truncated ? ", cut at a limit" : ""}`}`));
             console.log(`inventory sha256 ${taken.sha256}`);
             console.log(`Inventory written to ${values["inventory-out"]!}.`);
-          } catch {
+          } catch (error) {
+            // A file this command began is not left half written. One that was there already is not this command's: it is left as it is.
+            if ((error as { code?: unknown } | undefined)?.code !== "EEXIST") await unlink(values["inventory-out"]!).catch(() => {});
             console.error("The inventory could not be written. Nothing is written over a file that is there. The run's result was written.");
           }
         }
@@ -669,7 +682,7 @@ async function main(): Promise<number> {
       }
       console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own.");
       // Said, and decided by nobody here: whether such an inventory may be sent to a paid model is the owner's open decision.
-      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the context it ran in: pages behind a sign-in can show the synthetic fixture account's own details (a name, an email) as words near an element. Whether such an inventory may be sent to a paid model is an open decision of the owner's (D1). The approval would bind the inventory's SHA-256, which covers the journey.");
+      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the context it ran in. Values of the check's fixture answer and texts it typed were left out of it; other words of the synthetic fixture account's own details that a page behind a sign-in shows (a name the application keeps, for one) can be in it as words near an element. Whether such an inventory may be sent to a paid model is an open decision of the owner's (D1). The approval would bind the inventory's SHA-256, which covers the journey.");
       console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
       return 0;
     }

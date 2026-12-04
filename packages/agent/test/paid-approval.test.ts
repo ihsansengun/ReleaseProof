@@ -291,7 +291,7 @@ test("of an inventory taken after an approved journey, the request binds the has
   assert.equal(printed.status, 0, printed.stderr);
   assert.deepEqual(JSON.parse(printed.stdout), approvalRequest({ ...run, inventorySha256: after.sha256 }, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }));
   assert.match(printed.stderr, /Nothing was asked and nothing was written/);
-  assert.match(printed.stderr, /synthetic fixture account's own details .* Whether such an inventory may be sent to a paid model is an open decision of the owner's \(D1\)\./);
+  assert.match(printed.stderr, /Values of the check's fixture answer and texts it typed were left out of it; other words of the synthetic fixture account's own details .* Whether such an inventory may be sent to a paid model is an open decision of the owner's \(D1\)\./);
   // Of any other inventory, nothing is said of it.
   const plain = printedFor(inventory);
   assert.equal(plain.status, 0, plain.stderr);

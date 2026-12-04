@@ -48,13 +48,17 @@
  * trusted for it: `verdictsTrusted` stays false.
  *
  * A run that is told to take a page inventory after one of its approved
- * checks (`inventoryAfter`, off unless asked for) does one thing more, and
- * changes no byte of the record or the result: after that check's journey
- * has run to its end, it lists the given pages in the context the journey
- * ran in (inventory.ts; the pages are opened where the check was carried
- * out), and hands the list to its caller when the record and the result
- * are written. The list is not evidence, and nothing of it reaches the
- * record or the result.
+ * checks (`inventoryAfter`, off unless asked for) does one thing more:
+ * after that check's journey has run to its end, it lists the given pages
+ * in the context the journey ran in (inventory.ts; the pages are opened
+ * where the check was carried out), and hands the list to its caller when
+ * the record and the result are written. The list is not evidence, and
+ * nothing of it reaches the record or the result. The check can lose its
+ * verdict for what a page sends that the page does not account for, and
+ * can never gain one (the protected check says how); where every page
+ * accounts for itself, the record and the result are byte for byte what
+ * they would be without it. Nothing that goes wrong in putting the list
+ * together changes what the run comes to.
  */
 import { trustedRoutes, type EvidenceRoute } from "../execute/kept.ts";
 import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -248,9 +252,10 @@ export type RemoteRunOptions = {
    * only with signed sets, after the check whose id is `bindingId` (one binding of format version 2, and only one,
    * among them), of the static `paths` (no more than an inventory's most pages), in the browser context that
    * check's journey ran in, and only if the journey ran to its end: every step done, the check verified or failed.
-   * Anything wrong with it refuses the run before anything is carried out. The check, the record and the result are
-   * what they would be without it. `taken` is told once, when the record and the result have been written: the
-   * inventory, or why there is none. It is not told if the run throws.
+   * Anything wrong with it refuses the run before anything is carried out. The check can lose its verdict for it,
+   * never gain one; where every page accounts for itself, the check, the record and the result are what they would
+   * be without it. `taken` is told once, when the record and the result have been written: the inventory, or why
+   * there is none. It is not told if the run throws.
    */
   inventoryAfter?: { readonly bindingId: string; readonly paths: readonly string[]; readonly taken: (inventory: PageInventory | { readonly notTaken: InventoryNotTaken }) => void };
 };
@@ -258,10 +263,11 @@ export type RemoteRunOptions = {
 /**
  * Why no inventory was taken after the journey. Fixed words, nothing of a page: the journey did not run to its
  * end, the browser could not be had (nothing was asked of the target for the check), not enough of the run's time
- * was left for it and for the checks after it, or the check was never carried out (the run's time ran out before
- * it, or it was not reached).
+ * was left for it and for the checks after it, what the browser sent for the check was not known to be over or
+ * was not accounted for, the check was never carried out (the run's time ran out before it, or it was not reached), or
+ * what was read could not be put together as an inventory.
  */
-export type InventoryNotTaken = "journey-not-completed" | "browser-not-had" | "no-time-left" | "check-not-carried-out";
+export type InventoryNotTaken = "journey-not-completed" | "browser-not-had" | "no-time-left" | "journey-not-accounted-for" | "check-not-carried-out" | "not-assembled";
 
 /**
  * FOR THE ENGINE'S OWN TESTS ONLY. What carries out one approved check, in place of the one function a run
@@ -516,9 +522,16 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   }
   // The record and the result are written: the inventory after the journey, if one was asked for, is handed over
   // now, or why there is none. A check that was never carried out was never asked about it.
+  // Nothing of it changes what the run comes to: what cannot be put together is said to be so, and is not thrown.
   if (options.inventoryAfter !== undefined && inventory !== undefined) {
-    const read: typeof inventoryRead = inventoryRead;
-    options.inventoryAfter.taken(read === undefined ? { notTaken: "check-not-carried-out" } : "pages" in read ? inventory.assemble(read.pages) : { notTaken: read.notTaken });
+    const [read, taken]: [typeof inventoryRead, typeof options.inventoryAfter.taken] = [inventoryRead, options.inventoryAfter.taken];
+    let handed: Parameters<typeof taken>[0];
+    try {
+      handed = read === undefined ? { notTaken: "check-not-carried-out" } : "pages" in read ? inventory.assemble(read.pages) : { notTaken: read.notTaken };
+    } catch {
+      handed = { notTaken: "not-assembled" };
+    }
+    taken(handed);
   }
   return run;
 }

@@ -538,9 +538,14 @@ export type CheckOptions = {
    *
    * WHY THE CHECK IS THE SAME WITH IT: nothing of the check is done differently. The one difference is where its
    * context is closed: after this, and not before the record is made. By then every page of the check is closed and
-   * everything it sent is accounted for, so closing the context could change nothing the record is made of. What
-   * this does in the context (and what it throws) reaches neither the record, which is already made, nor the check's
-   * time, which is no longer kept.
+   * everything it sent is accounted for, so closing the context could change nothing the record is made of (a round
+   * trip to the browser stands in for the closing before the last reads, so that what it was still telling is told
+   * first). What this does in the context (and what it throws) reaches neither the record, which is already made,
+   * nor the check's time, which is no longer kept. (What the browser sends while it is under way is for the part
+   * that gives this file its browser to hold against the check.)
+   *
+   * Each page it opens is handed, besides what `lookAtPage` hands a page, a test of whether a text holds a value the
+   * journey used (`PageLooked.journeyValueIn`): never the values.
    */
   readonly afterJourney?: (record: CheckRecord, lookHere: <T>(path: string, limitMs: number, look: (page: PageLooked) => Promise<T>) => ReturnType<typeof lookAtPage<T>>) => Promise<void>;
 };
@@ -683,6 +688,13 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   const progress: { stepsDone: number; writesCounted: number; requestsSeen: number; readsGivenUp: number; lastWriteAfterMs?: number; contradictionSeen: boolean; finalReadings: FinalReading[] } = { stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0, contradictionSeen: false, finalReadings: [] };
   let context: BrowserContext | undefined;
   let watching: Watch | undefined;
+  /**
+   * The values the journey used: every value of its fixture's answer, and every text it typed. Held here, in the
+   * form `journeyValueIn` compares in, for the page inventory after the journey alone, which is handed a test of
+   * whether a text holds one of them (yes or no) and never the values: nothing that writes or hands anything back
+   * is given them.
+   */
+  const journeyValues = new Set<string>();
   const body = async (): Promise<CheckRecord> => {
   try {
     // A language or a time zone that is not one: found before anything is asked of the application.
@@ -703,6 +715,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // 1. Setup. The fixture call is made from here, outside any browser context: nothing it sets is carried into one.
     let fixtureAnswer: Record<string, unknown> | undefined;
     if (binding.setup.kind === "fixture") fixtureAnswer = await callFixture(origin, binding.setup, fixtureKey(options.runId, given), deadline);
+    for (const value of valuesOf(fixtureAnswer)) journeyValues.add(journeyValueForm(value));
 
     // 2. A browser context with nothing stored, set as the approver saw the application.
     await registerEngine();
@@ -754,6 +767,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
             const expectedOnes = [[binding.expected.value, expected] as const, ...binding.steps.flatMap((other) => (other.kind === "see" ? [[other.expected.value, expectedInUnit(other.expected.value, other.reading.unit)] as const] : []))];
             if (expectedOnes.some(([value, spelled]) => holdsValue(typed, value, spelled, "made"))) throw new Stop("typed-value-is-expected");
           }
+          journeyValues.add(journeyValueForm(text));
           await pageAt(page, origin, step.path);
           // Typed into the very field that was looked at, in the document it was looked at in, and nowhere else:
           // if that document is gone, nothing is typed.
@@ -907,6 +921,11 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     if (options.afterJourney === undefined) {
       await context.close();
       context = undefined;
+    } else {
+      // The closing is a round trip to the browser: what it was still telling of the check's pages is told before
+      // the closing is answered, and so before what is read below. Without the closing, a round trip of another
+      // kind, asking nothing of the application (the cookies for an address that can be none), does the same.
+      await context.cookies("http://round-trip.invalid/").catch(() => {});
     }
     if (watch.inFlight.size > 0) throw new Stop("page-not-at-rest");
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
@@ -949,8 +968,15 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     const journey = context;
     if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === "verified" || made.outcome === "failed")) {
       const [hook, released] = [options.afterJourney, options.released];
+      // Each page there is handed, with what it may be asked, a test of whether a text holds a value the journey
+      // used (`PageLooked.journeyValueIn`): the answer is yes or no, and the values stay here.
+      const values = [...journeyValues].filter((value) => value.length >= JOURNEY_VALUE_SHORTEST);
+      const journeyValueIn = (text: string): boolean => {
+        const held = journeyValueForm(text);
+        return values.some((value) => held.includes(value));
+      };
       await Promise.resolve()
-        .then(() => hook(made, (path, limitMs, look) => lookedAt({ journey }, { released, baseUrl: options.baseUrl, path, limitMs }, look)))
+        .then(() => hook(made, (path, limitMs, look) => lookedAt({ journey }, { released, baseUrl: options.baseUrl, path, limitMs, journeyValueIn }, look)))
         .catch(() => {});
     }
     return made;
@@ -1002,7 +1028,57 @@ export type PageLooked = {
    * element is the node at `place`. Hidden elements are counted, as they are for a check.
    */
   finds(locator: unknown, place: string): Promise<"one-there" | "one-elsewhere" | "none" | "several" | "not-a-locator">;
+  /**
+   * Present only on a page opened after an approved journey, in its context: whether a text holds a value that
+   * journey used, a value of its fixture's answer or a text it typed, compared as `journeyValueForm` writes both
+   * (in one form, in lower case, with nothing unseen, every number as `#` and every run of space as one). Values
+   * shorter than `JOURNEY_VALUE_SHORTEST` are not looked for. Yes or no, and nothing else: the values themselves
+   * are held by the check and handed to nothing.
+   */
+  readonly journeyValueIn?: (text: string) => boolean;
 };
+
+/**
+ * The shortest value of a journey's that a page inventory after it looks for, in the form it is compared in.
+ * Shorter ones would be found in almost any page's words. Digits are no matter here: a number is written as `#`
+ * wherever an inventory writes a page's text, and a locator holding one is not listed, so a value made of a
+ * number alone is in the file as `#` at most.
+ */
+export const JOURNEY_VALUE_SHORTEST = 4;
+const UNSEEN_ANYWHERE = new RegExp(UNSEEN.source, "gu");
+
+/**
+ * A text in the form values of a journey's are looked for in: brought to one form (NFKC), with nothing that is not
+ * seen, case-folded, every run of numerals (with the marks that group them, and a sign before it) as one `#`, and
+ * every run of space as one space. A page's text and a value are both put in this form before one is looked for in
+ * the other, so that a value is found in a page's text as it was written there and as an inventory writes it.
+ */
+export function journeyValueForm(text: string): string {
+  return text
+    .normalize("NFKC")
+    // A break of a line is space; anything else that is not seen is taken out, as an inventory takes it out of a page's text.
+    .replace(/[\t\n\r\u2028\u2029]/g, " ")
+    .replace(UNSEEN_ANYWHERE, "")
+    // In lower case, by way of upper case: "Straße" and "STRASSE" are one value.
+    .toUpperCase()
+    .toLowerCase()
+    .replace(/[-+\u2212]?\p{N}+(?:[.,'\s]\p{N}+)*/gu, "#")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+/** Every text of a fixture's answer: each string and each finite number in it, however deep, up to a limit. */
+function valuesOf(answer: unknown): string[] {
+  const found: string[] = [];
+  const walk = (value: unknown, depth: number) => {
+    if (found.length >= 1_000) return;
+    if (typeof value === "string") found.push(value);
+    else if (typeof value === "number" && Number.isFinite(value)) found.push(String(value));
+    else if (typeof value === "object" && value !== null && depth < 16) for (const item of Array.isArray(value) ? value : Object.values(value)) walk(item, depth + 1);
+  };
+  walk(answer, 0);
+  return found;
+}
 
 /**
  * Opens one page of the target, as a reading of a check opens it, hands it to `look`, and closes it: for the
@@ -1033,7 +1109,7 @@ export async function lookAtPage<T>(
  */
 async function lookedAt<T>(
   where: { readonly browser: Browser } | { readonly journey: BrowserContext },
-  options: { readonly released: NonNullable<CheckOptions["released"]>; readonly baseUrl: string; readonly path: string; readonly limitMs: number },
+  options: { readonly released: NonNullable<CheckOptions["released"]>; readonly baseUrl: string; readonly path: string; readonly limitMs: number; readonly journeyValueIn?: (text: string) => boolean },
   look: (page: PageLooked) => Promise<T>,
 ): ReturnType<typeof lookAtPage<T>> {
   const began = now();
@@ -1104,6 +1180,7 @@ async function lookedAt<T>(
           // (An element whose place cannot be told, in a form that answers for its own parent, is not shown to be there.)
           return (await found.locator(`${ENGINE}=is:${place}`).count().catch(() => 0)) === 1 ? "one-there" : "one-elsewhere";
         },
+        ...(options.journeyValueIn === undefined ? {} : { journeyValueIn: options.journeyValueIn }),
       });
       // Still the page that was opened, at its path: what was looked at is that page and no other.
       await pageAt(page, origin, options.path);

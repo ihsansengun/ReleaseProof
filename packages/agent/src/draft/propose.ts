@@ -127,6 +127,8 @@ const ListedPage = z.strictObject({
   skippedAmbiguous: z.number().int().min(0),
   skippedWithDigits: z.number().int().min(0),
   skippedUnaddressable: z.number().int().min(0),
+  /** Only in an inventory taken after an approved journey: how many texts were left out for holding a value that journey used. A number. */
+  skippedJourneyValue: z.number().int().min(0).optional(),
   otherHostBlocked: z.boolean(),
   /** Present when nothing of the page was taken. Such a page can be named by no draft. */
   notTaken: z.string().max(100).optional(),
@@ -779,7 +781,7 @@ export function draftInputSha256(input: DraftInput): string {
     JSON.stringify([
       INPUT_DOMAIN,
       [input.criteria.revisionId, input.criteria.sha256],
-      [input.inventory.origin, input.inventory.sha256, input.inventory.pages.map((page) => [page.path, page.title, page.elements.map((element) => [locator(element.locator), element.kind, element.nearbyText, element.secretField]), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null])],
+      [input.inventory.origin, input.inventory.sha256, input.inventory.pages.map((page) => [page.path, page.title, page.elements.map((element) => [locator(element.locator), element.kind, element.nearbyText, element.secretField]), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, ...(page.skippedJourneyValue === undefined ? [] : [page.skippedJourneyValue])])],
       input.fixtures.map((fixture) => [fixture.name, fixture.method, fixture.path, fixture.body, fixture.fields]),
       input.maxProposals,
       // What an inventory taken after an approved journey was taken after. Of any other inventory, nothing: its input is hashed as it always was.

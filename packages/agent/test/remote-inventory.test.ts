@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { afterJourneyInventory, afterJourneyProblems, assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type AfterJourney, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { afterJourneyInventory, afterJourneyProblems, assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type AfterJourney, type InventoryElement, type InventoryPage, type PageInventory } from "../src/remote/inventory.ts";
+import { JOURNEY_VALUE_SHORTEST, journeyValueForm, type PageLooked } from "../src/remote/check.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, "..", "src", "remote", "inventory.ts"), "utf8");
@@ -161,6 +162,8 @@ test("the hash holds every field: a change to any of them is another hash", () =
     { ...base, pages: [{ ...base.pages[0]!, notTaken: "uncounted-write" }] },
     { ...base, pages: [{ ...base.pages[0]!, notTaken: "time-ran-out" }] },
     { ...base, pages: [{ ...base.pages[0]!, notTaken: "time-ran-out", notReached: true }] },
+    { ...base, pages: [{ ...base.pages[0]!, skippedJourneyValue: 0 }] },
+    { ...base, pages: [{ ...base.pages[0]!, skippedJourneyValue: 1 }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [] }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [element("b", { nearbyText: "Balance" })] }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [element("a", { nearbyText: "Balances" })] }] },
@@ -179,7 +182,7 @@ test("the hash holds every field: a change to any of them is another hash", () =
 
 const JOURNEY: AfterJourney = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
 /** The fields of a page in the sequence they are hashed in, written out again here, so that what is hashed is said twice. */
-const encoded = (one: InventoryPage) => [one.path, one.title, one.elements.map((listed) => [listed.locator.by === "testid" ? ["testid", listed.locator.value] : ["role", listed.locator.role, listed.locator.name], listed.kind, listed.nearbyText, listed.secretField]), one.truncated, one.skippedAmbiguous, one.skippedWithDigits, one.skippedUnaddressable, one.otherHostBlocked, one.notTaken ?? null, one.notReached === true];
+const encoded = (one: InventoryPage) => [one.path, one.title, one.elements.map((listed) => [listed.locator.by === "testid" ? ["testid", listed.locator.value] : ["role", listed.locator.role, listed.locator.name], listed.kind, listed.nearbyText, listed.secretField]), one.truncated, one.skippedAmbiguous, one.skippedWithDigits, one.skippedUnaddressable, one.otherHostBlocked, one.notTaken ?? null, one.notReached === true, ...(one.skippedJourneyValue === undefined ? [] : [one.skippedJourneyValue])];
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 test("an inventory taken after an approved journey is hashed under a first member of its own, with what it was taken after; any other is hashed as it always was, byte for byte", () => {
@@ -195,8 +198,11 @@ test("an inventory taken after an approved journey is hashed under a first membe
   // Each of the three is bound: a change to any of them is another hash.
   const changed = [{ runId: "a0000000-0000-4000-8000-000000000442" }, { bindingId: "second-journey" }, { bindingSha256: "c".repeat(64) }].map((change) => pageInventorySha256({ ...base, afterJourney: { ...JOURNEY, ...change } }));
   assert.equal(new Set([pageInventorySha256(base), pageInventorySha256(after), ...changed]).size, 5);
-  // And the pages are still bound under it.
+  // And the pages are still bound under it, how many texts were left out for holding a value of the journey's among them.
   assert.notEqual(pageInventorySha256({ ...after, pages: [{ ...base.pages[0]!, title: "Accounts" }, base.pages[1]!] }), pageInventorySha256(after));
+  const counted = { ...after, pages: base.pages.map((one) => ({ ...one, skippedJourneyValue: 0 })) };
+  assert.equal(pageInventorySha256(counted), sha(JSON.stringify(["releaseproof-page-inventory-v2", base.origin, [JOURNEY.runId, JOURNEY.bindingId, JOURNEY.bindingSha256], counted.pages.map(encoded)])));
+  assert.equal(new Set([pageInventorySha256(after), pageInventorySha256(counted), pageInventorySha256({ ...counted, pages: [{ ...counted.pages[0]!, skippedJourneyValue: 2 }, counted.pages[1]!] })]).size, 3);
 
   // Put together: what it was taken after by those three fields and no other, whatever it was handed, and the hash of the whole.
   const handed = { ...JOURNEY, outcome: "verified", observedValue: "100", expected: "100", fixtureKey: "key-7", typed: "held-5566" } as AfterJourney;
@@ -211,10 +217,67 @@ test("an inventory taken after an approved journey is hashed under a first membe
   // What the run is handed for it: the inventory's own limits and reading, and the pages put together the same way.
   const asked = afterJourneyInventory(base.origin, ["/a", "/b"], handed);
   assert.deepEqual([asked.paths, asked.pageLimitMs, asked.mostMs], [["/a", "/b"], INVENTORY_LIMITS.pageMs, INVENTORY_LIMITS.totalMs]);
-  const taken = { title: "Account", elements: [element("a", { nearbyText: "Balance" })], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0 };
-  assert.deepEqual(asked.assemble([{ taken, otherHostBlocked: false }, { stopped: "time-ran-out", notReached: true }]), made);
+  // Every page of it says how many of its texts were left out for holding a value of the journey's: none, of a page not taken.
+  const taken = { title: "Account", elements: [element("a", { nearbyText: "Balance" })], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, skippedJourneyValue: 0 };
+  assert.deepEqual(asked.assemble([{ taken, otherHostBlocked: false }, { stopped: "time-ran-out", notReached: true }]), assembled(base.origin, counted.pages, INVENTORY_LIMITS.totalBytes, handed));
   // A page of which nothing came back is the engine's error, and is said to be: nothing is made up for it.
   assert.equal(asked.assemble([{ taken, otherHostBlocked: false }]).pages[1]!.notTaken, "engine-error");
+});
+
+/** A page as the runner hands one to be looked at, made here: it hands back `answer`, and its finder finds every locator once, where it was said to be. */
+const pageHanding = (answer: unknown, journeyValueIn?: (text: string) => boolean): PageLooked => ({ ask: async () => answer, finds: async () => "one-there", ...(journeyValueIn === undefined ? {} : { journeyValueIn }) });
+const said = (change: Record<string, unknown>) => ({ place: "1", kind: "other", marks: [], role: "", name: "", secret: false, valuePlace: false, read: "", own: "", near: [], ...change });
+
+test("after a journey, nothing that holds a value the journey used is listed, however its case, its spacing or its form differs: it is left out and counted, and the title is blanked", async () => {
+  // What the check holds: the values of its fixture's answer and what it typed. The page is handed a test of them, and never them.
+  const used = ["jane.fixture@example.test", "Jane Fixture", "gift  WRAP please", "Flat 4 Rose Street", "ab"];
+  const values = used.map(journeyValueForm).filter((value) => value.length >= JOURNEY_VALUE_SHORTEST);
+  const journeyValueIn = (text: string) => values.some((value) => journeyValueForm(text).includes(value));
+  assert.equal(values.length, 4, "a value shorter than four characters is not looked for");
+  assert.equal(journeyValueForm("  JANE\n\u200bFixture  "), "jane fixture");
+  assert.equal(journeyValueForm("Ｊａｎｅ　Ｆｉｘｔｕｒｅ"), "jane fixture");
+  assert.equal(journeyValueForm("STRASSE"), journeyValueForm("Straße"));
+  assert.equal(journeyValueForm("Flat 4 Rose Street"), journeyValueForm("Flat # Rose Street"));
+
+  const answer = {
+    title: "Jane   FIXTURE \u2014 your account",
+    more: false,
+    candidates: [
+      said({ place: "1", marks: ["thanks"], own: "Thank you for your order", near: ["Your order"] }),
+      // In the words near it, in another case.
+      said({ place: "2", kind: "button", role: "button", name: "Sign out", near: ["Signed in as JANE.Fixture@Example.TEST"] }),
+      // In its own words, with other spacing.
+      said({ place: "3", marks: ["who"], own: "Jane\n   Fixture" }),
+      // In its accessible name, in another form of the same letters.
+      said({ place: "4", kind: "button", role: "button", name: "Ｊａｎｅ Ｆｉｘｔｕｒｅ" }),
+      // In its test id.
+      said({ place: "5", marks: ["Jane.Fixture@example.test"], own: "Mail" }),
+      // What was typed, as the page shows it.
+      said({ place: "6", marks: ["note"], own: "Gift wrap   please" }),
+      // Hidden by a word that looks like a token, which the inventory would take out.
+      said({ place: "7", marks: ["hidden"], own: "Jane x9y8z7w6v5 Fixture" }),
+      // With a number in it, which the inventory writes as "#".
+      said({ place: "8", marks: ["address"], own: "FLAT 4 Rose Street" }),
+      // A value shorter than four characters is no matter: "Plan ab" is listed.
+      said({ place: "9", marks: ["plan"], own: "Plan ab", near: ["Plan"] }),
+    ],
+  };
+  const asked = afterJourneyInventory("https://app.example", ["/me"], JOURNEY);
+  const taken = await asked.look(pageHanding(answer, journeyValueIn));
+  const inventory: PageInventory = asked.assemble([{ taken, otherHostBlocked: false }]);
+  const [listed] = inventory.pages;
+  assert.deepEqual(listed!.elements.map((one) => (one.locator.by === "testid" ? one.locator.value : one.locator.name)), ["plan", "thanks"]);
+  assert.equal(listed!.title, "");
+  // Seven elements and the title.
+  assert.equal(listed!.skippedJourneyValue, 8);
+  assert.equal(inventory.sha256, pageInventorySha256(inventory));
+  // None of it is anywhere in the file, in any case or spacing: not in a locator, a title or a text.
+  const file = JSON.stringify(inventory);
+  for (const value of [/jane\W*fixture/i, /example\W*test/i, /gift\W*wrap/i, /rose\W*street/i]) assert.doesNotMatch(file, value);
+  assert.ok(values.every((value) => !journeyValueForm(file).includes(value)));
+
+  // Without the test, a page after a journey gives nothing: it is never listed unfiltered.
+  await assert.rejects(asked.look(pageHanding(answer)));
 });
 
 test("the paths of an inventory after a journey are held to the rule for any inventory's, at the most pages there are", () => {

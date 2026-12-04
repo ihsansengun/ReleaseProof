@@ -746,21 +746,74 @@ in**, with its cookies and storage, and **only if the journey ran to its
 end**: every step done, and the check verified or failed. The file (new,
 mode 0600) is a page inventory with `afterJourney: { runId, bindingId,
 bindingSha256 }` added. Nothing of what the check came to (outcome,
-observed or expected value), of its fixture, or of what it typed is in it.
-Where the journey did not run to its end, the browser could not be had, or
-too little of the run's time was left, no file is written and one line says
-why; the exit status and the result are the run's.
+observed or expected value) is in it. Where no page was opened, no file is
+written and one line says why, in fixed words: the journey did not run to
+its end (`journey-not-completed`), the browser could not be had
+(`browser-not-had`), too little of the run's time was left
+(`no-time-left`), the checkpoint's counts for the check did not come to
+rest or did not account for it (`journey-not-accounted-for`), the check
+was not carried out (`check-not-carried-out`), or what was read could not
+be put together (`not-assembled`). The exit status and the result are the
+run's either way. A file that could not be written whole is removed (one
+that was there already is never touched).
 
-**What it changes of the check: nothing.** Its record, network counts, time
-limit and the result are what they would be without it, and tests hold
-that. Each page is held as above (a write is held and not sent and ends
-that page; other hosts are blocked; nothing is pressed or typed), and
-counted apart from the check: the check's counts are taken before the first
-page is opened, once everything it sent is accounted for and the checkpoint
-has counted nothing for a second. (A request sent for the check later than
-that would be counted against the inventory's first page instead; nothing
-reaches the application either way.) The pages share the journey's cookies
-and storage with each other.
+**What the journey used is left out.** The check holds every value of its
+fixture's answer (each string and number in it) and every text it typed.
+The pages are handed a test of whether a text holds one of those values,
+never the values. An element is left out if its locator (any part of it),
+its nearby text, or the page's words it was described from hold one; a
+title that holds one is blanked. The comparison is case-folded, in one
+Unicode form (NFKC), with what is not seen taken out, runs of space as one
+and every number as `#`; values shorter than four characters after that
+are not looked for (a number alone is in the file as `#` at most, and a
+locator holding one is not listed). Each page says how many of its texts
+were left out (`skippedJourneyValue`, a number, on every page of such an
+inventory; hashed only where it is there). **Not covered:** words the
+application shows that were neither typed by the check nor in its
+fixture's answer: a display name kept by the application for a seeded
+account, for one, is listed like any other words. Whether an inventory
+holding such words may be sent to a paid model is the owner's open
+decision D1, and it is not decided here.
+
+**What it changes of the check.** Each page is held as above (a write is
+held and not sent and ends that page; other hosts are blocked; nothing is
+pressed or typed), and the check is never given a verdict by it, but can
+lose one:
+
+- How much of the run's time is left is asked first, when the journey is
+  over: the pages are given what is left, less what the checks after this
+  one may take (each its own limit and 15 s), less ten seconds for the
+  counts to come to rest and three of the runner's five-second graces for
+  the inventory's own ending. So the run's limit is not passed for it,
+  whether a check comes after it or not. Nothing left: no page is opened
+  and nothing is waited for.
+- Then the checkpoint's counts must count nothing new for a second (at
+  most ten seconds are waited) and account for the check. That is only the
+  gate for opening pages: the check is not held to those counts.
+- The check is held, as without an inventory, to everything the
+  checkpoint counted by the time the browser is ended, less what each page
+  of the inventory accounted for on its own: a page's counts (from its
+  opening to the next page's, or to the browser's end) are taken off where
+  nothing is against them (nothing refused or failed, no more forwarded
+  than that page's own requests), whatever else ended that page. A page
+  whose counts do not account for themselves leaves them on the check,
+  which then loses its verdict (`request-not-accounted` or
+  `request-failed`); so does anything refused or failed on the way that
+  the browser sends for the check after its counts came to rest, since it
+  falls in some page's counts. With no page opened, nothing is taken
+  off. (Measured: a page of the inventory that sends a write has it held
+  and not sent, and now and then the browser lets the held write go,
+  without the engine's mark, as that page is closed. The checkpoint
+  refuses it and the application never has it; the check then says
+  nothing.) The record's `network` is the counts the check was held to.
+- Where every page accounts for itself, the check's record and the result
+  are what they would be without the inventory, and tests hold that.
+
+The pages share the journey's cookies and storage with each other. A
+route the browser library made later is asked first and falls back to no
+other, so the check's own approved background writes and tolerated
+answers do not apply to a page of the inventory (a test holds that).
+Nothing reaches the application that the engine did not let go, either way.
 
 **It is not evidence, and it is bound by its hash**, taken under a first
 member of its own, `releaseproof-page-inventory-v2`, with the run, the
@@ -769,10 +822,6 @@ hashed as before, byte for byte. `draft-checks` carries `afterJourney` into
 its set as information only (`inventoryTakenAfterJourney`); what is
 suggested does not depend on it. An approval of paid drafting binds the
 inventory's SHA-256, which covers the journey.
-
-Pages behind a sign-in can show the synthetic fixture customer's details as
-nearby text; whether such an inventory may go to a paid model is the
-owner's open decision D1, and it is not decided here.
 
 ## Drafted checks (suggestions, not approvals)
 

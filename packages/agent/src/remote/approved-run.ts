@@ -46,9 +46,10 @@
  *     carried out exactly as the others: the protected check says how the
  *     inventory is kept apart from it. The inventory is given no more of the
  *     run's time than leaves, for every check after it, that check's own
- *     limit and more (`PAST_A_CHECK_MS`): so a check after it is given the
- *     time it would have been given without it, and the run's limit is never
- *     passed for it.
+ *     limit and more (`PAST_A_CHECK_MS`), and, for its own ending, what the
+ *     protected check takes off (`afterJourneyMs`): so a check after it is
+ *     given the time it would have been given without it, and the run's
+ *     limit is never passed for it, whether a check comes after it or not.
  *   - If what was recorded cannot be counted as a whole, the records are
  *     counted one by one, in the sequence they were made. Two records that
  *     name one check are both left out first: which is the check's cannot
@@ -157,7 +158,7 @@ export async function carryOutApprovedChecks(of: {
    * For a run told to take a page inventory after one approved check's journey: that check's id, the most time
    * the inventory may take, and what the protected check is handed for it. Given to that check alone.
    */
-  readonly afterJourney?: { readonly bindingId: string; readonly mostMs: number } & Omit<NonNullable<ProtectedCheckOptions["afterJourney"]>, "totalLimitMs">;
+  readonly afterJourney?: { readonly bindingId: string } & Omit<NonNullable<ProtectedCheckOptions["afterJourney"]>, "timeLeftMs">;
 }): Promise<ApprovedOutcome> {
   let reachedLimit = false;
   // The record of every check that was carried out to its end. A check whose carrying out threw never has one.
@@ -190,9 +191,12 @@ export async function carryOutApprovedChecks(of: {
         let afterJourney: ProtectedCheckOptions["afterJourney"];
         if (named && of.afterJourney !== undefined) {
           inventoried = true;
-          const { bindingId: _named, mostMs, ...given } = of.afterJourney;
+          const { bindingId: _named, ...given } = of.afterJourney;
           const reserve = planned.slice(planned.indexOf(binding) + 1).reduce((sum, later) => sum + defaultLimitMs(later) + PAST_A_CHECK_MS, 0);
-          afterJourney = { ...given, totalLimitMs: () => Math.min(mostMs, of.deadline - of.now() - reserve) };
+          // What is left of the run's time, when the journey is over, less what the checks after it may take. The
+          // protected check takes what the inventory's ending may take off that too: the last check included, the
+          // run's limit is not passed for it.
+          afterJourney = { ...given, timeLeftMs: () => of.deadline - of.now() - reserve };
         }
         records.push(
           await carryOut({

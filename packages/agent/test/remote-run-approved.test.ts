@@ -858,7 +858,7 @@ const TAKEN = { title: "Account", elements: [{ locator: { by: "testid" as const,
  * stand-in for the first check uses `spent` of the run's time; the one for the second answers the inventory with
  * `answer`, if it is handed one.
  */
-async function threeChecks(of: { inventory: boolean; spent?: number; answer?: InventoryAnswer }) {
+async function threeChecks(of: { inventory: boolean; spent?: number; answer?: InventoryAnswer; after?: string }) {
   const checks = [two("a-first"), two("b-journey"), two("c-last")];
   const { run, sets } = authorised(checks);
   let at = still();
@@ -868,14 +868,14 @@ async function threeChecks(of: { inventory: boolean; spent?: number; answer?: In
     asked.push(options);
     if (options.binding.id === "a-first") at += of.spent ?? 0;
     if (options.afterJourney !== undefined) {
-      given.push(options.afterJourney.totalLimitMs());
+      given.push(options.afterJourney.timeLeftMs());
       if (of.answer !== undefined) options.afterJourney.read(of.answer);
     }
     return record(options.binding, "verified");
   };
   const dir = out();
   const handed: { inventory: PageInventory | { readonly notTaken: string }; written: boolean }[] = [];
-  const inventoryAfter = { bindingId: "b-journey", paths: ["/account", "/checkout"], taken: (inventory: PageInventory | { readonly notTaken: string }) => void handed.push({ inventory, written: existsSync(path.join(dir, "result.json")) && existsSync(path.join(dir, "remote-run.json")) }) };
+  const inventoryAfter = { bindingId: of.after ?? "b-journey", paths: ["/account", "/checkout"], taken: (inventory: PageInventory | { readonly notTaken: string }) => void handed.push({ inventory, written: existsSync(path.join(dir, "result.json")) && existsSync(path.join(dir, "remote-run.json")) }) };
   await runRemote({ run, recording: recording(), outDir: dir, now: () => at, approvedSets: sets, ...(of.inventory ? { inventoryAfter } : {}) }, { standInForCheck });
   return { checks, asked, given, handed, bytes: readFileSync(path.join(dir, "result.json"), "utf8") + "\n" + readFileSync(path.join(dir, "remote-run.json"), "utf8") };
 }
@@ -893,10 +893,17 @@ test("a run told to take an inventory after one check hands that check alone wha
   assert.deepEqual(without.asked.map((one) => "afterJourney" in one), [false, false, false]);
   assert.deepEqual(withIt.asked.map((one) => one.limitMs), without.asked.map((one) => one.limitMs));
   const handedToCheck = withIt.asked[1]!.afterJourney!;
-  assert.deepEqual([handedToCheck.paths, handedToCheck.pageLimitMs], [["/account", "/checkout"], INVENTORY_LIMITS.pageMs]);
-  // Its time: what is left of the run's, less what the check after it may take, its own limit and more.
+  assert.deepEqual([handedToCheck.paths, handedToCheck.pageLimitMs, handedToCheck.mostMs], [["/account", "/checkout"], INVENTORY_LIMITS.pageMs, INVENTORY_LIMITS.totalMs]);
+  // Its time, asked when the journey is over: what is left of the run's, less what the check after it may take,
+  // its own limit and more. (The protected check takes off that what the inventory's own ending may take.)
   const [c] = [withIt.checks[2]!];
-  assert.deepEqual(withIt.given, [Math.min(INVENTORY_LIMITS.totalMs, 200_000 - (defaultLimitMs(c) + 15_000))]);
+  assert.deepEqual(withIt.given, [200_000 - (defaultLimitMs(c) + 15_000)]);
+  // Taken after the last check, nothing is kept back for another: what is left is the run's own limit, so that the
+  // protected check, which ends the inventory inside what it is told is left, never takes the run past it.
+  const last = await threeChecks({ inventory: true, spent, answer, after: "c-last" });
+  assert.deepEqual(last.asked.map((one) => [one.binding.id, "afterJourney" in one]), [["a-first", false], ["b-journey", false], ["c-last", true]]);
+  assert.deepEqual(last.given, [200_000]);
+  assert.equal(last.bytes, without.bytes);
   // Handed over once, after both files were written: the pages, with what they were taken after inside the hash.
   assert.equal(withIt.handed.length, 1);
   assert.equal(withIt.handed[0]!.written, true);
@@ -910,11 +917,15 @@ test("a run told to take an inventory after one check hands that check alone wha
   assert.doesNotMatch(JSON.stringify({ ...inventory, sha256: "" }), /verified|observed|expected|outcome|"100"/);
 });
 
-test("where the journey did not run to its end, or the check was never carried out, the run hands over why, in fixed words, and writes the same bytes as without it", async () => {
+test("where the journey did not run to its end, the check was never carried out, or what was read cannot be put together, the run hands over why, in fixed words, and writes the same bytes as without it", async () => {
   // The check says its journey did not run to its end.
   const notCompleted = await threeChecks({ inventory: true, answer: { notTaken: "journey-not-completed" } });
   assert.equal(notCompleted.bytes, (await threeChecks({ inventory: false, answer: { notTaken: "journey-not-completed" } })).bytes);
   assert.deepEqual(notCompleted.handed.map((one) => one.inventory), [{ notTaken: "journey-not-completed" }]);
+  // What was read cannot be put together: said in fixed words, and the run is what it is without it.
+  const unassembled = await threeChecks({ inventory: true, answer: { pages: null } as unknown as InventoryAnswer });
+  assert.deepEqual(unassembled.handed.map((one) => one.inventory), [{ notTaken: "not-assembled" }]);
+  assert.equal(unassembled.bytes, notCompleted.bytes);
   // The check says nothing of it.
   const unsaid = await threeChecks({ inventory: true });
   assert.deepEqual(unsaid.handed.map((one) => one.inventory), [{ notTaken: "check-not-carried-out" }]);
