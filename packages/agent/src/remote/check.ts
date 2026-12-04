@@ -496,6 +496,12 @@ export const CHECK_LIMITS = {
   leaveMs: 2_000,
   /** After a page is left with its script on, how long what it sent on being left is given to be told of. */
   leftMs: 250,
+  /**
+   * Before the engine closes a page: how long the page is given to finish loading, and how long it is then left
+   * once it has (see `settled`). A page that has not finished loading in the first is closed as it is.
+   */
+  loadingMs: 2_000,
+  loadedMs: 250,
   /** How long a request that comes again on a used ticket is waited for to be told of by the browser as one that follows from the first. */
   followedMs: 1_000,
   /** Past the check's own limit, how long the browser is given before the check is given up and its context closed. */
@@ -1278,6 +1284,8 @@ type Watch = {
   /** How many requests the engine has been told of, of any kind, since the check began. */
   sent: number;
   readonly closing: Set<Page>;
+  /** When each page last finished loading, as the browser told the engine (and not as the page's own script could say). */
+  readonly loaded: WeakMap<Page, number>;
   openWindow(page: Page): ActWindow;
   closeWindow(window: ActWindow): Written[];
 };
@@ -1301,6 +1309,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
     held: new Set(),
     sent: 0,
     closing: new Set(),
+    loaded: new WeakMap(),
     openWindow(page) {
       const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)) };
       page.on("framenavigated", opened.onNavigated);
@@ -1501,6 +1510,9 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
       });
   });
   context.on("weberror", () => void (watch.wrong ??= "page-error"));
+  const loads = (page: Page) => void page.on("load", () => void watch.loaded.set(page, now()));
+  for (const page of context.pages()) loads(page);
+  context.on("page", loads);
   // A browser that refuses `unload` listeners (Chromium's DeprecateUnload) registers none, so none is found where
   // listeners are asked for, and it says only that it refused one. A page that tried to register one meant to do
   // something as it is left: the check is not to go on as if it had not. (The isolated browser registers them.)
@@ -1526,6 +1538,8 @@ async function closeByEngine(watch: Watch, page: Page): Promise<void> {
     // is sent and not by its having something registered. A request it sends that the engine is told of is
     // counted like any other (a write nobody approved ends the check); one the engine is not told of bears no
     // ticket and is refused where the tickets are read, and that refusal ends the check when it is counted.
+    // Not while it is still loading, nor just after: see `settled`.
+    await settled(watch, page);
     await page.close().catch(() => {});
     // What the page sent as it was left is given a moment to be told of.
     await sleep(CHECK_LIMITS.leftMs);
@@ -1554,7 +1568,26 @@ async function closeByEngine(watch: Watch, page: Page): Promise<void> {
     return true;
   })().catch(() => false);
   if (!(await Promise.race([off, sleep(CHECK_LIMITS.leaveMs).then(() => false)])) && !page.isClosed()) watch.wrong ??= "page-not-at-rest";
+  // With its script off: not while it is still loading, nor just after (see `settled`).
+  await settled(watch, page);
   await page.close().catch(() => {});
+}
+
+/**
+ * Before the engine closes a page: waits until the page has finished loading, no longer than `loadingMs`, and
+ * until `loadedMs` have passed since it did. A request that sets out as a page is closed can be let go by the
+ * browser without the engine's mark (see `Watch.held`): what the page's document still asks for while it loads,
+ * and what the browser asks for by itself once a page has loaded, its icon, which the browser library shows to
+ * nobody. Refused where the engine's mark is read, such a request costs the check its verdict for something nobody
+ * meant to send. A page that does not finish loading in that time is closed as it is; and what is let go all the
+ * same is still refused and counted.
+ */
+async function settled(watch: Watch, page: Page): Promise<void> {
+  const until = now() + CHECK_LIMITS.loadingMs;
+  if (!(await page.waitForLoadState("load", { timeout: CHECK_LIMITS.loadingMs }).then(() => true, () => false))) return;
+  // (Told of as loaded before the engine heard of it: taken to have loaded now.)
+  const left = Math.min((watch.loaded.get(page) ?? now()) + CHECK_LIMITS.loadedMs, until) - now();
+  if (left > 0) await sleep(left);
 }
 
 /**
