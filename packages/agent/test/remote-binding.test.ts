@@ -575,14 +575,18 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   ]);
   assert.deepEqual(named(path.join("remote", "approved-run.ts")), [
     'import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";',
-    // (Since E1 it works out the hash of the one check an inventory is taken after: the run names it by that.)
-    'import { bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";',
+    // (Since E1 it works out the hash of the one check an inventory is taken after: the run names it by that. And
+    // since the first stage of a check after a journey, it asks the rules of such a set again before the run starts.)
+    'import { afterJourneySetProblems, bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";',
     "export type ApprovedSets = readonly SignedSetOf<Binding | BindingV2>[];",
     "export function approvedJourney(sets: ApprovedSets, bindingId: unknown): { readonly bindingId: string; readonly bindingSha256: string } | undefined {",
     "return found.length === 1 ? { bindingId: found[0]!.id, bindingSha256: bindingV2Sha256(found[0] as BindingV2) } : undefined;",
     "type OwnRun = Parameters<typeof isSignedSetFor>[1];",
     "export function heldSets(given: unknown, run: OwnRun): { readonly sets: ApprovedSets } | { readonly refused: string[] } {",
     'if (!sets.every((set) => isSignedSetFor(set, run))) return { refused: ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"] };',
+    // (A check after a journey names a binding of its own set at the hash it names and stands with it: the rules of
+    // such a set, asked again of the sets that came out of the check of the statements. It can only refuse.)
+    'if (sets.some((set) => set.formatVersion === 2 && afterJourneySetProblems(set.bindings as readonly BindingV2[]).length > 0)) return { refused: ["a set of approved checks handed to the run holds a check after a journey that does not stand with that journey in its set"] };',
     // Asked a second time, of each set, at the moment it is carried out.
     "if (!isSignedSetFor(set, of.run)) {",
     // (Not a binding's hash worked out here: the field of that name in a check's record, read to find two records for one check.)

@@ -22,15 +22,23 @@
 import { z } from "zod";
 import type { AuthorisedRun, TrustedKeys } from "./authority.ts";
 import { authoriseBindingSets, Binding, bindingProblems, encodedFields, FORMAT_1, Offset, Sha256, type BindingFormat, type Encoded, type SignedSetOf } from "./binding.ts";
+import { pairProblems } from "./check-rules.ts";
 import { sha256Hex } from "./request.ts";
 import { asRead, SAFEGUARD_VERSION, wordingHits, type WordingKind } from "./safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
 
 export const BINDING_FORMAT_VERSION_2 = 2;
-/** The wording of the interpretation below. Changing a word of it changes this number, and ends every approval made under the old one. */
-// (Still 1 after the changes of stage 3b, which added a section and took a question away: no version 2 approval
-// has ever been stored or signed outside this engine's own tests, and none is until stage 4 has been reviewed.
-// From the first one stored, any change of a word is a new number.)
+/**
+ * The wording of the interpretation below. A change of a word of the text rendered for any binding an earlier
+ * engine took changes this number, and ends every approval made under the old one.
+ */
+// A section rendered only for a field that earlier engines refuse is not such a change, and is no new number: the
+// section AFTER A JOURNEY and the words of its SETUP are rendered only for a binding with `after` (4 December
+// 2026), which every engine and approval kit before it refused by its shape, as a key it does not know. No text an
+// earlier engine could render changes, and no binding with `after` can have been rendered under an earlier
+// wording. A new number would end every stored approval, the journeys a check after a journey must name among
+// them, for no text that changed. What this rests on is held by the vectors: every text they hold is rendered to
+// the byte (test/vectors/interpretation-v1.txt, approval-t1-s1.json), and a test pins each file's bytes.
 export const TEMPLATE_VERSION = 1;
 /** The questions an approver can be asked about a quote. Part of the format version. */
 export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "whole-statement"] as const;
@@ -39,6 +47,11 @@ export type ConfirmationCode = (typeof CONFIRMATION_CODES)[number];
 export const AFFIRMED = "equals-not-bound-not-change";
 /** What an approver affirms of the text they did not mark as governing a requirement. */
 export const NOTHING_ELSE_GOVERNS = "nothing-else-governs";
+/**
+ * What an approver affirms of the approved journey a check is carried out after: that once it has done every one
+ * of its steps, the application is in the state the check's requirement is about. Asked of a check with `after`.
+ */
+export const JOURNEY_ESTABLISHES_STATE = "journey-establishes-state";
 /** How many stretches of text an approver may mark as governing one requirement. */
 const MAX_GOVERNING = 10;
 
@@ -48,7 +61,10 @@ const MAX_AROUND = 600;
 
 const Confirmation = z.strictObject({ code: z.enum(CONFIRMATION_CODES), start: Offset, end: Offset });
 
-/** Every field of version 1, and the new ones. Nothing is optional and nothing has a default. */
+/**
+ * Every field of version 1, and the new ones. Nothing has a default, and nothing is optional but `after`, which
+ * only a check carried out after an approved journey has.
+ */
 export const BindingV2 = z.strictObject({
   ...Binding.shape,
   formatVersion: z.literal(BINDING_FORMAT_VERSION_2),
@@ -71,8 +87,38 @@ export const BindingV2 = z.strictObject({
   templateVersion: z.number().int().min(1).max(1_000_000),
   /** The hash of the exact text shown to the approver. */
   interpretationSha256: Sha256,
+  /**
+   * Present only on a check carried out after an approved journey (a "read"; the design of a read after an
+   * approved journey, Option F, docs/design/READ-AFTER-JOURNEY.md): the journey, by its id, a binding of the same
+   * set, and `bindingV2Sha256` of that binding exactly; and the approver's own word about the association. A
+   * proposal carries the first two only; the approver puts in the third. Optional and strict: every engine and
+   * approval kit before it refuses a binding that has it, as a key it does not know, so that a read is never
+   * taken for a check to be carried out by itself. And this engine does not carry one out yet (check.ts refuses
+   * it, before anything is asked of the application): what it takes is the format, the text, and the rules of
+   * the read and of its set.
+   */
+  after: z.strictObject({ bindingId: Binding.shape.id, bindingSha256: Sha256, affirmed: z.literal(JOURNEY_ESTABLISHES_STATE) }).optional(),
 });
 export type BindingV2 = z.infer<typeof BindingV2>;
+
+/**
+ * Why a check carried out after a journey is refused: by its own fields (`bindingV2Problems`), or with its set
+ * (`afterJourneySetProblems`). Fixed words; a binding's id, which is a plain name, is the one thing put in them.
+ */
+export const AFTER_REFUSALS = {
+  itself: "it names itself as the journey it is carried out after",
+  setup: "it is carried out after a journey and has a setup of its own",
+  steps: "it is carried out after a journey and has a step that types or presses",
+  background: "it is carried out after a journey and lists requests the application sends by itself",
+  tolerated: "it is carried out after a journey and accepts an error answer to a request that is not a GET or a HEAD",
+  notInSet: (read: string) => `binding "${read}" is carried out after a journey that is not a binding of its set at the hash it names`,
+  chained: (read: string, journey: string) => `binding "${read}" is carried out after binding "${journey}", which is itself carried out after a journey`,
+  noFixture: (read: string) => `binding "${read}" is carried out after a journey that has no fixture`,
+  noWrite: (read: string) => `binding "${read}" is carried out after a journey that makes no write after its first condition`,
+  otherBrowser: (read: string) => `binding "${read}" is carried out after a journey that sets the browser's language or time zone otherwise`,
+  pair: (read: string, problem: string) => `binding "${read}" and the journey it is carried out after break a rule of the two: ${problem}`,
+  shared: (journey: string) => `more than one binding is carried out after binding "${journey}"`,
+} as const;
 
 const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
 
@@ -80,9 +126,24 @@ const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
  * What is wrong with a version 2 binding beyond its shape, as far as that can
  * be told without the criteria text: the rules of version 1, and that its
  * confirmations are one list in one sequence. Refused, never repaired.
+ *
+ * And, of a check carried out after a journey (`after`), the rules of such a check by itself: it has no setup of
+ * its own, its steps open pages and see values and do nothing else, it lists no request the application sends by
+ * itself (so that no write is let go while it is carried out), it accepts an error answer only to a `GET` or a
+ * `HEAD`, and it does not name itself. Its own quote, observation, expected value, settling, readings, drawing
+ * time, marks, confirmations and affirmations are held to every rule any binding is held to. The rule of
+ * version 1 that a binding sees a value before its observation holds for it too, until the owner decides
+ * otherwise. What it must be with its journey are rules of its set (`afterJourneySetProblems`).
  */
 export function bindingV2Problems(binding: BindingV2): string[] {
   const problems = bindingProblems(binding);
+  if (binding.after !== undefined) {
+    if (binding.after.bindingId === binding.id) problems.push(AFTER_REFUSALS.itself);
+    if (binding.setup.kind !== "fresh-browser") problems.push(AFTER_REFUSALS.setup);
+    if (binding.steps.some((step) => step.kind !== "open" && step.kind !== "see")) problems.push(AFTER_REFUSALS.steps);
+    if (binding.background.length > 0) problems.push(AFTER_REFUSALS.background);
+    if (binding.tolerated.some((entry) => entry.method !== "GET" && entry.method !== "HEAD")) problems.push(AFTER_REFUSALS.tolerated);
+  }
   const marked = binding.governing.spans;
   if (marked.some((span) => span.end <= span.start)) problems.push("a text marked as governing has a place that ends before it starts");
   else if (marked.some((span, index) => index > 0 && span.start < marked[index - 1]!.end)) problems.push("the texts marked as governing are not in their sequence, or run into one another");
@@ -98,6 +159,10 @@ export function bindingV2Problems(binding: BindingV2): string[] {
  * A version 2 binding as it will be hashed: the fields of version 1 in their
  * sequence, then the new ones. Every field of the binding is in it, and
  * nothing else.
+ *
+ * `after`, where a binding has it, is one member more, the last: `["after", bindingId, bindingSha256, affirmed]`.
+ * A binding without it is encoded, and so hashed, exactly as before the field existed, and its set too; one with
+ * it is encoded as a list one member longer, so that the two can never be encoded alike.
  */
 export function encodedV2(binding: BindingV2): Encoded {
   return [
@@ -111,6 +176,7 @@ export function encodedV2(binding: BindingV2): Encoded {
     [binding.drawing.within],
     binding.templateVersion,
     binding.interpretationSha256,
+    ...(binding.after === undefined ? [] : [["after", binding.after.bindingId, binding.after.bindingSha256, binding.after.affirmed]]),
   ];
 }
 
@@ -154,6 +220,9 @@ export const V2_REFUSALS = {
  * NOT YET HERE (stage 4): the rules of carrying a check out, among them that
  * a value is the number written at its place in the quote. Nothing may carry
  * a version 2 binding out until then.
+ *
+ * And of a set as a whole, once its hash is found to be the one its statement signed: the rules of a check after
+ * a journey and its journey (`afterJourneySetProblems`). A set that breaks one is refused with its statement.
  */
 export const FORMAT_2: BindingFormat<BindingV2> = {
   version: BINDING_FORMAT_VERSION_2,
@@ -174,7 +243,49 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
     return confirmationProblems(binding, criteria);
   },
   setSha256: (bindings) => bindingsV2Sha256(bindings),
+  setProblems: (bindings) => afterJourneySetProblems(bindings),
 };
+
+/**
+ * The rules of a set that holds a check carried out after a journey (a "read"), each refused, never repaired. A
+ * set with no read breaks none of them. For each read of the set:
+ *   1. `after.bindingId` names a binding of the same set, and `bindingV2Sha256` of that binding is
+ *      `after.bindingSha256`. A read whose journey is in another set, of another snapshot, or is another binding
+ *      under the same id, is refused: the association is part of what was signed, and a read signed without its
+ *      journey is a set no approver could have approved. It is refused, not reported as one check's Unverified.
+ *   2. That binding has no `after`: a journey is never a read, so nothing chains.
+ *   3. That binding has a fixture (so that each run makes fresh state of its own for it), at least one write
+ *      after its first `see`, and the read's language and time zone (the browser is the journey's).
+ *   4. The two pass `pairProblems` (check-rules.ts).
+ * And no more than one read names one journey, until the owner decides whether reads after one journey may
+ * share its browser: refused, so that it can be relaxed later and never has to be tightened.
+ *
+ * Pure. Nothing here carries a read out, or lets one be: the check runner refuses every binding with `after`.
+ */
+export function afterJourneySetProblems(bindings: readonly BindingV2[]): string[] {
+  const problems: string[] = [];
+  const reads = bindings.filter((binding) => binding.after !== undefined);
+  for (const read of reads) {
+    const after = read.after!;
+    const journey = bindings.find((binding) => binding.id === after.bindingId);
+    if (journey === undefined || bindingV2Sha256(journey) !== after.bindingSha256) {
+      problems.push(AFTER_REFUSALS.notInSet(read.id));
+      continue;
+    }
+    if (journey.after !== undefined) {
+      problems.push(AFTER_REFUSALS.chained(read.id, journey.id));
+      continue;
+    }
+    if (journey.setup.kind !== "fixture") problems.push(AFTER_REFUSALS.noFixture(read.id));
+    const firstSee = journey.steps.findIndex((step) => step.kind === "see");
+    if (firstSee === -1 || !journey.steps.some((step, index) => index > firstSee && step.kind === "act" && step.expects.write === "one")) problems.push(AFTER_REFUSALS.noWrite(read.id));
+    if (journey.locale !== read.locale || journey.timezone !== read.timezone) problems.push(AFTER_REFUSALS.otherBrowser(read.id));
+    for (const problem of pairProblems(read, journey)) problems.push(AFTER_REFUSALS.pair(read.id, problem));
+  }
+  const named = reads.map((read) => read.after!.bindingId);
+  for (const journey of [...new Set(named)].sort(byCodeUnit)) if (named.filter((id) => id === journey).length > 1) problems.push(AFTER_REFUSALS.shared(journey));
+  return problems;
+}
 
 /**
  * `authoriseBindings` for a run that may be handed sets of either version. A
@@ -292,6 +403,21 @@ const NOTHING_ELSE = (n: string) =>
   `Nothing else in the criteria text says anything about what ${n} must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.`;
 const AFFIRMATION = (n: string) =>
   `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
+/**
+ * What a check carried out after a journey is, in the text its approver is shown: the journey by its id and its
+ * binding's hash, both in full, and what the engine does with the two. True of what the engine does from the first
+ * stage that takes `after` (which carries no such check out, and refuses each one before anything is asked of the
+ * application) and of the stage that carries one out after its journey.
+ */
+const AFTER_A_JOURNEY = (journey: string, sha256: string) => [
+  `This check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check ${journey} (binding ${sha256}), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.`,
+  "It is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own value is the one it expects plays no part in this check.",
+];
+/** The approver's word about the association of a check with the journey it is carried out after. */
+const ASSOCIATION =
+  "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.";
+/** The setup of a check carried out after a journey, in place of a new browser's: it has none of its own. */
+const AFTER_A_JOURNEY_SETUP = "None of its own: the browser the journey above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.";
 
 /**
  * What stands around a quote and is shown with it, by position and not by what the lines say:
@@ -389,14 +515,23 @@ function surroundings(criteria: string, start: number, end: number) {
  * every binding carries, and each question by its code. They are the very sentences `interpretationOf` writes
  * into the text that is approved, handed out so that a screen asks in the engine's words and does not read them
  * back out of that text. Pure, and it decides nothing: whether anything is asked at all is `questionsOf`'s.
+ *
+ * And, only for a check carried out after a journey (`after`), the affirmation of that association, which is
+ * asked by itself: `association`. A binding without `after` is given exactly what it was given before.
  */
-export type WordsAsked = { affirmed: { code: typeof AFFIRMED; words: string }; nothingElse: { code: typeof NOTHING_ELSE_GOVERNS; words: string }; questions: Record<ConfirmationCode, string> };
+export type WordsAsked = {
+  affirmed: { code: typeof AFFIRMED; words: string };
+  nothingElse: { code: typeof NOTHING_ELSE_GOVERNS; words: string };
+  questions: Record<ConfirmationCode, string>;
+  association?: { code: typeof JOURNEY_ESTABLISHES_STATE; words: string };
+};
 export function wordsAsked(binding: BindingV2): WordsAsked {
   const n = inWords(binding.expected.value);
   return {
     affirmed: { code: AFFIRMED, words: AFFIRMATION(n) },
     nothingElse: { code: NOTHING_ELSE_GOVERNS, words: NOTHING_ELSE(n) },
     questions: { "not-a-rate": QUESTIONS["not-a-rate"](n), "condition-established": QUESTIONS["condition-established"](n), "whole-statement": QUESTIONS["whole-statement"](n) },
+    ...(binding.after === undefined ? {} : { association: { code: JOURNEY_ESTABLISHES_STATE, words: ASSOCIATION } }),
   };
 }
 
@@ -518,10 +653,14 @@ function render(binding: BindingV2, criteria: string): string {
   });
   section("STEPS", steps);
 
+  // Only for a check carried out after a journey: a binding without `after` is rendered as it always was.
+  const after = binding.after;
+  if (after !== undefined) section("AFTER A JOURNEY", [...AFTER_A_JOURNEY(after.bindingId, after.bindingSha256), `(${after.affirmed})`, ASSOCIATION]);
+
   section(
     "SETUP",
     binding.setup.kind === "fresh-browser"
-      ? ["A new browser with nothing stored. Nothing is sent to the application before the steps."]
+      ? [after === undefined ? "A new browser with nothing stored. Nothing is sent to the application before the steps." : AFTER_A_JOURNEY_SETUP]
       : [
           `A new browser with nothing stored. Before the steps, the engine sends ${binding.setup.method} ${binding.setup.path} with this body, with a key of its own for the run where {{key}} stands:`,
           ...shownEscaped(binding.setup.body),
