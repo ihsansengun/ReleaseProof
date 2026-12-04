@@ -88,7 +88,7 @@ jobs:
           [ "${#REF}" -eq 40 ] || { echo "releaseproof_ref must be a full commit SHA"; exit 1; }
 
       - name: Check out ReleaseProof
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ inputs.releaseproof_repository }}
           ref: ${{ inputs.releaseproof_ref }}
@@ -96,7 +96,7 @@ jobs:
           sparse-checkout: ci
 
       - name: Download the request (untrusted data)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: releaseproof-request
           path: request
@@ -140,7 +140,7 @@ jobs:
       image_sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - name: Check out ReleaseProof
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ inputs.releaseproof_repository }}
           ref: ${{ inputs.releaseproof_ref }}
@@ -148,7 +148,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the request (untrusted data)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: releaseproof-request
           path: request
@@ -178,7 +178,7 @@ jobs:
           if [ "$(cat request/full 2>/dev/null)" = "true" ]; then echo "full=true" >> "$GITHUB_OUTPUT"; else echo "full=false" >> "$GITHUB_OUTPUT"; fi
           if [ "$(cat request/verify-only 2>/dev/null)" = "true" ]; then echo "verify_only=true" >> "$GITHUB_OUTPUT"; else echo "verify_only=false" >> "$GITHUB_OUTPUT"; fi
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
 
@@ -209,7 +209,7 @@ jobs:
       # The pull request's files, as data. Nothing in this directory is run on
       # the runner; it is the context of a container build and nothing else.
       - name: Fetch exactly that commit (untrusted files)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ steps.request.outputs.repo }}
           ref: ${{ steps.head.outputs.sha }}
@@ -247,7 +247,7 @@ jobs:
           cat handoff/meta.json
 
       - name: Hand over to the QA job
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: releaseproof-built
           path: handoff
@@ -269,7 +269,7 @@ jobs:
       produced: ${{ steps.run.outputs.produced }}
     steps:
       - name: Check out ReleaseProof
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ inputs.releaseproof_repository }}
           ref: ${{ inputs.releaseproof_ref }}
@@ -279,7 +279,7 @@ jobs:
       # Tickets, the requirement-owner list and the approved documents are
       # read from here: the application repository's default branch.
       - name: Check out the application repository's default branch
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ needs.build.outputs.repo }}
           # Another repository's default branch is whatever that repository says it is.
@@ -287,7 +287,7 @@ jobs:
           path: protected
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
 
@@ -298,14 +298,14 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Download what the build job produced
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: releaseproof-built
           path: incoming
 
       - name: Restore the previous run of this pull request
         if: needs.build.outputs.verify_only != 'true'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: previous
           key: releaseproof-pr-${{ needs.build.outputs.pr }}-${{ github.run_id }}
@@ -406,7 +406,7 @@ jobs:
         if: steps.run.outputs.produced == 'true' && hashFiles('out/run/run.json') != ''
         run: mkdir -p previous && cp out/run/run.json previous/run.json
 
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         if: steps.run.outputs.produced == 'true' && hashFiles('previous/run.json') != ''
         with:
           path: previous
@@ -418,7 +418,7 @@ jobs:
       # of a public repository can be downloaded by any signed-in user.
       - name: Store sanitised evidence
         if: always() && vars.RELEASEPROOF_FULL_EVIDENCE != 'on'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: releaseproof-evidence
           path: |
@@ -432,7 +432,7 @@ jobs:
       # repository. Set by a repository variable, never by a request.
       - name: Store full evidence (access-controlled repositories only)
         if: always() && vars.RELEASEPROOF_FULL_EVIDENCE == 'on'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: releaseproof-evidence
           # Browser traces are left out even here: they record typed values.
@@ -446,7 +446,7 @@ jobs:
       # records, no page content, no screenshots.
       - name: Hand the result to the report job
         if: steps.run.outputs.produced == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: releaseproof-result
           path: out/public/report-input.json
@@ -464,14 +464,14 @@ jobs:
       pull-requests: write
     steps:
       - name: Check out ReleaseProof
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ inputs.releaseproof_repository }}
           ref: ${{ inputs.releaseproof_ref }}
           path: releaseproof
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
 
@@ -479,7 +479,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Download the result (data only)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: releaseproof-result
           path: result
