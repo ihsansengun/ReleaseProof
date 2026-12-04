@@ -23,7 +23,7 @@ import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrusted
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
 import { draftChecks, DraftFixture, draftInputProblems, DraftInventory, DRAFT_LIMITS, FixtureProposer, RulesProposer, type DraftInput, type Proposer } from "./draft/propose.ts";
 import { approvalRequest, isLocalOrigin, PAID_DRAFTING_CEILINGS } from "./draft/paid-approval.ts";
-import { asksOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, NODE_NETWORK_OPTIONS, openPaidDrafting, paidRunOf } from "./draft/paid-run.ts";
+import { asksOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_CLIENT_ENVIRONMENT, openPaidDrafting, paidRunOf } from "./draft/paid-run.ts";
 import { afterJourneyProblems, INVENTORY_LIMITS, inventoryPages, pageInventorySha256, type PageInventory } from "./remote/inventory.ts";
 import { approvedJourney } from "./remote/approved-run.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
@@ -147,18 +147,18 @@ const USAGE = `Usage:
         --paid-approval <file>, an approval the OWNER wrote and saved, naming
         exactly this model, the inventory's target (on this machine only),
         the SHA-256 of the criteria text, of the inventory and of the setups,
-        what the model is sent (the SHA-256 of the first ask's exact request
-        body, and of the repair ask's with the one part the first reply
-        decides standing in for it) and a budget (a run, runs, in all; never
-        above $1, 2 and $2). The engine never writes one:
-        --print-approval-request prints what it would have to say, and
-        --print-model-input prints the request bodies the model would be
-        sent, with their SHA-256; neither asks anything, reads a key or
-        writes anything. Every request is held, as it is sent, to the one
-        address, the headers the engine sends (anthropic-version pinned, as
-        printed) and the approved SHA-256 of its body: one that differs is
-        not sent, and nothing is charged for it. An approval of an earlier
-        version is refused. The model thinks adaptively, at effort
+        what the model is sent (the fingerprint of the first ask's request,
+        every byte of it as it is sent but the key, and of the repair ask's
+        with the one part the first reply decides standing in for it) and a
+        budget (a run, runs, in all; never above $1, 2 and $2). The engine
+        never writes one: --print-approval-request prints what it would have
+        to say, and --print-model-input prints the requests the model would
+        be sent, with their fingerprints; neither asks anything, reads a key
+        or writes anything. Every request is written by a sending process of
+        its own, started with nothing of this command's options or
+        environment, which holds it to the approved fingerprint first: one
+        that differs is not sent, and nothing is charged for it. An approval
+        of an earlier version is refused. The model thinks adaptively, at effort
         "medium": fixed, and in the printed body. Every paid run of this
         account is written into one ledger
         (~/.releaseproof/paid-drafting-ledger.json), at its whole per-run
@@ -750,16 +750,16 @@ async function main(): Promise<number> {
         console.error(`The inventory's target is not on this machine: paid drafting is approved for local synthetic data only, so ${requestOnly ? "no request is printed" : "what the model would be sent is not printed"}.`);
         return 2;
       }
-      if (requestOnly) console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own. What the model would be sent, which it binds by modelInputSha256 and modelRepairTemplateSha256, is printed by --print-model-input with the same files and model.");
+      if (requestOnly) console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own. The requests the model would be sent, which it binds by their fingerprints (modelInputSha256 and modelRepairTemplateSha256), are printed by --print-model-input with the same files and model.");
       else {
-        console.error("What the model would be sent by a paid run of this model over these files, for the owner to read. Nothing was asked, no key was read, no connection was opened and nothing was written. The request bodies hold the criteria text's lines and the inventory's words as they would be sent: keep what is printed as you keep those files.");
-        console.error(`Every request is a POST to ${MODEL_API_URL} and nowhere else, and is held there, as it is sent, to the approved SHA-256 of its body. Its headers are not in the body: content-type and accept (application/json), the key (never printed), anthropic-version (printed below; no other anthropic-* header is sent), and the client's own user-agent and nine x-stainless-* headers (its language, version and helper, its retry count and timeout, and its platform). A request with any other header, to any other address or with another body is not sent.`);
+        console.error("What the model would be sent by a paid run of this model over these files, for the owner to read. Nothing was asked, no key was read, no connection was opened and nothing was written. The requests hold the criteria text's lines and the inventory's words as they would be sent: keep what is printed as you keep those files.");
+        console.error(`Every request is written, byte for byte as it is printed below (the key in place of ${KEY_STANDS_FOR}), to ${MODEL_API_URL} and nowhere else, by a sending process of its own. That process holds the request to the approved fingerprint before it opens any connection, and sends nothing else. It is started with nothing of this command's options or environment (no NODE_OPTIONS, no proxy, no extra certificate authorities, no TLS key log, no configuration file) and an empty working directory of its own, and it verifies the API's certificate against the certificate authorities Node carries with it. The model client builds the body and reads the answer; it is not given the key, and what it would send is not sent.`);
         console.error('The model is asked with adaptive thinking at effort "medium" ("thinking" and "output_config.effort" in the body): fixed in the engine, and the owner\'s to change.');
         console.error("A second attempt of an ask (after a lost connection, a rate limit, an overload or a server error) sends the same bytes as the first.");
         console.error('The repair ask depends on the first reply in one part only: "notKept" in its user text, the list of the first reply\'s proposals the engine did not keep, each with the id the model gave it (where it is a name a check could have), the line it named and the engine\'s reasons in its own words. Everything else in it is fixed, and approved by its SHA-256.');
         console.error("The setups (--setups) are not sent to the model: they decide what is kept of a reply that names one, and the approval binds them by setupsSha256.");
         console.error(`A paid run is refused, before anything is written into the ledger or sent, while any of these is set in its environment, whatever its value: ${MODEL_CLIENT_ENVIRONMENT.join(", ")}. The model client could read them to change where a request goes, how it is authenticated or what it carries. The key is read from ANTHROPIC_API_KEY alone.`);
-        console.error(`It is refused likewise while ${NODE_NETWORK_ENVIRONMENT.join(" or ")} is set, or ${NODE_NETWORK_OPTIONS.join(" or ")} is among Node's options (in NODE_OPTIONS or as Node was started), however spelt, or either configuration-file option or an environment file (--env-file) is anywhere among the command's arguments: with them Node could send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file. And a request is not sent while Node's fetch is set to send it through anything but its plain agent. Which certificate authorities this machine trusts (NODE_EXTRA_CA_CERTS among them), and code Node is told to load first, are the machine's own, and are not checked: run exactly the command shown, with nothing added before or after it.`);
+        console.error("What this does not protect against: a machine, a Node or engine files on disk that were tampered with; and this command's own process, which holds the key and builds the request, if it is itself compromised (code Node is told to load first among it). A machine that reaches the API only through a proxy, or that inspects TLS with a certificate authority of its own, cannot make a paid run: the sending process uses neither.");
       }
       // Said of an inventory read signed in: what of it the model is shown, by the stricter filter the owner decided on (D1), with the application's own test-id words, if they were given.
       if (inventory.data.afterJourney !== undefined) {
@@ -768,17 +768,16 @@ async function main(): Promise<number> {
       }
       if (requestOnly) console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
       else {
-        // Each body on a line of its own, exactly as it would be sent; each hash is of that line's bytes, without its end.
-        console.log("first ask: its request body, exactly as it would be sent (the next line, as UTF-8, without the line's end)");
-        console.log(asks.first.body);
-        console.log("first ask: the SHA-256 of that body (modelInputSha256)");
+        // Each request as it would be written to the connection: its head, an empty line, and its body (the last line).
+        // As sent, each line ends CR LF and the body ends with nothing; each fingerprint is the SHA-256 of exactly that.
+        console.log(`first ask: its request, exactly as it would be sent, with ${KEY_STANDS_FOR} in place of the key (the next lines up to the fingerprint: as sent, each line but the last ends CR LF)`);
+        console.log(asks.first.request.replaceAll("\r\n", "\n"));
+        console.log("first ask: its fingerprint, the SHA-256 of that request (modelInputSha256)");
         console.log(asks.first.sha256);
-        console.log('repair ask, sent at most once and only if the engine did not keep a proposal of the first reply: its request body as approved, with "notKept" standing for the list built from that reply (the next line)');
-        console.log(asks.repair.body);
-        console.log("repair ask: the SHA-256 of that body (modelRepairTemplateSha256)");
+        console.log(`repair ask, sent at most once and only if the engine did not keep a proposal of the first reply: its request as approved, with "notKept" standing for the list built from that reply, and ${KEY_STANDS_FOR} in place of the key (the next lines up to the fingerprint, likewise)`);
+        console.log(asks.repair.request.replaceAll("\r\n", "\n"));
+        console.log("repair ask: its fingerprint, the SHA-256 of that request (modelRepairTemplateSha256)");
         console.log(asks.repair.sha256);
-        console.log("anthropic-version: the API version every request is sent with (the next line), the one anthropic-* header sent");
-        console.log(MODEL_API_VERSION);
       }
       return 0;
     }

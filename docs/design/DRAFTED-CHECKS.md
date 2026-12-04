@@ -292,17 +292,20 @@ other. It is asked only under an **approval file the owner wrote**
   would have to say, asks nothing and writes nothing. The owner reads it,
   decides, writes their name and the date in place of the two `<...>` values
   and saves it.
-- The file (version 2) names one model (one the price list has), the
+- The file (version 3) names one model (one the price list has), the
   inventory's target (an `http` origin on this machine: local synthetic data
   only), the SHA-256 of the criteria text, of the inventory and of the setups
-  (`setupsSha256`), what the model is sent (`modelInputSha256` and
-  `modelRepairTemplateSha256`, below), and a budget: the most per run, the
+  (`setupsSha256`), the fingerprints of the requests the model is sent
+  (`modelInputSha256` and `modelRepairTemplateSha256`, below), and a budget: the most per run, the
   most runs, the most in all. No file can go above $1 a run, two runs or $2
   in all (the owner's standing limits).
 - It holds the owner's statement, in words that carry out what the owner
-  decided on 4 December 2026 (that it "explicitly cover the setup
+  decided on 4 December 2026: that it "explicitly cover the setup
   fingerprints and the exact model requests, including permitted repair
-  attempts"): "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose body's fingerprint this file holds; and at most one repair request, whose body's fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error."
+  attempts", and that "the approval fingerprint must correspond to the actual
+  request transmitted": "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds, taken over every byte of the request as it is sent but the API key; and at most one repair request, whose fingerprint this file holds likewise, except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply, and the length that list gives the request. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error."
+  These words (version 3) are the engine's own, written for that decision;
+  that they say what the owner approves is the owner's to confirm.
   A file with other words (the earlier wording among them) is refused, and
   says to print a new request.
 - A run whose model, target, criteria text, inventory, setups or requests
@@ -316,9 +319,10 @@ other. It is asked only under an **approval file the owner wrote**
   the command before anything is printed for it (by either of the two
   printing flags below) and before a run is opened: an input that can never
   be sent gets no request to approve and no entry in the ledger.
-- An approval file of version 1, or one without `modelInputSha256`, bound
-  less than this, and is refused, never read as binding what it does not:
-  the message says to print a new request. The owner approves anew.
+- An approval file of version 1 or 2, or one without `modelInputSha256`,
+  bound less than this (version 2 bound a request's body, not its head), and
+  is refused, never read as binding what it does not: the message says to
+  print a new request. The owner approves anew.
 - Every paid run of the account goes into ONE ledger at a fixed place
   (`.releaseproof/paid-drafting-ledger.json` in the account's home directory
   as the system names it, whatever HOME says; `src/draft/paid-ledger.ts`),
@@ -333,7 +337,7 @@ other. It is asked only under an **approval file the owner wrote**
 - The run's budget is the approved per-run limit. Each attempt is checked
   against it first, at its worst case, and the client retries nothing itself.
   A request that is not sent (below) is charged nothing: nothing of it left
-  the process.
+  the machine.
 
 A set drafted so says `proposer.paid: true`. It is still only suggestions.
 
@@ -428,32 +432,37 @@ value: the only expected values are the numbers the criteria lines state.
 **What the model is sent, exactly (`--print-model-input`).** With
 `--proposer model`, the same `--criteria`, `--revision`, `--inventory`,
 `--model` (and `--setups`, which change nothing of it), the command prints
-the request bodies a paid run would send, and their SHA-256, and exits 0. It
+the requests a paid run would send, and their fingerprints, and exits 0. It
 asks nothing of anyone, needs no approval file, opens no connection, reads no
 key and writes nothing. It is refused with `--paid-approval`,
 `--print-approval-request`, `--out`, `--max-proposals`, `--fixture` or a
-budget. It prints ten lines on standard output, and what they are on
-standard error:
+budget. It prints 28 lines on standard output, and what they are on standard
+error:
 
-- line 1 is a label; line 2 is the first ask's request body, exactly as the
-  client sends it: one line of JSON with the model, `max_tokens`, the system
-  text, the user text (the criteria lines and the pages, masked again, as one
-  JSON text), `thinking`, `output_config` (the effort and the reply's format)
-  and `"stream": true`, minus nothing;
-- line 3 is a label; line 4 is that body's SHA-256 (`modelInputSha256`: the
-  SHA-256 of line 2 as UTF-8 without its line end, as
-  `sed -n 2p out | tr -d '\n' | sha256sum` prints it);
-- lines 5 to 8 are the same for the repair ask as approved
-  (`modelRepairTemplateSha256`);
-- line 9 is a label; line 10 is the API version every request is sent with
-  (`anthropic-version`, `2026-10-21`), the one `anthropic-*` header sent.
+- line 1 is a label; lines 2 to 12 are the first ask's request, exactly as
+  the sending process writes it to the connection, with `<ANTHROPIC_API_KEY>`
+  in place of the key: the request line (`POST /v1/messages HTTP/1.1`), eight
+  fixed headers (`Host: api.anthropic.com`, `Authorization: Bearer` and the
+  key, `Anthropic-Version: 2026-10-21`, `Content-Type` and `Accept`
+  `application/json`, `Accept-Encoding: identity`, the body's
+  `Content-Length`, `Connection: close`), an empty line, and the body: one
+  line of JSON with the model, `max_tokens`, the system text, the user text
+  (the criteria lines and the pages, masked again, as one JSON text),
+  `thinking`, `output_config` (the effort and the reply's format) and
+  `"stream": true`. Nothing else is sent: no header of the model client's,
+  the environment's or anyone's;
+- line 13 is a label; line 14 is that request's fingerprint
+  (`modelInputSha256`): the SHA-256 of lines 2 to 12 as UTF-8, each line but
+  the last ending CR LF, the last ending with nothing, as
+  `sed -n 2,12p out | sed '$!s/$/\r/' | head -c -1 | sha256sum` prints it;
+- lines 15 to 28 are the same for the repair ask as approved
+  (`modelRepairTemplateSha256`, of lines 16 to 26 likewise).
 
-The other headers are not in the body and are not printed: they are said
-below, and the key is never printed. Standard error also says where every
-request goes, how the model is asked to think, and which variables of the
-environment refuse a paid run. The bodies hold the criteria lines and the
-inventory's words as they would be sent: what is printed is as private as
-those files, and is not for a log that leaves the machine.
+The requests hold the criteria lines and the inventory's words as they would
+be sent: what is printed is as private as those files, and is not for a log
+that leaves the machine. Standard error also says how the model is asked to
+think, which variables of the environment refuse a paid run, and what the
+sending process does not protect against (below).
 
 **How the model is asked to think.** With adaptive thinking
 (`"thinking": {"type": "adaptive"}`) at effort `"medium"`
@@ -465,10 +474,12 @@ reserved for it, is what it was. Another effort is the owner's to ask for.
 
 What a run can send, and how much of it the approval fixes:
 
-- **The first ask** is fixed by its inputs: `modelInputSha256` is the hash of
-  its exact bytes. `askBody` (`src/draft/model-proposer.ts`) builds it to be
-  printed and approved; what holds the bytes actually sent is the check
-  below, where they are sent.
+- **The first ask** is fixed by its inputs: `modelInputSha256` is the
+  fingerprint of its exact request, every byte the sending process writes but
+  the key. `requestText` (`src/draft/paid-request/rules.mjs`) builds it, to be
+  printed and approved and, in the sending process, to be sent: what holds
+  the bytes actually sent is that process's check (below), where they are
+  sent.
 - **A second attempt** of an ask (after a lost connection, a rate limit, an
   overload or a server error) sends the same bytes as the first.
 - **The repair ask**, sent at most once and only if the engine did not keep
@@ -479,8 +490,11 @@ What a run can send, and how much of it the approval fixes:
   field of the reply by its place, not a page's path). That list cannot be
   approved in advance. Everything else is: the model, `max_tokens`, the thinking and its effort, the reply's format,
   the repair's own system text, the criteria lines and pages and the order of
-  the fields, as `modelRepairTemplateSha256`, the hash of the repair body
-  with `notKept` standing as a fixed text.
+  the fields, and the head of the request, as `modelRepairTemplateSha256`:
+  the fingerprint of the request made of the repair body with `notKept`
+  standing as a fixed text. Its `Content-Length` is that body's: the one
+  sent is the length of the body with the list in place, the only other
+  difference the list makes.
 - **The setups** (`--setups`) are not sent to the model. They decide what is
   kept of a reply that names one (a setup named in a reply is one the setups
   offer, or it is not kept), so the approval binds them by `setupsSha256`:
@@ -491,52 +505,89 @@ What a run can send, and how much of it the approval fixes:
   first names the revision a drafted check is for, the second only caps how
   many are kept.
 
-Before the run is opened, the command builds both bodies again from the
-files and holds their hashes to the approval: a difference is refused, with
-nothing asked, nothing charged and nothing written into the ledger. That
+Before the run is opened, the command builds both requests again from the
+files and holds their fingerprints to the approval: a difference is refused,
+with nothing asked, nothing charged and nothing written into the ledger. That
 checks the inputs, not what is sent.
 
-**What holds what is sent.** The client is given everything itself: the
-address `https://api.anthropic.com`, the key from `ANTHROPIC_API_KEY` (and no
-token in its place), no headers of its own, no retries, no tracing, no
-logging. And it has one way out (`checkedRequest`,
-`src/draft/model-proposer.ts`), which every request passes as it is about to
-be sent, and which hands it on only:
+**What holds what is sent: a sending process of its own (the owner's
+decision of 4 December 2026).** Five rounds of checks of what the engine's
+own process, its Node and its model client might do to a request (headers
+the client adds, variables, Node's options and configuration files, proxies,
+TLS key logs) showed the gap was structural: a check in a process can only
+look at what that process will do. The owner chose "a dedicated process with
+a known executable, fixed arguments, a minimal allow-listed environment and
+an isolated working directory". So a request is written by a process that
+does nothing else (`src/draft/paid-request/`):
 
-- as a `POST` to `https://api.anthropic.com/v1/messages`, with nothing after
-  it, asking nothing of the connection but its method, headers, body and
-  signal;
-- with these headers and no other: `content-type` and `accept`,
-  `application/json`; `authorization`, `Bearer` and the key;
-  `anthropic-version`, `2026-10-21`; `user-agent`, the client's own
-  (`Anthropic/JS 1.10.0`); and nine of the client's own headers, by name,
-  each held to what its value may be: `x-stainless-lang` (`js`),
-  `x-stainless-package-version` (`1.10.0`), `x-stainless-helper-method`
-  (`stream`), `x-stainless-retry-count` (`0`), `x-stainless-timeout` (digits),
-  and `x-stainless-os`, `-arch`, `-runtime` and `-runtime-version` (a short
-  name of letters, digits and `._:-`). No other `x-stainless-*`, no
-  `anthropic-beta`, no
-  `anthropic-workspace-id`, no other `anthropic-*`. Below the check, the
-  network's own fetch adds the host, the connection, the length, and that
-  any encoding, language and mode of fetching is taken;
-- with a body whose bytes are the approved ones: for each attempt of the
-  first ask, bytes whose SHA-256 is `modelInputSha256`; for the repair, bytes
-  that are exactly what JSON writes of them, whose `notKept` is a list of
-  `{ id, line, reasons }`, and which, with that list put back as the fixed
-  text, hash to `modelRepairTemplateSha256`.
+- **How it is started** (`transport.ts`), anew for each attempt of an ask:
+  the program is the Node the engine runs under (`process.execPath`); its
+  one argument is its own script (`child.mjs`), with no option of Node's;
+  its environment is empty (on Windows, `SYSTEMROOT` alone, without which it
+  cannot open a connection); its working directory is a new, empty one of
+  its own, removed when it ends; no shell. So nothing Node reads from its
+  options or its environment reaches it: no `NODE_OPTIONS`, no
+  `--use-env-proxy`, `HTTPS_PROXY` or `NODE_USE_ENV_PROXY`, no
+  `NODE_EXTRA_CA_CERTS` or `SSL_CERT_*`, no `--tls-keylog`, no
+  `NODE_TLS_REJECT_UNAUTHORIZED`, no configuration file, no `--require` or
+  `--import`, no `LD_PRELOAD`. It is handed the key, the body and the approved fingerprint
+  the body is held to, as one JSON text on its input, never in its arguments
+  or environment.
+- **What it checks before anything else** (`sender.mjs`): that it was
+  started so (no option of Node's, its script as its one argument, nothing
+  in its environment but what is allowed, an empty working directory);
+  then (`rules.mjs`) that the key can be written into a request as it is
+  (letters, digits, `-` and `_`), and that the request made of the body is
+  the approved one: the first ask's, whose fingerprint is
+  `modelInputSha256`; or the repair's, whose body is one as the engine
+  builds it (its bytes exactly what JSON writes of it, its `notKept` a list
+  of `{ id, line, reasons }`) and whose request, with that list put back as
+  the fixed text, has the fingerprint `modelRepairTemplateSha256`. A request
+  that fails is not sent, is charged nothing, and says why in fixed words.
+- **What it sends**: once it has written that it is sending (and before,
+  nothing), it opens one connection, to `api.anthropic.com` on port 443, over
+  TLS 1.2 or later, offering HTTP/1.1 alone, verified against the
+  certificate authorities Node carries with it (`tls.rootCertificates`, not
+  the machine's) and the host's name, without a proxy; writes the exact
+  bytes the fingerprint is of, with the key in its one place; and passes
+  back, unread, what the API answers. It writes no log, no file, no error
+  text.
+- **The rules are one piece of code.** `rules.mjs` builds the request that
+  is printed, the one that is fingerprinted for the approval, and the one
+  the sending process writes: plain JavaScript that imports `node:crypto`
+  alone. The sending process's files import each other and Node's own
+  `fs`, `tls` and `crypto`, nothing else (a test holds them to that).
+- **The engine's own process** still builds the body (with the model client)
+  and reads the answer: the client is given everything in code (the
+  address, no headers of its own, no retries, no tracing, no logging) and a
+  key that is not the key. Of what it would send, only the body is taken,
+  and only of a `POST` to `https://api.anthropic.com/v1/messages` with
+  nothing after it; its headers and whatever else it asks of the connection
+  are never sent. The answer is read back as HTTP/1.1 (a length, chunks, or
+  to the end of a connection that ended as it should; no encoding but
+  `identity`) into what the client reads. A request is handed over at most
+  once per attempt, and one the sending process did not send is taken back:
+  not counted, not charged.
 
-A request that fails any of these is not sent, is charged nothing, is not
-tried again, and says why in fixed words (after the run, under `Not sent:`).
-The client is pinned to the version installed (`@anthropic-ai/sdk` 1.10.0),
-whose requests the check was written against: another version is a change
-to review. Besides, the model proposer builds each ask before it asks and
-does not ask one that is not the approved one; and drafting refuses a model
-proposer whose hashes are not the approval's.
+A test starts the real sending process with each of the things it must not
+be started with (an option of Node's, a second argument, a variable, a file
+in its working directory) and holds that it refuses; and holds, through the
+sending code connected to a stand-in API, that what reaches the API is
+byte for byte the printed request with the key in its place.
+
+The client is pinned to the version installed (`@anthropic-ai/sdk` 1.10.0):
+another version is a change to review. Besides, the model proposer builds
+each ask before it asks and does not ask one that is not the approved one;
+and drafting refuses a model proposer whose fingerprints are not the
+approval's.
 
 **What in the environment refuses a run.** The client reads some variables
 of the environment whatever it is given in code (its custom headers), and
 others where it is not given a thing (its address, a token, a profile, its
-tracing). A paid run is refused, before anything is written into the ledger
+tracing). None of that can reach the API now (the client's own request is
+never sent, only its body is taken), but a paid run is still refused while
+they are set, so that a run is never made under settings that say it goes
+elsewhere. A paid run is refused, before anything is written into the ledger
 or sent, while any of these is set, whatever its value (empty included), by
 name and never by value: `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`,
 `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_CONFIG_DIR`,
@@ -554,61 +605,36 @@ name and never by value: `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`,
 read only by the credential lookup that a key given in code skips. A test
 holds the list to every variable the installed client reads.
 
-Node itself is not the client, and some of what it reads could send a
-request through a proxy, where it could be read and changed after the check,
-to a server whose certificate it did not verify, or with the keys of its
-connection written to a file. A paid run is refused likewise, by name and
-never by value, while `NODE_TLS_REJECT_UNAUTHORIZED` or `NODE_USE_ENV_PROXY`
-is set, or `--use-env-proxy` or `--tls-keylog` is in `NODE_OPTIONS` or among
-the options Node was started with, or Node was told to read a configuration
-file of its own (`--experimental-config-file`,
-`--experimental-default-config-file`), which can set either, or an
-environment file of its own (`--env-file`, `--env-file-if-exists`), whose
-`NODE_OPTIONS` it applies. Node looks for these where its readers of such
-files do: among all of the process's arguments, after the script as well as
-before it (`-- --experimental-config-file=k.json` after the command reads
-`k.json`). It finds `--experimental-default-config-file` by the start of its
-name, and `--experimental-config-file` by its whole name. The engine looks
-there too, and refuses on any argument that starts with one of the three
-names, which is more than Node reads. (An environment file named after the
-script leaves the environment the engine reads as it was; one named before
-it shows there, and is checked as the environment is.)
+**What it does not protect against.** The sending process holds the request
+to the approval against anything the engine's process, its options, its
+environment or its configuration could do to the request on its way out.
+It does not hold against:
 
-This holds only against a file that loads no code. A configuration or
-environment file can also have Node load code before the engine, and that
-code can take the file's own argument out of what the engine reads, as any
-code loaded first can (below). Here that code is chosen by an argument on
-the command line, not by the machine's own setup. So the owner checks the
-command line themselves: a paid run is the exact command shown, with
-nothing added before or after it.
+- **a compromised machine**: an operating system, a Node binary, or the
+  engine's files on disk (`rules.mjs`, `sender.mjs`, `child.mjs` among them)
+  that were tampered with. The sending process trusts the Node it is started
+  with and the files it loads, and so does Node's reading, at start and
+  whatever its environment, of the machine's own OpenSSL configuration file
+  (its `nodejs_conf` section, where the file has one);
+- **a compromised engine process**: the process that runs the command holds
+  the key and builds the body. Code that runs in it (loaded first by
+  `--require`, `--import`, a loader, or a debugger attached by `--inspect`;
+  or the engine itself, changed) can read the key, and can start a process
+  of its own that sends anything with it. The sending process holds what is
+  sent through it, not what else such code does;
+- **the certificate authorities Node carries**: the API's certificate is
+  verified against Node's own list, as that version of Node was built. A
+  certificate authority on that list that issued a false certificate for
+  `api.anthropic.com` could, with a hold on the network, read and change a
+  request;
+- **what the API does with a request**: the approval fixes what is sent,
+  not what the model replies; a reply is judged as any other.
 
-An option is found as Node reads it:
-`NODE_OPTIONS` split at spaces outside quotes, quotes dropped wherever they
-are, and `_` in an option's name read as `-` (`--use_env_proxy` is
-`--use-env-proxy`). And however a proxy was turned on, a request is not sent
-while the network's own `fetch` is set, for the whole process, to send
-requests through anything but its plain agent (`plainDispatcher`): a proxy
-turned on by the environment shows there as another dispatcher. (It knows
-the plain agent by its class's name, so code loaded into the process could
-pass it off: such code is the machine's own, below.)
-
-Not refused, and the machine's own:
-- which certificate authorities it trusts: `NODE_EXTRA_CA_CERTS`,
-  `--use-openssl-ca` and `--use-system-ca`, and, with OpenSSL's store,
-  `SSL_CERT_FILE`, `SSL_CERT_DIR`, `OPENSSL_CONF` and `--openssl-config`.
-  Many machines set one, this project's cloud sandbox among them. A
-  certificate authority the machine trusts could, with a hold on its
-  network, read and change a request after the check;
-- code Node is told to load before the engine (`--require`, `--import`,
-  `--experimental-loader`, a debugger by `--inspect`, or any of these set by
-  a configuration or environment file): such code runs in the engine's own
-  process, and can do anything the engine can, the key included, and can
-  change what the engine reads of its own arguments. Nothing the engine
-  checks can hold it.
-
-So the owner runs a paid call on a machine, and in a shell, whose trusted
-authorities and loaded code are the owner's own, with exactly the command
-shown.
+A machine that reaches the internet only through a proxy, or that inspects
+TLS with a certificate authority of its own (this project's cloud sandbox
+does both), cannot make a paid run: the sending process uses neither, by
+design. So the owner runs a paid call on their own machine, in their own
+terminal, with their key given for the one command.
 
 **What the file and the ledger do not do.** The approval file records the
 owner's decision and binds it to one run's inputs; it does not prove who
