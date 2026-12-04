@@ -823,6 +823,17 @@ function admitted(input: unknown): { input: DraftInput; lines: CriteriaLine[] } 
   return { input: read.data, lines: criteriaLines(criteria) };
 }
 
+/**
+ * What is wrong with what drafts are asked for, by the admission `draftChecks` makes of it (its shape, the revision's
+ * form, the criteria text's hash and its lines with text, a page, an element or a setup given twice), with nothing
+ * asked of anyone: for the command to refuse, before it prints anything for it or opens a paid run for it, an input
+ * that would never be drafted.
+ */
+export function draftInputProblems(input: unknown): string[] {
+  const read = admitted(input);
+  return "problems" in read ? read.problems : [];
+}
+
 const NO_ANSWER = "the proposer said nothing of this line";
 const LATE = Symbol("late");
 
@@ -861,14 +872,18 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
     if (paid !== true || approval === undefined) return { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked without the owner's approval"] };
     const approved = PaidApprovalFile.safeParse(approval);
     let model: unknown;
+    let heldTo: unknown[] = [];
     try {
-      ({ model } = proposer as { model?: unknown });
+      let asks: unknown;
+      ({ model, approved: asks } = proposer as { model?: unknown; approved?: unknown });
+      if (typeof asks === "object" && asks !== null) heldTo = [(asks as Record<string, unknown>).modelInputSha256, (asks as Record<string, unknown>).modelRepairTemplateSha256];
     } catch {
       model = undefined;
     }
     if (!approved.success || kind !== "model" || typeof model !== "string") return { refused: "input-not-accepted", problems: ["the owner's approval, or the proposer it is for, cannot be read"] };
-    // What the model is sent is held to the approval where it is built, by the model proposer, before each ask.
     const problems = approvalProblems(approved.data, { model, target: read.input.inventory.origin, criteriaSha256: read.input.criteria.sha256, inventorySha256: read.input.inventory.sha256, setupsSha256: setupsSha256(read.input.fixtures) });
+    // What the model is sent is held, where it is sent, to the hashes the proposer holds: they must be the approved ones.
+    if (heldTo[0] !== approved.data.modelInputSha256 || heldTo[1] !== approved.data.modelRepairTemplateSha256) problems.push("the model's requests are not held to the approved hashes (modelInputSha256, modelRepairTemplateSha256)");
     if (problems.length > 0) return { refused: "input-not-accepted", problems: problems.map((problem) => `not under the owner's approval: ${problem}`) };
   } else if (approval !== undefined) return { refused: "input-not-accepted", problems: ["an approval of paid drafting is given for a proposer that costs nothing"] };
 

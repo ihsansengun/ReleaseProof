@@ -3,15 +3,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, askBody, MODEL_PROPOSER_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, repairAskOf, type Asker } from "../src/draft/model-proposer.ts";
-import { approvalProblems, approvalRequest, asksProblems, EARLIER_APPROVAL, isLocalOrigin, OWNER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "../src/draft/paid-approval.ts";
+import { ApiAsker, askBody, checkedRequest, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
+import { approvalProblems, approvalRequest, asksProblems, EARLIER_APPROVAL, isLocalOrigin, OTHER_STATEMENT, OWNER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "../src/draft/paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
 import { openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
 import { draftChecks, RulesProposer, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
@@ -45,6 +46,9 @@ const saved = (directory: string, value: unknown, name = "approval.json") => {
   return { file, sha256: sha256Hex(readFileSync(file, "utf8")) };
 };
 
+/** The asker's one way out, to a stand-in API on this machine: a request checked for the API's own address is sent to the stand-in instead. */
+const toStandIn = (url: string): Transport => (target, init) => fetch(target.replace("https://api.anthropic.com", url), init);
+
 // ---- the approval ---------------------------------------------------------------------
 
 test("an approval holds for exactly its model, target, criteria text and inventory, on this machine, within the ceilings", () => {
@@ -68,7 +72,9 @@ test("an approval holds for exactly its model, target, criteria text and invento
   // The engine's own request is not an approval: the owner writes the name and the date.
   assert.equal(PaidApprovalFile.safeParse(approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 })).success, false);
   assert.deepEqual(problemsOf({ approvedBy: "<the owner's name, written by the owner>" }), ["the approval is the engine's request, not completed by the owner"]);
-  // The owner's words are the file's, as they are; nothing else may be added to it.
+  // The owner's words are the file's, as they are, in the wording the owner decided on 4 December 2026; nothing else may be added to it.
+  assert.equal(OWNER_STATEMENT, "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly the model requests whose fingerprints this file holds: the first request, and the one permitted repair request after it.");
+  assert.equal(approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }).statement, OWNER_STATEMENT);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, statement: OWNER_STATEMENT.replace("exactly", "") }).success, false);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, approvedByEngine: true }).success, false);
   for (const usd of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(PaidApprovalFile.safeParse({ ...approval, maxUsdPerRun: usd }).success, false, String(usd));
@@ -204,7 +210,7 @@ test("a run that asked a stand-in API, which refused, is counted at the attempt'
     const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     const ledgerFile = ledgerIn(directory);
     const { file } = saved(directory, approval);
-    const opened = openPaidDrafting(file, run, { ANTHROPIC_API_KEY: "test-key-not-real" }, { ledgerFile, askerFor: (model, budget) => new ApiAsker(model, budget, { client: { baseURL: url, apiKey: "test-key-not-real" }, deadlineMs: 5_000 }) });
+    const opened = openPaidDrafting(file, run, { ANTHROPIC_API_KEY: "test-key-not-real" }, { ledgerFile, askerFor: (model, budget, apiKey) => new ApiAsker(model, budget, { apiKey, transport: toStandIn(url), deadlineMs: 5_000 }) });
     assert.ok(!("problems" in opened));
     const set = await draftChecks(input, opened.proposer, { paidApproval: opened.approval });
     assert.ok(!("refused" in set));
@@ -242,10 +248,13 @@ test("draftChecks asks a model only under an approval of exactly this run, and s
 
 // ---- the command ----------------------------------------------------------------------
 
-// With no key, and a HOME of its own (which does not move the ledger: the ledger of this account must be as it was).
+// With no key, nothing else of the model client's (whatever the environment the tests run in sets), and a HOME of its
+// own (which does not move the ledger: the ledger of this account must be as it was).
 let home = "";
 const realLedger = () => (existsSync(defaultLedgerFile()) ? readFileSync(defaultLedgerFile(), "utf8") : null);
-const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", path.join(SRC, "cli.ts"), "draft-checks", ...args], { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env: { ...process.env, HOME: home, ANTHROPIC_API_KEY: "" } });
+const clientFree = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("ANTHROPIC_")));
+const cliWith = (environment: Record<string, string>, ...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", path.join(SRC, "cli.ts"), "draft-checks", ...args], { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env: { ...clientFree(), HOME: home, ANTHROPIC_API_KEY: "", ...environment } });
+const cli = (...args: string[]) => cliWith({}, ...args);
 
 test("the command prints the request for the owner to decide on, asks nothing and writes nothing", inDirectory((directory) => {
   home = path.join(directory, "home");
@@ -269,7 +278,9 @@ test("the command prints the request for the owner to decide on, asks nothing an
     [[...common, "--max-usd", "0.50", "--max-runs", "3", "--max-usd-total", "1"], /not one to ask for/],
     [[...common, "--max-usd", "0.50", "--max-runs", "2", "--max-usd-total", "2.50"], /not one to ask for/],
     [[...common, "--max-usd", "0.123", "--max-runs", "2", "--max-usd-total", "1"], /needs the budget asked for/],
-    [[...common, "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1", "--out", path.join(directory, "x.json")], /drafts nothing: --out/],
+    [[...common, "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1", "--out", path.join(directory, "x.json")], /drafts nothing: --out, --max-proposals and --fixture are not taken with it/],
+    [[...common, "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1", "--max-proposals", "3"], /drafts nothing: --out, --max-proposals and --fixture are not taken with it/],
+    [[...common, "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1", "--fixture", criteria], /drafts nothing: --out, --max-proposals and --fixture are not taken with it/],
     [[...common.map((one) => (one === "claude-sonnet-5-5" ? "a-model" : one)), "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1"], /not in the engine's price list/],
   ];
   for (const [args, said] of refused) {
@@ -356,14 +367,16 @@ function streamed(text: string): string {
   return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
 }
 
-/** A stand-in for the model API on this machine: it keeps the bytes of each request's body as received, and answers by the request's number (a number is an error status). */
+/** A stand-in for the model API on this machine: it keeps the bytes of each request's body as received, and its headers, and answers by the request's number (a number is an error status). */
 async function standIn(answer: (n: number) => number | object) {
   const received: Buffer[] = [];
+  const headers: Record<string, string | string[] | undefined>[] = [];
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       received.push(Buffer.concat(chunks));
+      headers.push({ ...req.headers, ":method": req.method, ":path": req.url });
       const next = answer(received.length);
       if (typeof next === "number") {
         res.writeHead(next, { "content-type": "application/json" });
@@ -378,10 +391,11 @@ async function standIn(answer: (n: number) => number | object) {
   let askers = 0;
   return {
     received,
+    headers,
     get askers() {
       return askers;
     },
-    askerFor: (model: string, budget: Budget) => ((askers += 1), new ApiAsker(model, budget, { client: { baseURL: url, apiKey: "test-key-not-real" }, deadlineMs: 20_000 })),
+    askerFor: (model: string, budget: Budget, apiKey = "test-key-not-real") => ((askers += 1), new ApiAsker(model, budget, { apiKey, transport: toStandIn(url), deadlineMs: 20_000 })),
     close: () => (server.closeAllConnections(), server.close()),
   };
 }
@@ -406,17 +420,23 @@ test("--print-model-input prints the first ask's exact request body and its SHA-
   assert.match(printed.stderr, /A second attempt of an ask \(after an overload, a lost connection or a server error\) sends the same bytes as the first\./);
   assert.match(printed.stderr, /The repair ask depends on the first reply in one part only: "notKept"/);
   assert.match(printed.stderr, /The setups \(--setups\) are not sent to the model/);
+  // Where it goes, how it is sent, how the model is asked to think, and what in the environment refuses a paid run.
+  assert.ok(printed.stderr.includes(`Every request is a POST to ${MODEL_API_URL} and nowhere else, and is held there, as it is sent, to the approved SHA-256 of its body.`));
+  assert.match(printed.stderr, /no other anthropic-\* header is sent/);
+  assert.match(printed.stderr, /adaptive thinking at effort "medium" \("thinking" and "output_config\.effort" in the body\): fixed in the engine, and the owner's to change\./);
+  assert.ok(printed.stderr.includes(`A paid run is refused, before anything is written into the ledger or sent, while any of these is set in its environment, whatever its value: ${MODEL_CLIENT_ENVIRONMENT.join(", ")}.`));
   const lines = printed.stdout.split("\n");
-  assert.equal(lines.length, 9, printed.stdout);
-  const [, body, , sha256, , repairTemplate, , repairSha256, end] = lines;
+  assert.equal(lines.length, 11, printed.stdout);
+  const [, body, , sha256, , repairTemplate, , repairSha256, , version, end] = lines;
   assert.equal(end, "");
+  assert.equal(version, MODEL_API_VERSION);
   assert.equal(sha256Hex(body!), sha256);
   assert.equal(sha256Hex(repairTemplate!), repairSha256);
   assert.deepEqual([sha256, repairSha256], [run.modelInputSha256, run.modelRepairTemplateSha256]);
   // The whole request, minus nothing: the model, the most output, the system text, the user text, the reply's format, and that it streams.
   const sent = JSON.parse(body!) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(sent), ["model", "max_tokens", "system", "messages", "output_config", "stream"]);
-  assert.deepEqual([sent.model, sent.system, sent.messages, sent.stream], [MODEL, MODEL_PROPOSER_INSTRUCTIONS, [{ role: "user", content: modelInputOf(input)!.text }], true]);
+  assert.deepEqual(Object.keys(sent), ["model", "max_tokens", "system", "messages", "thinking", "output_config", "stream"]);
+  assert.deepEqual([sent.model, sent.max_tokens, sent.system, sent.messages, sent.thinking, (sent.output_config as { effort: unknown }).effort, sent.stream], [MODEL, 8_000, MODEL_PROPOSER_INSTRUCTIONS, [{ role: "user", content: modelInputOf(input)!.text }], { type: "adaptive" }, "medium", true]);
   assert.ok(repairTemplate!.includes(JSON.stringify(JSON.stringify(NOT_KEPT_STANDS_FOR)).slice(1, -1)));
 
   // The approval request binds what is printed, and the setups by their own hash.
@@ -462,6 +482,14 @@ test("--print-model-input prints the first ask's exact request body and its SHA-
     assert.equal(set.repairRounds, 1);
     assert.ok(opened.close().spentUsd > 0);
     assert.equal(api.received.length, 3);
+    // Each request as it arrived: a POST to the messages path, with the headers the engine sends and the client's own
+    // x-stainless-*, and no other (besides what the network's own fetch adds below the check: the host, the
+    // connection, the length, and that any encoding, language and mode of fetching is taken).
+    const FETCHS_OWN = new Set(["host", "connection", "content-length", "accept-encoding", "accept-language", "sec-fetch-mode"]);
+    for (const one of api.headers) {
+      const kept = Object.entries(one).filter(([name]) => !FETCHS_OWN.has(name) && !/^x-stainless-[a-z-]+$/.test(name));
+      assert.deepEqual(Object.fromEntries(kept), { ":method": "POST", ":path": "/v1/messages", accept: "application/json", "anthropic-version": MODEL_API_VERSION, authorization: "Bearer test-key-not-real", "content-type": "application/json", "user-agent": "Anthropic/JS 1.10.0" });
+    }
     // Each attempt of the first ask is the printed bytes: their SHA-256 is the printed one.
     for (const attempt of api.received.slice(0, 2)) {
       assert.equal(createHash("sha256").update(attempt).digest("hex"), sha256);
@@ -516,24 +544,217 @@ test("a change to the criteria text, the inventory, the setups, the model or the
   }
 }));
 
-test("the model proposer builds each ask again and holds it to the approval: one that differs is not sent and nothing is charged", async () => {
+test("drafting refuses a model proposer that holds its requests to other hashes than the approval's, and the proposer asks nothing that is not the ask it holds", async () => {
   const api = await standIn(() => NOT_LISTED);
   try {
     const budget = new Budget({ maxUsd: 0.5, maxTokens: 2_000_000, maxMinutes: 10 }, DEFAULT_PRICES);
     const asker = api.askerFor(MODEL, budget);
-    const first = (await draftChecks(input, new ModelProposer(asker, { ...approval, modelInputSha256: "0".repeat(64) }), { paidApproval: approval })) as DraftSet;
-    assert.deepEqual(first.replyProblems, ["the proposer gave no reply"]);
+    for (const other of [{ ...approval, modelInputSha256: "0".repeat(64) }, { ...approval, modelRepairTemplateSha256: "0".repeat(64) }]) {
+      assert.deepEqual(await draftChecks(input, new ModelProposer(asker, other), { paidApproval: approval }), { refused: "input-not-accepted", problems: ["not under the owner's approval: the model's requests are not held to the approved hashes (modelInputSha256, modelRepairTemplateSha256)"] });
+    }
+    // Held to other hashes, the proposer itself asks nothing: neither ask is the one it holds.
+    await assert.rejects(new ModelProposer(asker, { ...approval, modelInputSha256: "0".repeat(64) }).propose(input), /the first ask is not the approved one, and was not asked/);
+    await assert.rejects(new ModelProposer(asker, { ...approval, modelRepairTemplateSha256: "0".repeat(64) }).repair(input, [{ id: "blanket-points", line: 3, reasons: ["not listed"] }]), /the repair ask is not built as approved, and was not asked/);
     assert.deepEqual([api.received.length, asker.attempts, budget.costUsd()], [0, 0, 0]);
-    // The first ask as approved and a repair built otherwise: the first is sent, the repair is not.
-    const repaired = (await draftChecks(input, new ModelProposer(asker, { ...approval, modelRepairTemplateSha256: "0".repeat(64) }), { paidApproval: approval })) as DraftSet;
-    assert.equal(repaired.repairRounds, 1);
-    assert.deepEqual(repaired.replyProblems, ["the proposer gave no reply"]);
-    assert.deepEqual([api.received.length, asker.attempts], [1, 1]);
   } finally {
     api.close();
   }
 });
 
+test("a request leaves only as it was checked: a header put in by any route, or a body that is not the approved one, is refused before anything is sent, and nothing is charged", async () => {
+  const api = await standIn(() => NOTHING);
+  const first = firstAskOf(MODEL, input)!;
+  const notKept = [{ id: "blanket-points", line: 3, reasons: ["the element it names is not listed"] }];
+  const repair = repairAskOf(MODEL, input, notKept)!;
+  const isNotSent = (reason: string) => (error: unknown) => error instanceof NotSent && error.message === reason;
+  try {
+    // Headers the client takes from the environment whatever it is given in code: not sent.
+    const spent = new Budget({ maxUsd: 0.5, maxTokens: 2_000_000, maxMinutes: 10 }, DEFAULT_PRICES);
+    const before = process.env.ANTHROPIC_CUSTOM_HEADERS;
+    let injected: ApiAsker;
+    try {
+      process.env.ANTHROPIC_CUSTOM_HEADERS = "anthropic-beta: stand-in\nanthropic-workspace-id: stand-in";
+      injected = api.askerFor(MODEL, spent);
+    } finally {
+      if (before === undefined) delete process.env.ANTHROPIC_CUSTOM_HEADERS;
+      else process.env.ANTHROPIC_CUSTOM_HEADERS = before;
+    }
+    await assert.rejects(injected.ask(first.system, first.user, { firstAskSha256: first.sha256 }), isNotSent(NOT_SENT.header));
+    assert.deepEqual([api.received.length, injected.attempts, spent.costUsd(), injected.notSent], [0, 0, 0, [NOT_SENT.header]]);
+
+    // A body that is not the one the hash was taken of (as if it were changed after): not sent, the repair's alike.
+    const asker = api.askerFor(MODEL, spent);
+    await assert.rejects(asker.ask(first.system, `${first.user} `, { firstAskSha256: first.sha256 }), isNotSent(NOT_SENT.body));
+    await assert.rejects(asker.ask(first.system, first.user, { firstAskSha256: run.modelRepairTemplateSha256 }), isNotSent(NOT_SENT.body));
+    await assert.rejects(asker.ask(repair.system, repair.user.replace('"criteriaLines"', '"criteria"'), { repairTemplateSha256: run.modelRepairTemplateSha256 }), isNotSent(NOT_SENT.body));
+    // Its one free part is a list of what was not kept, as approved: anything else in its place is not sent.
+    const elsewhere = repairAskOf(MODEL, input, [{ id: "blanket-points", line: 3, reasons: ["x"], path: "/rewards" }])!;
+    await assert.rejects(asker.ask(elsewhere.system, elsewhere.user, { repairTemplateSha256: run.modelRepairTemplateSha256 }), isNotSent(NOT_SENT.body));
+    const words = repairAskOf(MODEL, input, "any words at all")!;
+    await assert.rejects(asker.ask(words.system, words.user, { repairTemplateSha256: run.modelRepairTemplateSha256 }), isNotSent(NOT_SENT.body));
+    assert.deepEqual([api.received.length, asker.attempts, spent.costUsd()], [0, 0, 0]);
+
+    // The approved bodies are sent as they are, byte for byte.
+    await asker.ask(first.system, first.user, { firstAskSha256: first.sha256 });
+    await asker.ask(repair.system, repair.user, { repairTemplateSha256: run.modelRepairTemplateSha256 });
+    assert.deepEqual(api.received.map((one) => one.toString("utf8")), [first.body, repair.body]);
+    assert.equal(asker.attempts, 2);
+  } finally {
+    api.close();
+  }
+});
+
+test("what may be sent, request by request: the one address, a POST, the headers the engine sends with their one value each, and the approved body", () => {
+  const first = firstAskOf(MODEL, input)!;
+  const heldTo = { firstAskSha256: first.sha256 };
+  const headers = () => new Headers({ "content-type": "application/json", accept: "application/json", authorization: "Bearer test-key-not-real", "anthropic-version": MODEL_API_VERSION, "user-agent": "Anthropic/JS 1.10.0", "x-stainless-lang": "js", "x-stainless-retry-count": "0" });
+  const request = (change: Record<string, unknown> = {}) => ({ method: "POST", headers: headers(), body: first.body, signal: new AbortController().signal, ...change });
+  const withHeader = (name: string, value: string) => {
+    const one = headers();
+    one.set(name, value);
+    return request({ headers: one });
+  };
+  const without = (name: string) => {
+    const one = headers();
+    one.delete(name);
+    return request({ headers: one });
+  };
+  const sent = checkedRequest(MODEL_API_URL, request(), "test-key-not-real", heldTo);
+  assert.ok(!("notSent" in sent));
+  assert.deepEqual([sent.url, sent.init.method, sent.init.body, [...(sent.init.headers as Headers).keys()].length], [MODEL_API_URL, "POST", first.body, 7]);
+  const refused: [unknown, unknown, string][] = [
+    [`${MODEL_API_URL}?beta=true`, request(), NOT_SENT.address],
+    ["http://api.anthropic.com/v1/messages", request(), NOT_SENT.address],
+    ["https://api.anthropic.com/v1/messages/count_tokens", request(), NOT_SENT.address],
+    ["https://api.anthropic.com.example/v1/messages", request(), NOT_SENT.address],
+    [new URL(MODEL_API_URL), request(), NOT_SENT.address],
+    [MODEL_API_URL, request({ method: "PUT" }), NOT_SENT.address],
+    [MODEL_API_URL, request({ dispatcher: {} }), NOT_SENT.connection],
+    [MODEL_API_URL, withHeader("anthropic-beta", "stand-in"), NOT_SENT.header],
+    [MODEL_API_URL, withHeader("anthropic-workspace-id", "stand-in"), NOT_SENT.header],
+    [MODEL_API_URL, withHeader("anthropic-anything", "stand-in"), NOT_SENT.header],
+    [MODEL_API_URL, withHeader("x-api-key", "test-key-not-real"), NOT_SENT.header],
+    [MODEL_API_URL, withHeader("traceparent", "00-0-0-01"), NOT_SENT.header],
+    [MODEL_API_URL, withHeader("anthropic-version", "2023-06-01"), NOT_SENT.header],
+    [MODEL_API_URL, withHeader("authorization", "Bearer another-key"), NOT_SENT.header],
+    [MODEL_API_URL, withHeader("user-agent", "another client"), NOT_SENT.header],
+    [MODEL_API_URL, without("anthropic-version"), NOT_SENT.header],
+    [MODEL_API_URL, request({ body: `${first.body} ` }), NOT_SENT.body],
+    [MODEL_API_URL, request({ body: new TextEncoder().encode(first.body) }), NOT_SENT.body],
+  ];
+  for (const [url, init, reason] of refused) assert.deepEqual(checkedRequest(url, init, "test-key-not-real", heldTo), { notSent: reason }, `${String(url)} ${reason}`);
+});
+
+test("anything in the environment the model client could read to send a request elsewhere, otherwise or with more refuses a paid run, by name and never by value, before any request or entry in the ledger", inDirectory(async (directory) => {
+  const ledgerFile = ledgerIn(directory);
+  const { file } = saved(directory, approval);
+  const api = await standIn(() => NOTHING);
+  const VALUE = "a-value-never-printed";
+  try {
+    for (const name of ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_WORKSPACE_ID", "ANTHROPIC_OPEN_TELEMETRY_PROPAGATION"]) assert.ok(MODEL_CLIENT_ENVIRONMENT.includes(name), name);
+    for (const name of MODEL_CLIENT_ENVIRONMENT) {
+      for (const value of [VALUE, ""]) {
+        const opened = openPaidDrafting(file, run, { ...KEY, [name]: value }, { ledgerFile, askerFor: api.askerFor });
+        assert.ok("problems" in opened && opened.problems.length === 1, name);
+        assert.ok(opened.problems[0]!.startsWith(`${name} is set in the environment, which the model client could read to change where a request goes, how it is authenticated or what it carries: no paid run is made while it is set`), opened.problems[0]);
+        assert.ok(!opened.problems[0]!.includes(VALUE));
+      }
+    }
+    const two = openPaidDrafting(file, run, { ...KEY, ANTHROPIC_BASE_URL: VALUE, ANTHROPIC_CUSTOM_HEADERS: VALUE }, { ledgerFile, askerFor: api.askerFor });
+    assert.deepEqual("problems" in two && two.problems.map((problem) => problem.split(" set in")[0]), ["ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS are"]);
+    // Not one asker made, not one request, nothing in the ledger.
+    assert.deepEqual([api.askers, api.received.length, existsSync(ledgerFile)], [0, 0, false]);
+  } finally {
+    api.close();
+  }
+  // And at the command, which names it and not its value.
+  home = path.join(directory, "home");
+  const ledgerBefore = realLedger();
+  writeFileSync(path.join(directory, "criteria.md"), SHOP);
+  writeFileSync(path.join(directory, "inventory.json"), JSON.stringify(inventory));
+  const one = cliWith({ ANTHROPIC_CUSTOM_HEADERS: `anthropic-beta: ${VALUE}` }, "--criteria", path.join(directory, "criteria.md"), "--revision", "revision-1", "--inventory", path.join(directory, "inventory.json"), "--proposer", "model", "--model", MODEL, "--paid-approval", file, "--out", path.join(directory, "set.json"));
+  assert.equal(one.status, 2);
+  assert.match(one.stderr, /No model was asked\. The run is not under the owner's approval:\n(.*\n)*\s+- ANTHROPIC_CUSTOM_HEADERS is set in the environment/);
+  assert.ok(!`${one.stdout}${one.stderr}`.includes(VALUE));
+  assert.ok(!existsSync(path.join(directory, "set.json")));
+  assert.ok(!existsSync(home));
+  assert.equal(realLedger(), ledgerBefore);
+}));
+
+test("what a paid run is refused for is every variable the installed model client reads, but those that cannot steer a request", () => {
+  const client = path.dirname(createRequire(import.meta.url).resolve("@anthropic-ai/sdk"));
+  const read = new Set<string>();
+  const walk = (directory: string): void => {
+    for (const name of readdirSync(directory)) {
+      const at = path.join(directory, name);
+      if (statSync(at).isDirectory()) walk(at);
+      else if (name.endsWith(".mjs")) for (const [, byReadEnv, byProcess] of readFileSync(at, "utf8").matchAll(/readEnv\(['"]([A-Z0-9_]+)['"]\)|process\.env\[['"]([A-Z0-9_]+)['"]\]/g)) read.add((byReadEnv ?? byProcess)!);
+    }
+  };
+  walk(client);
+  assert.ok(read.size > 20);
+  const cannotSteer = new Set([
+    // The key: read by the paid run alone, and handed to the client in code.
+    "ANTHROPIC_API_KEY",
+    // Its logging, set to "off" in code; a key it would check webhooks with, which it is not asked to.
+    "ANTHROPIC_LOG",
+    "ANTHROPIC_WEBHOOK_SIGNING_KEY",
+    // Read only by the client's worker for hosted environments, which nothing here runs.
+    "ANTHROPIC_WORK_ID",
+    "ANTHROPIC_WORK_SECRET",
+    "ANTHROPIC_ENVIRONMENT_ID",
+    "ANTHROPIC_ENVIRONMENT_KEY",
+    "ANTHROPIC_SESSION_ID",
+    // Read only to find a configuration directory, by the credential lookup a key given in code skips; and the
+    // search path of the client's own tools for agents.
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "XDG_CONFIG_HOME",
+    "PATH",
+  ]);
+  assert.deepEqual([...read].filter((name) => !cannotSteer.has(name) && !MODEL_CLIENT_ENVIRONMENT.includes(name)).sort(), []);
+  assert.deepEqual(MODEL_CLIENT_ENVIRONMENT.filter((name) => !read.has(name)), []);
+});
+
+test("an input drafting would refuse gets no request, nothing of what the model would be sent, and no paid run: before anything is printed or written into the ledger", inDirectory((directory) => {
+  home = path.join(directory, "home");
+  const ledgerBefore = realLedger();
+  const criteria = path.join(directory, "criteria.md");
+  writeFileSync(criteria, SHOP);
+  const long = path.join(directory, "long.md");
+  writeFileSync(long, Array.from({ length: 401 }, (_, index) => `Line ${index + 1} states 7.`).join("\n"));
+  const taken = path.join(directory, "inventory.json");
+  writeFileSync(taken, JSON.stringify(inventory));
+  const twice = path.join(directory, "setups.json");
+  writeFileSync(twice, JSON.stringify([SETUP, SETUP]));
+  const { file } = saved(directory, approval);
+  const out = path.join(directory, "set.json");
+  const of = (criteriaFile: string, revision: string, ...more: string[]) => ["--criteria", criteriaFile, "--revision", revision, "--inventory", taken, "--proposer", "model", "--model", MODEL, ...more];
+  const inputs: [string[], RegExp][] = [
+    [of(criteria, "not a revision!"), /criteria\.revisionId: not what is asked for there/],
+    [of(long, "revision-1"), /the criteria text holds more lines with text than drafts are made for \(400\)/],
+    [of(criteria, "revision-1", "--setups", twice), /two setups have the same name/],
+  ];
+  const ways: [string[], RegExp][] = [
+    [["--print-model-input"], /^Nothing was printed and no model was asked:\n/],
+    [["--print-approval-request", "--max-usd", "0.50", "--max-runs", "2", "--max-usd-total", "1.00"], /^Nothing was printed and no model was asked:\n/],
+    [["--paid-approval", file, "--out", out], /^Nothing was drafted and no model was asked:\n/],
+  ];
+  for (const [args, problem] of inputs) {
+    for (const [way, said] of ways) {
+      const one = cli(...args, ...way);
+      assert.equal(one.status, 2, [...args, ...way].join(" "));
+      assert.match(one.stderr, said, one.stderr);
+      assert.match(one.stderr, problem, one.stderr);
+      assert.doesNotMatch(one.stderr, /under the owner's approval/);
+      assert.equal(one.stdout, "");
+    }
+  }
+  assert.deepEqual(readdirSync(directory).sort(), ["approval.json", "criteria.md", "inventory.json", "long.md", "setups.json"]);
+  assert.ok(!existsSync(home));
+  assert.equal(realLedger(), ledgerBefore);
+}));
 test("an approval of the earlier version, which does not bind what the model is sent, is refused with what to do instead, before anything is asked or written", inDirectory(async (directory) => {
   home = path.join(directory, "home");
   const ledgerBefore = realLedger();
@@ -547,6 +768,9 @@ test("an approval of the earlier version, which does not bind what the model is 
     for (const [name, value] of [["earlier.json", earlier], ["earlier-with-fields.json", { ...approval, version: 1 }], ["without-input.json", withoutInput]] as const) {
       assert.deepEqual(openPaidDrafting(saved(directory, value, name).file, run, KEY, { ledgerFile, askerFor: api.askerFor }), { problems: [EARLIER_APPROVAL] }, name);
     }
+    // A file of this version, and of this very run, with the earlier wording of the owner's statement: refused, and said why.
+    assert.deepEqual(openPaidDrafting(saved(directory, { ...approval, statement: earlier.statement }, "earlier-words.json").file, run, KEY, { ledgerFile, askerFor: api.askerFor }), { problems: [OTHER_STATEMENT] });
+    assert.match(OTHER_STATEMENT, /print a new request with --print-approval-request/);
     assert.match(EARLIER_APPROVAL, /print a new request with --print-approval-request/);
     assert.deepEqual([api.askers, api.received.length, existsSync(ledgerFile)], [0, 0, false]);
     // Handed to drafting as it is, it is not read as an approval.

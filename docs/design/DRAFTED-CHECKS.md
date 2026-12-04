@@ -299,10 +299,21 @@ other. It is asked only under an **approval file the owner wrote**
   `modelRepairTemplateSha256`, below), and a budget: the most per run, the
   most runs, the most in all. No file can go above $1 a run, two runs or $2
   in all (the owner's standing limits).
+- It holds the owner's statement, in the words the owner decided on
+  4 December 2026: "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly the model requests whose fingerprints this file holds: the first request, and the one permitted repair request after it."
+  A file with other words (the earlier wording among them) is refused, and
+  says to print a new request.
 - A run whose model, target, criteria text, inventory, setups or requests
   are not the approved ones is refused before anything is asked and before
   anything is written into the ledger; so is one without
-  `ANTHROPIC_API_KEY`. The key is never printed or written.
+  `ANTHROPIC_API_KEY`, and one whose environment sets anything else the
+  model client could read to send a request elsewhere, otherwise or with
+  more (below). The key is never printed or written.
+- An input that drafting would refuse (the revision's form, more than 400
+  lines with text, a page, an element or a setup given twice) is refused by
+  the command before anything is printed for it (by either of the two
+  printing flags below) and before a run is opened: an input that can never
+  be sent gets no request to approve and no entry in the ledger.
 - An approval file of version 1, or one without `modelInputSha256`, bound
   less than this, and is refused, never read as binding what it does not:
   the message says to print a new request. The owner approves anew.
@@ -319,6 +330,8 @@ other. It is asked only under an **approval file the owner wrote**
   read, or that was made and is gone, refuses every run.
 - The run's budget is the approved per-run limit. Each attempt is checked
   against it first, at its worst case, and the client retries nothing itself.
+  A request that is not sent (below) is charged nothing: nothing of it left
+  the process.
 
 A set drafted so says `proposer.paid: true`. It is still only suggestions.
 
@@ -329,30 +342,43 @@ the request bodies a paid run would send, and their SHA-256, and exits 0. It
 asks nothing of anyone, needs no approval file, opens no connection, reads no
 key and writes nothing. It is refused with `--paid-approval`,
 `--print-approval-request`, `--out`, `--max-proposals`, `--fixture` or a
-budget. It prints eight lines on standard output, and what they are on
+budget. It prints ten lines on standard output, and what they are on
 standard error:
 
 - line 1 is a label; line 2 is the first ask's request body, exactly as the
   client sends it: one line of JSON with the model, `max_tokens`, the system
   text, the user text (the criteria lines and the pages, masked again, as one
-  JSON text), the reply's format (`output_config`) and `"stream": true`,
-  minus nothing;
+  JSON text), `thinking`, `output_config` (the effort and the reply's format)
+  and `"stream": true`, minus nothing;
 - line 3 is a label; line 4 is that body's SHA-256 (`modelInputSha256`: the
   SHA-256 of line 2 as UTF-8 without its line end, as
   `sed -n 2p out | tr -d '\n' | sha256sum` prints it);
 - lines 5 to 8 are the same for the repair ask as approved
-  (`modelRepairTemplateSha256`).
+  (`modelRepairTemplateSha256`);
+- line 9 is a label; line 10 is the API version every request is sent with
+  (`anthropic-version`, `2026-10-21`), the one `anthropic-*` header sent.
 
-The request's headers (the API's version, the key, the client's own) are not
-part of the body and are not printed. The bodies hold the criteria lines and
-the inventory's words as they would be sent: what is printed is as private
-as those files, and is not for a log that leaves the machine.
+The other headers are not in the body and are not printed: they are said
+below, and the key is never printed. Standard error also says where every
+request goes, how the model is asked to think, and which variables of the
+environment refuse a paid run. The bodies hold the criteria lines and the
+inventory's words as they would be sent: what is printed is as private as
+those files, and is not for a log that leaves the machine.
+
+**How the model is asked to think.** With adaptive thinking
+(`"thinking": {"type": "adaptive"}`) at effort `"medium"`
+(`"output_config": {"effort": "medium", ...}`): fixed in the engine, in the
+printed body, and so bound by the approval. Thinking is not turned off
+(Sonnet 5.5 and Opus 5.5 refuse `{"type": "disabled"}`). Thinking is output, within
+the same `max_tokens` (8000), so the worst case of an ask, and what is
+reserved for it, is what it was. Another effort is the owner's to ask for.
 
 What a run can send, and how much of it the approval fixes:
 
 - **The first ask** is fixed by its inputs: `modelInputSha256` is the hash of
-  its exact bytes. The same code builds the body that is hashed and the
-  request that is sent (`askBody`, `src/draft/model-proposer.ts`).
+  its exact bytes. `askBody` (`src/draft/model-proposer.ts`) builds it to be
+  printed and approved; what holds the bytes actually sent is the check
+  below, where they are sent.
 - **A second attempt** of an ask (after an overload, a lost connection or a
   server error) sends the same bytes as the first.
 - **The repair ask**, sent at most once and only if the engine did not keep
@@ -361,7 +387,7 @@ What a run can send, and how much of it the approval fixes:
   the id the model gave it (where it is a name a check could have), the line
   it named and the engine's reasons in its own words (they name a step or a
   field of the reply by its place, not a page's path). That list cannot be
-  approved in advance. Everything else is: the model, `max_tokens`, the reply's format,
+  approved in advance. Everything else is: the model, `max_tokens`, the thinking and its effort, the reply's format,
   the repair's own system text, the criteria lines and pages and the order of
   the fields, as `modelRepairTemplateSha256`, the hash of the repair body
   with `notKept` standing as a fixed text.
@@ -377,9 +403,63 @@ What a run can send, and how much of it the approval fixes:
 
 Before the run is opened, the command builds both bodies again from the
 files and holds their hashes to the approval: a difference is refused, with
-nothing asked, nothing charged and nothing written into the ledger. The model
-proposer builds each body again before each ask and holds it to the approval
-too: one that differs is not sent.
+nothing asked, nothing charged and nothing written into the ledger. That
+checks the inputs, not what is sent.
+
+**What holds what is sent.** The client is given everything itself: the
+address `https://api.anthropic.com`, the key from `ANTHROPIC_API_KEY` (and no
+token in its place), no headers of its own, no retries, no tracing, no
+logging. And it has one way out (`checkedRequest`,
+`src/draft/model-proposer.ts`), which every request passes as it is about to
+be sent, and which hands it on only:
+
+- as a `POST` to `https://api.anthropic.com/v1/messages`, with nothing after
+  it, asking nothing of the connection but its method, headers, body and
+  signal;
+- with these headers and no other: `content-type` and `accept`,
+  `application/json`; `authorization`, `Bearer` and the key;
+  `anthropic-version`, `2026-10-21`; `user-agent`, the client's own
+  (`Anthropic/JS 1.10.0`); and the client's `x-stainless-*` headers (its
+  platform, versions, retry count and timeout). No `anthropic-beta`, no
+  `anthropic-workspace-id`, no other `anthropic-*`. Below the check, the
+  network's own fetch adds the host, the connection, the length, and that
+  any encoding, language and mode of fetching is taken;
+- with a body whose bytes are the approved ones: for each attempt of the
+  first ask, bytes whose SHA-256 is `modelInputSha256`; for the repair, bytes
+  that are exactly what JSON writes of them, whose `notKept` is a list of
+  `{ id, line, reasons }`, and which, with that list put back as the fixed
+  text, hash to `modelRepairTemplateSha256`.
+
+A request that fails any of these is not sent, is charged nothing, is not
+tried again, and says why in fixed words (after the run, under `Not sent:`).
+The client is pinned to the version installed (`@anthropic-ai/sdk` 1.10.0),
+whose requests the check was written against: another version is a change
+to review. Besides, the model proposer builds each ask before it asks and
+does not ask one that is not the approved one; and drafting refuses a model
+proposer whose hashes are not the approval's.
+
+**What in the environment refuses a run.** The client reads some variables
+of the environment whatever it is given in code (its custom headers), and
+others where it is not given a thing (its address, a token, a profile, its
+tracing). A paid run is refused, before anything is written into the ledger
+or sent, while any of these is set, whatever its value (empty included), by
+name and never by value: `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`,
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_PROFILE`, `ANTHROPIC_CONFIG_DIR`,
+`ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_WORKSPACE_ID`,
+`ANTHROPIC_IDENTITY_TOKEN`, `ANTHROPIC_IDENTITY_TOKEN_FILE`,
+`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`,
+`ANTHROPIC_SCOPE`, `ANTHROPIC_OPEN_TELEMETRY`,
+`ANTHROPIC_OPEN_TELEMETRY_PROPAGATION`,
+`ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE` and
+`ANTHROPIC_OPEN_TELEMETRY_TRACES_MAX_CONTENT_BYTES`
+(`--print-model-input` names them). Read by the client and not listed:
+`ANTHROPIC_LOG` (its logging is off in code), `ANTHROPIC_WEBHOOK_SIGNING_KEY`
+(it checks no webhook), the variables of its worker for hosted environments
+(not run here), and `HOME`, `XDG_CONFIG_HOME`, `APPDATA` and `USERPROFILE`,
+read only by the credential lookup that a key given in code skips. A test
+holds the list to every variable the installed client reads. Not covered,
+since the client does not read it: a proxy or a certificate authority the
+Node process itself is told to use.
 
 **What the file and the ledger do not do.** The approval file records the
 owner's decision and binds it to one run's inputs; it does not prove who

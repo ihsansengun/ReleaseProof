@@ -28,11 +28,19 @@ import { sha256Hex } from "../remote/request.ts";
 export const PAID_DRAFTING_CEILINGS = Object.freeze({ maxUsdPerRun: 1, maxUsdTotal: 2, maxRuns: 2 });
 
 /**
- * The words the owner writes into the file, as they are: that it is their decision. They are the words of #106,
- * unchanged: version 2 binds the setups and what the model is sent as well (the file's own fields), and whether these
- * words should name them is the owner's to say, not this file's.
+ * The words the owner writes into the file, as they are: that it is their decision. The wording was decided by the
+ * owner on 4 December 2026 (recorded in docs/MISSION.md and RPAI-32). It must not be changed without the owner.
  */
-export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory and budget.";
+export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly the model requests whose fingerprints this file holds: the first request, and the one permitted repair request after it.";
+
+/** Why a file with other words (an earlier wording among them) is not read as the owner's approval, and what to do instead. */
+export const OTHER_STATEMENT = "the approval's statement is not the owner's words this engine asks for (an earlier wording, it may be), so it is refused: print a new request with --print-approval-request";
+
+/** Whether a file states other words than OWNER_STATEMENT (read before its shape, to say so). */
+export function hasOtherStatement(parsed: unknown): boolean {
+  const statement = typeof parsed === "object" && parsed !== null ? (parsed as { statement?: unknown }).statement : undefined;
+  return typeof statement === "string" && statement !== OWNER_STATEMENT;
+}
 
 /** The version of the approval file: 2 binds the setups and what the model is sent, which version 1 did not. */
 export const PAID_APPROVAL_VERSION = 2;

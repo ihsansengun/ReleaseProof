@@ -1,8 +1,9 @@
 // A proposer that asks a model: what it sends, how it asks, and how much it may spend. Asked only by a paid run under
 // the owner's approval file, which binds the exact request body of the first ask, and the repair ask's body but for
-// the one part built from the first reply (`askBody`, `firstAskOf`, `repairAskOf`: the same code builds what is sent
-// and what is hashed). Before each ask the body is built again and its hash held to the approval: one that differs is
-// not sent.
+// the one part built from the first reply. `askBody`, `firstAskOf` and `repairAskOf` build those bodies for printing
+// and for the approval. What holds the bytes actually sent is the client's one way out (`checkedRequest`): every
+// request is held there, as it is about to be sent, to the one address, the headers the engine sends and the
+// approved hash of its own body; one that differs in anything is not sent.
 //
 // What a model is given: the lines of the approved criteria text, and the page inventory, checked against its
 // hash, with the fields of a secret kind and every locator that could not be listed left out, its words masked
@@ -60,17 +61,145 @@ export const MODEL_PROPOSER_REPAIR_INSTRUCTIONS = `${MODEL_PROPOSER_INSTRUCTIONS
  */
 export const NOT_KEPT_STANDS_FOR = "<built from the first reply: each of its proposals the engine did not keep, as { id, line, reasons }>";
 
+/**
+ * How the model is asked to think: adaptive thinking, at effort "medium". Fixed here, and in the request body as it
+ * is printed and approved ("thinking", "output_config.effort"). Another effort is the owner's to ask for. (Thinking
+ * is not turned off: Sonnet 5.5 and Opus 5.5 refuse that.) Thinking is output, within the same most output, so the
+ * worst case of an ask is what it was.
+ */
+const THINKING = { type: "adaptive" } as const;
+const EFFORT = "medium" as const;
+
 /** The request one ask sends, as the client is handed it. `askBody` is what the client writes of it. */
 function askParams(model: string, system: string, user: string) {
-  return { model, max_tokens: MODEL_PROPOSER_MAX_OUTPUT_TOKENS, system, messages: [{ role: "user" as const, content: user }], output_config: { format: FORMAT } };
+  return { model, max_tokens: MODEL_PROPOSER_MAX_OUTPUT_TOKENS, system, messages: [{ role: "user" as const, content: user }], thinking: THINKING, output_config: { effort: EFFORT, format: FORMAT } };
 }
 
 /**
  * The request body one ask sends, byte for byte: the client writes its request as JSON, with `stream` after the
- * fields it was handed (it streams). Every attempt of the ask sends these same bytes.
+ * fields it was handed (it streams). Every attempt of the ask sends these same bytes. This builds the body to be
+ * printed and approved; what is sent is held to the approved hash where it is sent (`checkedRequest`).
  */
 export function askBody(model: string, system: string, user: string): string {
   return JSON.stringify({ ...askParams(model, system, user), stream: true });
+}
+
+// ---- the one way a request leaves ----------------------------------------------------
+
+/** The one address a request is sent to: the model API's messages, over https, with nothing after it. */
+export const MODEL_API_URL = "https://api.anthropic.com/v1/messages";
+/** The API version every request is sent with, and the one anthropic-* header there is. --print-model-input prints it. */
+export const MODEL_API_VERSION = "2026-10-21";
+/** The client's own name and version, as it sends them: the client is pinned to this version (package.json). */
+const CLIENT_USER_AGENT = "Anthropic/JS 1.10.0";
+
+/**
+ * What the installed model client reads from the environment that could change where a request goes, how it is
+ * authenticated, or what it carries (headers of its own, a tracer's, or a tracer that keeps its content): its
+ * address, custom headers, a token in place of the key, a profile or configuration directory, an organization or
+ * workspace, a federated identity, and its tracing. The client here is given its address, its key and its tracing
+ * itself, and every request is held to what may be sent; a paid run is refused all the same while any of these is
+ * set, by name, its value never read out. The key is ANTHROPIC_API_KEY, which the paid run alone reads.
+ * Read by the client and not listed: its logging level (set to "off" here), a key for webhooks it is not asked to
+ * check, and what only its credential lookup reads (HOME and the like), which a key given in code skips.
+ */
+export const MODEL_CLIENT_ENVIRONMENT: readonly string[] = Object.freeze([
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_PROFILE",
+  "ANTHROPIC_CONFIG_DIR",
+  "ANTHROPIC_ORGANIZATION_ID",
+  "ANTHROPIC_WORKSPACE_ID",
+  "ANTHROPIC_IDENTITY_TOKEN",
+  "ANTHROPIC_IDENTITY_TOKEN_FILE",
+  "ANTHROPIC_FEDERATION_RULE_ID",
+  "ANTHROPIC_SERVICE_ACCOUNT_ID",
+  "ANTHROPIC_SCOPE",
+  "ANTHROPIC_OPEN_TELEMETRY",
+  "ANTHROPIC_OPEN_TELEMETRY_PROPAGATION",
+  "ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE",
+  "ANTHROPIC_OPEN_TELEMETRY_TRACES_MAX_CONTENT_BYTES",
+]);
+
+/** What one ask's request body is held to: the approved hash of the first ask's whole body, or of the repair's with its "notKept" standing as NOT_KEPT_STANDS_FOR. */
+export type HeldTo = { firstAskSha256: string } | { repairTemplateSha256: string };
+
+/** Why a request was not sent, in fixed words. */
+export const NOT_SENT = {
+  address: "the request was not sent: it is not a POST to the model API's messages address with nothing after it",
+  connection: "the request was not sent: it asks for something of the connection besides its method, headers, body and signal",
+  header: "the request was not sent: it carries a header the engine does not send, or one of its headers with another value, or lacks one",
+  body: "the request was not sent: its body is not the approved one",
+  outsideAnAsk: "the request was not sent: it is not the one request of an attempt of an ask",
+} as const;
+
+/** A request that was not sent, and why, in fixed words: nothing of it left this process, so nothing of it is charged. */
+export class NotSent extends Error {}
+
+/** Where a request that may be sent is handed: the network's own fetch, or a stand-in in the tests. */
+export type Transport = (url: string, init: RequestInit) => Promise<Response>;
+
+/** The headers the engine sends, each with the one value it may have; and the client's own, which say its platform, versions, retry count and timeout. */
+const fixedHeaders = (apiKey: string) =>
+  new Map([
+    ["content-type", "application/json"],
+    ["accept", "application/json"],
+    ["authorization", `Bearer ${apiKey}`],
+    ["anthropic-version", MODEL_API_VERSION],
+    ["user-agent", CLIENT_USER_AGENT],
+  ]);
+const CLIENTS_OWN = /^x-stainless-[a-z0-9-]+$/;
+
+/** A list of what was not kept as the repair's approval describes it: entries of an id, a line and the engine's reasons, nothing else. */
+const notKeptList = (value: unknown) =>
+  Array.isArray(value) &&
+  value.every((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
+    const { id, line, reasons, ...rest } = entry as Record<string, unknown>;
+    return Object.keys(rest).length === 0 && typeof id === "string" && (line === undefined || Number.isSafeInteger(line)) && Array.isArray(reasons) && reasons.every((reason) => typeof reason === "string");
+  });
+
+/** Whether these bytes are the body the approval binds: by its hash, or (the repair) by its template's, its bytes being exactly what JSON writes of it. */
+function approvedBody(body: string, heldTo: HeldTo): boolean {
+  if ("firstAskSha256" in heldTo) return sha256Hex(body) === heldTo.firstAskSha256;
+  try {
+    const sent = JSON.parse(body) as { messages?: unknown };
+    if (JSON.stringify(sent) !== body || !Array.isArray(sent.messages) || sent.messages.length !== 1) return false;
+    const message = sent.messages[0] as { content?: unknown };
+    if (typeof message !== "object" || message === null || typeof message.content !== "string") return false;
+    const user = JSON.parse(message.content) as Record<string, unknown>;
+    if (typeof user !== "object" || user === null || JSON.stringify(user) !== message.content || !notKeptList(user.notKept)) return false;
+    const template = JSON.stringify({ ...sent, messages: [{ ...message, content: JSON.stringify({ ...user, notKept: NOT_KEPT_STANDS_FOR }) }] });
+    return sha256Hex(template) === heldTo.repairTemplateSha256;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A request as it may be sent, built anew from exactly what was checked; or why it may not be. It may be sent only
+ * as a POST to MODEL_API_URL with nothing after it; asking nothing of the connection but its method, headers, body
+ * and signal; with the headers the engine sends, each with its one value (the key's as "Bearer <key>"), and the
+ * client's own x-stainless-* headers, and no other (no anthropic-beta, no anthropic-workspace-id, no other
+ * anthropic-*); and with a body that is text, whose bytes are the approved ones.
+ */
+export function checkedRequest(url: unknown, init: unknown, apiKey: string, heldTo: HeldTo): { url: string; init: RequestInit } | { notSent: string } {
+  if (url !== MODEL_API_URL || typeof init !== "object" || init === null) return { notSent: NOT_SENT.address };
+  const { method, headers, body, signal, ...rest } = init as RequestInit;
+  if (method !== "POST") return { notSent: NOT_SENT.address };
+  if (Object.keys(rest).length > 0 || (signal !== undefined && signal !== null && !(signal instanceof AbortSignal))) return { notSent: NOT_SENT.connection };
+  let sent: Headers;
+  try {
+    sent = new Headers(headers);
+  } catch {
+    return { notSent: NOT_SENT.header };
+  }
+  const fixed = fixedHeaders(apiKey);
+  for (const [name, value] of sent) if (fixed.has(name) ? fixed.get(name) !== value : !CLIENTS_OWN.test(name)) return { notSent: NOT_SENT.header };
+  if ([...fixed.keys()].some((name) => !sent.has(name))) return { notSent: NOT_SENT.header };
+  if (typeof body !== "string" || !approvedBody(body, heldTo)) return { notSent: NOT_SENT.body };
+  return { url: MODEL_API_URL, init: { method: "POST", headers: sent, body, ...(signal ? { signal } : {}) } };
 }
 
 /** One ask as it would be sent: its system and user texts, its exact request body and that body's SHA-256, and what the page keys stand for. */
@@ -135,10 +264,10 @@ export function withPaths(reply: unknown, paths: ReadonlyMap<string, string>): u
   return copy;
 }
 
-/** What asks the model: one ask, with its instructions and its input, giving back the reply as read, or nothing. */
+/** What asks the model: one ask, with its instructions and its input, held to an approved hash, giving back the reply as read, or nothing. */
 export interface Asker {
   readonly model: string;
-  ask(instructions: string, input: string): Promise<unknown>;
+  ask(instructions: string, input: string, heldTo: HeldTo): Promise<unknown>;
 }
 
 /** Whether a failed attempt may be made once more: an overload, a lost connection, or the server's own error. */
@@ -151,6 +280,9 @@ function retriable(error: unknown): boolean {
 /** One ask at a time in this process, whichever asker makes it. */
 let asking = false;
 
+/** The attempt being made: what its body is held to, whether its one request was handed over to be sent, and why not. */
+type Sending = { heldTo: HeldTo; handedOver: boolean; notSent?: string };
+
 /**
  * Asks the model API, within a budget, in the "draft" stage of it.
  * - The model must be one the price list names: what it costs is then known.
@@ -159,19 +291,26 @@ let asking = false;
  *   write; and the whole output allowance used.
  * - The client makes no attempt of its own (no retries in it). A second attempt is made only after an overload, a
  *   lost connection or a server error, and only if its own worst case still fits.
- * - An attempt that fails or is aborted is charged its worst case: whether, and how much, it was billed is not
- *   known. One that answers is charged what it was billed.
+ * - An attempt whose request was handed over to be sent, and that fails or is aborted, is charged its worst case:
+ *   whether, and how much, it was billed is not known. One that answers is charged what it was billed. One whose
+ *   request was never handed over (refused below, or stopped before) sent nothing, and is charged nothing.
  * - The whole ask is aborted at its deadline, before `draftChecks` stops waiting AT ITS DEFAULT WAIT. Whatever asks
  *   with a shorter wait must give a shorter `deadlineMs` (the command line, once wired, gives draftChecks' own).
- * - Nothing of the request or the reply is logged: the client's own logging is off, whatever the environment says,
- *   and its address is set here, not taken from the environment.
+ * - The client is given everything itself: its address, the key (ANTHROPIC_API_KEY, handed in by the paid run, and no
+ *   token in its place), no headers of its own, no tracing, no logging (nothing of a request or a reply is logged).
+ *   And it has one way out, which holds each request, as it is about to be sent, to what may be sent
+ *   (`checkedRequest`): one that is not is not sent, and says why in fixed words.
  */
 export class ApiAsker implements Asker {
   private readonly client: Anthropic;
+  private readonly apiKey: string;
+  private readonly transport: Transport;
   private readonly deadlineMs: number;
   private started = 0;
+  private sending: Sending | undefined;
+  private readonly notSentReasons: string[] = [];
 
-  /** How many attempts were begun: counted BEFORE a request is sent, so one that is never answered is counted. */
+  /** How many attempts' requests were handed over to be sent: counted BEFORE they are sent, so one that is never answered is counted. */
   get attempts(): number {
     return this.started;
   }
@@ -181,14 +320,43 @@ export class ApiAsker implements Asker {
     return asking;
   }
 
+  /** Why each request that was not sent was not, in fixed words (NOT_SENT). */
+  get notSent(): readonly string[] {
+    return [...this.notSentReasons];
+  }
+
   constructor(
     readonly model: string,
     private readonly budget: Budget,
-    options: { apiKey?: string; client?: { baseURL: string; apiKey: string }; deadlineMs?: number } = {},
+    options: { apiKey: string; transport?: Transport; deadlineMs?: number },
   ) {
     if (!Object.hasOwn(MODEL_PRICES, model)) throw new BudgetExceeded(`the model "${model}" is not in the price list, so what a call to it costs is not known`);
     this.deadlineMs = Math.min(options.deadlineMs ?? MODEL_PROPOSER_DEADLINE_MS, MODEL_PROPOSER_DEADLINE_MS);
-    this.client = new Anthropic({ maxRetries: 0, logLevel: "off", openTelemetry: false, baseURL: "https://api.anthropic.com", ...(options.apiKey ? { apiKey: options.apiKey } : {}), ...options.client });
+    this.apiKey = options.apiKey;
+    this.transport = options.transport ?? ((url, init) => fetch(url, init));
+    this.client = new Anthropic({
+      apiKey: options.apiKey,
+      authToken: null,
+      webhookKey: null,
+      baseURL: "https://api.anthropic.com",
+      maxRetries: 0,
+      logLevel: "off",
+      openTelemetry: { traces: false, propagation: false },
+      fetch: (url, init) => this.send(url, init),
+    });
+  }
+
+  /** The client's one way out: a request is handed to the transport only as it was checked, and only as the one request of an attempt. */
+  private send(url: unknown, init: unknown): Promise<Response> {
+    const sending = this.sending;
+    const checked = sending === undefined || sending.handedOver ? { notSent: NOT_SENT.outsideAnAsk } : checkedRequest(url, init, this.apiKey, sending.heldTo);
+    if ("notSent" in checked) {
+      if (sending !== undefined && !sending.handedOver) sending.notSent = checked.notSent;
+      return Promise.reject(new NotSent(checked.notSent));
+    }
+    sending!.handedOver = true;
+    this.started++;
+    return this.transport(checked.url, checked.init);
   }
 
   /** The most one attempt can cost. */
@@ -197,7 +365,7 @@ export class ApiAsker implements Asker {
     return Budget.worstCase(this.model, promptTokens, MODEL_PROPOSER_MAX_OUTPUT_TOKENS);
   }
 
-  async ask(instructions: string, input: string): Promise<unknown> {
+  async ask(instructions: string, input: string, heldTo: HeldTo): Promise<unknown> {
     if (asking) throw new BudgetExceeded("a second ask was made while one was being made");
     const stage = this.budget.currentStage();
     const abort = new AbortController();
@@ -213,15 +381,25 @@ export class ApiAsker implements Asker {
         const refused = this.budget.refuses(worst);
         if (refused) throw new BudgetExceeded(refused);
         let response: Anthropic.Message;
-        this.started++;
+        const sending: Sending = { heldTo, handedOver: false };
+        this.sending = sending;
         try {
           const stream = this.client.messages.stream(askParams(this.model, instructions, input), { signal: abort.signal, maxRetries: 0 });
           response = await stream.finalMessage();
         } catch (error) {
+          // Nothing was handed over to be sent: nothing could be billed, and nothing is charged or tried again.
+          if (!sending.handedOver) {
+            if (sending.notSent === undefined) throw error;
+            this.notSentReasons.push(sending.notSent);
+            this.budget.noteError(`${sending.notSent}; nothing is charged`);
+            throw new NotSent(sending.notSent);
+          }
           this.budget.chargeUnknown(worst);
           this.budget.noteError(`${describeApiError(error)}; charged as its worst case ($${worst.toFixed(4)}), since what was billed is not known`);
           if (attempt < MODEL_PROPOSER_ATTEMPTS && !abort.signal.aborted && retriable(error)) continue;
           throw error;
+        } finally {
+          this.sending = undefined;
         }
         this.budget.record(response.usage, response.model);
         if (response.stop_reason !== "end_turn") return undefined;
@@ -245,12 +423,13 @@ export type ApprovedAsks = { modelInputSha256: string; modelRepairTemplateSha256
 
 /**
  * The model as a proposer. It COSTS MONEY to ask (`paid: true`), so `draftChecks` refuses it without the owner's
- * approval. It is asked at most twice for one draft (once, and once to repair what was not kept), each ask at most
- * MODEL_PROPOSER_ATTEMPTS attempts, every attempt within the budget. Before each ask, the request is built again and
- * held to what was approved: the first ask's whole body, and the repair's body with its list of what was not kept
- * standing as NOT_KEPT_STANDS_FOR. One that is not the approved one is not sent (it throws: the draft has no reply).
- * Its reply is handed back with the page keys put back as paths: the engine judges every entry of it, as it judges
- * any proposer's.
+ * approval, and refuses it unless what it holds its requests to (`approved`) is what that approval binds. It is
+ * asked at most twice for one draft (once, and once to repair what was not kept), each ask at most
+ * MODEL_PROPOSER_ATTEMPTS attempts, every attempt within the budget. Each ask is handed to the asker with the hash its
+ * request body is held to as it is sent: the first ask's whole body, and the repair's body with its list of what was
+ * not kept standing as NOT_KEPT_STANDS_FOR. An ask that, built here, is already not the approved one is not asked at
+ * all (it throws: the draft has no reply). Its reply is handed back with the page keys put back as paths: the engine
+ * judges every entry of it, as it judges any proposer's.
  */
 export class ModelProposer implements Proposer {
   readonly kind = "model" as const;
@@ -258,29 +437,32 @@ export class ModelProposer implements Proposer {
   readonly label: string;
   /** The model asked: what the owner's approval must name. */
   readonly model: string;
+  /** The hashes every request is held to: what `draftChecks` holds to the approval it is given. */
+  readonly approved: Readonly<ApprovedAsks>;
 
   constructor(
     private readonly asker: Asker,
-    private readonly approved: ApprovedAsks,
+    approved: ApprovedAsks,
   ) {
     this.model = asker.model;
+    this.approved = Object.freeze({ modelInputSha256: approved.modelInputSha256, modelRepairTemplateSha256: approved.modelRepairTemplateSha256 });
     this.label = `a model (${asker.model}), asked once, and once more to repair what was not kept`;
   }
 
   async propose(input: DraftInput): Promise<unknown> {
     const ask = firstAskOf(this.model, input);
     if (ask === undefined) return undefined;
-    if (ask.sha256 !== this.approved.modelInputSha256) throw new Error("the first ask is not the approved one, and was not sent");
-    return withPaths(await this.asker.ask(ask.system, ask.user), ask.paths);
+    if (ask.sha256 !== this.approved.modelInputSha256) throw new Error("the first ask is not the approved one, and was not asked");
+    return withPaths(await this.asker.ask(ask.system, ask.user, { firstAskSha256: this.approved.modelInputSha256 }), ask.paths);
   }
 
   async repair(input: DraftInput, rejected: readonly Rejected[]): Promise<unknown> {
-    // Held to the approval as approved: with the one part the first reply decides standing as a fixed text.
-    if (repairAskOf(this.model, input, NOT_KEPT_STANDS_FOR)?.sha256 !== this.approved.modelRepairTemplateSha256) throw new Error("the repair ask is not built as approved, and was not sent");
+    // With the one part the first reply decides standing as a fixed text, it must be the approved template.
+    if (repairAskOf(this.model, input, NOT_KEPT_STANDS_FOR)?.sha256 !== this.approved.modelRepairTemplateSha256) throw new Error("the repair ask is not built as approved, and was not asked");
     // The engine's reasons name a step or a field ("step 2 names a page..."), never a page's path.
     const notKept = rejected.map(({ id, line, reasons }) => ({ id, line, reasons }));
     const ask = repairAskOf(this.model, input, notKept);
     if (ask === undefined) return undefined;
-    return withPaths(await this.asker.ask(ask.system, ask.user), ask.paths);
+    return withPaths(await this.asker.ask(ask.system, ask.user, { repairTemplateSha256: this.approved.modelRepairTemplateSha256 }), ask.paths);
   }
 }
