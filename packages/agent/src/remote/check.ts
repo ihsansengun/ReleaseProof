@@ -1901,10 +1901,12 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
     if (!facts || facts.displayed !== true || !Array.isArray(facts.places) || facts.places.length === 0) throw new Stop("element-not-displayed");
     // At every place: what the browser finds there is the element or inside it. Nothing lies over the text.
     // At a letter, it is the letter's own element, or the text itself: not something else inside the element, drawn over it.
-    // Every place is asked, and every one must hold, as before. The browser is asked about all of them at once, not
-    // one after another: each question only looks, and none depends on another's answer. One after another, a
-    // number of twenty letters (sixty places, three questions each) took long enough on a busy machine that the
-    // engine read the text too seldom to say it stayed (`stayedNumber`), and the reading was unverified.
+    // Every place is asked, and every one must hold. The browser is asked about all of them at once: each question
+    // only looks, and none depends on another's answer. (Asked one after another, the places of a long number, three
+    // questions each, take long enough on a busy machine that the text is read too seldom to say it stayed.) A place's
+    // node is found, and then asked where it lies, a little later than the rest of its questions are sent: a page
+    // that moves a node into the element in that moment passes that place, as it could between any two questions;
+    // the next read asks again.
     const holds = await Promise.all(
       facts.places.map(async ([x, y, holder]) => {
         const hit = await hitAt(x, y);
