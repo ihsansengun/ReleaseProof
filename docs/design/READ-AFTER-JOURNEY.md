@@ -1,0 +1,556 @@
+# Design: a read after an approved journey (Option F)
+
+Status: **design, revised after two independent reviews. Stage 1 (j) is built with this document; stages 2 to 4 are
+not.** Trusted verdicts stay disabled: every result says
+`verdictsTrusted: false`, and nothing here changes that. Each stage below is its own pull request, reviewed
+independently. The points that are the owner's are in the last section but one; the stages that do not depend on
+them can go ahead.
+
+## The owner's decision (4 December 2026, evening)
+
+"Option F approved. Allow model-drafted reads to be associated with an existing approved journey. The owner must
+approve the exact association between the journey and the new check. Execute the approved journey and the approved
+check in the same isolated browser session. Preserve all existing action, network and evidence restrictions. The new
+check depends on the journey establishing the required application state, not another check returning its expected
+value. Do not reintroduce reciprocal preconditions. If the journey cannot establish the required state, report the
+check as Unverified with the reason. Do not execute additional actions proposed by the model without approval. Ensure
+repeated execution uses fresh synthetic state where necessary and cannot accidentally duplicate payment or other
+writes. Option F is our first model-driven execution milestone. Option J, where the AI independently proposes complete
+journeys, remains our subsequent goal."
+
+Words used here. A **journey** is an approved binding of format 2 whose steps write (an `act` that expects one write).
+A **read** is a binding of format 2 that names a journey in the new field `after`: it opens pages and reads, in the
+browser context the journey ran in, after the journey's record is made. A read is a check like any other: it has its
+own quote, observation, expected value, approval, record and outcome. Line references are to `packages/agent/src`.
+
+## a. The approved association: one optional field of format 2
+
+```
+BindingV2, every field as now, and one more, present only on a read:
+  after
+    bindingId        the journey's id, a binding of the same set
+    bindingSha256    bindingV2Sha256 of that binding, exactly
+    affirmed         "journey-establishes-state": the approver's word, as `affirmed` is
+```
+
+A proposal carries `after` with `bindingId` and `bindingSha256` only; `affirmed` is put in by the approver (h).
+
+- **Hash.** `encodedV2` appends `["after", bindingId, bindingSha256, affirmed]` as a last member, only when the field
+  is present. A binding without it encodes, hashes and renders exactly as today, and its set hashes as today: every
+  existing vector (`approval-t1-s1.json`, `interpretation-v1.txt`, the issuer and precondition vectors) stays byte for
+  byte, and a test holds that. A binding with it encodes to one member more, so the two cannot encode alike.
+- **Shape.** `after` is optional and strict. Today's engine and today's approval kit refuse a binding that has it (a
+  key that is not known): it fails closed, and is never taken for a check to be carried out by itself.
+- **Stage 1 fails closed at run time too.** Once stage 1 is merged, the engine reads `after` and a set holding a read
+  can be authorised, but nothing carries a read with its journey until stage 2. So from stage 1, `carryOutCheck`
+  refuses any binding with `after` among the refusals it makes first (`remote/check.ts:679-685`): the read is
+  recorded unverified, `binding-refused`, with the problem "it is carried out only after its journey, in its
+  browser". That return comes before the browser is asked for, and the protected check opens nothing until it is
+  (`remote/protected-check.ts`, the comment before `carryOutCheck`): no fixture call, no context
+  (`browser.newContext`, `remote/check.ts:745`), no request. Without it the run loop (`remote/approved-run.ts:201-211`)
+  would carry the read by itself, in a new browser. Stage 2 keeps this refusal for any read that reaches
+  `carryOutCheck` without its journey's context, so in no stage is a read carried out by itself or in a new browser.
+- **Text.** The interpretation gains one section, rendered only when `after` is present, after STEPS:
+
+  > AFTER A JOURNEY. This check has no setup of its own and does nothing in the application. It is carried out only
+  > after the journey of the approved check `<id>` (binding `<sha256>`, in full), in the browser that journey ran in,
+  > in the same run. It is never carried out by itself or in a new browser. It is Unverified, with the reason, and
+  > never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to
+  > be at rest, or the journey's own final readings did not settle; if what the journey or this check sent is not all
+  > accounted for; or for any reason a check of its own would be. If the run's time does not reach it, it is not
+  > carried out. Whether the journey's own value is the one it expects plays no part in this check.
+  > (journey-establishes-state) You affirm that once that journey has done every one of its steps, with every
+  > condition it sees met, the application is in the state this requirement is about. The engine observes the
+  > journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not,
+  > a correct page can be reported as failed, or a wrong one as verified.
+
+  The SETUP section of a read says "None of its own: the browser the journey above ran in, as the journey left it"
+  in place of "A new browser with nothing stored". The test that changes each hashed field and requires the text to
+  change covers the three new ones.
+- **The affirmation and the question about a marked condition, in a read's words.** A read's own steps only open
+  pages and read; what makes its requirement's condition true is the journey's steps with its own. So for a binding
+  with `after` (and only for one), WHAT YOU AFFIRMED says "only under a condition that neither the steps of the
+  journey above nor this check's own make true", and the question `condition-established` says "The steps of the
+  journey above, with this check's own (shown), make the marked condition true." `wordsAsked` hands out the same
+  words. Every other binding's text is as it was.
+- **`TEMPLATE_VERSION` stays 1.** The rule exists so that an approval stands only for the text its approver was shown,
+  and so that "made under an older wording" can be told from "rendered wrongly". No text that any engine could render
+  before changes, and no binding with `after` can have been rendered under an earlier wording, since earlier engines
+  and kits refuse its shape. A new number would end every stored approval, the journeys a read must name among them,
+  for no text that changed. The comment at `TEMPLATE_VERSION` ("no version 2 approval has ever been stored... From the
+  first one stored, any change of a word is a new number") is out of date and is rewritten: a change to the text
+  rendered for any binding an earlier engine took is a new number; a section rendered only for a field earlier
+  engines refuse is not. The vector test is what this rests on, and a reviewer should hold it.
+- **Why not format version 3.** A statement names one format for its whole set, and a run takes one statement per
+  snapshot (`authoriseBindingSets` refuses "more than one statement for its snapshot"). The journey and its read are
+  for one snapshot, so a version 3 read would force its journey to version 3: a new approval of every journey, a new
+  hash domain, and the dashboard's `binding_drafts` check `formatVersion = 2` changed. An optional field that earlier
+  readers refuse gives the same safety without that.
+- **Stored approvals.** `docs/MISSION.md` records no approval of a check or journey made by the owner on the
+  dashboard: the dogfooding run's approvals were TEST-ONLY fixtures, and the dashboard's `docs/OWNER-LOCAL-RUN.md`
+  says how the owner would approve the shop journeys. Whatever the owner's local database holds, nothing here
+  changes an existing hash or text, so no approval ends because of it.
+- **How the owner approves the exact association.** The read's text names the journey by id and full hash. The
+  dashboard shows, beside it, the journey's approved text from the stored approval of exactly that hash, and asks the
+  association's affirmation by itself, recorded with the approval as the two affirmations are. The database refuses
+  the read's approval unless the journey's approval of that hash stands for the same project and criteria revision,
+  and the read's approval stops standing when the journey's is withdrawn. A journey approved again (any change: a
+  mark, an answer, a step) has another hash, and every read naming the old one must be approved again.
+
+## b. What a read may hold
+
+Rules of the read alone (`bindingV2Problems`, when `after` is present; refused, never repaired):
+
+- **No setup**: `setup` is `fresh-browser` (the field is required by the shape; the text says what it means here).
+- **Steps `open` and `see` only.** No `fill`, no `act`. A draft that types or presses is a journey of its own and waits
+  for a person (Option J).
+- **`background` empty**, so that no write is let go during a read. `tolerated` may name `GET` and `HEAD` answers only.
+- Its own quote, observation, expected value (from its quote), settling, readings, drawing time, governing marks,
+  confirmations and affirmations, as any binding.
+
+Rules of the pair (`pairProblems`, asked as set rules, e). The journey has a fixture setup, at least one write after
+its first `see`, and the read's locale and time zone (the context is the journey's). "The journey's write" below is
+the first write that comes after its first `see`: the one `checkProblems` calls the journey's first (`later[0]`,
+`remote/check-rules.ts:170`); the sign-in and the cart before the first `see` are preparation.
+
+1. **The read's value was seen by the journey before its write, with another value.** `checkProblems`' rule (the
+   observation's reading "is not seen, with another value than the final one, before the first write of the
+   journey", `remote/check-rules.ts:169-173`), with the read's observation and expected value: among the journey's
+   `see` steps before its write, those of the same `readingKey` (path, locator, value kind and unit) as the read's
+   observation; there must be one, and the **last** of them must expect another value than the read's expected
+   value, as written in its unit. Without it a read could verify a value that was on the page before the journey.
+2. **The journey does not see the read's place after its write.** No journey `see` after that write has the
+   `placeKey` (path and locator, whatever is read there) of the read's observation.
+3. **The journey does not see the read's value.** No journey `see`, anywhere in its steps, expects a value that is the
+   read's expected value by `sameValue` (`remote/check-rules.ts:236`, each value with its unit: 129.00 units and
+   12900 hundredths are the same amount).
+4. **Nothing the journey types holds a value the read expects to read** (its expected value or a `see` value of its
+   own). For the journey's literals, `checkProblems`' rule as it stands: the stricter "written" reading of
+   `holdsValue` (digits inside a word count), of each literal and of the journey's literals joined together, refused
+   as "a step types a value that the check expects to read". For the journey's fixture values, a test before the read
+   at run time (c, item 5).
+5. **The read does not see the journey's observation or value.** No `see` of the read's own has the `placeKey` of the
+   journey's observation, and none expects a value that is the journey's expected value by `sameValue`.
+
+Rules 2, 3 and 5 together keep the pair free of reciprocity: the read's value is never one of the journey's
+conditions (2, 3), and the journey's observed value is never one of the read's (5). Without rule 5, a line such as "A
+first paid order of the Wool Throw Blanket alone earns a welcome bonus of 100 points and 129 purchase points." would
+let a read see `welcome-points-credited` 100 (its own line's value) before reading `purchase-points-credited` 129,
+after a journey that observes `welcome-points-credited`: on a shop with a wrong bonus and 130 points, the read would be
+Unverified instead of failed, its outcome resting on the journey's comparison. With rules 2, 3 and 5, and the gate of
+c (which asks nothing of the journey's expected value), the read rests on the journey's steps and conditions, never
+on its comparison.
+
+**The before-sighting is kept.** "Preserve all existing ... evidence restrictions" keeps rule 1 as it is for any
+check. Its consequence: the owner's journey pre-selects which elements a read can target. Only an element the journey
+sees before its write, with another value, and does not see after it, can be read after that journey (i).
+
+**Condition binding: the journey is the read's condition (D1).** `bindingProblems` refuses a binding with no `see`
+(`remote/binding.ts:168-169`, "it has no condition"). For a read, the proposal is that the rule is met by the pair:
+the journey has at least one `see`, and the read is carried out only once every one of them was observed to hold in
+this run, in this context. A read may have a `see` of its own; drafting lets one stand only with a value its own
+line states (`CONDITION_VALUES_THAT_STAND`), and PRECONDITION-SUPPORT.md governs it as any other. Against the
+precondition rule: the read's starting condition is owner-approved (the journey, item by item, and the association)
+and independently observed (the journey's conditions and witnessed write, in this run); it is never assumed. What
+is affirmed and not observed is that those conditions are the ones the read's requirement needs (the owner section,
+D1). Until the owner decides, the no-`see` rule applies to a read as to any binding, unchanged: a read with no `see`
+of its own is refused. Stages 1 and 2 are built and tested on that rule as it stands, and neither depends on the
+answer; if it is yes, the one change (a binding with `after` is not asked for a `see` of its own) comes with stage 3.
+
+## c. When the journey has established the state
+
+The journey is carried out by the same code as without reads, and its record is made before any read starts: its
+steps, readings, outcome and reason are those it would have without them. Two things differ, as with an inventory
+today: its context is kept open after its record, with a round trip to the browser in place of the closing
+(`remote/check.ts:943`), and the accounting in d can make it Unverified. A read is carried out only when all of
+these hold, asked in this order:
+
+1. **Every step done.** The record's `stepsDone` is the number of the journey's steps. A `see` that is not met stops
+   the journey at that step, so every condition of the journey was observed to hold, in this run, in this context.
+2. **The browser known to be at rest.** The closing checks (every page closed as the engine closes its own,
+   `allAccounted`, a round trip to the browser, nothing in flight, `watch.wrong` unset, no leave script suppressed:
+   `remote/check.ts:935-955`) run today on the way to a verified or failed record, and before the stops at
+   `read-given-up` and `final-readings-disagree` that follow them (`remote/check.ts:963`, `:965`). A final reading
+   that finds no value throws before them (`remote/check.ts:903`, and the other stops between there and the
+   closing), and the catch (`remote/check.ts:966-969`) only closes the pages. So when a read follows, the runner runs
+   the same closing checks after the record is made on every path on which every step was done and they did not
+   already run. They get a limit of their own: the journey's give-up timer is cleared before the hook
+   (`remote/check.ts:987`), and `closeByEngine` and `settled` take no deadline. The limit is `CHECK_LIMITS.restMs`
+   (10 seconds, the bound `allAccounted` already has), on a timer of their own, and the checks are given up one grace
+   (`CHECK_LIMITS.graceMs`, 5 seconds) past it. The context is known to be at rest only if they all pass in that time;
+   not if one fails, if they run out of time, if the journey was given up, or if its record says `time-ran-out` or
+   `engine-error`.
+3. **The journey's own final readings settled, whatever their value.** Of the journey's scheduled final readings
+   (step 4 of `carryOutCheck`: the first `settling.readings` entries of its `finalReadings`, the last not before the
+   approved settling time after its last write), the last two both found a value, and the same value; and the
+   journey's record does not say `not-drawn-in-time`. If either of the last two found none, it is not settled, even
+   with two equal values before it: the element may have gone. The hold after the scheduled readings (at least
+   three, `settling.readings`) is left out, because it is taken only on the way to a verdict
+   (`remote/check.ts:919-933`), and so depends on the journey's expected value. Today's verdict rules
+   (`remote/check.ts:906-911`: verified needs the last two or more readings equal to the expected value, failed needs
+   every reading the same other value) would let [0, 100, 100] with 100 expected through and stop [0, 50, 50]; this
+   rule treats them alike.
+4. **The counts at rest and accounted for**, as for the inventory today: what the checkpoint counted comes to rest
+   within `JOURNEY_QUIET.mostMs` (10 seconds, `restingCounts`), and `notAccounted` finds nothing against it.
+5. **No value the journey used is one the read expects.** The values the journey used (every string and number of
+   its fixture's answer, and what it typed: `journeyValues`, `remote/check.ts`) are tested against the read's
+   expected value and its own `see` values, by the rule `check.ts` applies to a typed fixture value at a `fill`
+   (`holdsValue`, "made": a number standing by itself). A match: the read is `typed-value-is-expected`, whose
+   description is widened to "a value the check typed, or one the journey it runs after typed or was answered, is
+   one it expects to read". The values cannot all be held when the fixture's answer has more than 1,000 values or
+   is nested more than 16 deep (`valuesOf`, `journeyValuesAll` false); the read is then `journey-state-unknown`. The
+   inventory's 256-letter limit (`journeyValueTest`) does not apply: no page text is held against these values.
+
+The journey's outcome and reason play no part beyond 1 to 3, and none of them asks what the journey expected: "not
+another check returning its expected value".
+
+| What the journey came to | Each read after it |
+| --- | --- |
+| No record (the run's time was over, the run threw, the set was not the run's) | Not carried out (`not-carried-out`, as today) |
+| `browser-not-had` | `browser-not-had`: nothing was asked of the application |
+| Fewer steps done than it has, whatever the reason (`condition-not-met`, `write-not-as-expected`, `setup-failed`, a journey given up part way, and every other reason that stops a step) | `journey-not-completed` |
+| Every step done, and 2 does not hold: given up; `time-ran-out`; `engine-error`; `page-not-at-rest`, `uncounted-write`, `request-failed`, `error-answer`, `page-error`, `redirect-to-other-host`, `leave-script-suppressed`; any reason with something still open, in flight or wrong; or the closing checks out of time | `journey-state-unknown` |
+| Every step done, at rest, but 3 does not hold: either of the last two scheduled readings found no value, the two differ, or `not-drawn-in-time` | `journey-state-unknown` |
+| Every step done, at rest, settled, but the counts did not rest or `notAccounted` finds something | `journey-state-unknown` |
+| All of 1 to 4 hold, 5 does not | `typed-value-is-expected`, or `journey-state-unknown` where the values could not all be held |
+| All of 1 to 5 hold, whatever the journey came to: verified, failed, or unverified for anything else (its element missing at an earlier reading, `final-readings-disagree`, `read-given-up`, `other-host-blocked`, and the rest) | Carried out, under the evidence rules carried over (d) |
+
+(`version-1-not-carried-out` cannot occur: a journey is of format 2, by the set's rules. `request-not-accounted` on
+the journey is found only once the browser is ended, after the reads: see "Accounting" in d.)
+
+## d. Writes made once, fresh state, time
+
+- **The journey is carried out once in a run.** `carryOutApprovedChecks` carries each binding once, in set order and,
+  within a set, by id. When it reaches a journey, the one protected call carries the journey and then its read in
+  that context, and returns one record for each. When it reaches a read, it passes over it: the read was or will be
+  carried with its journey, whatever their ids' order. Nothing re-runs a journey for a read.
+- **Nothing retries.** The runner never sends an `act` again; a `see` and each final reading open pages anew (`GET`);
+  the fixture is called once; a check whose browser cannot be had is not tried in another; the checkpoint refuses a
+  request sent again on a used ticket, so the browser cannot repeat a payment by itself. A run starts once (the start
+  ledger). The dashboard's local worker asks its own backend routes again, never the engine's run.
+- **Fresh state.** A read has no setup: its state is its journey's, and a journey a read names must have a fixture,
+  whose body holds `{{key}}` (refused otherwise) and is sent with a key made from the run's id and the journey's hash.
+  Each run, and each journey of a run, has its own synthetic customer; a new run is a new customer and a new
+  simulated payment, never the last one repeated. A journey with no fixture would make state that other runs share,
+  so no read may name one.
+- **A read makes no write.** Its watch is made after the journey's, with its own (empty) `background` and `tolerated`;
+  the browser library asks the route registered last first, so the journey's lists decide nothing during a read (as
+  for an inventory page, `lookedAt`). A request to the target that is not `GET` or `HEAD` is held before it is sent,
+  never reaches the application, and ends the read Unverified (`uncounted-write`); its pages are closed once the held
+  write is over. Requests to other hosts are blocked; every request let go bears a ticket of its own. A read never
+  closes the context: on its end, or when it is given up, its own pages are closed, as `lookedAt` does.
+- **The journey's evidence rules carry over.** A read that would fail is Unverified with `other-host-blocked` if a
+  request to another host was blocked during the journey, and with `read-given-up` if a page of the journey gave up
+  a read of its own: the rules a single check is held to, over everything in its context.
+- **Time, as for the inventory.** A read is given no more of the run's time than leaves, for every check carried after
+  the journey and its read, that check's own limit and `PAST_A_CHECK_MS` (15 seconds), as the inventory is
+  (`remote/approved-run.ts:195`). From that, what comes before and after the read is taken off: the closing checks
+  of c, item 2 (`CHECK_LIMITS.restMs` and one grace), the wait for the counts to rest (`JOURNEY_QUIET.mostMs`), and
+  the runner's graces for the read's ending, as `afterJourneyMs` takes them for an inventory. Within what is left, no
+  more than its own limit (`defaultLimitMs`). A read with nothing left is not started: it has no record, and is
+  unverified as not carried out. A check after the journey is given the time it would have been given without reads.
+- **Accounting.** The read's window starts at the gate, at the counts the gate found at rest (item 4 of c), as
+  `pagesRead(checkpoint, counts)` starts an inventory's (`remote/protected-check.ts:258`, `:347`), and runs to the
+  browser's end; the read is held to it, as an inventory page is. The journey is held, as with an inventory today, to
+  everything counted less what the read's window accounted for. A window that is not accounted for stays on the
+  journey too, because a request in it cannot be told to be the read's and not a late one of the journey's: the
+  journey can become Unverified for it, never verified or failed (the owner section says so to the owner).
+- **One read per journey in a set, refused otherwise (e, rule 5).** This is a refusal that fails closed, and it holds
+  whatever the owner says in D3: D3 can only relax it later. If it is relaxed so that reads share the journey's
+  context, these would hold as well: reads carried out one after another, by id; each window from the counts found
+  at rest before it to the moment, after its pages are closed, when the counts have rested again (the last to the
+  browser's end); a read's outcome never stops the next, but its ending does if it leaves the context not known to
+  be at rest (a page not closed, something in flight or held, counts that did not rest or that `notAccounted` finds
+  something against), and so does **a read that was given up**: every later read after that journey is then
+  `journey-state-unknown`; the carried-over evidence rules count the reads before too; and what one read leaves in
+  the browser (a cookie a `GET` answer sets, what a page's script stores) is there for the next, which the read's
+  text would have to say (D3).
+
+## e. No chains, no reciprocal preconditions
+
+Set rules, in a new hook of `BindingFormat` (`setProblems`) that `authoriseBindingSets` calls for each statement's set
+once the set's hash matches its statement (`remote/binding.ts:545`, after `setSha256(mine)` is compared with
+`bindingsSha256`), before the set is handed on. A set that breaks one is refused with the statement, before the run
+is claimed:
+
+1. `after.bindingId` names a binding of the same set, and `bindingV2Sha256` of it is `after.bindingSha256`.
+2. That binding has no `after`: a journey is never a read, so no read is anyone's journey and nothing chains.
+3. That binding has a fixture setup, at least one write after its first `see`, and the read's locale and time zone.
+4. The pair passes rules 1 to 5 of b.
+5. No two reads name one journey. This fails closed whatever D3 says; D3 can only relax it later.
+
+A journey may have one read; a read has one journey. **Refused, and not Unverified,** where the journey is not in the
+set at that hash: the association is part of what was signed, and a control plane that signs a read without its
+journey has signed a set the owner could not have approved. Reporting it as one check's Unverified would hide that,
+and running the read without the journey is what Option F forbids. This refuses the whole run, not the one check,
+which differs from the literal "report the check as Unverified"; the owner section says so. `heldSets` asks rule 1
+again before the run starts, and the runner asks the pair rules again before it carries a read out.
+
+No reciprocal precondition can arise, by rules 2, 3 and 5 of b together with the gate of c. The journey's binding
+does not name its read, and nothing of the read is asked when the journey is carried out or judged: its steps,
+readings, outcome and reason are the same with or without the read. The journey may neither see the read's place
+after its write nor see the read's value anywhere (rules 2 and 3), so the read's value is never a condition of the
+journey; the read may neither see the journey's observation nor expect the journey's value in a `see` (rule 5), so
+the journey's value is never a condition of the read; and the gate asks nothing of the journey's expected value (c,
+item 3). The read rests on the journey's steps and conditions, never on its comparison. A `see` of a read's own
+stands in drafting only with its own line's value; another line's figure waits for a person, and the dashboard's
+refusals of the rejected shop and dogfooding checks (`borrowed.ts`) stay.
+
+## f. With an inventory after the same journey
+
+Refused: `run-remote` refuses `--inventory-after` in a run whose sets hold any read, before the run is claimed. An
+inventory is drafting's input, and its hash says only "after the journey"; taken after a read, it would be after more
+than that, and the time it reserves for later checks would have to count reads too. An inventory is taken in a run of
+its own, which makes one more synthetic customer and one more simulated payment. This can be relaxed later for an
+inventory after a journey no read names.
+
+## g. Reasons, and what a result says
+
+Two reasons join `UNVERIFIED_REASONS`, both unverified, neither able to become a verdict:
+
+| Reason | When |
+| --- | --- |
+| `journey-not-completed` | The journey the check runs after did not do every one of its steps in this run |
+| `journey-state-unknown` | The journey did every step, but the browser it left is not known to be at rest, its own final readings did not settle, what it sent is not all accounted for, or the values it used could not all be held to test against this check's: what the application or the browser holds is not known |
+
+One reason is widened, not added: `typed-value-is-expected` also covers a value the journey a check runs after typed or
+was answered by its fixture (c, item 5). Its description in `UNVERIFIED_REASONS` and the dashboard's words for it
+change; its spelling does not. That keeps the reason list to two new names.
+
+The result format and the block of approved checks (`APPROVED_CHECKS_VERSION` 3) do not change. A read is listed as
+any check: snapshot, id, the hash of its exact binding (which covers `after`), outcome, reason, observed value,
+expected value. The dashboard's database takes any reason of the agreed spelling; its results page shows words only
+for reasons it lists (`REASON_WORDS`), so it gains two sentences. The link to the journey is read where it is held:
+the backend holds each check's hash to the stored approval of the dispatch (`binding_checks`), and that approval
+holds the association, as the requirement's text is shown today (dashboard #37). The result does not repeat it.
+
+Kept apart, as the owner asked on 4 December: **proposed**, the model's draft, with the association the engine took
+from its own inventory record; **approved**, the owner's approval of the read and of the association; **executed**,
+the journey's record and the read's, made after it in its context, or the reason the read was not carried out;
+**observed**, the number the read's approved element showed, for a read verified or failed. A read's outcome never
+changes its journey's; the one way a read touches the journey is the accounting in d, toward Unverified only. A run
+counts a read as one of its checks: "all N verified" holds only if the journey and its read are.
+
+## h. Drafting
+
+- `draft-checks` takes the journey's approved binding (`--journey <file>`), held to the inventory's `afterJourney`:
+  the same id, and `bindingV2Sha256` of it equal to the recorded hash; refused otherwise. It is not sent to a model.
+  Its content is fixed by that hash, which the inventory's hash covers, so the paid approval already binds it.
+- With it, a draft of an inventory taken after a journey **becomes a proposal of a read** when it has no setup, only
+  `open` and `see` steps, every `see` value from its own line, and passes the rules of b and e with that journey.
+  Code writes `after: { bindingId, bindingSha256 }` from the inventory's record, and the locale and time zone from
+  the journey; the reply has no such field, and one that names it is not kept. **`affirmed` is never written by
+  drafting**: it is the approver's, asked at approval. Screening puts it in as nothing of the approver's, as
+  `screened` does for the binding's own `affirmed` (`draft/propose.ts:417`), and does not keep it.
+- **Proposals of reads wait on D1.** Until the owner answers, `WHY.noCondition` is asked of a read's draft as of any
+  other, so a draft with no `see` of its own waits for a person, and the instructions do not say that a read needs no
+  `see` of its own. Only if D1 is answered yes is `WHY.noCondition` not asked of a read's draft, and the instructions
+  say so. The rest of this section (`--journey`, `after` written by code, the rejections) does not wait.
+- Still waiting for a person, with `afterJourneyNote` reworded to say why: a draft with a `fill`, an `act` or a setup
+  (`needsJourneyApproval`: Option J); one with a `see` value from another line or the proposer
+  (`needsConditionValue`). A draft that breaks a pair rule (its observation not seen before the journey's write, or
+  seen after it; its value one the journey sees; a `see` of its own on the journey's observation or expecting the
+  journey's value) is `rejected`, in fixed words. Without `--journey`, every draft of such an inventory waits, as
+  today.
+- **The model's instructions change.** They say today "A check must see at least one stated value before it reads",
+  and point at another line's value, which no longer stands. Added for `"strict": true` inputs: such pages were read
+  after an approved journey, in its browser; a check that only opens pages and reads is run after that journey; a
+  `see` of its own has a value its own line states, and is not of the element the journey's check reads; a check that
+  types or presses is a journey of its own and waits for a person. Only once D1 is answered yes do they add that such
+  a check needs no `see` of its own. Each change of the instructions changes `modelInputSha256`, so the request is
+  printed again for the owner's spending approval. It is made with, or on top of, the corrected instructions already
+  in progress.
+- The `rules` proposer is unchanged: its drafts take another line's figure and keep waiting.
+
+## i. The demonstration on the synthetic shop
+
+The planted defect: `TEST_MODE=1 SHOP_PLANTED_FAULT=points-rounding` (`apps/shop/lib/shop.ts`, `FAULTS.md`; the
+dashboard's `owner.mjs --planted-fault`) rounds purchase points, so the Wool Throw Blanket ($129.95) is credited 130,
+not 129. On `/account`, `purchase-points-credited` shows 130, `latest-order-purchase-points` 130, `loyalty-balance`
+230; `welcome-points-credited` stays 100. `payment-not-settled` leaves no paid order. Before any paid order, a fresh
+customer's `/account` shows `paid-orders-count`, `purchase-points-credited`, `welcome-points-credited` and
+`loyalty-balance`, each 0; the `latest-order-*` elements appear only after one (`apps/shop/app/account/page.tsx`).
+
+**One checkout journey**, the owner's to approve item by item, in line with the ruling of 3 December 2026 ("For the
+welcome bonus, verify a first simulated paid order occurred. For blanket purchase points, verify the relevant order
+and its contents", `docs/MISSION.md`):
+
+- the fixture's fresh customer signs in and puts the Wool Throw Blanket alone in the cart (the existing preparation);
+- before paying, on `/account`: `paid-orders-count` 0, `purchase-points-credited` 0, `welcome-points-credited` 0;
+- it pays with the documented test card;
+- after paying: `paid-orders-count` 1, `latest-order-line-count` 1, `latest-order-quantity-wool-throw-blanket` 1 (the
+  blanket journey's conditions on the order and its contents);
+- it observes `welcome-points-credited`, expecting 100, from "A first paid order earns a welcome bonus of 100 points."
+
+Its own rules hold: the payment is witnessed by `paid-orders-count` 0 then 1, and its observation is seen before
+paying with 0. For a read of `purchase-points-credited`, 129, with no `see` of its own (which needs D1 answered
+yes), the pair rules hold: the last sight of it before the payment is 0; no `see` after the payment is of that place;
+no `see` expects 129; the card number holds no 129; the read has no `see` to meet rule 5; and the fixture's values are
+tested at run time. `loyalty-balance` could be seen 0 too, but no line states its value after the order (229), so no
+read could target it: it is left out.
+
+**One false Unverified, said honestly.** The fixture answers with the new customer's id, a number the shop's
+database counts up (`apps/shop/lib/db.ts`, `AUTOINCREMENT`; `apps/shop/app/api/test/customers/route.ts`), and c,
+item 5 tests every value of the answer. On the run whose customer is number 129, the read ends
+`typed-value-is-expected`, whatever the shop does. It is never a false verdict. The journey is not touched by it: at a
+`fill` only what is typed is tested.
+
+**What this shows, plainly.** The model's read of 129 reproduces the hand-written blanket check
+(`shop-blanket-purchase-award`: the same element, value and order conditions), now drafted by the model from the
+inventory and carried out after the owner's journey. Under the kept before-sighting rule, the owner's journey
+pre-selects which elements a read can target: here only `purchase-points-credited` gives a read that is not the
+journey's own check (`paid-orders-count` is seen after the payment; `welcome-points-credited` is the journey's own
+observation). The milestone shows a model-drafted check, approved by the owner, carried out by the engine after an
+approved journey, detecting the planted defect. It does not show the model choosing freely what to check.
+
+The path: (1) the owner approves the criteria revision and the checkout journey on the dashboard; (2) a free run
+takes an inventory of `/account` after that journey; (3) the owner approves the paid request, and the model drafts
+from that inventory; (4) the drafted set is imported, and the owner approves the read and its association; (5) runs
+on the correct shop and with each fault.
+
+**Gaps that stop it today:**
+
+1. **The checkout journey is not proposed.** The dashboard repo's `scripts/dogfood/journeys.ts` holds two journeys,
+   each seeing only `paid-orders-count` and its own credited value before paying: a read of
+   `purchase-points-credited` after the welcome journey breaks pair rule 1, and after the blanket journey it would
+   repeat that journey's own check. Its starting values are `after-setup-actions`, governed by PRECONDITION-SUPPORT
+   open point 1, still the owner's.
+2. No dashboard path takes an inventory after the owner's journey: `--inventory-after` is a `run-remote` flag the local
+   worker does not pass. A job of the worker, or a script using the backend's issued statement, is needed.
+3. D1 (b), the instructions (h), and the dashboard's import: dashboard #60, merged (`fe840b0`), refuses any proposal
+   in an after-journey set (`DRAFTED_SET_ERRORS.afterJourneyWithProposal`); stage 4 changes that.
+4. The paid run needs the owner's separate approval of the exact request, approval file and command.
+
+With those closed, and the model drafting `purchase-points-credited` for "An order of the Wool Throw Blanket alone
+earns 129 points." (a choice of `latest-order-purchase-points` breaks pair rule 1 and is rejected with the reason,
+and the one repair may choose again):
+
+| Shop | Checkout journey (owner's), 100 | Read, 129 (model's) |
+| --- | --- | --- |
+| Correct | verified, 100 | verified, 129 |
+| `points-rounding` | verified, 100 | **failed, observed 130** |
+| `payment-not-settled` | unverified, `condition-not-met` | unverified, `journey-not-completed` |
+
+A read of `welcome-points-credited`, 100, that the model may also draft would repeat the journey's own check: it is
+not in the table, the owner need not approve it, and with one read per journey in a set it could not run beside
+the 129 read. Each result says of itself that it is not trusted, and the run's
+standing is never an unqualified Passed.
+
+## j. Stages
+
+Each is one pull request, independently reviewed, smallest first.
+
+Stages 1 and 2 do not depend on D1: they are built and tested with the no-`see` rule applying to reads unchanged (a
+read in their tests has a `see` of its own). Stage 3's proposals of reads wait on D1 (h). None of them waits on D3:
+one read per journey is refused from stage 1.
+
+1. **Engine: format, text and statement rules.** `src/remote/binding-v2.ts` (`after`, `encodedV2`, the section and
+   SETUP words, the read's rules; `TEMPLATE_VERSION` comment), `src/remote/binding.ts` (the `setProblems` hook,
+   called once a set's hash matches, with rules 1 to 5 of e), `src/remote/check-rules.ts` (`pairProblems`, pure,
+   rules 1 to 5 of b), `src/remote/check.ts` (the refusal of any binding with `after`), `src/remote/approval-kit.ts`
+   (carrying `pairProblems` and the set rules for the dashboard) and the issuer kit (rebuilt, new pinned hashes),
+   vectors. Tests: every existing vector byte for byte; each new field changes hash and text; a refusal for each rule
+   of b and e, the shop example of rule 5 among them; today's kit refuses a binding with `after`; **a set with a
+   journey and its read is authorised, the journey is carried out as today, and the read is recorded
+   `binding-refused` before any browser is asked for: on a stand-in application with counters, no fixture call and
+   no request for it, and no browser context made.** Try to break: two encodings alike; a read naming itself, a
+   read, a journey of another snapshot, another hash under the same id; two reads of one journey; a read with
+   `background`; a journey that sees the read's place after its write or sees the read's value in another unit; a
+   read that sees the journey's element or value; a before-sighting that is not the last one; a text that does not
+   show the journey's hash in full; get a read carried out by itself; whether `TEMPLATE_VERSION` 1 is sound.
+2. **Engine: carrying reads out.** `src/remote/approved-run.ts` (reads carried with their journey, passed over in
+   the loop, the time reserved for later checks; `heldSets`), `src/remote/protected-check.ts` (the gate of c, the
+   read's window from the counts the gate found at rest, the journey held to the rest), `src/remote/check.ts` (the
+   closing checks on every path that did every step, on a timer of their own, and whether the context is at rest; the
+   settling rule of c, item 3; the test of the journey's values; a read in a given context: no setup, a watch of its
+   own, the context never closed by it, the carried rules; the two reasons and the widened one), `src/remote/run.ts`
+   and `src/cli.ts` (f), `docs/check-runner.md`. Tests, on a stand-in application with counters: one payment in a run
+   with a read; a read whose id sorts first still runs after; a journey that failed its comparison still has its
+   read; each row of c, among them a journey ending `element-missing` with a request still in flight, one ending
+   `final-readings-disagree`, readings [0, 100, 100] and [0, 50, 50] treated alike whatever the journey expects,
+   readings [100, 100, element missing] not settled, and closing checks that run out of time; a read page's `POST`
+   never reaches the application; an unaccounted request in the read makes it and the journey Unverified; the
+   journey's record, `durationMs` left out, the same with and without its read where all is accounted; a fixture
+   answer holding the read's value; two runs, two customers; a read with no time left not carried out, and a check
+   after it given its full time. Try to break: make a read write (form submitted by script, `sendBeacon`, a write on
+   leaving); make a journey run twice; close the shared context from a read given up; slip a late request past the
+   window; get a read carried out after a journey whose browser was not at rest, or whose readings had not settled.
+3. **Engine: drafting.** `src/draft/propose.ts` (`--journey`, proposals of reads with `after` of two fields, the
+   reworded note), `src/draft/model-proposer.ts` (the instructions), `src/cli.ts`, `docs/design/DRAFTED-CHECKS.md`.
+   The proposals of reads with no `see` of their own, and the words of the instructions that allow them, wait on D1.
+   Tests: recorded replies become reads with `after` from the inventory and no `affirmed`; a reply with `after` is not
+   kept; until D1, a read's draft with no `see` waits (`WHY.noCondition`); `fill`, `act` or setup still wait; another
+   line's value still waits; each pair rule's rejection; a journey file of another hash is refused;
+   `--print-model-input` shows the new body and hash. Try to break: get the model to choose the journey; name an
+   element the strict view withholds.
+4. **Dashboard.** The new kits (pinned); import (`src/lib/bindings/drafted.ts`: the `afterJourneyWithProposal`
+   refusal of #60 changed, so that a proposal in an after-journey set must carry exactly the set's journey;
+   `waiting.ts`); approval (`src/lib/approval/review.ts`: the read's text, the journey's approved text beside it, the
+   association asked by itself; the kit's `pairProblems` and set rules run before the owner is asked, so that the
+   owner is never asked to approve a pair the engine will refuse); a migration (a read's approval stands only while
+   its journey's, at that hash, does; a dispatch with a read and not its journey is refused); start page and issuing
+   (`src/lib/runs/`, `src/lib/issue/`: a read needs its journey ticked, and one read of a journey at most); results
+   (`approved-checks.ts` words, `four-way.ts`); then the worker's inventory job (gap 2) and the checkout journey's
+   proposal in `scripts/dogfood/journeys.ts` (gap 1). Try to break: approve a read whose journey is for another
+   revision or withdrawn; dispatch a read alone by direct SQL; import a set with a forged `after`.
+
+## For the owner
+
+- **D1. Are a read and its journey, approved together, one complete check with condition binding?** Two decisions of
+  22 November 2026 (`docs/design/TRUSTED-BINDING.md`) bear on a read: "Element binding and condition binding are both
+  mandatory." and "A binding is a complete approved check that the engine carries out independently, with its
+  preconditions and observations." A read alone need not meet them: it may have a `see` of its own or none, and it is
+  carried out only after its journey. The proposed reading is that the read, its journey and the association,
+  approved together, are one complete approved check: the journey's conditions, observed in the run before the
+  read, are its condition binding, and the engine carries the pair out independently. The read's own requirement
+  condition (for 129, "an order of the Wool Throw Blanket alone") is then affirmed by the owner
+  (`journey-establishes-state`), not observed, unless the journey's conditions cover it, as the checkout journey's
+  do (one paid order, one line, one blanket).
+  **Recommended: yes.** Without it no read of a one-number statement can be proposed: its condition value would
+  come from another line or from the proposer, and wait for a person. Stages 1 and 2 are built either way, on the
+  rule as it stands; stage 3's proposals of reads with no `see` of their own wait on the answer, and so does the
+  demonstration (i).
+- **D3. Whether reads after one journey may share browser state.** The engine refuses a set in which two reads name
+  one journey (e, rule 5), whatever D3 says: that fails closed, and D3 can only relax it later. Three ways: (1) share:
+  reads carried one after another in the journey's context, as d sets out; what one read leaves in the browser is
+  there for the next, and one given up or not at rest makes the later ones Unverified. (2) A copy each: every read in
+  a new context of the same isolated browser, made from the journey's stored state (cookies and local storage, and
+  IndexedDB where asked); session storage and what pages hold in memory are not copied, so a read could see another
+  state than the journey left, and whether a new context is the "same isolated browser session" is in doubt. (3)
+  Keep the refusal: at most one read per journey per run. Option 1 changes the read's text (it must say that what
+  one read leaves is there for the next), and so does option 2 (the SETUP words say "as the journey left it"). Under
+  the `TEMPLATE_VERSION` rule (a), a change to the text rendered for a binding an engine has taken is a new number,
+  which ends every stored approval, the journeys' included. **Recommended: (3), keep the refusal, for this first
+  milestone.** No read can depend on another; more reads mean more runs, each a fresh synthetic customer and a new
+  simulated payment, and the demonstration needs one.
+- **PRECONDITION-SUPPORT open point 1 (existing, still open).** "Which basis a person records for a value seen after
+  approved setup actions. This governs every journey that needs a signed-in browser ... The closed list has no basis
+  that names setup actions as such" (`docs/design/PRECONDITION-SUPPORT.md`, "The open points that remain"; ways A,
+  recommended there, B and C). The before-sightings a read rests on (pair rule 1: the checkout journey's 0s, seen
+  after signing in and filling the cart) are such values. Nothing here decides it, and stage 2 of that design is not
+  built.
+- **The spending approval for the changed model input.** The instructions change (h), so `modelInputSha256` changes.
+  The request is printed again, and the owner approves the exact request, approval file and command before any paid
+  run; an approval of the earlier input does not stand for it.
+- **For information: the accounting.** A read's network window that is not accounted for stays on its journey too:
+  it can turn the journey's Failed, or Verified, into Unverified. It never turns an Unverified into a verdict, nor one
+  verdict into the other.
+- **For information: a read without its journey refuses the run.** Where a signed set holds a read and not its
+  journey at the named hash, the whole statement is refused before the run is claimed (e), and no check of that
+  snapshot is carried out. That differs from the literal "report the check as Unverified with the reason", which is
+  kept for every case in which the journey was carried out (c). The reason: such a set is not one the owner could have
+  approved, and reporting one check Unverified would hide that.
+
+## Limits, stated plainly
+
+- The association's affirmation is a person's word that the journey brings about what the requirement is about; the
+  engine checks the journey's steps and conditions, not that judgement.
+- The engine takes `GET` and `HEAD` as reads. An application whose `GET` writes is outside what it holds, here as for
+  every check and inventory.
+- A read shares its journey's context: what the journey left in the browser is what the read sees.
+- The read's window begins at the counts the gate found at rest (a second with nothing counted). A request a page of
+  the journey sends later than that falls in the read's window: it makes the read and the journey Unverified.
+- The test of the journey's fixture values against the read's (c, item 5) inherits the lenient "made" rule of
+  `holdsValue`: only a number standing by itself counts, so a value such as "129pts" is not flagged. The journey's
+  literals are held to the stricter "written" rule (b, rule 4).
+- A read sees nothing of the journey's comparison, and the journey nothing of the read's. Nothing here is trusted.
