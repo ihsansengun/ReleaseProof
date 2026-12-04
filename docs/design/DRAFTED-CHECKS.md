@@ -351,7 +351,8 @@ is shown (`src/draft/strict-view.ts`), page by page, only:
   eight parts joined by `-` or `_`, each part at most 32 letters, at most 64
   characters in all) whose every word
   (split at `-`, `_` and camel case) is a word of the criteria text or of a
-  fixed list (`TEST_ID_WORDS`), which is exactly the words of the approved
+  fixed list (`TEST_ID_WORDS`, proposed on 4 December 2026 and awaiting the
+  owner's approval), which is exactly the words of the approved
   synthetic shop's own test ids, no more (a test holds the two to be the
   same set): balance, bonus, cart, count, credited, latest, line, loyalty,
   order, orders, paid, points, potential, purchase, quantity, subtotal,
@@ -392,8 +393,8 @@ not decided here. This holds whichever proposer drafted it.
 What it does not do: a test id an application builds of such words alone is
 shown whatever it was built from (`points-wool-throw-blanket`, of a
 product's name the criteria text names). `TEST_ID_WORDS` decides what is
-shown besides the criteria text's own words, so changing it is the owner's
-to approve, and another application's test ids are withheld unless their
+shown besides the criteria text's own words, so the list, and any change
+to it, is the owner's to approve (the list awaits that approval), and another application's test ids are withheld unless their
 words are the criteria text's or the owner adds them. It also leaves the model fewer words: on the synthetic shop's checkout, a
 button named "Pay now" or "Proceed to checkout" is withheld, since the
 criteria text does not use those words.

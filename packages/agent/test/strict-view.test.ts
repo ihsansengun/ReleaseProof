@@ -1,7 +1,8 @@
 // The stricter filter of pages read signed in (the owner's decision D1, 4 December 2026): what a model is shown of
 // them, and that a model's proposal can name nothing else.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { modelInputOf } from "../src/draft/model-proposer.ts";
@@ -72,16 +73,19 @@ test("a test id is shown only in its validated shape; a role only from the list,
 
 test("the words a test id may be made of besides the criteria text's are exactly the words of the synthetic shop's own test ids, no more and no fewer", () => {
   // Every data-testid the shop writes, as a literal or as the literal part of one built from a product's name: in
-  // every file of the shop (its dependencies and build output apart), whatever kind of file it is.
-  const shop = path.join(import.meta.dirname, "..", "..", "..", "apps", "shop");
-  const files = readdirSync(shop, { recursive: true, encoding: "utf8" })
-    .filter((name) => !name.split(path.sep).some((part) => part === "node_modules" || part === ".next"))
-    .filter((name) => statSync(path.join(shop, name)).isFile())
-    .map((name) => readFileSync(path.join(shop, name), "utf8"));
+  // every file of the shop that git keeps, whatever kind of file it is (what a run leaves behind, such as its
+  // database, is not the shop's source).
+  const root = path.join(import.meta.dirname, "..", "..", "..");
+  const files = execFileSync("git", ["ls-files", "-z", "--", "apps/shop"], { cwd: root, encoding: "utf8" })
+    .split("\0")
+    .filter((name) => name !== "")
+    .map((name) => readFileSync(path.join(root, name), "utf8"));
   const ids = files.flatMap((text) => [...text.matchAll(/data-testid=(?:"([^"]+)"|\{`([^`$]+)-\$\{slug\([a-z.]+\)\}`\})/g)].map((found) => found[1] ?? found[2]!));
   assert.ok(ids.length >= 13, ids.join(" "));
-  // Each mention of a test id in the shop, in any case and however it is written, is one the pattern above reads:
-  // a test id written any other way (spaces around "=", a spread, another helper) fails this until it is read.
+  // Each mention of "testid" in the shop, in any case, is one the pattern above reads: a test id written any other
+  // way with that word in it (spaces around "=", a spread, another helper) fails this until it is read. (An attribute
+  // name built from parts, or escaped, is not seen here; such a test id adds no word to TEST_ID_WORDS, which must be
+  // exactly the words read, so at runtime it is withheld.)
   const mentioned = files.reduce((count, text) => count + (text.match(/data-testid|testid/gi) ?? []).length, 0);
   assert.equal(ids.length, mentioned);
   assert.deepEqual([...TEST_ID_WORDS].sort(), [...new Set(ids.flatMap(testIdWords))].sort());

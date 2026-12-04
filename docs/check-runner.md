@@ -834,7 +834,8 @@ On 4 December 2026 the owner decided (D1) that such a file of synthetic
 pages may be sent to a paid model, subject to the final approval of the
 spending, through a stricter filter only: a model drafting checks is shown
 test ids made of words of the criteria text and of the synthetic shop's
-own test-id words, roles named only with words of the criteria text, each
+own test-id words (a list proposed on 4 December 2026, which awaits the
+owner's approval), roles named only with words of the criteria text, each
 such element's kind (which the engine decides), and words of the criteria
 text; nothing is counted (docs/design/DRAFTED-CHECKS.md). The best-effort
 filter above is not what decides what reaches the model. And no check

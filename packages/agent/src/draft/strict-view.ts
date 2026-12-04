@@ -59,8 +59,9 @@ const TEST_ID = /^(?=.{1,64}$)[A-Za-z]{1,32}(?:[-_][A-Za-z]{1,32}){0,7}$/;
  * shop's own test ids (apps/shop), and nothing else. A test proves the two are the same set, so the list can neither
  * grow nor drift without its being seen. A test id is shown only if every word of it (split at "-", "_" and where a
  * lower-case letter meets a capital) is one of these or a word of the criteria text, so a test id built from a name,
- * an email, an address or a token is withheld. The list is the owner's to approve (4 December 2026: "Prefer a
- * narrowly defined, validated vocabulary"); another application's words need the owner's approval first.
+ * an email, an address or a token is withheld. The list is proposed, and awaits the owner's approval (asked for on
+ * 4 December 2026: "Prefer a narrowly defined, validated vocabulary"); another application's words need the owner's
+ * approval first.
  */
 export const TEST_ID_WORDS: ReadonlySet<string> = new Set([
   "balance", "bonus", "cart", "count", "credited", "latest", "line", "loyalty", "order", "orders", "paid", "points",
