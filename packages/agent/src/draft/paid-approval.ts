@@ -4,8 +4,8 @@
 // writes one: it prints what such a file would have to say (`--print-approval-request`), for the owner to read,
 // decide on, complete and save. The file binds the approval to exactly one model, one target origin, one criteria
 // text (its SHA-256), one inventory (its SHA-256), one list of setups (its SHA-256), what the model is sent (the
-// SHA-256 of the first ask's exact request body, and of the repair ask's body with the one part a reply decides
-// standing in for it, as `--print-model-input` prints them) and a budget: the most per run, the most runs, and
+// fingerprint of the first ask's request, every byte of it as it is sent but the key, and of the repair ask's
+// request with the one part a reply decides standing in for it, as `--print-model-input` prints them) and a budget: the most per run, the most runs, and
 // the most in all. A run whose model, target, criteria, inventory, setups or requests are not the approved ones is
 // refused before anything is asked. An approval of an earlier version, which bound less, is refused, never read as
 // one that binds what it does not.
@@ -31,11 +31,20 @@ export const PAID_DRAFTING_CEILINGS = Object.freeze({ maxUsdPerRun: 1, maxUsdTot
  * The words the owner writes into the file, as they are: that it is their decision. On 4 December 2026 the owner
  * decided that the statement "explicitly cover the setup fingerprints and the exact model requests, including
  * permitted repair attempts" (docs/MISSION.md's decision record; RPAI-32); these words carry that out, and are shown
- * to the owner in the pull request that sets them. They say what is fingerprinted as it is: a request's body, not its headers; the repair's fingerprint
- * is of its request with the one part built from the first reply standing as a fixed text (modelRepairTemplateSha256),
- * and an ask may be attempted twice (MODEL_PROPOSER_ATTEMPTS). They must not be changed without the owner.
+ * to the owner in the pull request that sets them. They say what is fingerprinted as it is: since the owner's
+ * decision of 4 December 2026 that "the approval fingerprint must correspond to the actual request transmitted", the
+ * whole request as the sending process writes it (paid-request/rules.mjs), its head and its body, with a fixed text
+ * in place of the key; the repair's fingerprint is of its request with the one part built from the first reply
+ * standing as a fixed text (modelRepairTemplateSha256), which also gives the request its length; and an ask may be
+ * attempted twice (MODEL_PROPOSER_ATTEMPTS). The owner approved version 3 "in substance" on 4 December 2026 (evening),
+ * and asked that it "clearly distinguish the exact initial request from the bounded, dynamically constructed repair
+ * request. The owner authorises the repair mechanism and its permitted variations, rather than claiming to have
+ * inspected future response-dependent bytes". These words are the engine's revision of that version 3 wording, made
+ * to carry the request out: what bounds the part built from the reply is said (the sending process's own check of
+ * it, paid-request/rules.mjs, and its BODY_LIMIT_BYTES). They are put to the owner, exactly, with the approval request,
+ * and are the owner's words only once the owner writes them into the file. They must not be changed without the owner.
  */
-export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose body's fingerprint this file holds; and at most one repair request, whose body's fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error.";
+export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I approve the repair request's template, whose fingerprint this file holds: every byte of a repair request but the API key is held to it, except one part the engine builds after the first reply, which I have not inspected and do not claim to have inspected: a list of that reply's proposals the engine did not keep, each given only as its id, its line and the engine's reasons, and the length that list gives the request. I authorise that mechanism and those variations only. At most one repair request is sent, and the body of no request is more than 4,000,000 bytes. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget.";
 
 /** Why a file with other words (an earlier wording among them) is not read as the owner's approval, and what to do instead. */
 export const OTHER_STATEMENT = "the approval's statement is not the owner's words this engine asks for (an earlier wording, it may be), so it is refused: print a new request with --print-approval-request";
@@ -46,8 +55,11 @@ export function hasOtherStatement(parsed: unknown): boolean {
   return typeof statement === "string" && statement !== OWNER_STATEMENT;
 }
 
-/** The version of the approval file: 2 binds the setups and what the model is sent, which version 1 did not. */
-export const PAID_APPROVAL_VERSION = 2;
+/**
+ * The version of the approval file: 2 binds the setups and what the model is sent, which version 1 did not; 3 binds
+ * the whole request as it is sent (its head too), where 2 bound its body.
+ */
+export const PAID_APPROVAL_VERSION = 3;
 
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const Usd = z.number().finite().positive();
@@ -68,9 +80,9 @@ export const PaidApprovalFile = z.strictObject({
   inventorySha256: Sha256,
   /** The setups offered (`--setups`), as setupsSha256 hashes them. They are not sent to the model: they decide what is kept of a reply that names one. */
   setupsSha256: Sha256,
-  /** The SHA-256 of the first ask's request body, exactly as it is sent (`--print-model-input`). A second attempt sends the same bytes. */
+  /** The fingerprint of the first ask's request: the SHA-256 of every byte of it as it is sent, with a fixed text in place of the key (`--print-model-input`). A second attempt sends the same bytes. */
   modelInputSha256: Sha256,
-  /** The SHA-256 of the repair ask's request body with its list of what was not kept, the one part built from the first reply, standing as a fixed text. */
+  /** The fingerprint of the repair ask's request, likewise, with its list of what was not kept, the one part built from the first reply, standing as a fixed text. */
   modelRepairTemplateSha256: Sha256,
   maxUsdPerRun: Usd,
   maxRuns: z.number().int().positive(),
@@ -104,7 +116,7 @@ export function approvalRequest(run: PaidRun & PaidAsks, budget: { maxUsdPerRun:
 }
 
 /** Said of a file that is an approval of paid drafting of an earlier version, or without what the model is sent: never read as this version. */
-export const EARLIER_APPROVAL = "the approval is of an earlier version, which does not bind what the model is sent (it has no modelInputSha256), so it is refused: print a new request with --print-approval-request (and what the model would be sent with --print-model-input) for the owner to read and approve";
+export const EARLIER_APPROVAL = "the approval is of an earlier version, which does not bind the whole request the model is sent, so it is refused: print a new request with --print-approval-request (and what the model would be sent with --print-model-input) for the owner to read and approve";
 
 /** Whether a file's content is an approval of paid drafting made before this version (or without what the model is sent). */
 export function isEarlierApproval(parsed: unknown): boolean {

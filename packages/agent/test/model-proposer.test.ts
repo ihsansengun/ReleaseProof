@@ -12,7 +12,9 @@ import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_A_PAGE_KEY, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
 import { draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { requestFingerprint } from "../src/draft/paid-request/rules.mjs";
 import { sha256Hex } from "../src/remote/request.ts";
+import { sendingTo } from "./paid-sending.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -211,10 +213,10 @@ async function fakeApi(answer: (n: number) => Answer): Promise<{ server: Server;
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen };
 }
 const limits = (maxUsd: number) => ({ maxTokens: 1_000_000, maxUsd, maxMinutes: 10 });
-/** The asker's one way out, to the stand-in: a request checked for the API's address is sent to the stand-in instead. */
-const to = (url: string) => (target: string, init: RequestInit) => fetch(target.replace("https://api.anthropic.com", url), init);
-/** An ask held to its own body's hash, as an approval of exactly it would hold it. */
-const held = (system: string, user: string) => ({ firstAskSha256: sha256Hex(askBody("claude-sonnet-5-5", system, user)) });
+/** The asker's one way out, to the stand-in: through the sending process's own code, connected to the stand-in instead of the API. */
+const to = sendingTo;
+/** An ask held to its own request's fingerprint, as an approval of exactly it would hold it. */
+const held = (system: string, user: string) => ({ firstAskSha256: requestFingerprint(askBody("claude-sonnet-5-5", system, user)) });
 const close = (server: Server) => (server.closeAllConnections(), server.close());
 const sentText = modelInputOf(input)!.text;
 

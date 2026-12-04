@@ -743,8 +743,12 @@ test("the same input gives the same set, whatever sequence a reply has, and the 
     inputOf(TEXT, inventoryOf([{ ...PLAIN_PAGE[0]!, elements: PLAIN_PAGE[0]!.elements.map((one, index) => (index === 3 ? { ...one, secretField: false } : one)) }, PLAIN_PAGE[1]!])),
     { ...input, fixtures: [SETUP] },
     { ...input, fixtures: [{ ...SETUP, body: '{"k":"{{key}}"}' }] },
+    { ...input, testIdWords: ["points", "total"] },
+    { ...input, testIdWords: ["points"] },
   ];
   assert.equal(new Set([hash, ...others.map(draftInputSha256)]).size, others.length + 1);
+  // An application's test-id words are hashed as a set: their sequence in the file is not the point.
+  assert.equal(draftInputSha256({ ...input, testIdWords: ["total", "points"] }), draftInputSha256({ ...input, testIdWords: ["points", "total"] }));
 });
 
 /** Values as JSON texts, in one order: to compare lists whose order is not the point. */
@@ -946,6 +950,12 @@ test("the command writes a set of suggestions from files, prints counts and hash
     assert.match(rules.stdout, /lines with text\s+3\n\s+suggested\s+0\n\s+waiting for a condition's value\s+2 [^\n]*\n\s+waiting for a journey's approval\s+0 [^\n]*\n\s+not suggested\s+1\n\s+not kept\s+0\n/);
     assert.ok(rules.stdout.includes(sha256Hex(DOGFOOD)) && rules.stdout.includes(dogfoodInventory.sha256) && rules.stdout.includes(set.inputSha256));
     for (const word of ["Checkout", "requirements", "count-verified", "/overview", "/runs", "Rules, no model"]) assert.ok(!`${rules.stdout}${rules.stderr}`.includes(word), word);
+
+    // An application's test-id words, given in a file: taken into the input, and so into its hash, as a set.
+    const withWords = path.join(directory, "with-words.json");
+    const worded = cli(...common, "--proposer", "rules", "--test-id-words", file("words.json", JSON.stringify({ words: ["total", "points"] })), "--out", withWords);
+    assert.equal(worded.status, 0, worded.stderr);
+    assert.equal((JSON.parse(readFileSync(withWords, "utf8")) as DraftSet).inputSha256, draftInputSha256({ ...inputOf(DOGFOOD, dogfoodInventory, { maxProposals: DRAFT_LIMITS.proposals }), testIdWords: ["points", "total"] }));
 
     // Nothing is written over.
     const again = cli(...common, "--proposer", "rules", "--out", out);

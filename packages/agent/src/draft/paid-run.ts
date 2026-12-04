@@ -3,17 +3,19 @@
 // environment (never printed, never written). Used by the draft-checks command with `--proposer model`, and by
 // nothing else. What a run would send the model is worked out here too (`asksOf`, `paidRunOf`), from the same code
 // that builds it, for the command to print (`--print-model-input`, `--print-approval-request`) without asking
-// anything; what is sent is held to the approved hashes where it is sent.
+// anything; what is sent is held to the approved fingerprints where it is sent, by the sending process that sends
+// it (paid-request/).
 import { lstatSync, readFileSync } from "node:fs";
 import { Budget, DEFAULT_PRICES } from "../budget.ts";
 import { sha256Hex } from "../remote/request.ts";
-import { ApiAsker, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, ModelProposer, NODE_NETWORK_ENVIRONMENT, NODE_NETWORK_OPTIONS, nodeNetworkSteering, NOT_KEPT_STANDS_FOR, repairAskOf, type Ask } from "./model-proposer.ts";
+import { ApiAsker, firstAskOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, ModelProposer, NOT_KEPT_STANDS_FOR, repairAskOf, type Ask } from "./model-proposer.ts";
 import { approvalProblems, asksProblems, EARLIER_APPROVAL, hasOtherStatement, isEarlierApproval, OTHER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "./paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun, type LedgerState } from "./paid-ledger.ts";
+import { MACOS_OWN } from "./paid-request/sender.mjs";
 import type { DraftInput } from "./propose.ts";
 
-/** For the command to print: where every request goes, the API version it is sent with, and what a paid run is refused while it is set. */
-export { MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, NODE_NETWORK_OPTIONS };
+/** For the command to print: where every request goes, the API version it is sent with, what stands for the key, and what a paid run is refused while it is set. */
+export { KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT };
 
 /**
  * What a paid run of this model over this input would send: the first ask, exactly, and the repair ask as it is
@@ -41,8 +43,45 @@ export type PaidDrafting = {
   close(): { spentUsd: number; stillAsking: boolean; notSent: readonly string[]; ledger: LedgerState | { problem: string } };
 };
 
-/** For the tests alone: where the ledger is, and the asker (with a stand-in API behind its one way out). The command gives neither. */
-export type PaidDraftingOptions = { ledgerFile?: string; askerFor?: (model: string, budget: Budget, apiKey: string) => ApiAsker; /** The options Node was started with: process.execArgv unless given. */ execArgv?: readonly string[]; /** All of the process's arguments: process.argv unless given. */ argv?: readonly string[] };
+/** For the tests alone: where the ledger is, the asker (with a stand-in API behind its one way out), and the platform taken to be this one. The command gives none of them. */
+export type PaidDraftingOptions = { ledgerFile?: string; askerFor?: (model: string, budget: Budget, apiKey: string) => ApiAsker; platform?: NodeJS.Platform };
+
+/**
+ * Why no paid run is opened on Windows: there, Node's process library copies some of the engine's own environment
+ * (PATH, SYSTEMROOT and others) into every process it starts, so the sending process cannot be started with none.
+ */
+export const NOT_ON_WINDOWS = "no paid run is made on Windows: there the sending process cannot be started without some of this command's own environment (Node copies PATH, SYSTEMROOT and others into it), so it would refuse to send; run it on Linux or macOS (or in WSL)";
+
+/**
+ * The names the environment of the command that makes a paid run may hold, and no others: the key, and two names
+ * almost every shell sets (where programs are found, and the home directory), which nothing in a paid run needs once
+ * it has started. (The ledger is found from the account's own home directory, not from HOME: paid-ledger.ts.) The
+ * owner, 4 December 2026: "Approve refusing paid execution whenever NODE_OPTIONS is set. Ensure the parent process
+ * holding the API key also starts in a clean environment." This command's process holds the key, so it is started
+ * with nothing else in its environment, and never with the key on a command line, where other accounts and exec
+ * auditing can read it (docs/design/DRAFTED-CHECKS.md, "Starting a paid run"). On macOS the system adds one name of
+ * its own, allowed there alone, with a value of its own form (MACOS_OWN).
+ * What this cannot do: code already loaded into this process when it started, or a machine that was tampered
+ * with, is outside it (docs/design/DRAFTED-CHECKS.md).
+ */
+export const PAID_RUN_ENVIRONMENT: readonly string[] = Object.freeze(["ANTHROPIC_API_KEY", "HOME", "PATH"]);
+
+/** A name of the environment as it is said: a character that could move the terminal or forge a line stands as "?". */
+export function shownName(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?");
+}
+
+/** The names of an environment a paid run may not be made with, sorted: any name but PAID_RUN_ENVIRONMENT's (and macOS's own). */
+export function namesNotAllowed(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string[] {
+  return Object.keys(environment)
+    .filter((name) => environment[name] !== undefined && !PAID_RUN_ENVIRONMENT.includes(name))
+    .filter((name) => !(platform === "darwin" && name === MACOS_OWN.name && MACOS_OWN.value.test(String(environment[name]))))
+    .sort();
+}
+
+/** Why no paid run is made while NODE_OPTIONS is set, whatever its value. */
+export const NODE_OPTIONS_SET =
+  "NODE_OPTIONS is set in the environment: no paid run is made while it is, whatever its value (not printed). Code it tells Node to load would run in this command's own process, which holds the key, and no check made from inside that process could hold against it";
 
 /**
  * Opens a paid drafting run, or says every reason it may not be: nothing is asked of anyone, and nothing is written
@@ -79,9 +118,15 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun & PaidAsks, 
   // What the client would read to send elsewhere, otherwise or more: refused by name, whatever its value (never read out).
   const steering = MODEL_CLIENT_ENVIRONMENT.filter((name) => environment[name] !== undefined);
   if (steering.length > 0) problems.push(`${steering.join(", ")} ${steering.length === 1 ? "is" : "are"} set in the environment, which the model client could read to change where a request goes, how it is authenticated or what it carries: no paid run is made while ${steering.length === 1 ? "it is" : "any of them is"} set, whatever ${steering.length === 1 ? "its value" : "their values"} (not printed)`);
-  // What Node itself would read to route the request elsewhere or not verify where it goes: refused by name likewise.
-  const routing = nodeNetworkSteering(environment, options.execArgv ?? process.execArgv, options.argv ?? process.argv);
-  if (routing.length > 0) problems.push(`${routing.join(", ")} ${routing.length === 1 ? "is" : "are"} set, which Node could read to send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file: no paid run is made while ${routing.length === 1 ? "it is" : "any of them is"} set, whatever ${routing.length === 1 ? "its value" : "their values"} (not printed)`);
+  if (environment.NODE_OPTIONS !== undefined) problems.push(NODE_OPTIONS_SET);
+  // The command that holds the key is started in a clean environment: nothing but PAID_RUN_ENVIRONMENT's names. Each
+  // other name is said (never its value); those already said above are not said again.
+  const others = namesNotAllowed(environment, options.platform ?? process.platform).filter((name) => name !== "NODE_OPTIONS" && !steering.includes(name));
+  if (others.length > 0) problems.push(`the environment holds ${others.length === 1 ? "a name" : "names"} other than ${PAID_RUN_ENVIRONMENT.join(", ")}: ${others.map(shownName).join(", ")} (values not printed). The command that holds the key is started with nothing else in its environment, and never with the key on a command line: see "Starting a paid run" in docs/design/DRAFTED-CHECKS.md`);
+  // What Node itself reads (its options, NODE_OPTIONS, a proxy, a TLS key log, extra certificate authorities) is not
+  // looked at: the request is sent by a process of its own, started with none of it (paid-request/sender.mjs). But
+  // not on Windows, where that process cannot be started with none.
+  if ((options.platform ?? process.platform) === "win32") problems.push(NOT_ON_WINDOWS);
   if (problems.length > 0) return { problems };
   // The approval is known by what it says, not by its bytes: saving it again with other spacing is the same approval.
   const approvalSha256 = sha256Hex(JSON.stringify(approval.data, Object.keys(approval.data).sort()));
