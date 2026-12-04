@@ -1462,6 +1462,9 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
       ["set large and scaled to nothing", `<p data-testid="balance" style="font-size:20px;transform:scale(0.3);transform-origin:left top">100</p>`],
       ["a strip over part of a digit", `<p data-testid="balance" style="margin:0;font:40px monospace">100</p><div style="position:fixed;left:26px;top:0;width:8px;height:50px;background:white"></div>`],
       ["a small thing over one digit", `<p data-testid="balance" style="margin:0;font:40px monospace">100</p><div style="position:fixed;left:24px;top:0;width:24px;height:50px;background:white;font:40px monospace">9</div>`],
+      // A long number, covered over its last letter only: every place across every letter must hold, the browser
+      // being asked about all of them at once. (Read without the cover, it would be a number that is not 100: failed.)
+      ["a cover over the last of twenty digits", `<p data-testid="balance" style="margin:0;font:40px monospace">${"9".repeat(20)}</p><div style="position:fixed;left:462px;top:0;width:40px;height:50px;background:white"></div>`],
     ];
     // (Each case is a check of its own, against an application of its own: a few are carried out at a time.)
     const unseen = [...cases, ...more];
@@ -1483,6 +1486,10 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     ];
     const shownOnes = await each(seen, (body) => check(shows(body), plainCheck()));
     for (const [index, body] of seen.entries()) assert.equal(shownOnes[index]!.record.outcome, "verified", body);
+    // The long number without its cover: every place across its twenty letters holds, and it is read as it is shown,
+    // a number that is not 100: failed. (So the case above is not displayed for its cover, and for nothing else.)
+    const { record: uncovered } = await check(shows(`<p data-testid="balance" style="margin:0;font:40px monospace">${"9".repeat(20)}</p>`), plainCheck());
+    assert.deepEqual([uncovered.outcome, uncovered.observedValue], ["failed", "9".repeat(20)], JSON.stringify(uncovered));
   });
 
   test("a value the page draws only after a while is not a failure: the last reading is held for the approved time", async () => {

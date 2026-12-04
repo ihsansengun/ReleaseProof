@@ -447,9 +447,17 @@ const HOLDER_PATH = `function () {
   return node && node.ownerDocument === document ? pathOf(node) : null;
 }`;
 
-/** Whether a node the browser found at a place is the element or lies inside it, shadow trees included. */
+/**
+ * Whether a node the browser found at a place is the element or lies inside it, shadow trees included. As far up as
+ * `PATH_OF` goes and no further: a form can answer for its parent with one of its own fields, and the way up then
+ * never ends. Not found by then, it does not hold.
+ */
 const HOLDS = `function (hit) {
-  for (let at = hit; at; at = at.parentNode || at.host || null) if (at === this) return true;
+  let steps = 0;
+  for (let at = hit; at; at = at.parentNode || at.host || null) {
+    if (at === this) return true;
+    if (++steps >= 100000) return false;
+  }
   return false;
 }`;
 
@@ -496,6 +504,13 @@ export const CHECK_LIMITS = {
   leaveMs: 2_000,
   /** After a page is left with its script on, how long what it sent on being left is given to be told of. */
   leftMs: 250,
+  /**
+   * Before the engine closes a page behind tickets: how long the page is given to finish loading, and how long it
+   * is then left once it has, whenever in the first that was (see `settled`). A page that has not finished loading
+   * in the first is closed as it is.
+   */
+  loadingMs: 2_000,
+  loadedMs: 250,
   /** How long a request that comes again on a used ticket is waited for to be told of by the browser as one that follows from the first. */
   followedMs: 1_000,
   /** Past the check's own limit, how long the browser is given before the check is given up and its context closed. */
@@ -1278,6 +1293,8 @@ type Watch = {
   /** How many requests the engine has been told of, of any kind, since the check began. */
   sent: number;
   readonly closing: Set<Page>;
+  /** When each page last finished loading, as the browser told the engine (and not as the page's own script could say). */
+  readonly loaded: WeakMap<Page, number>;
   openWindow(page: Page): ActWindow;
   closeWindow(window: ActWindow): Written[];
 };
@@ -1301,6 +1318,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
     held: new Set(),
     sent: 0,
     closing: new Set(),
+    loaded: new WeakMap(),
     openWindow(page) {
       const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)) };
       page.on("framenavigated", opened.onNavigated);
@@ -1501,6 +1519,9 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
       });
   });
   context.on("weberror", () => void (watch.wrong ??= "page-error"));
+  const loads = (page: Page) => void page.on("load", () => void watch.loaded.set(page, now()));
+  for (const page of context.pages()) loads(page);
+  context.on("page", loads);
   // A browser that refuses `unload` listeners (Chromium's DeprecateUnload) registers none, so none is found where
   // listeners are asked for, and it says only that it refused one. A page that tried to register one meant to do
   // something as it is left: the check is not to go on as if it had not. (The isolated browser registers them.)
@@ -1526,6 +1547,8 @@ async function closeByEngine(watch: Watch, page: Page): Promise<void> {
     // is sent and not by its having something registered. A request it sends that the engine is told of is
     // counted like any other (a write nobody approved ends the check); one the engine is not told of bears no
     // ticket and is refused where the tickets are read, and that refusal ends the check when it is counted.
+    // Not while it is still loading, nor just after: see `settled`.
+    await settled(watch, page);
     await page.close().catch(() => {});
     // What the page sent as it was left is given a moment to be told of.
     await sleep(CHECK_LIMITS.leftMs);
@@ -1555,6 +1578,27 @@ async function closeByEngine(watch: Watch, page: Page): Promise<void> {
   })().catch(() => false);
   if (!(await Promise.race([off, sleep(CHECK_LIMITS.leaveMs).then(() => false)])) && !page.isClosed()) watch.wrong ??= "page-not-at-rest";
   await page.close().catch(() => {});
+}
+
+/**
+ * Before the engine closes a page behind tickets: waits until the page has finished loading, no longer than
+ * `loadingMs`, and then until `loadedMs` have passed since it did (so no longer than the two together). A request
+ * that sets out as a page is being closed can get out without the engine's mark, and is then refused where the mark
+ * is read: the check loses its verdict for something nobody meant to send. Two such requests are known.
+ * - One the page's document or script asks for, which the browser library passes over once it has been told to
+ *   close the page, and which the browser then lets go unmarked (see `Watch.held`). While a page loads, its
+ *   document still asks for things.
+ * - The page's icon, which the browser asks for by itself just after a page has loaded. The browser library stops
+ *   it itself while the page is open, and shows it to nobody. One that sets out as the page is being closed gets
+ *   out.
+ * A page that does not finish loading in that time is closed as it is; and what gets out all the same is still
+ * refused and counted.
+ */
+async function settled(watch: Watch, page: Page): Promise<void> {
+  if (!(await page.waitForLoadState("load", { timeout: CHECK_LIMITS.loadingMs }).then(() => true, () => false))) return;
+  // (Told of as loaded before the engine heard of it: taken to have loaded now.)
+  const left = (watch.loaded.get(page) ?? now()) + CHECK_LIMITS.loadedMs - now();
+  if (left > 0) await sleep(left);
 }
 
 /**
@@ -1901,12 +1945,21 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
     if (!facts || facts.displayed !== true || !Array.isArray(facts.places) || facts.places.length === 0) throw new Stop("element-not-displayed");
     // At every place: what the browser finds there is the element or inside it. Nothing lies over the text.
     // At a letter, it is the letter's own element, or the text itself: not something else inside the element, drawn over it.
-    for (const [x, y, holder] of facts.places) {
-      const hit = await hitAt(x, y);
-      if (hit === undefined) throw new Stop("element-not-displayed");
-      const held = holder === null ? (await call(element, HOLDS, [{ objectId: hit }])) === true : (await call(hit, HOLDER_PATH, [])) === holder;
-      if (!held) throw new Stop("element-not-displayed");
-    }
+    // Every place is asked, and every one must hold. The browser is asked about all of them at once: each question
+    // only looks, and none depends on another's answer. (Asked one after another, the places of a long number, three
+    // questions each, take long enough on a busy machine that the text is read too seldom to say it stayed.) Between
+    // finding a place's node and asking where it lies, the browser answers the other places' questions too: so the
+    // moment between the two, for every place, falls in one short time. A page that changes the nodes in that time
+    // passes a place only where the node then found is at the place's holder's path (at a letter), or inside the
+    // element (at its centre), as it could between any two questions asked one after another; the next read asks again.
+    const holds = await Promise.all(
+      facts.places.map(async ([x, y, holder]) => {
+        const hit = await hitAt(x, y);
+        if (hit === undefined) return false;
+        return holder === null ? (await call(element, HOLDS, [{ objectId: hit }])) === true : (await call(hit, HOLDER_PATH, [])) === holder;
+      }),
+    );
+    if (!holds.every((held) => held)) throw new Stop("element-not-displayed");
     if (!keep) return { found, facts, asked, answered };
     const kept = session;
     session = undefined;
