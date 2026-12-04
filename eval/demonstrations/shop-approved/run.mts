@@ -190,7 +190,7 @@ const REASON: Record<ApprovedCheckReason, string> = {
   "final-readings-disagree": "the final readings did not all agree",
   "other-host-blocked": "the engine stopped a request of the page to another host",
   "redirect-to-other-host": "the application sent the browser on to another host",
-  "typed-value-is-expected": "a value the check types is one it expects to read",
+  "typed-value-is-expected": "a value the check types, or one the journey it runs after typed or was given, is one it expects to read",
   "leave-script-suppressed": "a page had something to do on being left, and the engine kept it from it",
   "error-answer": "the application answered a request with an error",
   "request-failed": "a request got no answer",
@@ -200,6 +200,8 @@ const REASON: Record<ApprovedCheckReason, string> = {
   "page-error": "a page reported an error of its own",
   "time-ran-out": "the time ran out",
   "engine-error": "an error in the engine",
+  "journey-not-completed": "the journey this check runs after did not do every one of its steps",
+  "journey-state-unknown": "the journey this check runs after did every step, but what it left in the browser or the shop is not known",
   "not-carried-out": "the check was not carried out",
 };
 const mine = new Map(bindings.map((binding) => [bindingV2Sha256(binding), binding]));

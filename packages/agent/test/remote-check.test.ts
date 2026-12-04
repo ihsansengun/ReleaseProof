@@ -1850,12 +1850,17 @@ test("the runner is called by one part of the engine and by no run directly, and
   const carrying = (await readFile(path.join(src, "remote", "approved-run.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(carrying.split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
     'import { defaultLimitMs, type CheckRecord } from "./check.ts";',
-    "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;",
+    // (Since stage 2 of docs/design/READ-AFTER-JOURNEY.md, what carries a check out may give back, beside the
+    // record of a journey, the record of the check carried out after it: the type of a record again, no more.)
+    "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord & { readonly readAfter?: CheckRecord }>;",
+    "function readRecordOf(made: Awaited<ReturnType<CarryOutOne>>): CheckRecord | undefined {",
+    'return typeof read === "object" && read !== null ? (read as CheckRecord) : undefined;',
     "function countable(sets: ApprovedSets, records: readonly CheckRecord[]): ApprovedChecks | undefined {",
     "const records: CheckRecord[] = [];",
-    // (And, for a run told to take an inventory after one check's journey, how long the checks after it may take:
-    // the inventory leaves them that, so that each is given the time it would have been given without it.)
-    "const reserve = planned.slice(planned.indexOf(binding) + 1).reduce((sum, later) => sum + defaultLimitMs(later) + PAST_A_CHECK_MS, 0);",
+    // (And, for a run told to take an inventory after one check's journey, or carrying a check after a journey,
+    // how long the checks after it may take: the inventory, or the read, leaves them that, so that each is given
+    // the time it would have been given without it.)
+    "const reserveAfter = (check: (typeof planned)[number]) => planned.slice(planned.indexOf(check) + 1).reduce((sum, later) => sum + defaultLimitMs(later) + PAST_A_CHECK_MS, 0);",
     "limitMs: Math.max(1, Math.min(defaultLimitMs(binding), left)),",
     "const kept: CheckRecord[] = [];",
   ]);
@@ -1866,12 +1871,17 @@ test("the runner is called by one part of the engine and by no run directly, and
   const runnerText = (await readFile(runner, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(runnerText.split("\n").map((line) => line.trim()).filter((line) => /\blookedAt\b|\bafterJourney\b|\bhook\(/.test(line)), [
     'readonly afterJourney?: (record: CheckRecord, lookHere: (<T>(path: string, limitMs: number, look: (page: PageLooked) => Promise<T>) => ReturnType<typeof lookAtPage<T>>) | { readonly notHeld: "journey-value-too-long" | "journey-values-too-many" }) => Promise<void>;',
-    "if (options.afterJourney === undefined) {",
+    // (Since stage 2 of docs/design/READ-AFTER-JOURNEY.md the context is kept for a check after the journey too, and
+    // a check carried out in a journey's context never closes it; and a check after a journey is not carried out
+    // where an inventory is taken after it.)
+    "if (options.afterJourney === undefined && options.readAfter === undefined && opened === undefined) {",
     "if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === \"verified\" || made.outcome === \"failed\")) {",
     "const [hook, released] = [options.afterJourney, options.released];",
     // (Each page there is handed a test of whether a text holds a value the journey used, and not the values; where
     // the values cannot all be held against a page's text, the hook is handed why, and no way to open a page.)
     ".then(() => hook(made, journeyValueIn === undefined ? { notHeld } : (path, limitMs, look) => lookedAt({ journey }, { released, baseUrl: options.baseUrl, path, limitMs, journeyValueIn }, look)))",
+    // (A check after a journey is carried out by nothing where an inventory is taken after the journey: the two are not taken together.)
+    "if (readAfter === undefined || inJourney !== undefined || options.afterJourney !== undefined || released === undefined) return;",
     "return lookedAt({ browser: options.browser }, options, look);",
     "async function lookedAt<T>(",
   ]);
@@ -1883,7 +1893,8 @@ test("the runner is called by one part of the engine and by no run directly, and
     ": async (record, lookHere) => {",
     'if (typeof lookHere !== "function") return void (notTaken = lookHere.notHeld);',
     "await inventory.read(afterJourney.paths, afterJourney.pageLimitMs, until, (path, limitMs) => lookHere(path, limitMs, afterJourney.look));",
-    "const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released, ...(hook === undefined ? {} : { afterJourney: hook }) });",
+    // (Since stage 2 of a check after a journey, with what the runner is handed for that check beside it.)
+    "const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released, ...(hook === undefined ? {} : { afterJourney: hook }), ...(reading === undefined ? {} : { readAfter: reading }) });",
     "await reader.read(options.paths, options.pageLimitMs, until, (path, limitMs) => lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs }, look));",
   ]);
 });

@@ -91,7 +91,10 @@ export const UNVERIFIED_REASONS = [
   "other-host-blocked",
   /** The application sent the browser on to another host from a request to itself. The engine sees that too late to stop it. */
   "redirect-to-other-host",
-  /** A value the check typed is one it expects to read: what is read could be what was typed. */
+  /**
+   * A value the check typed, or one the journey it runs after typed or was answered by its fixture, is one it
+   * expects to read: what is read could be what was typed or answered.
+   */
   "typed-value-is-expected",
   /** A page had something to do on being left, and the engine kept it from doing it. What that was is not known: no verdict. */
   "leave-script-suppressed",
@@ -109,6 +112,18 @@ export const UNVERIFIED_REASONS = [
   "page-error",
   "time-ran-out",
   "engine-error",
+  /**
+   * Of a check carried out after an approved journey, in the browser that journey ran in: the journey did not do
+   * every one of its steps in this run. The check was not carried out. Never a failure.
+   */
+  "journey-not-completed",
+  /**
+   * Of a check carried out after an approved journey: the journey did every step, but the browser it left is not
+   * known to be at rest, its own final readings did not settle, what it sent is not all accounted for, or the
+   * values it used could not all be held to test against this check's. What the application or the browser holds
+   * is not known. The check was not carried out. Never a failure.
+   */
+  "journey-state-unknown",
 ] as const;
 export type UnverifiedReason = (typeof UNVERIFIED_REASONS)[number];
 
@@ -567,7 +582,45 @@ export type CheckOptions = {
    * than are taken from one (`journey-values-too-many`).
    */
   readonly afterJourney?: (record: CheckRecord, lookHere: (<T>(path: string, limitMs: number, look: (page: PageLooked) => Promise<T>) => ReturnType<typeof lookAtPage<T>>) | { readonly notHeld: "journey-value-too-long" | "journey-values-too-many" }) => Promise<void>;
+  /**
+   * FOR THE ONE CHECK CARRIED OUT AFTER THIS CHECK'S JOURNEY (a "read": a binding of format version 2 whose `after`
+   * names this binding at its hash), and for nothing else. Given by the part that gives this file a browser that
+   * can reach nothing but the target, for a journey a read of its set names; acted on only behind tickets
+   * (`released`), and never with `afterJourney`. The design is docs/design/READ-AFTER-JOURNEY.md, sections c and d.
+   *
+   * The journey is carried out by the same code as without it, and its record is made first: its steps, readings,
+   * outcome and reason are those it has without a read. One thing differs: its context is kept after its record,
+   * with a round trip to the browser in place of the closing. Then, when its own time is over and done with:
+   *   - `limitMs` is asked first: how long the read itself may take. Nothing (undefined, or no time): the read is
+   *     not started and has no record, and nothing is waited for.
+   *   - The read is held to every rule a check is held to, and to the rules of a read and its journey (asked again
+   *     here); one that breaks one is refused, as any check.
+   *   - The gate, asked in this sequence, none of it asking what the journey expected: (1) every step of the
+   *     journey done; (2) the browser it left known to be at rest: the closing checks, run again under a limit of
+   *     their own where the journey did not already pass them; (3) its scheduled final readings settled: the last
+   *     two found a value, the same one, and it was drawn in time; (4) `countsAtRest`, the caller's: what the
+   *     checkpoint counted came to rest and accounts for the journey; (5) no value the journey used (its fixture's
+   *     answer, what it typed) is one the read expects to read. The first that does not hold is the read's reason.
+   *   - Then the read is carried out in the journey's context, with a watch of its own made after the journey's,
+   *     and is held to the journey's evidence rules too. It never closes the context: only its own pages.
+   * Its record, whatever it came to, is handed to `recorded`, once, before this returns the journey's.
+   */
+  readonly readAfter?: {
+    readonly binding: Binding | BindingV2;
+    readonly limitMs: () => number | undefined;
+    readonly countsAtRest: (journey: CheckRecord) => Promise<boolean>;
+    readonly recorded: (read: CheckRecord) => void;
+  };
 };
+
+/**
+ * The context of an approved journey, handed by the gate to the check carried out after it, with what of the
+ * journey that check is held to as well: whether a request of the journey's to another host was blocked, and how
+ * many reads its pages gave up. Never handed out of this file.
+ */
+type JourneyOpened = { readonly context: BrowserContext; readonly blockedOtherHost: boolean; readonly readsGivenUp: number };
+/** What the check carried out after a journey is handed in place of a browser: the journey, and the gate. */
+type InJourney = { readonly journey: BindingV2 | undefined; readonly gate: (read: BindingV2) => Promise<JourneyOpened | UnverifiedReason> };
 
 /** Ends a check as unverified. Thrown inside, never out of `carryOutCheck`. */
 class Stop extends Error {
@@ -593,6 +646,8 @@ const second = (binding: Binding | BindingV2): binding is BindingV2 => (binding 
 const hashOf = (binding: Binding | BindingV2): string => (second(binding) ? bindingV2Sha256(binding) : bindingSha256(binding));
 /** Why a check carried out after an approved journey is refused by this runner, whatever else it is. Fixed words. */
 const CARRIED_OUT_ONLY_AFTER_ITS_JOURNEY = "it is carried out only after its journey, in its browser";
+/** Why a check handed to be carried out in a journey's context is refused when it is not one after that journey. Fixed words. */
+const NOT_AFTER_THIS_JOURNEY = "it is not carried out after the journey whose browser it was handed";
 
 /** How long a check may take if the caller sets no limit: its steps and readings at the engine's limits, and the approved settling time. */
 export function defaultLimitMs(binding: Binding | BindingV2): number {
@@ -615,7 +670,27 @@ export function defaultLimitMs(binding: Binding | BindingV2): number {
  * design; everything else is `unverified` with one reason.
  */
 export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord> {
+  return carriedOut(options, undefined);
+}
+
+/**
+ * `carryOutCheck`; or, with `inJourney`, the one check carried out after an approved journey (`readAfter`), in the
+ * context that journey ran in, and nowhere else. Such a check is held to every rule `carryOutCheck` holds a check
+ * to, but for these: it asks for no browser and makes no context (it is handed the journey's by the gate, or it is
+ * not carried out at all, with the gate's reason); it has no setup; its own time starts when the gate has let it
+ * through; it is held to the journey's evidence too (a request of the journey's to another host blocked, a read a
+ * page of the journey gave up); and it never closes the context, only its own pages.
+ */
+async function carriedOut(options: CheckOptions, inJourney: InJourney | undefined): Promise<CheckRecord> {
   const began = now();
+  /**
+   * A journey that ends before its browser is asked for: the check after it, where one is handed, is held to the
+   * gate as after any other journey (it did none of its steps), and is never carried out.
+   */
+  const early = async (made: CheckRecord, journey?: BindingV2): Promise<CheckRecord> => {
+    await readAfterJourney(options, inJourney, { binding: journey, made, givenUp: false, closedAtRest: false });
+    return made;
+  };
   // The shape first, by the version the binding says it is of: nothing reads a field of what is not whole. What
   // says it is of any other version, or of none, is of neither.
   let shaped: { success: true; data: Binding | BindingV2 } | { success: false } | undefined;
@@ -633,7 +708,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     shaped = undefined;
   }
   if (!shaped?.success) {
-    return {
+    return early({
       bindingId: idOf,
       bindingSha256: "",
       outcome: "unverified",
@@ -646,13 +721,13 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       requestsSeen: 0,
       readsGivenUp: 0,
       durationMs: Math.round(now() - began),
-    };
+    });
   }
   // Version 1 is known, and is not carried out: nothing of it is sent to the application. It is a binding of
   // the run all the same, with this record, so that a run that holds one cannot come to "every check verified".
   if (version === 1) {
     const one = shaped.data as Binding;
-    return {
+    return early({
       bindingId: one.id,
       bindingSha256: bindingSha256(one),
       outcome: "unverified",
@@ -664,7 +739,7 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       requestsSeen: 0,
       readsGivenUp: 0,
       durationMs: Math.round(now() - began),
-    };
+    });
   }
   const given: Binding | BindingV2 = shaped.data;
   // The fields both versions have, read as those of version 1: what is of version 2 alone is read from `given`.
@@ -675,6 +750,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
   };
   const record = (rest: Pick<CheckRecord, "outcome" | "reason" | "refused" | "contradictionSeen" | "expected" | "observedValue" | "finalReadings" | "stepsDone" | "writesCounted" | "requestsSeen" | "readsGivenUp" | "lastWriteAfterMs">): CheckRecord => ({ ...base, ...rest, durationMs: Math.round(now() - began) });
   const nothing = { contradictionSeen: false, finalReadings: [], stepsDone: 0, writesCounted: 0, requestsSeen: 0, readsGivenUp: 0 } as const;
+  /** This binding as the journey a check after it is held to, where it is of version 2. */
+  const asJourney = second(given) ? given : undefined;
 
   // Against the criteria text first: a binding for another text is not looked at further.
   const againstText = typeof options.criteria === "string" ? criteriaProblems(binding, options.criteria) : ["no criteria text was given"];
@@ -683,13 +760,22 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // Version 2: its own rules, and that the text shown to the approver is the text this engine renders for the
     // binding and the criteria. Nothing of version 2 is carried out on less.
     for (const problem of FORMAT_2.problems(given, typeof options.criteria === "string" ? options.criteria : undefined)) if (!refused.includes(problem)) refused.push(problem);
-    // A check that is carried out only after an approved journey, in the browser that journey ran in (its field
-    // `after`), is never carried out by itself or in a new browser, and this runner carries none out with its
-    // journey: it is refused here, whatever else it is, before the browser is asked for. So nothing of it reaches
-    // the application: no fixture is called, no context is made, no request is sent.
-    if (given.after !== undefined) refused.push(CARRIED_OUT_ONLY_AFTER_ITS_JOURNEY);
+    if (inJourney === undefined) {
+      // A check that is carried out only after an approved journey, in the browser that journey ran in (its field
+      // `after`), is never carried out by itself or in a new browser: handed here without its journey's context,
+      // it is refused, whatever else it is, before the browser is asked for. So nothing of it reaches the
+      // application: no fixture is called, no context is made, no request is sent. (It is carried out only as
+      // `readAfter` of its journey, below.)
+      if (given.after !== undefined) refused.push(CARRIED_OUT_ONLY_AFTER_ITS_JOURNEY);
+    } else {
+      // Handed in a journey's context: it is a check after that very journey, by its id and hash, and stands with
+      // it by the rules of a read and its journey (the rules of their set, asked again of the two of them here).
+      const setRules = FORMAT_2.setProblems;
+      const ofThePair = given.after === undefined || inJourney.journey === undefined || setRules === undefined ? [NOT_AFTER_THIS_JOURNEY] : setRules([inJourney.journey, given]);
+      for (const problem of ofThePair) if (!refused.includes(problem)) refused.push(problem);
+    }
   }
-  if (refused.length > 0) return record({ outcome: "unverified", reason: "binding-refused", refused, ...nothing });
+  if (refused.length > 0) return early(record({ outcome: "unverified", reason: "binding-refused", refused, ...nothing }), asJourney);
   /** Version 2: how long a page is given, after its load, to show its value. Version 1 has none. */
   const drawMs = second(given) ? given.drawing.within * 1_000 : undefined;
   const expected = expectedInUnit(binding.expected.value, binding.observation.unit)!;
@@ -700,10 +786,19 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("not a web address");
     origin = url.origin;
   } catch {
-    return record({ outcome: "unverified", reason: "setup-failed", expected, ...nothing });
+    return early(record({ outcome: "unverified", reason: "setup-failed", expected, ...nothing }), asJourney);
   }
 
-  const deadline = began + (options.limitMs ?? defaultLimitMs(given));
+  // A check carried out after a journey: the gate. Where it does not let the check through, the check is not
+  // carried out, and its record says why; where it does, the check is handed the journey's context, and its own
+  // time starts now.
+  let opened: JourneyOpened | undefined;
+  if (inJourney !== undefined) {
+    const gate = second(given) ? await inJourney.gate(given).catch((): UnverifiedReason => "journey-state-unknown") : "journey-state-unknown";
+    if (typeof gate === "string") return record({ outcome: "unverified", reason: gate, expected, ...nothing });
+    opened = gate;
+  }
+  const deadline = (opened === undefined ? began : now()) + (options.limitMs ?? defaultLimitMs(given));
   let givenUp = false;
   const inTime = () => {
     // A check that has been given up does nothing more to the application.
@@ -722,6 +817,12 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
    */
   const journeyValues = new Set<string>();
   let journeyValuesAll = true;
+  /**
+   * Whether the closing checks passed in the body: every page closed as the engine closes its own, everything sent
+   * accounted for, a round trip to the browser, nothing in flight, nothing gone wrong, no leave script kept from
+   * running. Asked by the gate of a check after this journey, which runs them again where they did not pass here.
+   */
+  let closedAtRest = false;
   const body = async (): Promise<CheckRecord> => {
   try {
     // A language or a time zone that is not one: found before anything is asked of the application.
@@ -731,33 +832,41 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     } catch {
       throw new Stop("setup-failed");
     }
-    // 0. The browser, if it is still to be had. Without it nothing is asked of the application, the setup included.
-    let browser: Browser;
-    try {
-      browser = typeof options.browser === "function" ? await options.browser() : options.browser;
-    } catch {
-      throw new Stop("browser-not-had");
-    }
-    inTime();
-    // 1. Setup. The fixture call is made from here, outside any browser context: nothing it sets is carried into one.
     let fixtureAnswer: Record<string, unknown> | undefined;
-    if (binding.setup.kind === "fixture") fixtureAnswer = await callFixture(origin, binding.setup, fixtureKey(options.runId, given), deadline);
-    const answered = valuesOf(fixtureAnswer);
-    if (answered === undefined) journeyValuesAll = false;
-    else for (const value of answered) journeyValues.add(value);
+    if (opened === undefined) {
+      // 0. The browser, if it is still to be had. Without it nothing is asked of the application, the setup included.
+      let browser: Browser;
+      try {
+        browser = typeof options.browser === "function" ? await options.browser() : options.browser;
+      } catch {
+        throw new Stop("browser-not-had");
+      }
+      inTime();
+      // 1. Setup. The fixture call is made from here, outside any browser context: nothing it sets is carried into one.
+      if (binding.setup.kind === "fixture") fixtureAnswer = await callFixture(origin, binding.setup, fixtureKey(options.runId, given), deadline);
+      const answered = valuesOf(fixtureAnswer);
+      if (answered === undefined) journeyValuesAll = false;
+      else for (const value of answered) journeyValues.add(value);
 
-    // 2. A browser context with nothing stored, set as the approver saw the application.
-    await registerEngine();
-    try {
-      context = await browser.newContext({ locale: binding.locale, timezoneId: binding.timezone, serviceWorkers: "block", viewport: { width: 1280, height: 720 } });
-    } catch {
-      throw new Stop("setup-failed");
-    }
-    if (givenUp) {
-      // Given up while the browser was still making the context: it is closed here, since nobody else will.
-      await context.close().catch(() => {});
-      context = undefined;
-      throw new Stop("time-ran-out");
+      // 2. A browser context with nothing stored, set as the approver saw the application.
+      await registerEngine();
+      try {
+        context = await browser.newContext({ locale: binding.locale, timezoneId: binding.timezone, serviceWorkers: "block", viewport: { width: 1280, height: 720 } });
+      } catch {
+        throw new Stop("setup-failed");
+      }
+      if (givenUp) {
+        // Given up while the browser was still making the context: it is closed here, since nobody else will.
+        await context.close().catch(() => {});
+        context = undefined;
+        throw new Stop("time-ran-out");
+      }
+    } else {
+      // After a journey: no browser is asked for, and there is no setup. The context is the journey's, as the
+      // journey left it, and is never closed here. (Its setup was refused above unless it is a new browser's, which
+      // it is not here: it is the journey's, as the approver was shown.)
+      inTime();
+      context = opened.context;
     }
     const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1), () => void (progress.readsGivenUp += 1));
     watching = watch;
@@ -921,8 +1030,9 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // A number longer than a result may carry is none the engine counts: the check says nothing (never errors the run).
     // (None can be read: a reading of more than LEGIBLE.mostLetters letters is not displayed. This holds if that changes.)
     if (stood.length > CHECK_LIMITS.longestNumber) throw new Stop("reading-not-a-number");
-    // What the page showed may be the engine's own doing, if the engine kept the page from another host.
-    if (contradicted && watch.blockedOtherHost) throw new Stop("other-host-blocked");
+    // What the page showed may be the engine's own doing, if the engine kept the page from another host. After a
+    // journey, a page of the journey's too: the rule a single check is held to, over everything in its context.
+    if (contradicted && (watch.blockedOtherHost || opened?.blockedOtherHost === true)) throw new Stop("other-host-blocked");
     if (verified || contradicted) {
       // And it may be what a page shows before it has drawn its value, or before it corrects it. One more reading
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
@@ -939,15 +1049,19 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
       if (held[0] !== expected || (!other && held[1] !== expected)) progress.contradictionSeen = true;
       if (held[0] !== stood || held[1] !== stood) throw new Stop("final-readings-disagree");
     }
+    // After a journey, not before every write a page was kept from sending is over (see `heldOver`): a page closed
+    // while one is not could have it let go without the engine's mark, and the journey would lose its verdict for it.
+    if (opened !== undefined) await heldOver(watch, deadline + CHECK_LIMITS.graceMs);
     // Every page still open, one the application opened itself included, is closed as the engine closes its own.
     for (const page of context.pages()) await closeByEngine(watch, page);
     // Nothing is open now, so nothing new is sent. What was sent and is not yet accounted for (a request that
     // failed a moment ago, whose reason is still being found out) is waited for: no verdict is given over it.
     await allAccounted(watch, deadline);
     sound();
-    // With a page inventory to be taken after this journey, the context is kept for it, and closed once that is
-    // over (below). It has no page and nothing in flight here: closing it now would change nothing that follows.
-    if (options.afterJourney === undefined) {
+    // With a page inventory, or a check, to be taken after this journey, the context is kept for it, and closed once
+    // that is over (below). It has no page and nothing in flight here: closing it now would change nothing that
+    // follows. A check carried out after a journey never closes the journey's context.
+    if (options.afterJourney === undefined && options.readAfter === undefined && opened === undefined) {
       await context.close();
       context = undefined;
     } else {
@@ -960,6 +1074,8 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
     // The engine kept a page from what it had registered to do on being left. Whatever that was, it was not done.
     if (watch.leaveSuppressed) throw new Stop("leave-script-suppressed");
+    // The closing checks have passed: the browser is at rest. (The gate of a check after this journey asks this.)
+    closedAtRest = true;
     // What the observation showed is reported with a verdict and only with one: the value it stands on, read at
     // every final reading and held through the hold.
     if (verified) return record({ outcome: "verified", expected, observedValue: stood, ...progress });
@@ -967,13 +1083,18 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // numbers shows what it shows without them. That is something not observed, and is never a failure. Asked
     // here, when every page is closed and everything it sent is accounted for: the held reading included. Any
     // read given up anywhere in the check counts: what one page gave up, a later page may show the lack of.
-    if (contradicted && progress.readsGivenUp > 0) throw new Stop("read-given-up");
+    // (After a journey, a read a page of the journey's gave up counts as well.)
+    if (contradicted && progress.readsGivenUp + (opened?.readsGivenUp ?? 0) > 0) throw new Stop("read-given-up");
     if (contradicted) return record({ outcome: "failed", expected, observedValue: stood, ...progress });
     throw new Stop("final-readings-disagree");
   } catch (error) {
     // Past its time limit, whatever stopped a check may only have been the limit: an action of the browser cut short.
     // Pages left open by a check that stopped early are closed as any other: with their script off.
-    if (context && watching && !givenUp) for (const page of context.pages()) await closeByEngine(watching, page).catch(() => {});
+    if (context && watching && !givenUp) {
+      // (After a journey, not before every write a page was kept from sending is over: as above.)
+      if (opened !== undefined) await heldOver(watching, deadline + CHECK_LIMITS.graceMs);
+      for (const page of context.pages()) await closeByEngine(watching, page).catch(() => {});
+    }
     const reason: UnverifiedReason = !(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason;
     return record({ outcome: "unverified", reason, expected, ...progress });
   }
@@ -1006,14 +1127,149 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
         .then(() => hook(made, journeyValueIn === undefined ? { notHeld } : (path, limitMs, look) => lookedAt({ journey }, { released, baseUrl: options.baseUrl, path, limitMs, journeyValueIn }, look)))
         .catch(() => {});
     }
+    // The one check carried out after this journey, where one is handed (`readAfter`): held to the gate, and
+    // carried out in this context if the gate lets it through. Whatever comes of it is not the journey's: its
+    // record is made, and is what is returned.
+    await readAfterJourney(options, inJourney, { binding: asJourney, made, givenUp, closedAtRest, ...(context === undefined || watching === undefined ? {} : { left: { context, watch: watching, valuesAll: journeyValuesAll, values: journeyValues, readsGivenUp: () => progress.readsGivenUp } }) });
     return made;
   } finally {
     clearTimeout(timer);
     const closing = context;
-    if (closing) await Promise.race([closing.close().catch(() => {}), sleep(CHECK_LIMITS.graceMs)]);
+    // A check carried out after a journey closes the pages it opened, given up or not, and never the context: the
+    // journey closes that, once the check is over.
+    if (closing) await Promise.race([opened === undefined ? closing.close().catch(() => {}) : Promise.all(closing.pages().map((page) => page.close().catch(() => {}))), sleep(CHECK_LIMITS.graceMs)]);
     // Whatever the given-up body still does, it does to a closed context, and what it throws is nobody's.
     void run.catch(() => {});
   }
+}
+
+// ---- a check carried out after an approved journey -----------------------------
+
+/** What a journey left, as the check carried out after it (`readAfter`) is held to it. */
+type JourneyLeft = {
+  /** The journey, where it is a binding of version 2. */
+  readonly binding: BindingV2 | undefined;
+  readonly made: CheckRecord;
+  readonly givenUp: boolean;
+  /** Whether the closing checks passed in the journey's body. */
+  readonly closedAtRest: boolean;
+  /**
+   * Where the journey had a context: it, the journey's watch, the values it used (every value of its fixture's
+   * answer and every text it typed, and whether those could all be held), and how many reads its pages have given
+   * up by now.
+   */
+  readonly left?: { readonly context: BrowserContext; readonly watch: Watch; readonly valuesAll: boolean; readonly values: ReadonlySet<string>; readonly readsGivenUp: () => number };
+};
+
+/**
+ * The reasons a journey's record can give that say the browser it left is not known to be at rest, whatever the
+ * closing checks find when they are run again (docs/design/READ-AFTER-JOURNEY.md, the table of c): a check after
+ * such a journey is `journey-state-unknown`.
+ */
+const NOT_LEFT_AT_REST = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed"] as const satisfies readonly UnverifiedReason[];
+
+/** What a check carried out after a journey is handed in place of a browser. It is never asked for: the context is the journey's. */
+const NO_BROWSER = (): Promise<Browser> => Promise.reject(new Error("a check carried out after a journey has no browser of its own"));
+
+/**
+ * The check carried out after a journey (`readAfter`), once the journey's record is made and its time is over and
+ * done with. Nothing here is the journey's, and nothing here throws. Only for a journey (a check carried out after
+ * one has none after it), never beside an inventory after the journey, and only behind tickets: otherwise nothing
+ * is done and the read has no record.
+ */
+async function readAfterJourney(options: CheckOptions, inJourney: InJourney | undefined, journey: JourneyLeft): Promise<void> {
+  const readAfter = options.readAfter;
+  const released = options.released;
+  if (readAfter === undefined || inJourney !== undefined || options.afterJourney !== undefined || released === undefined) return;
+  try {
+    // Asked first: how long the read itself may take. With nothing left it is not started, has no record (it is
+    // unverified, as not carried out), and nothing is waited for.
+    const limitMs = readAfter.limitMs();
+    if (limitMs === undefined || !Number.isFinite(limitMs) || !(limitMs > 0)) return;
+    const read = await carriedOut(
+      { browser: NO_BROWSER, released, baseUrl: options.baseUrl, runId: options.runId, binding: readAfter.binding, criteria: options.criteria, limitMs },
+      { journey: journey.binding, gate: (read) => gateAfter(journey, read, readAfter.countsAtRest) },
+    );
+    readAfter.recorded(read);
+  } catch {
+    // What threw here has no record: the read is unverified, as not carried out.
+  }
+}
+
+/**
+ * The gate a check carried out after a journey is held to (docs/design/READ-AFTER-JOURNEY.md, section c), asked in
+ * this sequence; the first that does not hold is the check's reason, and it is not carried out. None of it asks
+ * what the journey expected or whether it saw it: only what it did, what it left, and whether its own readings
+ * settled. Where all of it holds, the check is handed the journey's context, with what of the journey it is held
+ * to as well.
+ */
+async function gateAfter(journey: JourneyLeft, read: BindingV2, countsAtRest: (journey: CheckRecord) => Promise<boolean>): Promise<JourneyOpened | UnverifiedReason> {
+  const { made, binding, left } = journey;
+  // The browser could not be had: nothing was asked of the application.
+  if (made.reason === "browser-not-had") return "browser-not-had";
+  // 1. Every step done. A `see` that is not met stops the journey at that step, so every condition it sees was
+  // observed to hold, in this run, in this context.
+  if (binding === undefined || made.stepsDone !== binding.steps.length) return "journey-not-completed";
+  // 2. The browser it left known to be at rest: not if it was given up, or its record says something was still
+  // open, in flight or wrong (or the time ran out, or the engine erred); and the closing checks, run again where
+  // they did not pass in its body, under a limit of their own.
+  if (journey.givenUp || left === undefined || (made.reason !== undefined && (NOT_LEFT_AT_REST as readonly string[]).includes(made.reason))) return "journey-state-unknown";
+  if (!journey.closedAtRest && !(await restAgain(left.context, left.watch))) return "journey-state-unknown";
+  // 3. Its own final readings settled, whatever their value.
+  if (!readingsSettled(made, binding.settling.readings)) return "journey-state-unknown";
+  // 4. What the checkpoint counted came to rest, and accounts for the journey: the caller's to ask.
+  if (!(await countsAtRest(made).catch(() => false))) return "journey-state-unknown";
+  // 5. No value the journey used is one the check expects to read. Values that could not all be held: not known.
+  if (!left.valuesAll) return "journey-state-unknown";
+  if (holdsReadValue(left.values, read)) return "typed-value-is-expected";
+  return { context: left.context, blockedOtherHost: left.watch.blockedOtherHost, readsGivenUp: left.readsGivenUp() };
+}
+
+/**
+ * The closing checks, run again on a journey's context once its record is made, where they did not pass in its
+ * body: every page closed as the engine closes its own, everything sent accounted for, a round trip to the
+ * browser, nothing in flight, nothing gone wrong, no leave script kept from running. Under a limit of their own,
+ * `CHECK_LIMITS.restMs` (the bound `allAccounted` already has), and given up one grace past it: the journey's own
+ * timer is over, and neither closing a page nor waiting for it to settle takes a deadline. Whether all passed.
+ */
+async function restAgain(context: BrowserContext, watch: Watch): Promise<boolean> {
+  const deadline = now() + CHECK_LIMITS.restMs;
+  const checks = (async () => {
+    for (const page of context.pages()) await closeByEngine(watch, page);
+    await allAccounted(watch, deadline);
+    await context.cookies("http://round-trip.invalid/").catch(() => {});
+    return watch.inFlight.size === 0 && watch.wrong === undefined && !watch.leaveSuppressed;
+  })().catch(() => false);
+  let timer: NodeJS.Timeout | undefined;
+  const outOfTime = new Promise<boolean>((resolve) => void (timer = setTimeout(() => resolve(false), CHECK_LIMITS.restMs + CHECK_LIMITS.graceMs)));
+  try {
+    return await Promise.race([checks, outOfTime]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Whether a journey's own final readings settled, whatever their value: of its scheduled final readings (the first
+ * `readings` of them; the hold after them is taken only on the way to a verdict, and so depends on what it
+ * expected), the last two both found a value, and the same one, and its record does not say a value was not drawn
+ * in time. Two equal values before a reading that found none are not settled: the element may have gone.
+ */
+function readingsSettled(made: CheckRecord, readings: number): boolean {
+  if (made.reason === "not-drawn-in-time") return false;
+  const scheduled = made.finalReadings.slice(0, readings);
+  const [before, last] = [scheduled[readings - 2], scheduled[readings - 1]];
+  return readings >= 2 && scheduled.length === readings && before?.value !== undefined && last?.value !== undefined && before.value === last.value;
+}
+
+/**
+ * Whether a value a journey used is one a check after it expects to read (its expected value, or a `see` value of
+ * its own), by the rule a value of a fixture's answer is held to where a check types it (`holdsValue`, "made": only
+ * a number standing by itself counts).
+ */
+function holdsReadValue(values: ReadonlySet<string>, read: BindingV2): boolean {
+  const expectedOnes = [[read.expected.value, expectedInUnit(read.expected.value, read.observation.unit)] as const, ...read.steps.flatMap((step) => (step.kind === "see" ? [[step.expected.value, expectedInUnit(step.expected.value, step.reading.unit)] as const] : []))];
+  return [...values].some((text) => expectedOnes.some(([value, spelled]) => holdsValue(text, value, spelled, "made")));
 }
 
 // ---- a page looked at, with nothing done in it ---------------------------------

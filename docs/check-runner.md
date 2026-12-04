@@ -29,15 +29,16 @@ that the number was displayed without interruption between them. A reading
 that is not clean is `not-drawn-in-time`, or, where its last sample found no
 number, what that sample found.
 
-A binding of version 2 with `after` (a check carried out only after an
-approved journey, in the browser that journey ran in) is not carried out by
-this runner: it is `unverified`, reason `binding-refused`, with the problem
-"it is carried out only after its journey, in its browser", whatever else is
-wrong with it. That record is made before the browser is asked for, so no
-fixture is called, no context is made and nothing is sent to the
-application. The journey it names, in the same set, is carried out as any
-check is. ([design/BINDING-FORMAT-V2.md](design/BINDING-FORMAT-V2.md), "What
-changes in a binding".)
+A binding of version 2 with `after` (a "read": a check carried out only
+after an approved journey, in the browser that journey ran in) is carried
+out only with its journey, as below ("A check carried out after an approved
+journey"). Handed to the runner by itself, it is `unverified`, reason
+`binding-refused`, with the problem "it is carried out only after its
+journey, in its browser", whatever else is wrong with it. That record is
+made before the browser is asked for, so no fixture is called, no context is
+made and nothing is sent to the application.
+([design/BINDING-FORMAT-V2.md](design/BINDING-FORMAT-V2.md), "What changes
+in a binding".)
 
 ## What it does
 
@@ -274,6 +275,106 @@ The owner's rule for any later relaxation (23 November 2026): it must not
 be a general way to ignore application activity that may matter. It has to
 be explicitly approved, narrowly scoped, and fail closed whenever ignoring
 the activity could invalidate the check. No such setting exists yet.
+
+## A check carried out after an approved journey
+
+Since stage 2 of [design/READ-AFTER-JOURNEY.md](design/READ-AFTER-JOURNEY.md)
+(Option F). A read names its journey, in the same signed set, by its id and
+its hash; a set holds at most one read per journey, and the set rules of
+format 2 refuse anything else before the run is claimed.
+
+**Carried out with its journey, once.** What carries a run's approved checks
+out (`remote/approved-run.ts`) passes over a read wherever the loop reaches
+it, whatever the order of the ids, and hands it to the one call that carries
+its journey out (`readAfter`). That call carries the journey out exactly as
+without it, makes the journey's record first, and then, in the same isolated
+browser context, the read; it gives back one record for each, the journey's
+kept first. Nothing carries a journey out twice, and the fixture is called
+once, by the journey, with a key made from the run's id and the journey's
+hash: each run is a new synthetic customer.
+
+**The gate.** The read is carried out only if all of these hold, asked in
+this order; the first that does not is its reason. None of it asks what the
+journey expected or whether it saw it.
+
+1. Every step of the journey was done. Otherwise `journey-not-completed`.
+2. The browser it left is known to be at rest: not given up, its record not
+   `time-ran-out`, `engine-error`, `page-not-at-rest`, `uncounted-write`,
+   `request-failed`, `error-answer`, `page-error`,
+   `redirect-to-other-host` or `leave-script-suppressed`; and the closing
+   checks (every page closed as the engine closes its own, everything sent
+   accounted for, a round trip to the browser, nothing in flight, nothing
+   gone wrong, no leave script kept from running) passed. Where the journey
+   stopped before them (a final reading that found no value, a contradiction
+   that disagreed), they are run again after its record is made, under a
+   limit of their own (`CHECK_LIMITS.restMs`, given up one grace later).
+3. The journey's own scheduled final readings settled, whatever their value:
+   the last two both found a value, the same one, and the record does not
+   say `not-drawn-in-time`. [0, 100, 100] and [0, 50, 50] are both settled;
+   [100, 100, none] is not.
+4. What the checkpoint counted came to rest (`JOURNEY_QUIET.mostMs`) and
+   accounts for the journey (`notAccounted` finds nothing).
+5. No value the journey used (every string and number of its fixture's
+   answer, and what it typed) is the read's expected value or one of its
+   own `see` values, by the rule for a typed fixture value (a number
+   standing by itself). A match is `typed-value-is-expected`; values that
+   could not all be held (more than 1,000, or nested deeper than 16) are
+   `journey-state-unknown`.
+
+Items 2 to 4 failing are `journey-state-unknown`. A journey whose browser
+could not be had leaves its read `browser-not-had`; a read with no record
+(the run's time was over before its journey, or no time was left for it) is
+`not-carried-out`. A journey that was verified, failed, or unverified for
+anything else (`final-readings-disagree`, `read-given-up`,
+`other-host-blocked`, an element missing at an earlier reading) has its read
+carried out.
+
+**The read makes no write and has no setup.** It is handed the journey's
+context, makes no browser and calls no fixture. Its watch is made after the
+journey's, with its own lists (a read lists no background request and
+tolerates an error only for a `GET` or a `HEAD`), and the browser library
+asks the route made last first: the journey's lists decide nothing during
+the read. Any request to the target that is not a `GET` or a `HEAD` is held
+before it is sent, never reaches the application, and ends the read
+`uncounted-write` (tests hold a request by script, a form submitted by
+script, a beacon, a request that outlives its page, and a beacon as the page
+is left or unloaded). Requests to other hosts are blocked. It closes only
+its own pages, whether it ends or is given up; the journey closes the
+context once the read is over.
+
+**The journey's evidence carries over.** A read that would fail is
+`other-host-blocked` if a request of the journey's to another host was
+blocked, and `read-given-up` if a page of the journey gave up a read of its
+own, as well as for its own. (The read's record counts its own reads given
+up; the rule counts both.)
+
+**Time.** The read is given no more of the run's time than leaves every
+check carried after it that check's own limit and `PAST_A_CHECK_MS`, as an
+inventory after a journey is: a check after it is given what it would have
+been given without it. From what is left when the journey is over, the gate
+and the endings are taken off (`CHECK_LIMITS.restMs` and a grace, the wait
+for the counts, three graces: `readAfterMs`), and no more than the read's own
+limit is given. Its own time starts once the gate has let it through. With
+nothing left it is not started and has no record.
+
+**Accounting.** The read's window starts at the counts the gate found at
+rest and runs to the browser's end; the read is held to it, and its
+`network` is that window. The journey is held to everything counted, less
+the window where the window accounts for itself. A window that does not
+cannot be told to be the read's and not a late request of the journey's: it
+stays on the journey too, which can lose its verdict for it
+(`request-not-accounted`), never gain one.
+
+**Reasons.** Two reasons are added, both unverified and neither able to
+become a verdict: `journey-not-completed` and `journey-state-unknown`. The
+description of `typed-value-is-expected` is widened to a value the journey
+typed or was answered by its fixture. The result format does not change: a
+read is listed as any check.
+
+**With an inventory after a journey.** Refused: `run-remote` refuses
+`--inventory-after` in a run whose signed sets hold any read, before the run
+is claimed, and the run refuses it again as it starts. An inventory is taken
+in a run of its own.
 
 ## Gates before activation
 

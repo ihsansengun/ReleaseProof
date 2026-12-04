@@ -20,14 +20,14 @@ import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import { Binding } from "../src/remote/binding.ts";
 import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
-import { carryOutCheck, CHECK_LIMITS, UNVERIFIED_REASONS } from "../src/remote/check.ts";
+import { carryOutCheck, CHECK_LIMITS, fixtureKey, UNVERIFIED_REASONS } from "../src/remote/check.ts";
 import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
-import { afterJourneyMs, carryOutProtectedCheck, notAccounted, type NetworkCounts, type ProtectedCheckOptions, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
+import { afterJourneyMs, carryOutProtectedCheck, notAccounted, readAfterMs, type NetworkCounts, type ProtectedCheckOptions, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
 import { afterJourneyInventory, type InventoryPage } from "../src/remote/inventory.ts";
 import { comparedForm, JOURNEY_VALUE_LONGEST, journeyValueTest } from "../src/remote/journey-values.ts";
 import { sha256Hex } from "../src/remote/request.ts";
-import { pairOf } from "./read-after-journey-pair.ts";
+import { pairOf, sealed } from "./read-after-journey-pair.ts";
 
 const can = namespaceCommand() !== undefined;
 const required = process.env.RELEASEPROOF_REQUIRE_ISOLATION === "1";
@@ -1277,6 +1277,379 @@ describe("a check in the browser that can reach nothing but the target", { skip:
   });
 });
 
+// ---- a check carried out after an approved journey, in the journey's browser (stage 2) ----
+
+/**
+ * What the stand-in application for a journey and the check after it holds and was asked: the journey's balance
+ * and count, the stars the purchase makes, every request by method and path, every key a fixture was called with,
+ * and how many times the account page was asked for since the purchase (1 for the journey's last step, 2 to 4 for
+ * its final readings, 5 for the hold before a verdict).
+ */
+type PairLedger = { balance: number; count: number; stars: number; requests: string[]; keys: string[]; since: number };
+type PairExtra = {
+  /** What the fixture answers. */
+  fixture?: unknown;
+  purchase?: (ledger: PairLedger) => void;
+  /** The balance the account page shows (undefined: none is shown), as it is asked for. */
+  balance?: (ledger: PairLedger) => string | undefined;
+  /** More of the account page, the journey's. */
+  account?: (ledger: PairLedger) => string;
+  /** More of the stars page, which the journey sees before its purchase and the check after it reads after it. */
+  stars?: (ledger: PairLedger) => string;
+  more?: (key: string, request: IncomingMessage, response: ServerResponse, ledger: PairLedger) => boolean;
+};
+/**
+ * The stand-in: an account page with a balance and a count, a page to buy on, a purchase that adds 100, counts one,
+ * makes the stars 129 and hands the browser a cookie, and a page of stars. After the purchase the stars page asks a
+ * browser without the cookie to sign in: so the check after the journey reads its value only in the journey's
+ * browser. A fixture whose key is kept.
+ */
+async function pairApp(extra: PairExtra = {}): Promise<{ baseUrl: string; server: Server; ledger: PairLedger }> {
+  const ledger: PairLedger = { balance: 0, count: 0, stars: 0, requests: [], keys: [], since: 0 };
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => void chunks.push(chunk));
+    request.on("end", () => {
+      const key = `${request.method} ${(request.url ?? "/").split("?")[0]}`;
+      ledger.requests.push(key);
+      if (key === `GET /${TOKEN}/account` && ledger.count > 0) ledger.since += 1;
+      const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(`<html><body style="margin:0">${body}</body></html>`);
+      if (extra.more?.(key, request, response, ledger)) return;
+      if (key === `POST /${TOKEN}/fixture`) {
+        try {
+          ledger.keys.push(String((JSON.parse(Buffer.concat(chunks).toString("utf8")) as { key: unknown }).key));
+        } catch {
+          ledger.keys.push("(not read)");
+        }
+        return void response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(extra.fixture ?? { ready: "yes" }));
+      }
+      if (key === `GET /${TOKEN}/account`) {
+        const balance = extra.balance === undefined ? String(ledger.balance) : extra.balance(ledger);
+        return void html(`${balance === undefined ? "" : `<p data-testid="balance">${balance}</p>`}<p data-testid="count">${ledger.count}</p>${extra.account?.(ledger) ?? ""}`);
+      }
+      if (key === `GET /${TOKEN}/buy`) return void html(`<button onclick="fetch('/${TOKEN}/purchase', { method: 'POST' })">Buy</button>`);
+      if (key === `POST /${TOKEN}/purchase`) {
+        (extra.purchase ?? ((held) => void ((held.balance += 100), (held.count += 1), (held.stars = 129))))(ledger);
+        return void response.writeHead(200, { "content-type": "application/json", "set-cookie": "bought=yes; Path=/; HttpOnly; SameSite=Strict" }).end('{"ok":true}');
+      }
+      if (key === `GET /${TOKEN}/stars`) {
+        const bought = /(^|;\s*)bought=yes(;|$)/.test(request.headers.cookie ?? "");
+        if (ledger.count > 0 && !bought) return void html('<p data-testid="sign-in">Please sign in</p>');
+        return void html(`<p data-testid="count">${ledger.count}</p><p data-testid="stars">${ledger.stars}</p>${extra.stars?.(ledger) ?? ""}`);
+      }
+      response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server, ledger };
+}
+/**
+ * The pair, as an approver would have signed it, for the stand-in: the journey sees the count, the balance and the
+ * stars at nothing (the stars on their own page), buys, and sees the count at one; its value is the balance, 100.
+ * The check after it sees the count at one and reads the stars, 129, on the stars page.
+ */
+function pairHere() {
+  const pair = pairOf({ prefix: `/${TOKEN}` });
+  const onStars = (id: string) => ({ ...pair.reading(id), path: `/${TOKEN}/stars` });
+  const journey = sealed(pair.journeyRaw((binding) => void ((binding.steps as unknown[])[2] = { kind: "see", reading: onStars("stars"), expected: { from: "literal", value: "0" } })), pair.criteria);
+  const readOf = (change: (binding: Record<string, unknown>) => void = () => {}, of: BindingV2 = journey) =>
+    sealed(
+      pair.readRaw((binding) => {
+        binding.steps = [{ kind: "see", reading: onStars("count"), expected: { from: "literal", value: "1" } }];
+        binding.observation = onStars("stars");
+        change(binding);
+      }, of),
+      pair.criteria,
+    );
+  return { criteria: pair.criteria, journey, read: readOf(), readOf, other: pair.journey };
+}
+/**
+ * The journey carried out, with the check after it handed as `readAfter` (or, with `read: null`, alone), against
+ * the stand-in: the journey's record, the read's (where one was made), and what the application holds and was asked.
+ */
+async function pairCarried(extra: PairExtra = {}, how: { runId?: string; read?: BindingV2 | null; timeLeftMs?: () => number; limitMs?: number } = {}) {
+  const { baseUrl, server, ledger } = await pairApp(extra);
+  try {
+    const pair = pairHere();
+    const read = how.read === undefined ? pair.read : how.read;
+    const made = await carryOutProtectedCheck({
+      baseUrl,
+      runId: how.runId ?? "run-1",
+      binding: pair.journey,
+      criteria: pair.criteria,
+      ...(how.limitMs === undefined ? {} : { limitMs: how.limitMs }),
+      ...(read === null ? {} : { readAfter: { binding: read, timeLeftMs: how.timeLeftMs ?? (() => Number.POSITIVE_INFINITY) } }),
+    });
+    const { readAfter, ...journey } = made;
+    // What was asked of the stars page after the purchase: the check after the journey's, and nobody else's.
+    const purchase = ledger.requests.indexOf(`POST /${TOKEN}/purchase`);
+    const readAsked = purchase === -1 ? [] : ledger.requests.slice(purchase).filter((request) => request === `GET /${TOKEN}/stars`);
+    return { journey: journey as ProtectedCheckRecord, read: readAfter, ledger, baseUrl, readAsked, pair, made };
+  } finally {
+    await close(server);
+  }
+}
+/** Sends one request the engine never let go to the checkpoint of the check under way, from the stand-in, as it answers `request`. */
+const unmarkedFrom = (request: IncomingMessage) => unmarkedToCheckpoint(`http://${request.headers.host}`);
+
+describe("a check carried out after an approved journey, in the browser the journey ran in", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
+  test("the journey makes its one purchase, and the check after it reads in the journey's browser and is verified: each record held to its own counts, and the journey's what it is without it", async () => {
+    const [processes, written] = [started(), leftBehind().length];
+    const both = await pairCarried();
+    const alone = await pairCarried({}, { read: null });
+    assert.deepEqual([both.journey.outcome, both.journey.observedValue], ["verified", "100"], JSON.stringify(both.journey));
+    assert.deepEqual([both.read?.outcome, both.read?.reason, both.read?.observedValue, both.read?.bindingId], ["verified", undefined, "129", "pair-read"], JSON.stringify(both.read));
+    // One fixture call, one purchase: the journey's. The check after it called no fixture and wrote nothing.
+    assert.deepEqual([both.ledger.keys.length, both.ledger.requests.filter((request) => request.startsWith("POST ")).length], [1, 2]);
+    // It read the stars only in the journey's browser: a browser without the journey's cookie is asked to sign in.
+    assert.ok(both.readAsked.length >= 2);
+    // Each is held to its own counts: the check after the journey to its window, the journey to the rest. Every
+    // request that reached the application from the browser went through the checkpoint (the fixture is called from
+    // outside it), and none is unaccounted.
+    assert.ok(both.read!.network && both.journey.network);
+    assert.deepEqual(butOrdinary(both.read!.network), NONE);
+    assert.deepEqual(butOrdinary(both.journey.network), NONE);
+    assert.ok(both.read!.network.forwarded > 0 && both.read!.network.forwarded <= both.read!.requestsSeen);
+    assert.equal(both.journey.network.forwarded + both.read!.network.forwarded, both.ledger.requests.filter((request) => request !== `POST /${TOKEN}/fixture`).length);
+    holdsNothingOfARequest(both.journey, both.baseUrl);
+    holdsNothingOfARequest(both.read as ProtectedCheckRecord, both.baseUrl);
+    // The journey's record is what it is without the check after it, but for how long things took.
+    assert.deepEqual(untimed(both.journey), untimed(alone.journey));
+    assert.equal(alone.read, undefined);
+    assert.deepEqual(alone.readAsked, []);
+    assert.equal(started(), processes, "a process was left running");
+    assert.equal(leftBehind().length, written, "something was left behind");
+  });
+
+  test("two runs are two customers: the fixture is called once in each, with a key of its own", async () => {
+    const first = await pairCarried({}, { runId: "run-a" });
+    const second = await pairCarried({}, { runId: "run-b" });
+    assert.deepEqual([first.read?.outcome, second.read?.outcome], ["verified", "verified"]);
+    // The key is made from the run's id and the journey's hash: the check after the journey calls no fixture.
+    assert.deepEqual([first.ledger.keys, second.ledger.keys], [[fixtureKey("run-a", first.pair.journey)], [fixtureKey("run-b", second.pair.journey)]]);
+    assert.notEqual(first.ledger.keys[0], second.ledger.keys[0]);
+  });
+
+  test("a journey that failed its comparison still has the check after it carried out", async () => {
+    const { journey, read, ledger } = await pairCarried({ purchase: (held) => void ((held.balance += 150), (held.count += 1), (held.stars = 129)) });
+    assert.deepEqual([journey.outcome, journey.observedValue], ["failed", "150"], JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.observedValue], ["verified", "129"], JSON.stringify(read));
+    assert.equal(ledger.requests.filter((request) => request === `POST /${TOKEN}/purchase`).length, 1);
+  });
+
+  test("final readings of [0, 100, 100] and of [0, 50, 50] both settled: the journey's verdict differs, and the check after it is carried out after each", async () => {
+    for (const [then, outcome, reason] of [["100", "verified", undefined], ["50", "unverified", "final-readings-disagree"]] as const) {
+      const { journey, read } = await pairCarried({ balance: (held) => (held.since === 2 ? "0" : held.count > 0 ? then : "0") });
+      assert.deepEqual(journey.finalReadings.slice(0, 3).map((reading) => reading.value), ["0", then, then], JSON.stringify(journey));
+      assert.deepEqual([journey.outcome, journey.reason], [outcome, reason], JSON.stringify(journey));
+      assert.deepEqual([read?.outcome, read?.observedValue], ["verified", "129"], JSON.stringify(read));
+    }
+  });
+
+  test("final readings of [100, 100, none] did not settle: the check after the journey is not carried out, and nothing of it is asked", async () => {
+    const { journey, read, readAsked } = await pairCarried({ balance: (held) => (held.since === 4 ? undefined : String(held.balance)) });
+    assert.deepEqual(journey.finalReadings.map((reading) => reading.value), ["100", "100", undefined], JSON.stringify(journey));
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "element-missing"]);
+    assert.deepEqual([read?.outcome, read?.reason, read?.observedValue], ["unverified", "journey-state-unknown", undefined], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
+  test("a journey whose element is missing while a request of its page is still under way leaves its browser not known to be at rest: the check after it is not carried out", async () => {
+    let slow = 0;
+    const { journey, read, readAsked } = await pairCarried({
+      balance: (held) => (held.since >= 2 ? undefined : String(held.balance)),
+      account: (held) => (held.since >= 2 ? `<script>setTimeout(() => fetch('/${TOKEN}/slow'), 600)</script>` : ""),
+      more: (key, _request, response) => {
+        if (key !== `GET /${TOKEN}/slow`) return false;
+        slow += 1;
+        setTimeout(() => response.writeHead(200, { "content-type": "text/plain" }).end("x"), 2_500);
+        return true;
+      },
+    });
+    assert.ok(slow > 0, "no request of the page was under way");
+    assert.equal(journey.stepsDone, pairHere().journey.steps.length);
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "element-missing"], JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
+  test("a journey that did not do every step: the check after it is not carried out, and nothing of it is asked", async () => {
+    // The purchase does not count: the journey's last step does not see what it is to see.
+    const { journey, read, readAsked } = await pairCarried({ purchase: (held) => void ((held.balance += 100), (held.stars = 129)) });
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "condition-not-met"], JSON.stringify(journey));
+    assert.ok(journey.stepsDone < pairHere().journey.steps.length);
+    assert.deepEqual([read?.outcome, read?.reason, read?.requestsSeen], ["unverified", "journey-not-completed", 0], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
+  test("a journey that did every step and left something wrong (a write its page sent while it read) leaves its browser not known to be at rest, and the write never reached the application", async () => {
+    let extra = 0;
+    const { journey, read, readAsked } = await pairCarried({
+      account: (held) => (held.since === 2 ? `<script>fetch('/${TOKEN}/extra', { method: 'POST', body: 'x' })</script>` : ""),
+      more: (key, _request, response) => (key === `POST /${TOKEN}/extra` ? ((extra += 1), response.writeHead(204).end(), true) : false),
+    });
+    assert.equal(journey.stepsDone, pairHere().journey.steps.length);
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "uncounted-write"], JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+    assert.deepEqual([readAsked, extra], [[], 0]);
+  });
+
+  test("a journey whose final reading's page never answered within its time leaves its browser not known to be at rest", async () => {
+    const { journey, read, readAsked } = await pairCarried(
+      {
+        more: (key, _request, response, held) => {
+          // The first final reading's page is never answered until the stand-in is closed.
+          if (key !== `GET /${TOKEN}/account` || held.since !== 2) return false;
+          response.writeHead(200, { "content-type": "text/html" }).write("<html><body>");
+          return true;
+        },
+      },
+      { limitMs: 25_000 },
+    );
+    assert.equal(journey.stepsDone, pairHere().journey.steps.length);
+    assert.equal(journey.outcome, "unverified", JSON.stringify(journey));
+    assert.ok(["time-ran-out", "page-not-at-rest"].includes(journey.reason!), journey.reason);
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
+  test("a request the engine never let go, counted while the journey ran, leaves the journey not accounted for: the check after it is not carried out, and the journey loses its verdict", async () => {
+    const { journey, read, readAsked } = await pairCarried({
+      more: (key, request) => {
+        if (key === `POST /${TOKEN}/purchase`) unmarkedFrom(request);
+        return false;
+      },
+    });
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "request-not-accounted"], JSON.stringify(journey));
+    assert.ok(journey.network!["refused-unmarked"] > 0);
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
+  test("a request the engine never let go, counted in the window of the check after the journey, takes the verdict of both", async () => {
+    let sent = false;
+    const { journey, read } = await pairCarried({
+      more: (key, request, _response, held) => {
+        if (key === `GET /${TOKEN}/stars` && held.count > 0 && !sent) (sent = true), unmarkedFrom(request);
+        return false;
+      },
+    });
+    assert.ok(sent);
+    assert.deepEqual([read?.outcome, read?.reason, read?.observedValue], ["unverified", "request-not-accounted", undefined], JSON.stringify(read));
+    assert.ok(read!.network!["refused-unmarked"] > 0);
+    // What is in the window cannot be told to be the check's and not a late one of the journey's: it is the journey's too.
+    assert.deepEqual([journey.outcome, journey.reason, journey.observedValue], ["unverified", "request-not-accounted", undefined], JSON.stringify(journey));
+    assert.ok(journey.network!["refused-unmarked"] > 0);
+  });
+
+  test("a value the journey's fixture answered that the check after it expects to read: it is not carried out; and an answer whose values cannot all be held leaves the journey's state unknown", async () => {
+    const holds = await pairCarried({ fixture: { customer: { loyalty: "129" } } });
+    assert.equal(holds.journey.outcome, "verified", JSON.stringify(holds.journey));
+    assert.deepEqual([holds.read?.outcome, holds.read?.reason], ["unverified", "typed-value-is-expected"], JSON.stringify(holds.read));
+    assert.deepEqual(holds.readAsked, []);
+    // A number in a sentence is not that value made by the fixture: the check after the journey is carried out.
+    const inWords = await pairCarried({ fixture: { note: "order 1290 of 129000" } });
+    assert.equal(inWords.read?.outcome, "verified", JSON.stringify(inWords.read));
+    // An answer nested deeper than values are taken from.
+    let deep: unknown = "1";
+    for (let level = 0; level < 20; level++) deep = { inner: deep };
+    const unheld = await pairCarried({ fixture: deep });
+    assert.equal(unheld.journey.outcome, "verified", JSON.stringify(unheld.journey));
+    assert.deepEqual([unheld.read?.outcome, unheld.read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(unheld.read));
+    assert.deepEqual(unheld.readAsked, []);
+  });
+
+  test("a check after the journey with no time left is not started: it has no record, nothing of it is asked, and the journey is what it is without it", async () => {
+    const alone = await pairCarried({}, { read: null });
+    // What the gate and the endings may take: the closing checks and a grace, the wait for the counts, three graces.
+    const most = CHECK_LIMITS.restMs + CHECK_LIMITS.graceMs + 10_000 + 3 * CHECK_LIMITS.graceMs;
+    for (const left of [0, most, -1, Number.NaN]) {
+      const { journey, read, readAsked } = await pairCarried({}, { timeLeftMs: () => left });
+      assert.equal(read, undefined, String(left));
+      assert.deepEqual(readAsked, []);
+      assert.deepEqual(untimed(journey), untimed(alone.journey));
+    }
+  });
+
+  test("a check after the journey can fail, and the journey's evidence carries over to it: a request of the journey's to another host blocked, or a read a page of the journey gave up, keeps it from failing", async () => {
+    const fewer = (held: PairLedger) => void ((held.balance += 100), (held.count += 1), (held.stars = 128));
+    const plain = await pairCarried({ purchase: fewer });
+    assert.equal(plain.journey.outcome, "verified");
+    assert.deepEqual([plain.read?.outcome, plain.read?.observedValue], ["failed", "128"], JSON.stringify(plain.read));
+    // The journey's account page, before the purchase, reaches for another host, and the engine keeps it from it.
+    const elsewhere = await pairCarried({ purchase: fewer, account: (held) => (held.count === 0 ? "<script>fetch('http://elsewhere.invalid/x').catch(() => {})</script>" : "") });
+    assert.equal(elsewhere.journey.outcome, "verified", JSON.stringify(elsewhere.journey));
+    assert.deepEqual([elsewhere.read?.outcome, elsewhere.read?.reason], ["unverified", "other-host-blocked"], JSON.stringify(elsewhere.read));
+    // A page of the journey gives up a read of its own.
+    const givesUp = `<script>{ const stop = new AbortController(); fetch('/${TOKEN}/ahead-of-a-link', { signal: stop.signal }).catch(() => {}); stop.abort(); }</script>`;
+    const gaveUp = await pairCarried({ purchase: fewer, account: () => givesUp });
+    assert.equal(gaveUp.journey.outcome, "verified", JSON.stringify(gaveUp.journey));
+    assert.ok(gaveUp.journey.readsGivenUp > 0);
+    assert.deepEqual([gaveUp.read?.outcome, gaveUp.read?.reason, gaveUp.read?.readsGivenUp], ["unverified", "read-given-up", 0], JSON.stringify(gaveUp.read));
+  });
+
+  // What a page of the check after the journey may try, to write: each is held before it is sent, never reaches the
+  // application, and keeps the check from a verdict. The journey is as it is without it.
+  for (const [how, page] of [
+    ["a request its script sends", `<script>fetch('/${TOKEN}/write', { method: 'POST', body: 'x' })</script>`],
+    ["a form its script submits", `<form method="post" action="/${TOKEN}/write"><input name="a" value="1"></form><script>document.forms[0].submit()</script>`],
+    ["a beacon", `<script>navigator.sendBeacon('/${TOKEN}/write', 'x')</script>`],
+    ["a request that outlives the page", `<script>fetch('/${TOKEN}/write', { method: 'POST', keepalive: true, body: 'x' })</script>`],
+    ["a beacon as it is left", `<script>addEventListener("pagehide", () => navigator.sendBeacon('/${TOKEN}/write', 'x'))</script>`],
+    ["a beacon on unload", `<script>addEventListener("unload", () => navigator.sendBeacon('/${TOKEN}/write', 'x'))</script>`],
+  ] as const) {
+    test(`a check after the journey makes no write, by ${how}: it is held, never reaches the application, and the check says nothing`, async () => {
+      let writes = 0;
+      const { journey, read } = await pairCarried({
+        stars: (held) => (held.count > 0 ? page : ""),
+        more: (key, _request, response) => (key.endsWith(`/${TOKEN}/write`) ? ((writes += 1), response.writeHead(204).end(), true) : false),
+      });
+      assert.equal(writes, 0, "a write of the check after the journey reached the application");
+      assert.equal(read?.outcome, "unverified", `${JSON.stringify(read)}`);
+      assert.ok(["uncounted-write", "request-not-accounted", "page-not-at-rest", "leave-script-suppressed", "request-failed"].includes(read!.reason!), read!.reason);
+      // The journey keeps its verdict where the window accounts for itself; where it does not, it loses it, never more.
+      assert.ok(journey.outcome === "verified" || (journey.outcome === "unverified" && journey.reason === "request-not-accounted"), JSON.stringify(journey));
+    });
+  }
+
+  test("a check after the journey that is given up closes its own pages, never the journey's context: it says nothing, the journey keeps its record, and nothing is left behind", async () => {
+    const [processes, written] = [started(), leftBehind().length];
+    let hung = 0;
+    // Its time: one second and a half beside what the gate and the endings may take.
+    const most = CHECK_LIMITS.restMs + CHECK_LIMITS.graceMs + 10_000 + 3 * CHECK_LIMITS.graceMs;
+    const { journey, read } = await pairCarried(
+      {
+        // After the purchase, the page the check reads keeps the browser busy for good once it has loaded.
+        stars: (held) => (held.count > 0 ? `<script>addEventListener("load", () => { for (;;) {} })</script>` : ""),
+        more: (key, _request, _response, held) => {
+          if (key === `GET /${TOKEN}/stars` && held.count > 0) hung += 1;
+          return false;
+        },
+      },
+      { timeLeftMs: () => most + 1_500 },
+    );
+    assert.ok(hung > 0);
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "time-ran-out"], JSON.stringify(read));
+    assert.equal(journey.outcome, "verified", JSON.stringify(journey));
+    assert.equal(started(), processes, "a process was left running");
+    assert.equal(leftBehind().length, written, "something was left behind");
+  });
+
+  test("what is handed as the check after the journey and is not one, or names another journey, is refused before anything of it is asked", async () => {
+    const pair = pairHere();
+    for (const [read, said] of [
+      [pair.readOf(undefined, pair.other), /is carried out after a journey that is not a binding of its set at the hash it names/],
+      [pair.journey, /it is not carried out after the journey whose browser it was handed/],
+    ] as const) {
+      const { journey, read: record, readAsked } = await pairCarried({}, { read });
+      assert.equal(journey.outcome, "verified", JSON.stringify(journey));
+      assert.deepEqual([record?.outcome, record?.reason, record?.requestsSeen], ["unverified", "binding-refused", 0], JSON.stringify(record));
+      assert.match(record!.refused!.join("\n"), said);
+      assert.deepEqual(readAsked, []);
+    }
+  });
+});
+
 // ---- where no such browser can be had ------------------------------------------
 
 describe("where the protected browser cannot be had, the check says nothing and asks nothing", () => {
@@ -1323,6 +1696,13 @@ describe("where the protected browser cannot be had, the check says nothing and 
     } finally {
       await close(server);
     }
+  });
+
+  test("a check after a journey whose browser could not be had says so too, and nothing of either is asked", async () => {
+    const { journey, read, ledger } = await without(() => pairCarried());
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "browser-not-had"], JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.reason, read?.requestsSeen], ["unverified", "browser-not-had", 0], JSON.stringify(read));
+    assert.deepEqual(ledger.requests, []);
   });
 
   test("a binding that is refused starts nothing at all", async () => {
@@ -1458,6 +1838,38 @@ test("anything refused, anything that failed on the way, and anything forwarded 
   assert.ok((UNVERIFIED_REASONS as readonly string[]).includes("request-not-accounted") && (UNVERIFIED_REASONS as readonly string[]).includes("browser-not-had"));
 });
 
+test("a check after a journey is given what is left once the journey is over, less what the gate and the endings may take, and never more than its own limit; with nothing left, nothing", () => {
+  // The closing checks and a grace, the wait for the counts to rest, and three graces.
+  const most = CHECK_LIMITS.restMs + CHECK_LIMITS.graceMs + 10_000 + 3 * CHECK_LIMITS.graceMs;
+  assert.equal(readAfterMs(most, 60_000), undefined);
+  assert.equal(readAfterMs(most + 1, 60_000), 1);
+  assert.equal(readAfterMs(most + 30_000, 60_000), 30_000);
+  assert.equal(readAfterMs(Number.POSITIVE_INFINITY, 60_000), 60_000);
+  for (const odd of [Number.NaN, Number.NEGATIVE_INFINITY, -1, 0]) assert.equal(readAfterMs(odd, 60_000), undefined, String(odd));
+  assert.equal(readAfterMs(Number.POSITIVE_INFINITY, Number.NaN), undefined);
+});
+
+test("a check carried out in a journey's context never closes that context: every line of the runner that closes a context is held here, each where no journey's context was handed", async () => {
+  const runner = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "remote", "check.ts");
+  const code = (await readFile(runner, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(code.split("\n").map((line) => line.trim()).filter((line) => /\b(context|closing|journey|opened\.context|made)\??\.close\(/.test(line) || /\.context\.close\(/.test(line)), [
+    // A context the check made itself, closed while it was being made because the check was given up.
+    "await context.close().catch(() => {});",
+    // A context the check made itself, at the end of its body, where nothing is to be taken after its journey.
+    "await context.close();",
+    // At the very end: a context the check made itself, or, for a check carried out in a journey's, its own pages.
+    "if (closing) await Promise.race([opened === undefined ? closing.close().catch(() => {}) : Promise.all(closing.pages().map((page) => page.close().catch(() => {}))), sleep(CHECK_LIMITS.graceMs)]);",
+    // And a page looked at (`lookedAt`, for an inventory), which closes a context only where it made that one itself.
+    "if (own) await context.close().catch(() => {});",
+    "if (own) await context.close();",
+    "if (closing) await Promise.race([own ? closing.close().catch(() => {}) : Promise.all(closing.pages().map((open) => open.close().catch(() => {}))), sleep(CHECK_LIMITS.graceMs)]);",
+  ]);
+  // The first is reached only where the check made its context (no journey's was handed); the second only where
+  // nothing comes after the journey and no journey's context was handed.
+  assert.match(code, /if \(opened === undefined\) \{[\s\S]*?context = await browser\.newContext\([\s\S]*?await context\.close\(\)\.catch\(\(\) => \{\}\);[\s\S]*?\} else \{/);
+  assert.match(code, /if \(options\.afterJourney === undefined && options\.readAfter === undefined && opened === undefined\) \{\n\s*await context\.close\(\);/);
+});
+
 // ---- called in one place -------------------------------------------------------
 
 test("the protected check is called in one place, for the approved checks of a run that was given signed sets, and nothing here writes a trusted result", async () => {
@@ -1467,8 +1879,9 @@ test("the protected check is called in one place, for the approved checks of a r
   const exported = [...text.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort();
   assert.equal(exported.length, [...text.matchAll(/^export\b/gm)].length, "every export is one this test can name");
   // (And what the page inventory is handed: pages opened to be looked at, behind the same checkpoint, with no check carried out. Held below to its one caller.)
-  // (And how long the pages of an inventory after a journey may take, from what is left: arithmetic, for its test.)
-  assert.deepEqual(exported, ["NetworkCounts", "ProtectedCheckOptions", "ProtectedCheckRecord", "ProtectedPage", "ProtectedRefusal", "afterJourneyMs", "carryOutProtectedCheck", "notAccounted", "readPagesProtected"]);
+  // (And how long the pages of an inventory after a journey may take, from what is left: arithmetic, for its test.
+  // And, since stage 2 of docs/design/READ-AFTER-JOURNEY.md, how long a check after a journey may take: the same.)
+  assert.deepEqual(exported, ["NetworkCounts", "ProtectedCheckOptions", "ProtectedCheckRecord", "ProtectedPage", "ProtectedRefusal", "afterJourneyMs", "carryOutProtectedCheck", "notAccounted", "readAfterMs", "readPagesProtected"]);
   const refers = new RegExp(`protected-check|\\b(?:${exported.join("|")})\\b`);
   let files = 0;
   for (const file of await readdir(root, { recursive: true })) {
@@ -1491,13 +1904,17 @@ test("the protected check is called in one place, for the approved checks of a r
     if (file === carrying) {
       assert.deepEqual(body.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
         'import { carryOutProtectedCheck, type ProtectedCheckOptions } from "./protected-check.ts";',
-        "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;",
+        // (Since stage 2 of docs/design/READ-AFTER-JOURNEY.md, what it gives back may hold the record of the check after a journey.)
+        "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord & { readonly readAfter?: CheckRecord }>;",
         'readonly applicationAuthorities?: ProtectedCheckOptions["applicationAuthorities"];',
         // (And, for a run told to take an inventory after one check's journey, the protected check's option for it,
         // which it hands to that one check alone.)
         'readonly afterJourney?: { readonly bindingId: string } & Omit<NonNullable<ProtectedCheckOptions["afterJourney"]>, "timeLeftMs">;',
         "const carryOut = of.carryOut ?? carryOutProtectedCheck;",
         'let afterJourney: ProtectedCheckOptions["afterJourney"];',
+        // (And, for a journey a check of its set is carried out after, the protected check's option for that check,
+        // which it hands to that journey's call alone.)
+        'let readAfter: ProtectedCheckOptions["readAfter"];',
       ]);
     }
     // And by the page inventory, which looks at pages in that browser and carries no check out: every line of

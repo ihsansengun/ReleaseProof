@@ -346,11 +346,11 @@ test("an inventory after an approved check's journey is taken in that journey's 
   }
 });
 
-// ---- a check carried out after an approved journey (stage 1: refused) ----------------------
+// ---- a check carried out after an approved journey (stage 2: carried out with its journey) -----
 
 /** A run of the journey alone, or of the journey and the check after it, against `baseUrl`, signed here. */
-function pairRun(baseUrl: string, now: Date, withRead: boolean) {
-  const made = pairOf({ prefix: "/pair" });
+function pairRun(baseUrl: string, now: Date, withRead: boolean, ids: { journeyId?: string; readId?: string } = {}) {
+  const made = pairOf({ prefix: "/pair", ...ids });
   const snapshot = snapshotOf({ id: made.snapshotId, content: made.criteria });
   const raw = { requestVersion: 1, runId: RUN, workspaceId: WORKSPACE, projectId: PROJECT, target: { baseUrl: `${baseUrl}/`, allowedHosts: [new URL(baseUrl).host] }, criteria: [snapshotOf(RULES), snapshot], limits: { maxUsd: 0, maxScenarios: 5, maxMinutes: 10 } };
   const common = (of: { id: string; sha256: string }) => ({ keyId: KEY_ID, workspaceId: WORKSPACE, projectId: PROJECT, runId: RUN, targetOrigin: new URL(baseUrl).origin, scopeSha256: scopeSha256(raw as never), snapshotId: of.id, snapshotSha256: of.sha256, issuedAt: new Date(now.getTime() - 60_000).toISOString(), expiresAt: new Date(now.getTime() + 3_600_000).toISOString() });
@@ -365,16 +365,16 @@ function pairRun(baseUrl: string, now: Date, withRead: boolean) {
   return { run, approvedSets, made };
 }
 
-test("a run handed a signed set of a journey and the check after it carries the journey out as it does alone, and records the check after it refused, with nothing of it asked of the application", { timeout: 480_000 }, async () => {
+test("a run handed a signed set of a journey and the check after it carries the journey out once, as it does alone, and the check after it in the journey's browser, whatever the order of their ids", { timeout: 480_000 }, async () => {
   const servers: Server[] = [];
   try {
-    const outcomes = async (withRead: boolean) => {
+    const outcomes = async (withRead: boolean, ids: { journeyId?: string; readId?: string } = {}) => {
       const stand = await app();
       servers.push(stand.server);
       const now = new Date();
-      const { run, approvedSets, made } = pairRun(stand.baseUrl, now, withRead);
+      const { run, approvedSets, made } = pairRun(stand.baseUrl, now, withRead, ids);
       // The set is the signed set: the check after the journey stands with it.
-      assert.deepEqual(approvedSets.map((set) => set.bindings.map((binding) => binding.id)), [withRead ? ["pair-journey", "pair-read"] : ["pair-journey"]]);
+      assert.deepEqual(approvedSets.map((set) => set.bindings.length), [withRead ? 2 : 1]);
       const dir = mkdtempSync(path.join(ownTemporary, withRead ? "pair-" : "journey-"));
       // As the command calls it: the run's own function carries each check out, and nothing stands in for it.
       await runRemote({ run, recording, outDir: dir, approvedSets });
@@ -385,24 +385,31 @@ test("a run handed a signed set of a journey and the check after it carries the 
       return { checks, counts: result.approvedChecks!.counts, standing: result.approvedChecks!.standing, requests: stand.requests.filter((request) => request.startsWith("GET /pair/") || request.startsWith("POST /pair/")), made, text: readFileSync(path.join(dir, "result.json"), "utf8") + readFileSync(path.join(dir, "remote-run.json"), "utf8") };
     };
     const alone = await outcomes(false);
-    const both = await outcomes(true);
     const journeyHash = bindingV2Sha256(alone.made.journey);
-    assert.equal(bindingV2Sha256(both.made.journey), journeyHash);
     // The journey: what it comes to alone, it comes to with the check after it in its set.
     const journey = can ? ["pair-journey", journeyHash, "verified", undefined, "100"] : ["pair-journey", journeyHash, "unverified", "browser-not-had", undefined];
     assert.deepEqual(alone.checks, [journey]);
-    // The check after it: refused as a binding, whether or not the browser could be had, for it is never asked for.
-    assert.deepEqual(both.checks, [journey, ["pair-read", bindingV2Sha256(both.made.read), "unverified", "binding-refused", undefined]]);
-    assert.deepEqual(both.counts, can ? { total: 2, verified: 1, failed: 0, unverified: 1 } : { total: 2, verified: 0, failed: 0, unverified: 2 });
-    assert.equal(both.standing, "unverified");
-    // What the application was asked is the journey's alone, request for request: its fixture once, its purchase
-    // once, its pages as often; nothing for the check after it.
-    assert.deepEqual(both.requests, alone.requests);
-    if (can) {
-      assert.equal(both.requests.filter((request) => request === "POST /pair/fixture").length, 1);
-      assert.equal(both.requests.filter((request) => request === "POST /pair/purchase").length, 1);
-    } else assert.deepEqual(both.requests, []);
-    assert.doesNotMatch(both.text, /"(trusted|verdictsTrusted)":\s*true/);
+    for (const ids of [{}, { journeyId: "z-journey", readId: "a-read" }]) {
+      const both = await outcomes(true, ids);
+      const [journeyId, readId] = [both.made.journey.id, both.made.read.id];
+      const named = (row: unknown[]) => [journeyId, bindingV2Sha256(both.made.journey), ...row.slice(2)];
+      // The check after the journey: carried out after it, in its browser, whichever id comes first; or, where no
+      // browser can be had, it says so too, and nothing of it is asked.
+      const read = can ? [readId, bindingV2Sha256(both.made.read), "verified", undefined, "129"] : [readId, bindingV2Sha256(both.made.read), "unverified", "browser-not-had", undefined];
+      assert.deepEqual(new Map(both.checks.map((check) => [check[0], check])), new Map([[journeyId, named(journey)], [readId, read]]));
+      assert.deepEqual(both.counts, can ? { total: 2, verified: 2, failed: 0, unverified: 0 } : { total: 2, verified: 0, failed: 0, unverified: 2 });
+      assert.equal(both.standing, can ? "all-verified" : "unverified");
+      // What the application was asked is the journey's, request for request (its fixture once, its purchase once,
+      // its pages as often), and after it the check's reads, all of them reads.
+      assert.deepEqual(both.requests.slice(0, alone.requests.length), alone.requests);
+      const after = both.requests.slice(alone.requests.length);
+      if (can) {
+        assert.equal(both.requests.filter((request) => request === "POST /pair/fixture").length, 1);
+        assert.equal(both.requests.filter((request) => request === "POST /pair/purchase").length, 1);
+        assert.ok(after.length >= 2 && after.every((request) => request === "GET /pair/account"), JSON.stringify(after));
+      } else assert.deepEqual(both.requests, []);
+      assert.doesNotMatch(both.text, /"(trusted|verdictsTrusted)":\s*true/);
+    }
   } finally {
     for (const server of servers) (server.closeAllConnections(), server.close());
   }

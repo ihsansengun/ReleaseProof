@@ -27,9 +27,21 @@
  *     binding of its own set at the hash it names, and stands with it by the
  *     rules of such a set (binding-v2.ts, `afterJourneySetProblems`): the
  *     check of the signed statements has asked that already, and a list that
- *     does not stand is refused. Such a check is carried out by nothing yet:
- *     the check runner refuses it before anything is asked of the
- *     application, and it is counted with that record.
+ *     does not stand is refused.
+ *   - A check carried out after an approved journey (a "read", whose
+ *     `after` names its journey) is carried out with its journey, never on
+ *     its own: the one call that carries the journey out is handed the read
+ *     (`readAfter`), carries it out after the journey in the journey's
+ *     context, and gives back a record for each; the journey's is kept
+ *     first, the read's after it. Where the loop reaches a read itself, it
+ *     passes over it, whichever of the two ids comes first: the read was or
+ *     will be carried with its journey. Nothing carries a journey out twice. A
+ *     read is given no more of the run's time than leaves, for every check
+ *     carried after it, that check's own limit and more (`PAST_A_CHECK_MS`),
+ *     as an inventory after a journey is: a check after it is given the time
+ *     it would have been given without it. A read whose journey has an
+ *     inventory taken after it is not handed (a run refuses the two
+ *     together: run.ts), and has no record.
  *   - A check is carried out against the criteria text its set is for: the
  *     run's own snapshot of that id and hash. A set whose snapshot the run
  *     does not hold is not carried out.
@@ -78,8 +90,12 @@ import { carryOutProtectedCheck, type ProtectedCheckOptions } from "./protected-
 /** The signed sets of a run, as `authoriseBindingsOfEitherVersion` returned them. */
 export type ApprovedSets = readonly SignedSetOf<Binding | BindingV2>[];
 
-/** Carries out one approved check. In a run this is `carryOutProtectedCheck` and nothing else: see `runRemote`. */
-export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;
+/**
+ * Carries out one approved check, and, handed `readAfter`, the read after its journey: whose record is then the
+ * `readAfter` of what it gives back, where one was made. In a run this is `carryOutProtectedCheck` and nothing
+ * else: see `runRemote`.
+ */
+export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord & { readonly readAfter?: CheckRecord }>;
 
 /** Why a run ended in error over its approved checks. Fixed: nothing of what went wrong is in it. */
 export type ApprovedChecksError = "approved-checks-not-carried-out" | "approved-checks-not-reported";
@@ -108,6 +124,44 @@ const PAST_A_CHECK_MS = 15_000;
 export function approvedJourney(sets: ApprovedSets, bindingId: unknown): { readonly bindingId: string; readonly bindingSha256: string } | undefined {
   const found = sets.flatMap((set) => set.bindings).filter((binding) => (binding as { formatVersion?: unknown }).formatVersion === 2 && binding.id === bindingId);
   return found.length === 1 ? { bindingId: found[0]!.id, bindingSha256: bindingV2Sha256(found[0] as BindingV2) } : undefined;
+}
+
+/** Whether a binding is a check carried out after an approved journey: of format version 2, with an `after`. */
+const isRead = (binding: Binding | BindingV2): boolean => (binding as { formatVersion?: unknown }).formatVersion === 2 && (binding as { after?: unknown }).after !== undefined;
+
+/** Whether any set holds a check carried out after an approved journey: a run told to take an inventory after a journey is refused with one. */
+export function holdsReadAfterJourney(sets: ApprovedSets): boolean {
+  return sets.some((set) => set.bindings.some(isRead));
+}
+
+/**
+ * The check of this set carried out after this journey: the one that names it by its id and its hash. Undefined
+ * if the binding is not a journey of format version 2, or if no check, or more than one, names it (`heldSets` has
+ * refused that already).
+ */
+function readAfterOf(set: ApprovedSets[number], journey: Binding | BindingV2): BindingV2 | undefined {
+  if ((journey as { formatVersion?: unknown }).formatVersion !== 2 || isRead(journey)) return undefined;
+  const hash = bindingV2Sha256(journey as BindingV2);
+  const found = set.bindings.filter((binding) => isRead(binding) && (binding as BindingV2).after?.bindingId === journey.id && (binding as BindingV2).after?.bindingSha256 === hash);
+  return found.length === 1 ? (found[0] as BindingV2) : undefined;
+}
+
+/** The checks of a set in the sequence they are carried out in: each read right after its journey, and nowhere else. */
+const inCarryingOrder = (set: ApprovedSets[number]): readonly (Binding | BindingV2)[] =>
+  set.bindings.flatMap((binding) => {
+    if (isRead(binding)) return [];
+    const read = readAfterOf(set, binding);
+    return read === undefined ? [binding] : [binding, read];
+  });
+
+/** The record of the read a call that carried a journey out gives back, where it gave one. Nothing else of it is read. */
+function readRecordOf(made: Awaited<ReturnType<CarryOutOne>>): CheckRecord | undefined {
+  try {
+    const read: unknown = made.readAfter;
+    return typeof read === "object" && read !== null ? (read as CheckRecord) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The run a set must have been authorised for: the very object that may start. */
@@ -177,8 +231,10 @@ export async function carryOutApprovedChecks(of: {
   let threw = false;
   try {
     const carryOut = of.carryOut ?? carryOutProtectedCheck;
-    // The checks to be carried out, in their sequence: of what comes after the one an inventory is taken after, as much time is left for them as they may take.
-    const planned = of.sets.flatMap((set) => (of.snapshots.some((snapshot) => snapshot.id === set.snapshotId && snapshot.sha256 === set.snapshotSha256) ? set.bindings : []));
+    // The checks to be carried out, in their sequence (each read right after its journey): of what comes after the
+    // one an inventory or a read is taken after, as much time is left for them as they may take.
+    const planned = of.sets.flatMap((set) => (of.snapshots.some((snapshot) => snapshot.id === set.snapshotId && snapshot.sha256 === set.snapshotSha256) ? inCarryingOrder(set) : []));
+    const reserveAfter = (check: (typeof planned)[number]) => planned.slice(planned.indexOf(check) + 1).reduce((sum, later) => sum + defaultLimitMs(later) + PAST_A_CHECK_MS, 0);
     let inventoried = false;
     carrying: for (const set of of.sets) {
       // Asked again, of this very set, now: what is carried out is what was signed for this run, or nothing is.
@@ -191,6 +247,8 @@ export async function carryOutApprovedChecks(of: {
       const snapshot = of.snapshots.find((candidate) => candidate.id === set.snapshotId && candidate.sha256 === set.snapshotSha256);
       if (snapshot === undefined) continue;
       for (const binding of set.bindings) {
+        // A read is carried with its journey, never by itself: passed over here, whichever of the two comes first.
+        if (isRead(binding)) continue;
         const left = of.deadline - of.now();
         // The only place the limit is found to be reached: a check that was cut short by it says so itself.
         if (!(left > 0)) {
@@ -203,24 +261,38 @@ export async function carryOutApprovedChecks(of: {
         if (named && of.afterJourney !== undefined) {
           inventoried = true;
           const { bindingId: _named, ...given } = of.afterJourney;
-          const reserve = planned.slice(planned.indexOf(binding) + 1).reduce((sum, later) => sum + defaultLimitMs(later) + PAST_A_CHECK_MS, 0);
+          const reserve = reserveAfter(binding);
           // What is left of the run's time, when the journey is over, less what the checks after it may take. The
           // protected check takes what the inventory's ending may take off that too: the last check included, the
           // run's limit is not passed for it.
           afterJourney = { ...given, timeLeftMs: () => of.deadline - of.now() - reserve };
         }
-        records.push(
-          await carryOut({
-            baseUrl: of.baseUrl,
-            runId: of.runId,
-            binding,
-            criteria: snapshot.content,
-            // No longer than the check's own limit, and never past the run's.
-            limitMs: Math.max(1, Math.min(defaultLimitMs(binding), left)),
-            ...(of.applicationAuthorities === undefined ? {} : { applicationAuthorities: of.applicationAuthorities }),
-            ...(afterJourney === undefined ? {} : { afterJourney }),
-          }),
-        );
+        // The read after this journey, if its set holds one, and no inventory is taken after it: carried in the
+        // same call, after the journey. What is left of the run's time, when the journey is over, less what the
+        // checks after the read may take; the protected check takes off that what the gate and the read's ending
+        // may take.
+        const read = afterJourney === undefined ? readAfterOf(set, binding) : undefined;
+        let readAfter: ProtectedCheckOptions["readAfter"];
+        if (read !== undefined) {
+          const reserve = reserveAfter(read);
+          readAfter = { binding: read, timeLeftMs: () => of.deadline - of.now() - reserve };
+        }
+        const made = await carryOut({
+          baseUrl: of.baseUrl,
+          runId: of.runId,
+          binding,
+          criteria: snapshot.content,
+          // No longer than the check's own limit, and never past the run's.
+          limitMs: Math.max(1, Math.min(defaultLimitMs(binding), left)),
+          ...(of.applicationAuthorities === undefined ? {} : { applicationAuthorities: of.applicationAuthorities }),
+          ...(afterJourney === undefined ? {} : { afterJourney }),
+          ...(readAfter === undefined ? {} : { readAfter }),
+        });
+        records.push(made);
+        // The read's record, after the journey's, where one was made. Where none was, the read has none, and is
+        // unverified as not carried out.
+        const readRecord = readAfter === undefined ? undefined : readRecordOf(made);
+        if (readRecord !== undefined) records.push(readRecord);
       }
     }
   } catch {
