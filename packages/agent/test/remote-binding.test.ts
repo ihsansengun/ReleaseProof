@@ -493,9 +493,13 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // them: they ask a binding of either format what it is, and take nothing that authorises, signs or hashes. Their
   // two lines that bring anything of a binding in are held below.
   const checkRules = path.join("remote", "check-rules.ts");
+  // And, since E1, the page inventory: one taken after an approved check's journey says which check, by its id
+  // and its hash, in a field called `bindingSha256`, and hashes that with the rest. It is handed the hash and works
+  // none out. That the field's name, as a field, is the only thing of a binding in it is held below.
+  const inventory = path.join("remote", "inventory.ts");
   const handedSets = ["cli.ts", path.join("remote", "approved-run.ts"), path.join("remote", "run.ts")];
   const handsSets = (file: string) => handedSets.includes(path.relative(src, file));
-  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !envelope(file) && !file.endsWith(kit) && !file.endsWith(issuer) && !file.endsWith(drafting) && !file.endsWith(checkRules) && !handsSets(file));
+  const others = files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "check.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !envelope(file) && !file.endsWith(kit) && !file.endsWith(issuer) && !file.endsWith(drafting) && !file.endsWith(checkRules) && !file.endsWith(inventory) && !handsSets(file));
   assert.deepEqual(files.filter((file) => !file.endsWith(issuer) && /issuer-kit|checkIssued|ISSUER_REFUSALS/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the issuer kit");
   assert.deepEqual(files.filter((file) => !file.endsWith(kit) && /approval-kit/.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), [], "a source file uses the approval kit");
   // The kit is statements that hand on and nothing else: no function, no value of its own, from four modules.
@@ -524,7 +528,11 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     'import { FIXTURE_KEY_PLACEHOLDER } from "../remote/binding.ts";',
   ]);
   assert.equal((draftingText.match(/binding(-v2)?\.ts/g) ?? []).length, 2, "the binding modules are named in drafting's two imports, and nowhere else in its code");
-  assert.doesNotMatch(draftingText, /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
+  // Since E1 drafting reads, from an inventory taken after an approved journey, the field `bindingSha256` that
+  // says which check it was taken after, and carries it on as information: as a field (a key, or read from an
+  // entry), and nothing else of what is listed here.
+  for (const match of draftingText.matchAll(/.?bindingSha256.?/g)) assert.match(match[0], /^[ .]bindingSha256[:\]]$/, match[0]);
+  assert.doesNotMatch(draftingText.replaceAll("bindingSha256", ""), /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
   const rulesCode = readFileSync(path.join(src, checkRules), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(rulesCode.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";']);
   assert.equal((rulesCode.match(/binding(-v2)?\.ts/g) ?? []).length, 2, "the binding modules are named in the rules' two imports, and nowhere else in their code");
@@ -546,6 +554,12 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     for (const match of text.matchAll(/.?bindingsSha256.?/g)) assert.match(match[0], /^[ .]bindingsSha256[ :}]$/, `${name}: ${match[0]}`);
     assert.doesNotMatch(text, /binding(-v2)?\.[cm]?[jt]s/, name);
   }
+  // The inventory: the one field's name, as a field or a name read from one, and nothing else of a binding.
+  const inventoryText = readFileSync(path.join(src, inventory), "utf8");
+  assert.deepEqual([...new Set(inventoryText.match(new RegExp(refers.source, "g")))], ["bindingSha256"]);
+  for (const match of inventoryText.matchAll(/.?bindingSha256.?/g)) assert.match(match[0], /^[ .]bindingSha256[ :\]]$/, match[0]);
+  assert.doesNotMatch(inventoryText, /binding(-v2)?\.[cm]?[jt]s/);
+  assert.equal(second.test(inventoryText), false);
   const code = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // The three files that hand signed sets on, by every line of their code that names a binding, a set, or what
   // authorises one. The command builds no set: it hands the file's contents to the check and what stood to the run.
@@ -553,13 +567,19 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   const named = (name: string) => code(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => either.test(line));
   assert.deepEqual(named("cli.ts"), [
     'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
-    "if (checksEvidence !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
+    // (Kept since E1, to ask of them, before the run is claimed, whether the check an inventory is to be taken after is one of them.)
+    "const checkedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
     "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",
+    // (And since E1 it prints, of a set of drafts from an inventory taken after a journey, the hash that inventory names the check by: a field read, and printed.)
+    "if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): information only, and nothing was suggested otherwise for it.`);",
   ]);
   assert.deepEqual(named(path.join("remote", "approved-run.ts")), [
     'import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";',
-    'import type { BindingV2 } from "./binding-v2.ts";',
+    // (Since E1 it works out the hash of the one check an inventory is taken after: the run names it by that.)
+    'import { bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";',
     "export type ApprovedSets = readonly SignedSetOf<Binding | BindingV2>[];",
+    "export function approvedJourney(sets: ApprovedSets, bindingId: unknown): { readonly bindingId: string; readonly bindingSha256: string } | undefined {",
+    "return found.length === 1 ? { bindingId: found[0]!.id, bindingSha256: bindingV2Sha256(found[0] as BindingV2) } : undefined;",
     "type OwnRun = Parameters<typeof isSignedSetFor>[1];",
     "export function heldSets(given: unknown, run: OwnRun): { readonly sets: ApprovedSets } | { readonly refused: string[] } {",
     'if (!sets.every((set) => isSignedSetFor(set, run))) return { refused: ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"] };',
@@ -582,7 +602,8 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // that signs its result (stage E2 of docs/design/RESULT-ENVELOPE.md) names each of those sets in what it signs,
   // by its snapshot and its hash as the set itself holds them: it reads the one field and works nothing out.
   assert.deepEqual(named(path.join("remote", "run.ts")), [
-    'import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
+    // (Since E1 it also takes in what names the check an inventory is taken after: approved-run.ts, `approvedJourney`.)
+    'import { approvedJourney, carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
     "const held = heldSets(options.approvedSets, options.run);",
     "const bindingSets = (approvedSets ?? []).map((set) => ({ snapshotId: set.snapshotId, bindingsSha256: set.bindingsSha256 }));",
   ]);

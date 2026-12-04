@@ -541,8 +541,9 @@ person or by a program. No model is involved in taking it.
 
 **What it is not.** It is not evidence and it establishes nothing. No check
 is carried out, nothing is compared, and no verdict, record or result comes
-of it. No run takes one: the command does, and a test holds that nothing
-else in the engine's source uses it. A remote run reports
+of it. No run takes one unless it is told to take one after an approved
+check's journey (below): otherwise the command does, and a test holds that
+nothing else in the engine's source uses it. A remote run reports
 `verdictsTrusted: false` exactly as before. An inventory is signed by
 nobody; its `sha256` says that two inventories hold the same things and
 nothing about where one came from. What it says is what a page said when it
@@ -568,7 +569,7 @@ was looked at, and a page can say anything.
   error of its own or never comes to rest. A request to another host is
   blocked, as for a check; the page is still read, and its entry says it was
   kept from something (`otherHostBlocked`). Each page is opened in a browser
-  context of its own, and what one page does is not held against another,
+  context of its own (after an approved journey, in that journey's: below), and what one page does is not held against another,
   with one exception: what was refused on the way is counted when a page
   has been closed, and something a page sends late, as it is left, can be
   counted after that. It is then held against the page that follows, which
@@ -708,7 +709,7 @@ was looked at, and a page can say anything.
   hex digits), or a token parted by spaces, passes it in pieces, with its
   numerals written as `#`; and a token of letters alone is a word to it.
   Pages are opened without a session, which is where such secrets are
-  usually shown.
+  usually shown (but see "After an approved journey", below).
 - A form answers for a property with whatever field of its own bears that
   name. The inventory's own reading does not ask elements for their
   properties, so such a page is read; an element inside a form whose
@@ -716,8 +717,9 @@ was looked at, and a page can say anything.
   out (`truncated`). Two names, `getAttribute` and `hasAttribute`, stop the
   finder itself, which is the browser library's: such a page is not taken
   (`engine-error`), as a check on it would say nothing.
-- Pages are opened with nothing stored and no setup: a page that needs a
-  signed-in session shows what it shows without one. They are opened with
+- Pages are opened with nothing stored and no setup (other than after an
+  approved journey, below): a page that needs a signed-in session shows
+  what it shows without one. They are opened with
   the browser's own language and time zone, not with a binding's.
 - The words near an element are chosen by simple rules (a label, what
   stands before it, its row and column, the heading above). A hostile page
@@ -728,6 +730,162 @@ was looked at, and a page can say anything.
   and nothing of a page: counts, the engine's fixed words and the hash.
 - It was built and tested against stand-in pages made for its tests. It has
   not been used on a real application.
+
+### After an approved journey
+
+`releaseproof run-remote ... --approved-checks <file> --inventory-after <check id>
+--inventory-paths /account,/checkout --inventory-out <file>`: all three or
+none, and only with `--approved-checks`. Anything wrong with them (an id
+that is not exactly one check of format version 2 among the run's verified
+signed sets, a path the rule above refuses, more than 20 paths, an output
+file that is there already) refuses the run before it is claimed.
+
+**What it is.** The same inventory of the given pages, taken after one
+approved check's journey **in the isolated browser context that check ran
+in**, with its cookies and storage, and **only if the journey ran to its
+end**: every step done, and the check verified or failed. The file (new,
+mode 0600) is a page inventory with `afterJourney: { runId, bindingId,
+bindingSha256 }` added. Nothing of what the check came to (outcome,
+observed or expected value) is in it. Where no page was opened, no file is
+written and one line says why, in fixed words: the journey did not run to
+its end (`journey-not-completed`), the browser could not be had
+(`browser-not-had`), too little of the run's time was left
+(`no-time-left`), the checkpoint's counts for the check did not come to
+rest or did not account for it (`journey-not-accounted-for`), the check
+was not carried out (`check-not-carried-out`), a value the journey used
+is longer than 256 characters (`journey-value-too-long`), its fixture's
+answer held more than 1,000 values or was nested deeper than 16
+(`journey-values-too-many`), or what was read could not be put together
+(`not-assembled`). The exit status and the result are the
+run's either way. A file that could not be written whole is removed (one
+that was there already is never touched).
+
+**What the journey used is filtered out, as far as a filter can.** This is
+a best-effort filter of the values the journey is known to have used, not
+a guarantee that the file holds nothing of the account. The check holds
+every value of its fixture's answer (each string and number in it) and
+every text it typed. The pages are handed a test of whether a text holds
+one of those values, never the values
+(`packages/agent/src/remote/journey-values.ts`).
+
+- *The comparison.* Value and text are both put in one Unicode form
+  (NFKC), case-folded, and stripped of everything that is not a letter or
+  a digit, so `Jane<br>Fixture`, `JANE | fixture` and `janefixture` are
+  one text. Each value is looked for as typed and with every number in it
+  written as `#`, as the file writes a page's text. A value of four
+  characters or more in that form is looked for anywhere in the text; a
+  shorter one as a whole word, or words standing next to each other
+  (`Amy` in `Hi, AMY!` and in `A<b>my</b>`, not in `Amyloid`).
+- *Parts of a value.* Each value is also split at every character that
+  is not a letter or a digit, and each part of three characters or more
+  is looked for as a whole word (six or more: anywhere, too). So
+  `zebracorn@example.test` is also looked for as `zebracorn`, `example`
+  and `test`, and a value a page shows in pieces, one per element, is
+  found in each piece that is a whole part of it. A text with such a word
+  in it is left out whether it shows the value or not.
+- *Numbers.* A value or part that is nothing but numbers (`0`, `42`,
+  `100`) is not looked for: the file writes no number, only `#`.
+- It finds more than the values; that is meant.
+- *Before anything is cut.* The page's reader hands back every text it
+  cuts 512 characters longer than it keeps, on the side it cuts it on (the
+  margin is the one number it is given; it is given no value), and the
+  test is made on that, in Node, before the text is cut to what is kept.
+  A value no longer than 256 characters that reaches into what is kept is
+  then wholly in what was tested. A journey that used a longer value has
+  no inventory after it (above).
+- *Texts together.* An element is left out if any of its texts holds a
+  value, each alone or all of them joined (so a value split between an
+  element's label and its placeholder is found): its test ids, the role
+  the page wrote, its name, its own words, the texts near it, both as
+  handed back and as kept, and its locator and nearby text as written. A
+  title is blanked if it holds one, as the page had it or as it is
+  written.
+- *Elements apart.* The page's reader joins the text nodes of an element
+  as they stand, so `<span>Amy</span><span>Lee</span>` is `AmyLee` in the
+  file, as before. For the test alone, it also hands back each text with
+  a space between every two text nodes (`Amy Lee`), so the words of
+  elements next to each other are words apart there; both are tested.
+  What is written, and the hashes, do not change.
+
+Each page says how many of its texts were left out
+(`skippedJourneyValue`, a number, on every page of such an inventory;
+hashed only where it is there).
+
+**What the filter does not catch.**
+
+- a value split inside a word across elements: in
+  `<span>zebra</span><span>corn</span>` the element holding both is left
+  out, each span alone is listed;
+- a value glued to other letters inside one text node, where it is
+  shorter than four characters (`asAmy`) or the part of it that is glued
+  is shorter than six (`mytest` for `zebracorn@example.test`);
+- a value spread over more than 512 characters of other text where a text
+  is cut;
+- a part of a value shorter than three characters shown on its own (`Ed`
+  and `Ng` of `Ed Ng`, each in a link of its own);
+- a value the application itself shows cut short (`zebrac…`);
+- a value the page shows in another encoding, or transliterated, or in
+  other words (a number written out);
+- any text the application shows that the journey did not type and its
+  fixture's answer does not hold: a display name the application keeps
+  for the seeded account, for one, is listed like any other words.
+
+What the file may be used for beyond the local machine, sending it to a
+paid model among them, is the owner's open decision D1, and it is not
+decided here.
+
+**What it changes of the check.** Each page is held as above (a write is
+held and not sent and ends that page; other hosts are blocked; nothing is
+pressed or typed), and the check is never given a verdict by it, but can
+lose one:
+
+- How much of the run's time is left is asked first, when the journey is
+  over: the pages are given what is left, less what the checks after this
+  one may take (each its own limit and 15 s), less ten seconds for the
+  counts to come to rest and three of the runner's five-second graces for
+  the inventory's own ending. So the run's limit is not passed for it,
+  whether a check comes after it or not. Nothing left: no page is opened
+  and nothing is waited for.
+- Then the checkpoint's counts must count nothing new for a second (at
+  most ten seconds are waited) and account for the check. That is only the
+  gate for opening pages: the check is not held to those counts.
+- The check is held, as without an inventory, to everything the
+  checkpoint counted by the time the browser is ended, less what each page
+  of the inventory accounted for on its own: a page's counts (from its
+  opening to the next page's, or to the browser's end) are taken off where
+  nothing is against them (nothing refused or failed, no more forwarded
+  than that page's own requests), whatever else ended that page. A page
+  whose counts do not account for themselves leaves them on the check,
+  which then loses its verdict (`request-not-accounted` or
+  `request-failed`); so does anything refused or failed on the way that
+  the browser sends for the check after its counts came to rest, since it
+  falls in some page's counts. With no page opened, nothing is taken
+  off. A write a page of the inventory sends is held and not sent; the
+  page is not closed until the browser says each such write is over (for
+  no longer than the page's own time and the five-second grace), since the
+  browser library drops what it was told to do with a request of a page it
+  has begun to close, and the browser would then let that write go without
+  the engine's mark (the checkpoint would refuse it and the check lose its
+  verdict). The record's `network` is the counts the check was held to.
+- Where every page accounts for itself, the check's record and the result
+  are what they would be without the inventory, and tests hold that.
+
+The pages share the journey's cookies and storage with each other. A
+route the browser library made later is asked first and falls back to no
+other, so the check's own approved background writes and tolerated
+answers do not apply to a page of the inventory (a test holds that).
+Nothing reaches the application that the engine did not let go, either way.
+
+**It is not evidence, and it is bound by its hash**, taken under a first
+member of its own, `releaseproof-page-inventory-v2`, with the run, the
+check's id and the check's hash; an inventory without `afterJourney` is
+hashed as before, byte for byte. `draft-checks` carries `afterJourney` into
+its set as information only (`inventoryTakenAfterJourney`); what is
+suggested does not depend on it. It reads a page that was never reached
+(`notReached: true`, with `notTaken: "time-ran-out"`) as the inventory
+writes it, plain or after a journey; no draft names such a page, and the
+draft input's hash covers the field only where it is there. An approval of paid drafting binds the
+inventory's SHA-256, which covers the journey.
 
 ## Drafted checks (suggestions, not approvals)
 

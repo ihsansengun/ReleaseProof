@@ -515,10 +515,12 @@ test("what counts the approved checks is used by the run that carries them out, 
   // The record names the type and has the place, and the run puts there what was handed back, as it is.
   assert.deepEqual(lines("remote/run.ts"), [
     'import type { ApprovedChecks } from "./approved-verdict.ts";',
-    'import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
+    // (Since E1 it also takes in what names the check an inventory is taken after: approved-run.ts, `approvedJourney`.)
+    'import { approvedJourney, carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
     "approvedChecks?: ApprovedChecks;",
     "erroredBecause?: ApprovedChecksError;",
-    ": await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });",
+    // (And since E1 hands on what an inventory after a journey needs, which changes nothing of what is counted.)
+    ": await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck, afterJourney: inventoryAsked });",
     "...(approved?.approvedChecks ? { approvedChecks: approved.approvedChecks } : {}),",
   ]);
   // The writer holds what the record has to the counting's own shape, and carries it under the second format

@@ -38,6 +38,9 @@
  * AND ONE OTHER THING, WHICH CARRIES NO CHECK OUT: `readPagesProtected` opens given pages in the same browser,
  * behind the same checkpoint, to be looked at for the page inventory (inventory.ts), its one caller. Each page is
  * held to what a check with no `act` is held to. No verdict, record or result comes of it, and no run calls it.
+ * The same looking is done after one approved check's journey, in the context it ran in, when a remote run is
+ * told to (`afterJourney`, below): each page is held to the same rule, and what it does not account for counts
+ * against the check too.
  *
  * What it gives back holds numbers and fixed words only. No address, path,
  * header or body of any request is kept, written or printed here: the
@@ -48,11 +51,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Browser } from "playwright";
-import { carryOutCheck, lookAtPage, type CheckOptions, type CheckRecord, type PageLooked, type UnverifiedReason } from "./check.ts";
+import { carryOutCheck, CHECK_LIMITS, lookAtPage, type CheckOptions, type CheckRecord, type PageLooked, type UnverifiedReason } from "./check.ts";
 import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, openCheckpoint, type Checkpoint, type CheckpointOutcome } from "./checkpoint.ts";
 import { BROWSER_OWN_NAMES, IsolationRefused, launchIsolatedBrowser, type IsolatedBrowser, type IsolationRefusal } from "./isolated.ts";
 
-export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released"> & {
+export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released" | "afterJourney"> & {
   /**
    * Authorities the application's certificate is verified against at the checkpoint, IN PLACE OF the ones this
    * machine trusts. For an application whose certificate comes from an authority of its owner's, and for tests.
@@ -62,7 +65,41 @@ export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released"> &
    * those for "use the machine's own" and others for "trust nobody" without a word.
    */
   applicationAuthorities?: string | Buffer | (string | Buffer)[];
+  /**
+   * FOR THE PAGE INVENTORY AFTER AN APPROVED JOURNEY, and nothing else: given by what carries out a remote run's
+   * approved checks (approved-run.ts), for the one check the run is told to take an inventory after. The check is
+   * carried out exactly as without it. Then, only if its journey ran to its end (every step done, the check verified
+   * or failed), time is left, and everything the checkpoint counted for the check is accounted for, each path is
+   * opened in the context the journey ran in and looked at with `look`, held to the rule `readPagesProtected` holds
+   * a page to (`carryOutProtectedCheck` says how the check is counted then). `read` is told once, when the browser
+   * is ended, what came of it: the pages, or why none was opened. It is never told anything of the check's.
+   */
+  afterJourney?: {
+    /** The pages to open, each a static path of the target. */
+    readonly paths: readonly string[];
+    readonly pageLimitMs: number;
+    /** The most all the pages may take together. */
+    readonly mostMs: number;
+    /**
+     * Asked first, when the journey is over: how long is left for everything after it, the inventory and the
+     * ending of the check included. What the pages may take is that, less the most the counts are waited on to
+     * come to rest and three of the runner's graces (`afterJourneyMs`). Nothing left, and nothing is waited for
+     * and no page is opened.
+     */
+    readonly timeLeftMs: () => number;
+    readonly look: (page: PageLooked) => Promise<unknown>;
+    readonly read: (answer: { readonly pages: readonly ProtectedPage<unknown>[] } | { readonly notTaken: AfterJourneyNotTaken }) => void;
+  };
 };
+
+/**
+ * Why no page of an inventory after a journey was opened. The journey did not run to its end; the browser could not
+ * be had; a value the journey used was longer than a page's text can be held against
+ * (`journey-value-too-long`), or its fixture's answer held more values than are taken from one
+ * (`journey-values-too-many`); not enough time was left; or the checkpoint's counts for the check did not come to
+ * rest, or did not account for it, so that what the check sent was not known to be over.
+ */
+type AfterJourneyNotTaken = "journey-not-completed" | "browser-not-had" | "journey-value-too-long" | "journey-values-too-many" | "no-time-left" | "journey-not-accounted-for";
 
 /**
  * What was given as authorities, as certificates and nothing else: every certificate in it, each written out
@@ -178,22 +215,73 @@ function protectedBrowser(baseUrl: string, applicationAuthorities: ProtectedChec
 /**
  * Carries out one approved check in a browser that can reach nothing but the target. Never throws for anything
  * the application, the binding or the machine does: every such thing is an outcome.
+ *
+ * WITH `afterJourney`, the check is carried out the same way, and its record is made by the same code. What is
+ * added comes after the record is made:
+ *   - Where the values the journey used cannot all be held against a page's text, no page is opened and nothing is
+ *     waited for (`journey-value-too-long`, `journey-values-too-many`).
+ *   - How long is left is asked first (`afterJourneyMs`). With nothing left, no page is opened and nothing is waited for.
+ *   - Then the checkpoint's counts are waited on to come to rest: to count nothing more (but the browser's own asking
+ *     after its maker's services) for `JOURNEY_QUIET.quietMs`, for `JOURNEY_QUIET.mostMs` at most. Only if they do,
+ *     and they account for the check (`notAccounted`), is the first page opened. This is a gate for the pages, and
+ *     nothing more: the check is not held to those counts.
+ *   - The check is held, as without an inventory, to everything the checkpoint counted by the time the browser was
+ *     ended, LESS what each page of the inventory accounted for on its own: each page's counts (what was counted
+ *     from its opening to the next page's, or to the browser's end) are taken off the check's where `notAccounted`
+ *     finds nothing against them, whatever else stopped that page (a write it was kept from sending, an answer of an
+ *     error), and left on the check where it finds something. With no page opened, nothing is taken off.
+ * So an inventory can never give a check a verdict, and can take one away: what a page sends or has refused that it
+ * cannot account for counts against the check too, as does anything refused or failed that the browser sends for
+ * the check after its counts came to rest (it falls in some page's counts, which then do not account for
+ * themselves). Where the inventory accounts for everything, the check's record is what it would be without one.
+ * Nothing reaches the application either way. `network` in the record is the counts the check was held to.
  */
-export async function carryOutProtectedCheck({ applicationAuthorities, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
+export async function carryOutProtectedCheck({ applicationAuthorities, afterJourney, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
   const held = protectedBrowser(options.baseUrl, applicationAuthorities);
+  /** With an inventory after the journey: its pages, read one by one, until the browser is ended and the last of them is counted. */
+  let inventory: ReturnType<typeof pagesRead<unknown>> | undefined;
+  let notTaken: Exclude<AfterJourneyNotTaken, "browser-not-had"> = "journey-not-completed";
+  /** What the runner is handed to call when the journey ran to its end. Asked nothing of the check but how many requests it saw. */
+  const hook: CheckOptions["afterJourney"] =
+    afterJourney === undefined
+      ? undefined
+      : async (record, lookHere) => {
+          const checkpoint = held.checkpoint();
+          if (checkpoint === undefined) return;
+          // Values of the journey's that no page could be held against: no page, and nothing waited for.
+          if (typeof lookHere !== "function") return void (notTaken = lookHere.notHeld);
+          const asked = performance.now();
+          const totalMs = afterJourneyMs(afterJourney.timeLeftMs(), afterJourney.mostMs);
+          if (totalMs === undefined) return void (notTaken = "no-time-left");
+          const counts = await restingCounts(checkpoint);
+          if (counts === undefined || notAccounted(counts, record.requestsSeen) !== undefined) return void (notTaken = "journey-not-accounted-for");
+          inventory = pagesRead<unknown>(checkpoint, counts);
+          // Never later than the time asked for allows, however soon the counts came to rest.
+          const until = Math.min(performance.now() + totalMs, asked + JOURNEY_QUIET.mostMs + totalMs);
+          await inventory.read(afterJourney.paths, afterJourney.pageLimitMs, until, (path, limitMs) => lookHere(path, limitMs, afterJourney.look));
+        };
   try {
     // The browser is asked for by the runner only once the binding has been found sound, so that a binding that
     // is refused starts nothing; and before the setup, so that a machine that cannot hold a browser asks nothing
     // of the application.
-    const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released });
+    const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released, ...(hook === undefined ? {} : { afterJourney: hook }) });
     // A check that was given up while its browser was still starting: the start is waited for, so that what it
     // started is ended before this returns.
     await held.started();
+    // Why no page of an inventory was opened, if none was: the browser could not be had (whether or not the
+    // checkpoint was opened for it), or what the hook found.
+    const notOpened = { notTaken: record.reason === "browser-not-had" ? "browser-not-had" : notTaken } as const;
     const checkpoint = held.checkpoint();
-    if (checkpoint === undefined) return record;
+    if (checkpoint === undefined) {
+      afterJourney?.read(notOpened);
+      return record;
+    }
     // The browser is ended first: what the checkpoint has counted by then is all there will be.
     await held.endBrowser();
-    const network = { ...checkpoint.counts() };
+    const pages = inventory?.end(afterJourney!.paths);
+    // The check's counts: all of them, less what each page of an inventory accounted for on its own.
+    const network = inventory === undefined ? { ...checkpoint.counts() } : lessOf({ ...checkpoint.counts() }, inventory.accounted());
+    if (afterJourney !== undefined) afterJourney.read(pages === undefined ? notOpened : { pages });
     const why = notAccounted(network, record.requestsSeen);
     // A check that already says nothing keeps its own reason. One that had come to a verdict loses it.
     if (why === undefined || record.outcome === "unverified") return { ...record, network };
@@ -204,6 +292,96 @@ export async function carryOutProtectedCheck({ applicationAuthorities, ...option
     await held.started();
     await held.tidy();
   }
+}
+
+/**
+ * How long the pages of an inventory after a journey may take together, from how long is left when the journey is
+ * over: that, less the most the checkpoint's counts are waited on to come to rest (`JOURNEY_QUIET.mostMs`) and
+ * three of the runner's graces (`CHECK_LIMITS.graceMs`: a page that keeps the browser busy past its limit is given
+ * one, its closing under it is waited on for one more, and the closing of the journey's context for a third), and
+ * never more than `mostMs`. Undefined when nothing is left: no page is opened, and nothing is waited for.
+ */
+export function afterJourneyMs(timeLeftMs: number, mostMs: number): number | undefined {
+  const totalMs = Math.min(mostMs, timeLeftMs - JOURNEY_QUIET.mostMs - 3 * CHECK_LIMITS.graceMs);
+  return Number.isFinite(totalMs) && totalMs > 0 ? totalMs : undefined;
+}
+
+/** Counts, less other counts, outcome by outcome; and counts with others added. */
+function lessOf(counts: NetworkCounts, taken: NetworkCounts): NetworkCounts {
+  return Object.fromEntries(CHECKPOINT_OUTCOMES.map((outcome) => [outcome, counts[outcome] - taken[outcome]])) as NetworkCounts;
+}
+function plusOf(counts: NetworkCounts, added: NetworkCounts): NetworkCounts {
+  return Object.fromEntries(CHECKPOINT_OUTCOMES.map((outcome) => [outcome, counts[outcome] + added[outcome]])) as NetworkCounts;
+}
+
+/**
+ * Once a journey is over: how long the checkpoint must have counted nothing (but the browser's own asking after its
+ * maker's services, which is no request of the check's) before what it counted is taken as all of the check's, and
+ * how long that is waited for at most. What the browser sends for a page as it is left is told within a quarter
+ * of a second (`CHECK_LIMITS.leftMs`), and the check has waited that long and more before its record is made.
+ */
+const JOURNEY_QUIET = { quietMs: 1_000, mostMs: CHECK_LIMITS.restMs } as const;
+
+/** The checkpoint's counts once they have stayed the same for `JOURNEY_QUIET.quietMs`, or undefined if they never did. */
+async function restingCounts(checkpoint: Checkpoint): Promise<NetworkCounts | undefined> {
+  const until = performance.now() + JOURNEY_QUIET.mostMs;
+  const same = (one: NetworkCounts, other: NetworkCounts) => CHECKPOINT_OUTCOMES.every((outcome) => outcome === "refused-browser-own" || one[outcome] === other[outcome]);
+  let held: NetworkCounts = { ...checkpoint.counts() };
+  let since = performance.now();
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const counts: NetworkCounts = { ...checkpoint.counts() };
+    if (!same(counts, held)) [held, since] = [counts, performance.now()];
+    else if (performance.now() - since >= JOURNEY_QUIET.quietMs) return counts;
+    if (performance.now() >= until) return undefined;
+  }
+}
+
+/**
+ * Pages read one after another behind one checkpoint, from counts already taken, each held against what the
+ * checkpoint counted while it was open: `read` opens each path in turn while there is time, and `end`, once the
+ * browser is ended, counts the last one and gives back every page, those not reached included. `accounted` is
+ * what the pages accounted for between them: the counts of each page that `notAccounted` finds nothing against,
+ * whether or not the page was stopped for something else.
+ */
+function pagesRead<T>(checkpoint: Checkpoint, from: NetworkCounts) {
+  const pages: ProtectedPage<T>[] = [];
+  let before: NetworkCounts = from;
+  let accounted: NetworkCounts = lessOf(from, from);
+  /** The page that was looked at last, until what was counted for it is held against what was seen. */
+  let last: Awaited<ReturnType<typeof lookAtPage<T>>> | undefined;
+  let reached = 0;
+  const account = () => {
+    if (last === undefined) return;
+    const after: NetworkCounts = { ...checkpoint.counts() };
+    const during = lessOf(after, before);
+    before = after;
+    const against = notAccounted(during, last.requestsSeen);
+    if (against === undefined) accounted = plusOf(accounted, during);
+    const why = last.stopped ?? against;
+    pages.push(why !== undefined ? { stopped: why } : { taken: last.taken as T, otherHostBlocked: last.otherHostBlocked });
+    last = undefined;
+  };
+  return {
+    /** Opens the pages in turn, each given no more than what is left until `until`. */
+    async read(paths: readonly string[], pageLimitMs: number, until: number, open: (path: string, limitMs: number) => Promise<Awaited<ReturnType<typeof lookAtPage<T>>>>): Promise<void> {
+      for (const path of paths) {
+        const left = until - performance.now();
+        if (!(left > 0)) break;
+        account();
+        last = await open(path, Math.min(pageLimitMs, left));
+        reached += 1;
+      }
+    },
+    /** Once the browser is ended, so that what was counted by then is all there will be: the last page, and those never reached. */
+    end(paths: readonly string[]): readonly ProtectedPage<T>[] {
+      account();
+      for (let index = reached; index < paths.length; index++) pages.push({ stopped: "time-ran-out", notReached: true });
+      return pages;
+    },
+    /** What the pages accounted for between them, by `end`. */
+    accounted: (): NetworkCounts => accounted,
+  };
 }
 
 /** Why no page was read: the isolated browser's own refusal, or anything else that kept the protected browser from being had. */
@@ -248,32 +426,11 @@ export async function readPagesProtected<T>(
     }
     const checkpoint = held.checkpoint();
     if (checkpoint === undefined) return { refused: "browser-not-had" };
-    const pages: ProtectedPage<T>[] = [];
-    let before: NetworkCounts = { ...checkpoint.counts() };
-    /** The page that was looked at last, until what was counted for it is held against what was seen. */
-    let last: Awaited<ReturnType<typeof lookAtPage<T>>> | undefined;
-    const account = () => {
-      if (last === undefined) return;
-      const after: NetworkCounts = { ...checkpoint.counts() };
-      const during = Object.fromEntries(CHECKPOINT_OUTCOMES.map((outcome) => [outcome, after[outcome] - before[outcome]])) as NetworkCounts;
-      before = after;
-      const why = last.stopped ?? notAccounted(during, last.requestsSeen);
-      pages.push(why !== undefined ? { stopped: why } : { taken: last.taken as T, otherHostBlocked: last.otherHostBlocked });
-      last = undefined;
-    };
-    let reached = 0;
-    for (const path of options.paths) {
-      const left = until - performance.now();
-      if (!(left > 0)) break;
-      account();
-      last = await lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs: Math.min(options.pageLimitMs, left) }, look);
-      reached += 1;
-    }
+    const reader = pagesRead<T>(checkpoint, { ...checkpoint.counts() });
+    await reader.read(options.paths, options.pageLimitMs, until, (path, limitMs) => lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs }, look));
     // The last page that was opened: the browser is ended first, so that what was counted by then is all there will be.
     await held.endBrowser();
-    account();
-    for (let index = reached; index < options.paths.length; index++) pages.push({ stopped: "time-ran-out", notReached: true });
-    return { pages };
+    return { pages: reader.end(options.paths) };
   } finally {
     await held.started();
     await held.tidy();

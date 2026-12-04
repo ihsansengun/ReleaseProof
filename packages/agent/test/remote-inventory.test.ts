@@ -3,12 +3,16 @@
 // started here and no model is involved. What it does with pages is in remote-inventory-pages.test.ts.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { afterJourneyInventory, afterJourneyProblems, assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type AfterJourney, type InventoryElement, type InventoryPage, type PageInventory } from "../src/remote/inventory.ts";
+import { SECRET_FIELDS } from "../src/execute/capture.ts";
+import type { PageLooked } from "../src/remote/check.ts";
+import { comparedForm, JOURNEY_TEXT_MARGIN, JOURNEY_VALUE_LONGEST, JOURNEY_VALUE_WITHIN_WORDS, journeyValueTest, numbersWritten } from "../src/remote/journey-values.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, "..", "src", "remote", "inventory.ts"), "utf8");
@@ -121,7 +125,8 @@ test("what a page hands back is held to its shape, and what is not of that shape
   })!;
   assert.equal(read.title, "");
   assert.equal(read.more, true, "something was dropped");
-  assert.deepEqual(read.candidates, [{ place: "1/0", kind: "field", marks: ["a", "c"], role: "", name: "n".repeat(200), secret: false, valuePlace: false, read: "", own: "", near: ["x", "y"] }]);
+  // (`widened`: the texts as the page handed them back, with nothing more to them here than is kept, since no margin was asked for.)
+  assert.deepEqual(read.candidates, [{ place: "1/0", kind: "field", marks: ["a", "c"], role: "", name: "n".repeat(200), secret: false, valuePlace: false, read: "", own: "", near: ["x", "y"], widened: ["", "n".repeat(200), "x", "y", ""] }]);
   // No more than the limit, however many a page hands back.
   const many = candidatesOf({ title: "", more: false, candidates: Array.from({ length: INVENTORY_LIMITS.candidates + 5 }, () => ({ place: "1", kind: "other" })) })!;
   assert.equal(many.candidates.length, INVENTORY_LIMITS.candidates);
@@ -160,6 +165,8 @@ test("the hash holds every field: a change to any of them is another hash", () =
     { ...base, pages: [{ ...base.pages[0]!, notTaken: "uncounted-write" }] },
     { ...base, pages: [{ ...base.pages[0]!, notTaken: "time-ran-out" }] },
     { ...base, pages: [{ ...base.pages[0]!, notTaken: "time-ran-out", notReached: true }] },
+    { ...base, pages: [{ ...base.pages[0]!, skippedJourneyValue: 0 }] },
+    { ...base, pages: [{ ...base.pages[0]!, skippedJourneyValue: 1 }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [] }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [element("b", { nearbyText: "Balance" })] }] },
     { ...base, pages: [{ ...base.pages[0]!, elements: [element("a", { nearbyText: "Balances" })] }] },
@@ -172,6 +179,182 @@ test("the hash holds every field: a change to any of them is another hash", () =
   assert.equal(new Set([hash, ...hashes]).size, changed.length + 1);
   // And it is a hash of what is in it, not of how the object was put together.
   assert.equal(pageInventorySha256(JSON.parse(JSON.stringify(base)) as typeof base), hash);
+});
+
+// ---- an inventory taken after an approved journey -----------------------------------
+
+const JOURNEY: AfterJourney = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
+/** The fields of a page in the sequence they are hashed in, written out again here, so that what is hashed is said twice. */
+const encoded = (one: InventoryPage) => [one.path, one.title, one.elements.map((listed) => [listed.locator.by === "testid" ? ["testid", listed.locator.value] : ["role", listed.locator.role, listed.locator.name], listed.kind, listed.nearbyText, listed.secretField]), one.truncated, one.skippedAmbiguous, one.skippedWithDigits, one.skippedUnaddressable, one.otherHostBlocked, one.notTaken ?? null, one.notReached === true, ...(one.skippedJourneyValue === undefined ? [] : [one.skippedJourneyValue])];
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+
+test("an inventory taken after an approved journey is hashed under a first member of its own, with what it was taken after; any other is hashed as it always was, byte for byte", () => {
+  const base = { origin: "https://app.example", pages: [page("/a", [element("a", { nearbyText: "Balance" })], { title: "Account" }), page("/b", [], { notTaken: "time-ran-out", notReached: true })] };
+  // Without a journey: the hash the engine gave this very inventory before E1 (commit 8c40c11), and the formula it had.
+  assert.equal(pageInventorySha256(base), "6232fa485b4aac1ceb5e113663d25ba4c875bf65448731d599f7c38c952914db");
+  assert.equal(pageInventorySha256(base), sha(JSON.stringify(["releaseproof-page-inventory-v1", base.origin, base.pages.map(encoded)])));
+  assert.equal(pageInventorySha256({ ...base, afterJourney: undefined }), pageInventorySha256(base));
+  // With one: another first member, and the run, the check's id and the check's hash after the origin.
+  const after = { ...base, afterJourney: JOURNEY };
+  assert.equal(pageInventorySha256(after), sha(JSON.stringify(["releaseproof-page-inventory-v2", base.origin, [JOURNEY.runId, JOURNEY.bindingId, JOURNEY.bindingSha256], base.pages.map(encoded)])));
+  assert.notEqual(pageInventorySha256(after), pageInventorySha256(base));
+  // Each of the three is bound: a change to any of them is another hash.
+  const changed = [{ runId: "a0000000-0000-4000-8000-000000000442" }, { bindingId: "second-journey" }, { bindingSha256: "c".repeat(64) }].map((change) => pageInventorySha256({ ...base, afterJourney: { ...JOURNEY, ...change } }));
+  assert.equal(new Set([pageInventorySha256(base), pageInventorySha256(after), ...changed]).size, 5);
+  // And the pages are still bound under it, how many texts were left out for holding a value of the journey's among them.
+  assert.notEqual(pageInventorySha256({ ...after, pages: [{ ...base.pages[0]!, title: "Accounts" }, base.pages[1]!] }), pageInventorySha256(after));
+  const counted = { ...after, pages: base.pages.map((one) => ({ ...one, skippedJourneyValue: 0 })) };
+  assert.equal(pageInventorySha256(counted), sha(JSON.stringify(["releaseproof-page-inventory-v2", base.origin, [JOURNEY.runId, JOURNEY.bindingId, JOURNEY.bindingSha256], counted.pages.map(encoded)])));
+  assert.equal(new Set([pageInventorySha256(after), pageInventorySha256(counted), pageInventorySha256({ ...counted, pages: [{ ...counted.pages[0]!, skippedJourneyValue: 2 }, counted.pages[1]!] })]).size, 3);
+
+  // Put together: what it was taken after by those three fields and no other, whatever it was handed, and the hash of the whole.
+  const handed = { ...JOURNEY, outcome: "verified", observedValue: "100", expected: "100", fixtureKey: "key-7", typed: "held-5566" } as AfterJourney;
+  const made = assembled(base.origin, base.pages, INVENTORY_LIMITS.totalBytes, handed);
+  assert.deepEqual(Object.keys(made), ["origin", "afterJourney", "pages", "sha256"]);
+  assert.deepEqual(made.afterJourney, JOURNEY);
+  assert.equal(made.sha256, pageInventorySha256(after));
+  for (const word of ["verified", "100", "key-7", "held-5566", "outcome", "observed", "expected", "fixture", "typed"]) assert.ok(!JSON.stringify({ ...made, sha256: "" }).includes(word), word);
+  // One put together without a journey is what it always was.
+  assert.deepEqual(assembled(base.origin, base.pages), { origin: base.origin, pages: base.pages, sha256: "6232fa485b4aac1ceb5e113663d25ba4c875bf65448731d599f7c38c952914db" });
+
+  // What the run is handed for it: the inventory's own limits and reading, and the pages put together the same way.
+  const asked = afterJourneyInventory(base.origin, ["/a", "/b"], handed);
+  assert.deepEqual([asked.paths, asked.pageLimitMs, asked.mostMs], [["/a", "/b"], INVENTORY_LIMITS.pageMs, INVENTORY_LIMITS.totalMs]);
+  // Every page of it says how many of its texts were left out for holding a value of the journey's: none, of a page not taken.
+  const taken = { title: "Account", elements: [element("a", { nearbyText: "Balance" })], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, skippedJourneyValue: 0 };
+  assert.deepEqual(asked.assemble([{ taken, otherHostBlocked: false }, { stopped: "time-ran-out", notReached: true }]), assembled(base.origin, counted.pages, INVENTORY_LIMITS.totalBytes, handed));
+  // A page of which nothing came back is the engine's error, and is said to be: nothing is made up for it.
+  assert.equal(asked.assemble([{ taken, otherHostBlocked: false }]).pages[1]!.notTaken, "engine-error");
+});
+
+/** A page as the runner hands one to be looked at, made here: it hands back `answer`, and its finder finds every locator once, where it was said to be. */
+const pageHanding = (answer: unknown, journeyValueIn?: (text: string) => boolean): PageLooked => ({ ask: async () => answer, finds: async () => "one-there", ...(journeyValueIn === undefined ? {} : { journeyValueIn }) });
+const said = (change: Record<string, unknown>) => ({ place: "1", kind: "other", marks: [], role: "", name: "", secret: false, valuePlace: false, read: "", own: "", near: [], ...change });
+
+test("a journey's values are compared as letters and digits only, in one form and case, as typed and with their numbers as the file writes them; a short one as whole words", () => {
+  assert.equal(comparedForm("  JANE\n​Fixture  "), "janefixture");
+  assert.equal(comparedForm("Ｊａｎｅ　Ｆｉｘｔｕｒｅ"), "janefixture");
+  assert.equal(comparedForm("Jane | Fixture"), comparedForm("jane.fixture"));
+  assert.equal(comparedForm("STRASSE"), comparedForm("Straße"));
+  assert.equal(comparedForm("İSTANBUL"), "istanbul");
+  assert.equal(numbersWritten("Flat 4 Rose Street, 1,284 and Ⅷ"), "Flat # Rose Street, # and #");
+  const test = journeyValueTest(["Jane Fixture", "jane.fixture@example.test", "Amy", "ab12", "Kq7x", "istanbul", "12345", "!!"])!;
+  // Separators between the letters, and none at all; any case; any form of the same letters.
+  for (const separator of ["", " ", "\n", "\u00a0", " | ", "\u200b", ".", "-", "\t \t", "\u2028"]) {
+    for (const text of [`Jane${separator}Fixture`, `JANE${separator}FIXTURE`, `jane${separator}fixture`, `Signed in as jAnE${separator}fIxTuRe, welcome`]) assert.equal(test(text), true, JSON.stringify(text));
+  }
+  // A part of a value between characters that are not letters or digits, three characters or more, as a whole
+  // word ("example", "test", "fixture"); six or more, anywhere too. A piece of one inside a word is not looked for:
+  // the margin is what keeps such a piece from being written.
+  for (const text of ["re@example.test", "an example", "TEST", "fixture-free", "Fixtures", "the jane way"]) assert.equal(test(text), true, text);
+  for (const text of ["ure@exam", "testing", "janet", "xamp"]) assert.equal(test(text), false, text);
+  assert.equal(test("Ｊａｎｅ Ｆｉｘｔｕｒｅ"), true);
+  assert.equal(test("i̇stanbul and İSTANBUL"), true);
+  // A short one: as whole words, joined or not, never inside a word.
+  for (const text of ["Amy", "Hi, AMY!", "A my", "Am​y", "(amy)"]) assert.equal(test(text), true, text);
+  for (const text of ["Amyloid", "Tammy", "dreamy days"]) assert.equal(test(text), false, text);
+  // With digits: as typed, and as the file writes it ("ab#", "Kq#x"), which is short: as whole words. ("KQ 31 X" is
+  // neither, and is found once it is written, as "KQ # X": what is written is tested too.)
+  for (const text of ["ab12", "AB12", "code ab12 here", "ab #", "AB 99", "ab#", "Kq7x", "Kq#x", "KQ # X", "kq x"]) assert.equal(test(text), true, text);
+  for (const text of ["abc", "lab 13", "kqxz"]) assert.equal(test(text), false, text);
+  // A value, or a part of one, that is nothing but numbers is not looked for: the file writes none, only "#". Nor
+  // is a value with no letter or digit.
+  for (const text of ["Order 12345", "12345", "Total 12 345"]) assert.equal(test(text), false, text);
+  assert.equal(journeyValueTest(["0", "42", "100", "٤٢", "Ⅻ", "一二"])!("0 items, 42 left, 100%, ٤٢, 一二"), false);
+  assert.equal(journeyValueTest(["Unit 42"])!("Unit 7"), true, "a value's words are looked for, its numbers are not");
+  assert.equal(journeyValueTest(["42-100", "7 500,25"])!("42 to 100, then 42-100 and 7 500,25"), false);
+  assert.equal(test("!!"), false);
+  assert.equal(test(""), false);
+  // A value longer than the longest that can be held against a page's text gives no test at all.
+  assert.equal(journeyValueTest(["x".repeat(JOURNEY_VALUE_LONGEST)]) === undefined, false);
+  assert.equal(journeyValueTest(["x".repeat(JOURNEY_VALUE_LONGEST + 1)]), undefined);
+  assert.equal(JOURNEY_VALUE_WITHIN_WORDS, 4);
+  assert.ok(JOURNEY_TEXT_MARGIN >= 2 * JOURNEY_VALUE_LONGEST);
+});
+
+test("after a journey, nothing that holds a value the journey used is listed, however its case, its spacing or its form differs, alone or split between two texts: it is left out and counted, and the title is blanked", async () => {
+  // What the check holds: the values of its fixture's answer and what it typed. The page is handed a test of them, and never them.
+  const used = ["jane.fixture@example.test", "Jane Fixture", "gift  WRAP please", "Flat 4 Rose Street", "ab"];
+  const journeyValueIn = journeyValueTest(used)!;
+  const answer = {
+    title: "Jane   FIXTURE — your account",
+    more: false,
+    candidates: [
+      said({ place: "1", marks: ["thanks"], own: "Thank you", near: ["Your purchase"] }),
+      // In the words near it, in another case.
+      said({ place: "2", kind: "button", role: "button", name: "Sign out", near: ["Signed in as JANE.Fixture@Example.TEST"] }),
+      // In its own words, with other spacing.
+      said({ place: "3", marks: ["who"], own: "Jane\n   Fixture" }),
+      // In its accessible name, in another form of the same letters.
+      said({ place: "4", kind: "button", role: "button", name: "Ｊａｎｅ Ｆｉｘｔｕｒｅ" }),
+      // In its test id.
+      said({ place: "5", marks: ["Jane.Fixture@example.test"], own: "Mail" }),
+      // What was typed, as the page shows it.
+      said({ place: "6", marks: ["note"], own: "Gift wrap   please" }),
+      // Hidden by a word that looks like a token, which the inventory would take out.
+      said({ place: "7", marks: ["hidden"], own: "Jane x9y8z7w6v5 Fixture" }),
+      // With a number in it, which the inventory writes as "#".
+      said({ place: "8", marks: ["address"], own: "FLAT 4 Rose Street" }),
+      // Split between two texts near it: each alone holds no value, together they do.
+      said({ place: "9", marks: ["split"], own: "Profile", near: ["Jane", "Fixture"] }),
+      // Joined with no space at all, as two text nodes are.
+      said({ place: "10", marks: ["joined"], own: "JaneFixture" }),
+      // Beyond what is kept of a text near it, from its end: the part that is kept holds no value, what was handed back does.
+      said({ place: "11", marks: ["edge"], own: "Continue", near: [[-80, `jane.fixture@example.test, thank you, it will be at your door shortly and well wrapped`]] }),
+      // A short value, as a whole word.
+      said({ place: "12", marks: ["plan"], own: "Plan ab", near: ["Plan"] }),
+      // And inside a word, where it is no matter.
+      said({ place: "13", marks: ["about"], own: "About this", near: ["Lab notes"] }),
+      // What the page wrote as its role, before it was cut to one word.
+      said({ place: "14", kind: "button", role: "jane", roleText: "jane fixture", name: "Open" }),
+    ],
+  };
+  const asked = afterJourneyInventory("https://app.example", ["/me"], JOURNEY);
+  const questions: unknown[][] = [];
+  const page: PageLooked = { ...pageHanding(answer, journeyValueIn), ask: async (...values) => (questions.push(values.slice(1)), answer) };
+  const taken = await asked.look(page);
+  const inventory: PageInventory = asked.assemble([{ taken, otherHostBlocked: false }]);
+  const [listed] = inventory.pages;
+  assert.deepEqual(listed!.elements.map((one) => (one.locator.by === "testid" ? one.locator.value : one.locator.name)), ["about", "thanks"]);
+  assert.equal(listed!.title, "");
+  // Twelve elements and the title.
+  assert.equal(listed!.skippedJourneyValue, 13);
+  assert.equal(inventory.sha256, pageInventorySha256(inventory));
+  // None of it is anywhere in the file, in any case or spacing: not in a locator, a title or a text.
+  const file = JSON.stringify(inventory);
+  for (const value of [/jane\W*fixture/i, /example\W*test/i, /gift\W*wrap/i, /rose\W*street/i]) assert.doesNotMatch(file, value);
+  // (Of what pages wrote: the origin is the target's, and "app.example" holds a part of the email's domain.)
+  assert.equal(journeyValueIn(JSON.stringify(inventory.pages)), false);
+  // The page was asked with numbers only, the margin among them: nothing of a value is handed to it.
+  assert.deepEqual(questions, [[SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs, JOURNEY_TEXT_MARGIN]]);
+
+  // Without the test, a page after a journey gives nothing: it is never listed unfiltered.
+  await assert.rejects(asked.look(pageHanding(answer)));
+});
+
+test("what the page hands back of a text near an element is cut here, after the test, to what is kept of it: from its start, or from its end", () => {
+  const margin = JOURNEY_TEXT_MARGIN;
+  const before = `${"o".repeat(600)} last words`;
+  const read = candidatesOf({ title: "", more: false, candidates: [said({ near: [[-80, before.slice(-(80 + margin))], [120, "h".repeat(120 + margin)], [200, "s".repeat(200 + margin + 1)], [0, "none"], [201, "x"], "plain"], own: "w".repeat(200 + margin), name: "n".repeat(200 + margin) })] }, margin)!;
+  const [one] = read.candidates;
+  // Kept: the last 80 of the first, the first 120 of the second; the third is longer than was asked for and is dropped, as are a nothing and a length a page does not keep to.
+  assert.deepEqual(one!.near, [before.slice(-80).trim(), "h".repeat(120), "plain"]);
+  assert.deepEqual([one!.own.length, one!.name.length], [200, 200]);
+  // What was handed back is there whole for the test.
+  assert.ok(one!.widened.includes(before.slice(-(80 + margin))));
+  assert.ok(one!.widened.includes("w".repeat(200 + margin)));
+  // Without a margin, no more than is kept is taken.
+  assert.deepEqual(candidatesOf({ title: "", more: false, candidates: [said({ near: [[-80, before.slice(-(80 + margin))]] })] })!.candidates[0]!.near, []);
+});
+
+test("the paths of an inventory after a journey are held to the rule for any inventory's, at the most pages there are", () => {
+  assert.deepEqual(afterJourneyProblems(["/account", "/checkout"]), []);
+  assert.deepEqual(afterJourneyProblems(Array.from({ length: INVENTORY_LIMITS.pages }, (_, index) => `/p${"abcdefghijklmnopqrstuvwxyz"[index]}`)), []);
+  const refused: unknown[] = [[], undefined, "/account", [""], ["account"], ["https://evil.example/x"], ["//evil.example/x"], ["/a?b=1"], ["/a#b"], ["/a", "/a"], [7], Array.from({ length: INVENTORY_LIMITS.pages + 1 }, (_, index) => `/p${index}`)];
+  for (const paths of refused) assert.ok(afterJourneyProblems(paths).length > 0, JSON.stringify(paths));
+  assert.match(afterJourneyProblems(Array.from({ length: INVENTORY_LIMITS.pages + 1 }, (_, index) => `/p${index}`)).join("\n"), /more paths are given than the most pages \(20\)/);
+  // Which path is wrong is said by its place, not by the path.
+  assert.ok(afterJourneyProblems(["/fine", "/secret-7c1f?token=x"]).every((problem) => !problem.includes("secret") && !problem.includes("token=")));
 });
 
 test("an inventory holds no more than its size, and a page that was cut says so", () => {
@@ -306,6 +489,7 @@ test("the inventory presses, types and sends nothing, calls no model, and writes
     'import { SECRET_FIELDS } from "../execute/capture.ts";',
     'import { CHECK_LIMITS, readStrictNumber, staticPathProblems, UNSEEN_IN_TEXT, type PageLooked, type UnverifiedReason } from "./check.ts";',
     'import { readPagesProtected, type ProtectedRefusal } from "./protected-check.ts";',
+    'import { JOURNEY_TEXT_MARGIN, NUMERAL, NUMBERS } from "./journey-values.ts";',
     'import { admitRemoteRun, REMOTE_REQUEST_VERSION, RemoteRequestRefused, sha256Hex } from "./request.ts";',
   ]);
   assert.doesNotMatch(code, /drivers\/|Driver\b|anthropic|claude|model/i);
@@ -314,13 +498,24 @@ test("the inventory presses, types and sends nothing, calls no model, and writes
   assert.doesNotMatch(code, /verdict|trusted|verified["']|["']failed["']|["']passed["']/i);
 });
 
-test("no run and no other part of the engine takes an inventory: the command does, and nothing else", () => {
+test("no run and no other part of the engine takes an inventory: the command does, and a remote run only when told to after a journey", () => {
   const src = path.join(here, "..", "src");
   const files = (spawnSync("find", [src, "-type", "f", "-name", "*.ts"], { encoding: "utf8" }).stdout || "").split("\n").filter(Boolean);
   assert.ok(files.length > 20);
+  const code = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // (In their code: the two parts that open pages for it say so in their notes, and take nothing from it.)
-  const users = files.filter((file) => !file.endsWith(path.join("remote", "inventory.ts")) && /inventory\.ts|inventoryPages|PageInventory|pageInventorySha256/.test(readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""))).map((file) => path.relative(src, file));
-  assert.deepEqual(users.sort(), ["cli.ts", "draft/model-proposer.ts"]);
+  const naming = /inventory\.ts|inventoryPages|PageInventory|pageInventorySha256|afterJourneyInventory|afterJourneyProblems/;
+  const users = files.filter((file) => !file.endsWith(path.join("remote", "inventory.ts")) && naming.test(code(file))).map((file) => path.relative(src, file));
+  assert.deepEqual(users.sort(), ["cli.ts", "draft/model-proposer.ts", "remote/run.ts"]);
+  // A remote run takes one only when told to, after one approved check's journey: these are its lines that name
+  // the inventory, and no others. It refuses paths by the inventory's own rule before anything is carried out,
+  // and hands what was read to the inventory to put together, after the record and the result are written.
+  assert.deepEqual(code(path.join(src, "remote", "run.ts")).split("\n").map((line) => line.trim()).filter((line) => naming.test(line)), [
+    'import { afterJourneyInventory, afterJourneyProblems, type PageInventory } from "./inventory.ts";',
+    "inventoryAfter?: { readonly bindingId: string; readonly paths: readonly string[]; readonly taken: (inventory: PageInventory | { readonly notTaken: InventoryNotTaken }) => void };",
+    "...afterJourneyProblems(options.inventoryAfter.paths).map((problem) => `the inventory after the journey: ${problem}`),",
+    "const inventory = afterJourney === undefined || options.inventoryAfter === undefined ? undefined : afterJourneyInventory(new URL(baseUrl).origin, options.inventoryAfter.paths, { runId: request.runId, ...afterJourney });",
+  ]);
   // The model proposer reads an inventory it is given, and takes none: it checks the hash, and masks the words
   // again, with the inventory's own pure helpers, and imports nothing else of it.
   const proposer = readFileSync(path.join(src, "draft", "model-proposer.ts"), "utf8");

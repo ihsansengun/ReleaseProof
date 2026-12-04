@@ -4,8 +4,18 @@
  * inventory".
  *
  * IT IS NOT EVIDENCE AND ESTABLISHES NOTHING. No check is carried out, nothing is compared, and no verdict,
- * record or result comes of it: a remote run does not call it, and a run's result is what it was without it.
- * It says what a page held when it was looked at, in the page's own words, and a page can say anything.
+ * record or result comes of it: a run's result is what it was without it. It says what a page held when it was
+ * looked at, in the page's own words, and a page can say anything.
+ *
+ * Taken in one of two ways. By `inventoryPages`, each page in a browser context of its own with nothing stored,
+ * for the command `inventory`. Or, when a remote run is told to (`--inventory-after`), after one approved check's
+ * journey, in the context that journey ran in (its cookies and storage): only if the journey ran to its end, and
+ * with what it was taken after (`afterJourney`: the run, and that check's id and hash, and nothing of what the
+ * check came to) inside what is hashed (`afterJourneyInventory`, which the run uses). Pages are held to the same
+ * rules either way; after a journey, an element or title is left out where it holds, as far as a best-effort
+ * filter can tell, a value the journey used (a value of its fixture's answer, or a text it typed), which the page
+ * is handed a test of, never the values (`takePage`; docs/check-runner.md lists what the filter does not catch).
+ * Words a signed-in page shows that were neither are listed like any other.
  *
  * What it is held to:
  *   - Only the pages the caller lists, each a static path of the one target, by the rule the `open`
@@ -29,10 +39,13 @@
 import { SECRET_FIELDS } from "../execute/capture.ts";
 import { CHECK_LIMITS, readStrictNumber, staticPathProblems, UNSEEN_IN_TEXT, type PageLooked, type UnverifiedReason } from "./check.ts";
 import { readPagesProtected, type ProtectedRefusal } from "./protected-check.ts";
+import { JOURNEY_TEXT_MARGIN, NUMERAL, NUMBERS } from "./journey-values.ts";
 import { admitRemoteRun, REMOTE_REQUEST_VERSION, RemoteRequestRefused, sha256Hex } from "./request.ts";
 
 /** The first member of what is hashed for an inventory. */
 const INVENTORY_DOMAIN = "releaseproof-page-inventory-v1";
+/** The first member of what is hashed for an inventory taken after an approved journey: what it was taken after is hashed with it. */
+const INVENTORY_AFTER_JOURNEY_DOMAIN = "releaseproof-page-inventory-v2";
 
 /** The most an inventory holds, whatever it is asked for. */
 export const INVENTORY_LIMITS = {
@@ -87,6 +100,12 @@ export type InventoryPage = {
   skippedAmbiguous: number;
   skippedWithDigits: number;
   skippedUnaddressable: number;
+  /**
+   * Only in an inventory taken after an approved journey, where it is on every page: how many texts of the page
+   * were left out for holding a value that journey used (a value of its fixture's answer, or a text it typed),
+   * each element left out and a title blanked counting one. A number, and nothing of what was left out.
+   */
+  skippedJourneyValue?: number;
   /** The page asked for something of another host, which was blocked: it may show less than it otherwise would. */
   otherHostBlocked: boolean;
   /** Present when nothing of the page was taken: the reason, in the words a check that stopped there would give. */
@@ -95,7 +114,14 @@ export type InventoryPage = {
   notReached?: true;
 };
 
-export type PageInventory = { origin: string; pages: InventoryPage[]; sha256: string };
+/**
+ * What an inventory taken after an approved journey was taken after: the remote run, and the approved check
+ * whose journey it was, by its id and its hash. Nothing of what the check came to, of what it expected or read, of
+ * its setup or of anything it typed is in it.
+ */
+export type AfterJourney = { runId: string; bindingId: string; bindingSha256: string };
+
+export type PageInventory = { origin: string; afterJourney?: AfterJourney; pages: InventoryPage[]; sha256: string };
 
 /** Why no inventory was taken. With `input-not-accepted` nothing was started; with the others nothing was asked of the target. */
 export type InventoryRefused = { refused: "input-not-accepted"; problems: string[] } | { refused: ProtectedRefusal };
@@ -118,17 +144,8 @@ export type InventoryOptions = {
 const UNSEEN_EVERYWHERE = new RegExp(UNSEEN_IN_TEXT.source, "gu");
 const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const LONE_HALVES = new RegExp(LONE_HALF.source, "g");
-/**
- * What this file takes for a number, and writes as `#`:
- *   - every character Unicode calls a number: decimal digits of any script, letter numerals (the Roman numeral
- *     characters, Hangzhou numerals) and other numerals (superscripts, fractions, circled numbers);
- *   - the Han numerals, plain and financial, and the two pictures of a number that are not numbers to Unicode;
- *   - a run of those with the marks that group them or part them, and a sign standing before it, as one number.
- * It does NOT take a number written in words ("twelve", "douze") or in Latin letters ("VIII") for one: those
- * stay as they are. docs/check-runner.md says so.
- */
-const NUMERAL = String.raw`[\p{N}〇一二三四五六七八九十百千万萬億亿兆零壹貳贰參叁肆伍陸陆柒捌玖拾佰仟两兩廿卅卌皕壱弐参\u{1f51f}\u{1f4af}]`;
-const NUMBERS = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])[-+−])?${NUMERAL}+(?:[.,'   ]${NUMERAL}+)*`, "gu");
+// What this file takes for a number, and writes as `#`, is the rule of journey-values.ts (`NUMERAL`, `NUMBERS`),
+// which the comparison of a journey's values with a page's text holds to too.
 const HOLDS_NUMBER = new RegExp(NUMERAL, "u");
 const ANY_NUMERAL = new RegExp(NUMERAL, "gu");
 
@@ -227,9 +244,21 @@ export function listable(locator: InventoryLocator): boolean {
  * out. `read` is the element's text as the runner would read it, asked for only to tell a number from words;
  * it is handed back to be looked at and is kept nowhere, and it is not asked of an element that holds a field
  * (its shown text would hold what the field holds), which is then listed as `text`.
+ *
+ * WHAT IS CUT IS HANDED BACK LONGER, BY `margin`. Every text it cuts to a length (what stands before an element,
+ * from its end; a heading, a cell, a label, a name, its own words and what an author wrote on it, from their
+ * start; the title) it hands back `margin` characters longer than that, on the side it cuts it on, with how much
+ * of a text near the element is kept (`near`: `[kept, text]`, from its end where `kept` is below nought). It
+ * cuts nothing to the length that is kept: whoever takes the answer does, after it has looked at what stands
+ * across the cut (`takePage`, for the values a journey used). With a margin, a text it can only take in part some
+ * other way (a text node too long to take whole, or more text nodes than it walks), where that part may end
+ * inside what it hands back, it does not hand back at all. It is handed numbers only (the margin is one); no
+ * value it could be looking for is ever handed to it.
  */
-const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) {
+const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, margin) {
   const began = performance.now();
+  // How many characters longer than it is kept each text that is cut is handed back, on the side it is cut on (above).
+  const widen = typeof margin === "number" && margin > 0 ? margin : 0;
   const getter = (proto, name) => { const found = Object.getOwnPropertyDescriptor(proto, name).get; return (node) => found.call(node); };
   const method = (proto, name) => { const found = proto[name]; return (node, ...values) => found.apply(node, values); };
   const doc = this;
@@ -334,12 +363,28 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     }
     return false;
   };
+  // The texts of the element under way as they are with a space between every two text nodes, where that is not
+  // as they are kept (with a margin only): for the test of a journey's values alone, so that the words of elements
+  // that stand next to each other are words apart there ("Amy" and "Lee" of two spans). Never kept.
+  let apart = [];
+  // A text is kept to "most" characters from its start (or, "fromEnd", from its end), and handed back "widen"
+  // characters longer on the side it is cut on (above). With a margin, a text that is cut short anywhere else where
+  // that could fall inside what is handed back (a text node too long to be taken whole, or more text nodes than are
+  // walked) is not handed back at all: what is handed back is the page's text as it stands, as far as it goes.
   const words = (node, most, fromEnd) => {
     if (!node) return "";
+    const wide = most + widen;
     let held = "";
+    // The same, with a space before every text node; and how many text nodes with words were taken. What is kept of it
+    // is as long as what is kept above, and one more for each text node after the first (a space each, at most).
+    let spaced = "";
+    let pieces = 0;
+    // Where in what is held the last text node that was cut short begins, or -1; and whether the walk stopped with text nodes left.
+    let cutAt = -1;
+    let left = false;
     const take = (textNode) => {
       const data = dataOf(textNode);
-      if (!/\\S/.test(data)) { held += " "; return; }
+      if (!/\\S/.test(data)) { held += " "; spaced += " "; return; }
       const parent = parentElementOf(textNode);
       const drawnIn = above(textNode);
       if (!parent || !drawnIn || typeOf(drawnIn) !== 1 || !shown(drawnIn) || !visible(parent) || folded(textNode)) return;
@@ -348,18 +393,34 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       const rects = range.getClientRects();
       let drawn = false;
       for (let index = 0; index < rects.length && index < 8 && !drawn; index++) drawn = rects[index].width > 0 && rects[index].height > 0 && rects[index].right + scrollX > 0 && rects[index].bottom + scrollY > 0;
-      if (drawn) held += fromEnd ? data.slice(-most * 4) : data.slice(0, most * 4);
+      if (!drawn) return;
+      if (data.length > wide * 4) cutAt = held.length;
+      const piece = fromEnd ? data.slice(-wide * 4) : data.slice(0, wide * 4);
+      held += piece;
+      spaced += " " + piece;
+      pieces += 1;
     };
     const kind = typeOf(node);
     if (kind === 3) take(node);
     else if (kind === 1) {
       const walker = walkerOf(doc, node, NodeFilter.SHOW_TEXT);
-      for (let at = walker.nextNode(), count = 0; at && count < 400 && (fromEnd || held.length < most * 4); at = walker.nextNode(), count++) take(at);
+      let at = walker.nextNode();
+      for (let count = 0; at && count < 400 && (fromEnd || held.length < wide * 4); at = walker.nextNode(), count++) take(at);
+      left = at !== null;
     }
     const one = held.replace(/\\s+/g, " ").trim();
-    return fromEnd ? one.slice(-most) : one.slice(0, most);
+    if (widen > 0 && !fromEnd && (left || cutAt >= 0) && one.length <= wide) return "";
+    if (widen > 0 && fromEnd && (left || (cutAt >= 0 && held.slice(cutAt).replace(/\\s+/g, " ").trim().length <= wide))) return "";
+    const kept = fromEnd ? one.slice(-wide) : one.slice(0, wide);
+    if (widen > 0) {
+      const two = spaced.replace(/\\s+/g, " ").trim();
+      const longer = wide + Math.max(0, pieces - 1);
+      const tested = fromEnd ? two.slice(-longer) : two.slice(0, longer);
+      if (tested !== kept && !apart.includes(tested)) apart.push(tested);
+    }
+    return kept;
   };
-  const out = { title: String(titleOf(doc) || "").slice(0, 2000), candidates: [], more: false };
+  const out = { title: String(titleOf(doc) || "").slice(0, 2000 + widen), candidates: [], more: false };
   const HEAD = "h1, h2, h3, h4, h5, h6, legend, caption, [role=heading]";
   // What the author wrote on an element to name it, taken only of an element that is itself drawn; a placeholder only while it is shown (the field is empty, which is all that is asked of it).
   const said = (el, name) => {
@@ -370,7 +431,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
         if (!matches(el, ":placeholder-shown") || none(drawn.color) || none(drawn.webkitTextFillColor || "") || !(parseFloat(drawn.fontSize) > 1) || Number(drawn.opacity) <= 0.01 || drawn.visibility !== "visible" || drawn.display === "none") return "";
       } catch (error) { return ""; }
     }
-    return String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+    return String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200 + widen);
   };
   const byIds = (ids) => String(ids || "").split(/\\s+/).filter(Boolean).slice(0, 3).map((id) => words(byId(doc, id), 200)).filter(Boolean).join(" ");
   const labelsOf = (el) => {
@@ -381,35 +442,42 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     if (id) for (const label of Array.prototype.slice.call(allInDocument(doc, "label[for=" + JSON.stringify(String(id)) + "]"), 0, 2)) if (!found.includes(label)) found.push(label);
     return found.slice(0, 2);
   };
+  // Each text near the element, as [how much of it is kept, the text]: kept from its start, or from its end where
+  // the number is below nought, and handed back "widen" characters longer than that. Texts kept alike are one.
   const near = (el, field) => {
     const parts = [];
-    const add = (text) => { const one = String(text || "").replace(/\\s+/g, " ").trim().slice(0, 200); if (one && parts.length < 6 && !parts.includes(one)) parts.push(one); };
-    add(byIds(attr(el, "aria-labelledby")));
-    add(said(el, "aria-label"));
-    if (field) for (const label of labelsOf(el)) add(words(label, 200));
-    add(said(el, "placeholder"));
+    const kept = [];
+    const add = (text, keep) => {
+      const one = String(text || "").replace(/\\s+/g, " ").trim();
+      const narrow = (keep < 0 ? one.slice(keep) : one.slice(0, keep)).trim();
+      if (narrow && parts.length < 6 && !kept.includes(narrow)) { kept.push(narrow); parts.push([keep, keep < 0 ? one.slice(keep - widen) : one.slice(0, keep + widen)]); }
+    };
+    add(byIds(attr(el, "aria-labelledby")), 200);
+    add(said(el, "aria-label"), 200);
+    if (field) for (const label of labelsOf(el)) add(words(label, 200), 200);
+    add(said(el, "placeholder"), 200);
     // What stands just before it, on its own level: words, or an element that holds words and nothing else.
     let before = "";
     for (let at = previousOf(el), hops = 0; at && hops < 3 && before === "" && !(typeOf(at) === 1 && firstElementOf(at)); at = previousOf(at), hops++) before = words(at, 80, true);
-    add(before);
+    add(before, -80);
     const cell = closest(el, "td, dd");
-    if (cell && tagOf(cell) === "dd" && previousElementOf(cell)) add(words(previousElementOf(cell), 120));
+    if (cell && tagOf(cell) === "dd" && previousElementOf(cell)) add(words(previousElementOf(cell), 120), 120);
     if (cell && tagOf(cell) === "td") {
       const row = closest(cell, "tr");
       const cells = row ? childrenOf(row) : [];
-      if (cells[0] && cells[0] !== cell) add(words(cells[0], 120));
+      if (cells[0] && cells[0] !== cell) add(words(cells[0], 120), 120);
       const table = closest(cell, "table");
       const top = table ? all(table, "thead tr")[0] : null;
       const header = top ? childrenOf(top)[Array.prototype.indexOf.call(cells, cell)] : null;
-      if (header) add(words(header, 120));
+      if (header) add(words(header, 120), 120);
     }
     for (let at = el, steps = 0; at && steps < 200; steps++) {
       const previous = previousElementOf(at);
       if (!previous) { at = parentElementOf(at); continue; }
       at = previous;
-      if (matches(previous, HEAD)) { add(words(previous, 120)); break; }
+      if (matches(previous, HEAD)) { add(words(previous, 120), 120); break; }
       const inside = all(previous, HEAD);
-      if (inside.length > 0) { add(words(inside[inside.length - 1], 120)); break; }
+      if (inside.length > 0) { add(words(inside[inside.length - 1], 120), 120); break; }
     }
     return parts;
   };
@@ -451,6 +519,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       else if (tag === "input") role = has(el, "list") ? "combobox" : (BY_TYPE[type] || "textbox");
     }
     const field = kind === "field";
+    apart = [];
     // What it holds as words of its own: of a field, nothing, whatever kind of field it is.
     const own = field ? "" : tag === "input" ? (PRESSED.includes(type) && type !== "image" ? said(el, "value") : "") : words(el, 200);
     let name = byIds(attr(el, "aria-labelledby")) || said(el, "aria-label");
@@ -461,18 +530,34 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     // Not of an element that holds a field: its shown text would hold what the field holds.
     const holdsField = (() => { try { return designed || editable(el) || all(el, FIELDS).length > 0; } catch (error) { return true; } })();
     if (valuePlace && kind === "other" && !holdsField) { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }
-    out.candidates.push({ place, kind, marks, role, name: name.slice(0, 200), secret: matches(el, secret), valuePlace, read, own, near: near(el, field) });
+    out.candidates.push({ place, kind, marks, role, roleText: String(attr(el, "role") || "").slice(0, 200 + widen), name: name.slice(0, 200 + widen), secret: matches(el, secret), valuePlace, read, own, near: near(el, field), apart });
   }
   return out;
 }`;
 
-type Candidate = { place: string; kind: "field" | "button" | "link" | "other"; marks: string[]; role: string; name: string; secret: boolean; valuePlace: boolean; read: string; own: string; near: string[] };
+/**
+ * One element as the page handed it back. Its texts (`name`, `own`, `near`) are as they are kept, cut here to their
+ * lengths; `widened` holds the texts it was cut from, as they came (`margin` longer than what is kept, where they
+ * were cut), with what the page wrote as its role, and after a journey the same texts with a space between every two
+ * text nodes they were read from where that differs: they are for the test of a journey's values and for nothing else.
+ */
+type Candidate = { place: string; kind: "field" | "button" | "link" | "other"; marks: string[]; role: string; name: string; secret: boolean; valuePlace: boolean; read: string; own: string; near: string[]; widened: string[] };
+
+/** The most a name, an element's own words, or a text near it is kept to, in UTF-16 code units, as the page's reader keeps them. */
+const SAID_LENGTH = 200;
+/** The most texts with a space between their text nodes the reader hands back for one element (it reads at most eleven). */
+const APART_MOST = 24;
+/** The longest of those: what is kept of a text and its margin, and a space for each of the 400 text nodes it reads at most. */
+const apartLength = (margin: number) => SAID_LENGTH + margin + 400;
 
 /**
  * What the page handed back, held to its shape: anything in it that is not as the function above writes it is
- * dropped, since it came through a page. Undefined if the answer as a whole is not one.
+ * dropped, since it came through a page. Undefined if the answer as a whole is not one. `margin` is what the page
+ * was asked to hand back of a text beyond what is kept of it: no more than that is taken, and only here is a text
+ * cut to what is kept (a text near the element by what the page said is kept of it; a text near it given alone,
+ * as a page's reader once gave them all, is kept whole, at the most a text is).
  */
-export function candidatesOf(answer: unknown): { title: string; candidates: Candidate[]; more: boolean } | undefined {
+export function candidatesOf(answer: unknown, margin = 0): { title: string; candidates: Candidate[]; more: boolean } | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
   const { title, candidates, more } = answer as { title?: unknown; candidates?: unknown; more?: unknown };
   if (!Array.isArray(candidates)) return undefined;
@@ -480,14 +565,41 @@ export function candidatesOf(answer: unknown): { title: string; candidates: Cand
   let dropped = false;
   for (const one of candidates.slice(0, INVENTORY_LIMITS.candidates)) {
     const said = (typeof one === "object" && one !== null ? one : {}) as Record<string, unknown>;
-    const texts = (value: unknown, most: number) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length <= 200).slice(0, most) : []);
+    const texts = (value: unknown, most: number) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length <= SAID_LENGTH).slice(0, most) : []);
     const kind = said.kind;
     if (typeof said.place !== "string" || !/^[0-9s/]{0,4000}$/.test(said.place) || (kind !== "field" && kind !== "button" && kind !== "link" && kind !== "other")) {
       dropped = true;
       continue;
     }
-    const string = (value: unknown) => (typeof value === "string" ? value.slice(0, 200) : "");
-    kept.push({ place: said.place, kind, marks: texts(said.marks, 4), role: string(said.role), name: string(said.name), secret: said.secret === true, valuePlace: said.valuePlace === true, read: string(said.read), own: string(said.own), near: texts(said.near, 6) });
+    const string = (value: unknown, most = SAID_LENGTH) => (typeof value === "string" ? value.slice(0, most) : "");
+    const [name, own] = [string(said.name, SAID_LENGTH + margin), string(said.own, SAID_LENGTH + margin)];
+    const near = (Array.isArray(said.near) ? said.near : []).flatMap((item): { keep: number; text: string }[] => {
+      if (typeof item === "string") return item.length <= SAID_LENGTH ? [{ keep: SAID_LENGTH, text: item }] : [];
+      const [keep, text] = Array.isArray(item) && item.length === 2 ? (item as unknown[]) : [];
+      const fits = typeof keep === "number" && Number.isSafeInteger(keep) && keep !== 0 && Math.abs(keep) <= SAID_LENGTH && typeof text === "string" && text.length <= Math.abs(keep) + margin;
+      return fits ? [{ keep: keep as number, text: text as string }] : [];
+    }).slice(0, 6);
+    const cut = ({ keep, text }: { keep: number; text: string }) => (keep < 0 ? text.slice(keep) : text.slice(0, keep)).trim();
+    // The element's texts with a space between every two text nodes (after a journey): all of them, as the reader
+    // writes them, or the element is dropped, since a text that is kept would then be held against too little.
+    const apart = said.apart === undefined ? [] : Array.isArray(said.apart) && said.apart.length <= APART_MOST && said.apart.every((item) => typeof item === "string" && item.length <= apartLength(margin)) ? (said.apart as string[]) : undefined;
+    if (apart === undefined) {
+      dropped = true;
+      continue;
+    }
+    kept.push({
+      place: said.place,
+      kind,
+      marks: texts(said.marks, 4),
+      role: string(said.role),
+      name: name.slice(0, SAID_LENGTH),
+      secret: said.secret === true,
+      valuePlace: said.valuePlace === true,
+      read: string(said.read),
+      own: own.slice(0, SAID_LENGTH),
+      near: near.map(cut).filter((text) => text !== ""),
+      widened: [string(said.roleText, SAID_LENGTH + margin), name, ...near.map(({ text }) => text), own, ...apart],
+    });
   }
   return { title: typeof title === "string" ? title : "", candidates: kept, more: more === true || dropped || candidates.length > INVENTORY_LIMITS.candidates };
 }
@@ -510,12 +622,45 @@ export function describedAs(candidate: Candidate, locator: InventoryLocator): In
   return { locator, kind, nearbyText: pageText([...new Set(words)].join(" | "), INVENTORY_LIMITS.textLength), secretField: candidate.secret };
 }
 
-type Taken = Pick<InventoryPage, "title" | "elements" | "truncated" | "skippedAmbiguous" | "skippedWithDigits" | "skippedUnaddressable">;
+type Taken = Pick<InventoryPage, "title" | "elements" | "truncated" | "skippedAmbiguous" | "skippedWithDigits" | "skippedUnaddressable" | "skippedJourneyValue">;
 
-/** Looks at one open page: asks it for what a locator might name, and lists what the runner's own finder finds once, where it was said to be. */
+/**
+ * Looks at one open page: asks it for what a locator might name, and lists what the runner's own finder finds once, where it was said to be.
+ *
+ * On a page opened after an approved journey (`page.journeyValueIn` is there), nothing is listed that the test finds
+ * a value the journey used in (journey-values.ts says how one is looked for; it is a best-effort filter, and
+ * docs/check-runner.md lists what it does not catch), and the test is asked BEFORE anything is cut or
+ * reduced, and of what is written too:
+ *   - The page's reader is asked to hand back every text it cuts `JOURNEY_TEXT_MARGIN` characters longer than it
+ *     keeps, on the side it cuts it on, and only the reader's answer is cut here, after the test: a value no longer
+ *     than the margin that reaches into what is kept is then wholly in what was tested.
+ *   - The title is blanked if it holds one: as the page had it, or as it is written.
+ *   - An element is left out if any of its texts holds one, each alone or all of them together (so that a value
+ *     split between two of them is found): its test ids, what the page wrote as its role, its name, its own words
+ *     and the texts near it as the page handed them back, and again with a space between every two text nodes
+ *     they were read from (so that the words of elements next to each other are words apart: "Amy" in the
+ *     "AmyLee" of two spans), the same as they are kept, and its locator and its nearby text as they are written
+ *     (taking out a token or writing a number as `#` can bring a value together).
+ * Each element left out and a title blanked counts one (`skippedJourneyValue`).
+ */
 async function takePage(page: PageLooked, mostElements: number): Promise<Taken> {
-  const answer = candidatesOf(await page.ask(COLLECT, SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs));
-  const taken: Taken = { title: pageText(answer?.title, INVENTORY_LIMITS.titleLength), elements: [], truncated: answer === undefined || answer.more, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0 };
+  const journeyValueIn = page.journeyValueIn;
+  const margin = journeyValueIn === undefined ? 0 : JOURNEY_TEXT_MARGIN;
+  const answer = candidatesOf(await page.ask(COLLECT, SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs, margin), margin);
+  // Whether any of the texts holds a value the journey used: each alone, or all of them together.
+  const holds = (texts: readonly string[]) => journeyValueIn !== undefined && (texts.some((text) => journeyValueIn(text)) || journeyValueIn(texts.join(" ")));
+  const pageTitle = typeof answer?.title === "string" ? answer.title : "";
+  const title = pageText(pageTitle, INVENTORY_LIMITS.titleLength);
+  const titleHolds = holds([pageTitle, title]);
+  const taken: Taken = {
+    title: titleHolds ? "" : title,
+    elements: [],
+    truncated: answer === undefined || answer.more,
+    skippedAmbiguous: 0,
+    skippedWithDigits: 0,
+    skippedUnaddressable: 0,
+    ...(journeyValueIn === undefined ? {} : { skippedJourneyValue: titleHolds ? 1 : 0 }),
+  };
   const listed = new Set<string>();
   const until = performance.now() + INVENTORY_LIMITS.listMs;
   for (const candidate of answer?.candidates ?? []) {
@@ -545,7 +690,11 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
     const key = JSON.stringify(chosen);
     if (chosen !== undefined && !listed.has(key)) {
       listed.add(key);
-      taken.elements.push(describedAs(candidate, chosen));
+      const element = describedAs(candidate, chosen);
+      // After a journey: nothing that holds a value it used, in what the page handed back, in what was kept of it,
+      // or in what is written.
+      if (holds([...candidate.marks, ...candidate.widened]) || holds([candidate.name, ...candidate.near, candidate.own]) || holds([...encodedLocator(chosen), element.nearbyText])) taken.skippedJourneyValue! += 1;
+      else taken.elements.push(element);
     } else if (withDigits) taken.skippedWithDigits += 1;
     else if (ambiguous) taken.skippedAmbiguous += 1;
     else if (leftOut || candidate.kind !== "other") taken.skippedUnaddressable += 1;
@@ -557,15 +706,23 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
 
 const encodedLocator = (locator: InventoryLocator) => (locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name]);
 const encodedElement = (element: InventoryElement) => [encodedLocator(element.locator), element.kind, element.nearbyText, element.secretField];
-const encodedPage = (page: InventoryPage) => [page.path, page.title, page.elements.map(encodedElement), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, page.notReached === true];
+// (`skippedJourneyValue` is hashed only where it is there, last: an inventory without it is hashed as it always was.)
+const encodedPage = (page: InventoryPage) => [page.path, page.title, page.elements.map(encodedElement), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, page.notReached === true, ...(page.skippedJourneyValue === undefined ? [] : [page.skippedJourneyValue])];
 
 /**
  * The hash of an inventory: of its origin and its pages, every field of every page and element in a fixed
  * sequence, written as JSON after a first member that says what is hashed. Two inventories with the same hash
  * hold the same things. It says nothing about who made one: an inventory is signed by nobody.
+ *
+ * An inventory taken after an approved journey is hashed under a first member of its own, with what it was taken
+ * after (the run, and the check's id and hash) after its origin: whatever binds its hash binds the journey too. One
+ * that was not is hashed as it always was, byte for byte.
  */
-export function pageInventorySha256(inventory: Pick<PageInventory, "origin" | "pages">): string {
-  return sha256Hex(JSON.stringify([INVENTORY_DOMAIN, inventory.origin, inventory.pages.map(encodedPage)]));
+export function pageInventorySha256(inventory: Pick<PageInventory, "origin" | "pages" | "afterJourney">): string {
+  const pages = inventory.pages.map(encodedPage);
+  if (inventory.afterJourney === undefined) return sha256Hex(JSON.stringify([INVENTORY_DOMAIN, inventory.origin, pages]));
+  const { runId, bindingId, bindingSha256 } = inventory.afterJourney;
+  return sha256Hex(JSON.stringify([INVENTORY_AFTER_JOURNEY_DOMAIN, inventory.origin, [runId, bindingId, bindingSha256], pages]));
 }
 
 /**
@@ -573,7 +730,7 @@ export function pageInventorySha256(inventory: Pick<PageInventory, "origin" | "p
  * them in (by their locators, which are unique on a page), no more elements than the size limit holds (a page
  * that is cut says so), and the hash of the whole.
  */
-export function assembled(origin: string, pages: readonly InventoryPage[], totalBytes: number = INVENTORY_LIMITS.totalBytes): PageInventory {
+export function assembled(origin: string, pages: readonly InventoryPage[], totalBytes: number = INVENTORY_LIMITS.totalBytes, afterJourney?: AfterJourney): PageInventory {
   let left = totalBytes;
   const fitted = pages.map((page) => {
     const sorted = [...page.elements].sort((one, other) => {
@@ -594,7 +751,9 @@ export function assembled(origin: string, pages: readonly InventoryPage[], total
     }
     return { ...page, elements, truncated: page.truncated || cut };
   });
-  return { origin, pages: fitted, sha256: pageInventorySha256({ origin, pages: fitted }) };
+  // What it was taken after, by those three fields and no other.
+  const after = afterJourney === undefined ? {} : { afterJourney: { runId: afterJourney.runId, bindingId: afterJourney.bindingId, bindingSha256: afterJourney.bindingSha256 } };
+  return { origin, ...after, pages: fitted, sha256: pageInventorySha256({ origin, ...after, pages: fitted }) };
 }
 
 /**
@@ -642,16 +801,28 @@ export function inventoryInputProblems(options: InventoryOptions): { origin: str
   const maxPages = whole(asked.maxPages, INVENTORY_LIMITS.pages, "the most pages");
   const maxElementsPerPage = whole(asked.maxElementsPerPage, INVENTORY_LIMITS.elementsPerPage, "the most elements of a page");
   if (asked.maxSeconds !== undefined) whole(asked.maxSeconds, INVENTORY_LIMITS.totalMs / 1_000, "the most seconds");
-  if (!Array.isArray(asked.paths) || asked.paths.length === 0) problems.push("no path is given");
+  problems.push(...pathProblems(asked.paths, maxPages));
+  return problems.length > 0 ? { problems } : { origin, maxPages, maxElementsPerPage };
+}
+
+/** What is wrong with the paths an inventory is asked for: a list of static paths of the target, each once, no more than the most pages. */
+function pathProblems(paths: unknown, maxPages: number): string[] {
+  const problems: string[] = [];
+  if (!Array.isArray(paths) || paths.length === 0) problems.push("no path is given");
   else {
-    if (maxPages > 0 && asked.paths.length > maxPages) problems.push(`more paths are given than the most pages (${maxPages}): no page is left out without a word`);
+    if (maxPages > 0 && paths.length > maxPages) problems.push(`more paths are given than the most pages (${maxPages}): no page is left out without a word`);
     // Which path is wrong is said by its place in the list, not by the path: a refusal may be printed, and a path may be sensitive.
-    asked.paths.slice(0, INVENTORY_LIMITS.pages + 1).forEach((path, index) => {
+    paths.slice(0, INVENTORY_LIMITS.pages + 1).forEach((path, index) => {
       for (const problem of staticPathProblems(path)) problems.push(`path ${index + 1} ${problem}`);
     });
-    if (new Set(asked.paths).size !== asked.paths.length) problems.push("a path is given more than once");
+    if (new Set(paths).size !== paths.length) problems.push("a path is given more than once");
   }
-  return problems.length > 0 ? { problems } : { origin, maxPages, maxElementsPerPage };
+  return problems;
+}
+
+/** What is wrong with the paths an inventory after an approved journey is asked for: the rule for any inventory's paths, at the most pages there are. */
+export function afterJourneyProblems(paths: unknown): string[] {
+  return pathProblems(paths, INVENTORY_LIMITS.pages);
 }
 
 /**
@@ -666,14 +837,45 @@ export async function inventoryPages(options: InventoryOptions): Promise<PageInv
   const totalLimitMs = Math.min(INVENTORY_LIMITS.totalMs, (options.maxSeconds ?? Number.POSITIVE_INFINITY) * 1_000);
   const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs, totalLimitMs }, (page) => takePage(page, input.maxElementsPerPage));
   if ("refused" in read) return { refused: read.refused };
-  const nothing = { title: "", elements: [], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, otherHostBlocked: false };
-  return assembled(
-    input.origin,
-    paths.map((path, index): InventoryPage => {
-      const page = read.pages[index];
-      if (page === undefined) return { path, ...nothing, notTaken: "engine-error" };
-      if ("stopped" in page) return { path, ...nothing, notTaken: page.stopped, ...(page.notReached === true ? { notReached: true as const } : {}) };
-      return { path, ...page.taken, otherHostBlocked: page.otherHostBlocked };
-    }),
-  );
+  return assembled(input.origin, pagesOf(paths, read.pages));
+}
+
+/** The pages as they were read, one for each path, in the sequence of the paths. */
+type PagesRead = Extract<Awaited<ReturnType<typeof readPagesProtected<Taken>>>, { pages: unknown }>["pages"];
+
+/**
+ * Each path's page of an inventory, from what was read of it: what was taken, or why nothing was. After a journey
+ * every page says how many of its texts were left out for holding a value the journey used: none, of a page that
+ * was not taken.
+ */
+function pagesOf(paths: readonly string[], read: PagesRead, afterJourney = false): InventoryPage[] {
+  const nothing = { title: "", elements: [], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, ...(afterJourney ? { skippedJourneyValue: 0 } : {}), otherHostBlocked: false };
+  return paths.map((path, index): InventoryPage => {
+    const page = read[index];
+    if (page === undefined) return { path, ...nothing, notTaken: "engine-error" };
+    if ("stopped" in page) return { path, ...nothing, notTaken: page.stopped, ...(page.notReached === true ? { notReached: true as const } : {}) };
+    return { path, ...page.taken, otherHostBlocked: page.otherHostBlocked };
+  });
+}
+
+/**
+ * An inventory after an approved journey, for a remote run told to take one (run.ts): the pages to open, the
+ * limits of a page and of them all, how each page is looked at (by this file's own reading, the one the command
+ * uses), and how what was read is put together as an inventory with what it was taken after. The pages are
+ * opened by the protected check, in the context the journey ran in, and nowhere else (protected-check.ts). The
+ * paths are held to `afterJourneyProblems` by the run before it starts.
+ */
+export function afterJourneyInventory(origin: string, paths: readonly string[], journey: AfterJourney) {
+  return {
+    paths: [...paths],
+    pageLimitMs: INVENTORY_LIMITS.pageMs,
+    mostMs: INVENTORY_LIMITS.totalMs,
+    /**
+     * A page is looked at only with the test of whether a text holds a value the journey used: one handed over
+     * without it gives nothing (`engine-error`), so that no page after a journey is listed unfiltered.
+     */
+    look: (page: PageLooked): Promise<unknown> => (page.journeyValueIn === undefined ? Promise.reject(new Error("no test of the journey's values")) : takePage(page, INVENTORY_LIMITS.elementsPerPage)),
+    /** What was read is what `look` made of each page, and nothing else is handed back for one. */
+    assemble: (read: readonly unknown[]): PageInventory => assembled(origin, pagesOf(paths, read as PagesRead, true), INVENTORY_LIMITS.totalBytes, journey),
+  };
 }

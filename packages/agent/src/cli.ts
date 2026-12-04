@@ -3,7 +3,7 @@ import { parse as parseYaml } from "yaml";
 import type { AuthorityInputs } from "./ingest/context.ts";
 import { AUTHORITY_FILE, readProtectedRef, sameAsRevision } from "./protected.ts";
 import { Authority, NO_AUTHORITY } from "./sources.ts";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -24,9 +24,10 @@ import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
 import { draftChecks, DraftFixture, DraftInventory, DRAFT_LIMITS, FixtureProposer, RulesProposer, type Proposer } from "./draft/propose.ts";
 import { approvalRequest, isLocalOrigin, PAID_DRAFTING_CEILINGS } from "./draft/paid-approval.ts";
 import { openPaidDrafting } from "./draft/paid-run.ts";
-import { INVENTORY_LIMITS, inventoryPages, pageInventorySha256 } from "./remote/inventory.ts";
+import { afterJourneyProblems, INVENTORY_LIMITS, inventoryPages, pageInventorySha256, type PageInventory } from "./remote/inventory.ts";
+import { approvedJourney } from "./remote/approved-run.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
-import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";
+import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported, type InventoryNotTaken } from "./remote/run.ts";
 import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
 import { loadRemoteRequest, RemoteRequestRefused, sha256Hex } from "./remote/request.ts";
 import { Scenario, Step, type RunReport, type ScenarioResult } from "./schema.ts";
@@ -50,6 +51,7 @@ const USAGE = `Usage:
         --expect-run <id> --expect-workspace <id> --expect-project <id>
         --ledger <dir> --recording <file> --out <dir> [--target-manifest <file>]
         [--approved-checks <file>] [--sign-result]
+        [--inventory-after <check id> --inventory-paths </a,/b> --inventory-out <file>]
         run an approved remote request against its target from a recording.
         The run is claimed in the ledger and starts once. No model is called.
         --allow-local-target accepts a target named "localhost", for a trial
@@ -76,6 +78,28 @@ const USAGE = `Usage:
         2 when the run was refused or nothing could be written, or, with
         --sign-result, when the key could not be written or the result
         could not be signed (then no result is left either)
+        --inventory-after <check id> --inventory-paths </a,/b>
+        --inventory-out <file>, all three or none, and only with
+        --approved-checks: a page inventory (as the inventory command takes
+        one) after the approved check with that id, which must be one check
+        of format version 2 among the signed statements. Only if its
+        journey ran to its end (every step done, the check verified or
+        failed), the listed pages are opened, each with a plain read, in
+        the browser context that journey ran in, so signed in if it signed
+        in. What holds a value of the check's fixture or a text it typed
+        is left out (counted instead) as far as a filter of known values
+        can: docs/check-runner.md says what it misses. Other words a
+        signed-in page shows are listed. What the file may be used for
+        beyond this machine is the owner's open decision (D1). The check
+        can lose its verdict for what a page sends that the page does not
+        account for, and never gain one; where
+        every page accounts for itself, the check, its record and the
+        result are what they would be without it. The list is bound to the
+        run and to that check by its hash, and written to the file, which
+        must not exist yet and is made readable by its owner alone. Where
+        no page was opened, no file is written and one line says why; the
+        exit status is the run's. It is not evidence.
+        Anything wrong with the three is refused before the run is claimed
   releaseproof check-remote-request <request.json> --integrity-only
         format, target and hashes only. Authority is NOT checked
   releaseproof inventory --target <origin> --paths </,/account,...> --out <file>
@@ -289,6 +313,9 @@ async function main(): Promise<number> {
       fixture: { type: "string" },
       setups: { type: "string" },
       "max-proposals": { type: "string" },
+      "inventory-after": { type: "string" },
+      "inventory-paths": { type: "string" },
+      "inventory-out": { type: "string" },
     },
   });
   const [command, scenarioFile] = positionals;
@@ -302,6 +329,33 @@ async function main(): Promise<number> {
       console.error(`run-remote needs a request file and ${need.map((name) => `--${name}`).join(", ")}. Missing: ${missing.map((name) => `--${name}`).join(", ") || "the request file"}.`);
       if (missing.includes("recording")) console.error("A run from a remote request with a live model is not available yet.");
       return 2;
+    }
+    // A page inventory after an approved check's journey: all three options or none, only with approved checks, at
+    // static paths, into a file that is not there yet. Refused here, before anything is read or claimed.
+    const inventoryNames = ["inventory-after", "inventory-paths", "inventory-out"] as const;
+    const inventoryGiven = inventoryNames.filter((name) => values[name] !== undefined);
+    if (inventoryGiven.length > 0) {
+      if (inventoryGiven.length < inventoryNames.length) {
+        console.error(`An inventory after an approved check's journey needs ${inventoryNames.map((name) => `--${name}`).join(", ")}, all three. Missing: ${inventoryNames.filter((name) => values[name] === undefined).map((name) => `--${name}`).join(", ")}.`);
+        return 2;
+      }
+      if (values["approved-checks"] === undefined) {
+        console.error("An inventory after an approved check's journey is taken only with --approved-checks: the journey is one of those checks.");
+        return 2;
+      }
+      const problems = afterJourneyProblems(values["inventory-paths"]!.split(","));
+      if (problems.length > 0) {
+        console.error(`The inventory after the journey was refused:\n${problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+        return 2;
+      }
+      if (await lstat(values["inventory-out"]!).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT")) {
+        console.error("The inventory's output file is already there, or cannot be looked for. Nothing is written over.");
+        return 2;
+      }
+      if (!(await lstat(path.dirname(path.resolve(values["inventory-out"]!))).then((found) => found.isDirectory(), () => false))) {
+        console.error("The inventory's output file's directory is not there.");
+        return 2;
+      }
     }
     try {
       // A target on this machine is accepted only when asked for by name, for a trial here.
@@ -382,7 +436,13 @@ async function main(): Promise<number> {
       const now = new Date();
       // The statements of approved checks are checked before the run is claimed: one that does not stand refuses
       // the run, with every reason, and uses nothing up. The run never starts without the checks it was handed.
-      if (checksEvidence !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);
+      const checkedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);
+      // The check an inventory is to be taken after is one of them, of the second format, and only one: asked of the
+      // sets just checked, before the run is claimed. (The run asks again of its own sets, as it starts.)
+      if (inventoryGiven.length > 0 && (checkedSets === undefined || approvedJourney(checkedSets, values["inventory-after"]) === undefined)) {
+        console.error("The inventory after the journey was refused: --inventory-after does not name one approved check of format version 2, and only one, among the signed statements.");
+        return 2;
+      }
       const startable = authoriseForExecution(admitted, evidence, trusted, {
         expected: { runId: values["expect-run"]!, workspaceId: values["expect-workspace"]!, projectId: values["expect-project"]! },
         ledger,
@@ -390,7 +450,9 @@ async function main(): Promise<number> {
       });
       // And again for the run as it starts: the sets a run carries out are the ones checked against that very run.
       const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);
-      const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });
+      let inventoryTaken: PageInventory | { readonly notTaken: InventoryNotTaken } | undefined;
+      const inventoryAfter = inventoryGiven.length === 0 ? undefined : { bindingId: values["inventory-after"]!, paths: values["inventory-paths"]!.split(","), taken: (taken: NonNullable<typeof inventoryTaken>) => void (inventoryTaken = taken) };
+      const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}), ...(inventoryAfter === undefined ? {} : { inventoryAfter }) });
       // What is printed may end up in a log that leaves the machine, so it says only what the result itself says:
       // no reason a scenario gave, which can repeat a recording's or a page's words.
       const stated = remoteResult(run);
@@ -413,6 +475,35 @@ async function main(): Promise<number> {
       console.log(`Written to ${path.join(values.out!, "result.json")}, with the working behind it in remote-run.json.`);
       // Fixed words: nothing of the key or of what was signed is printed.
       if (signResult) console.log("Signed with this run's own key: envelope.json, beside the result, and the key's public half in run-key.pub. This shows the result was not altered after it was signed. It is not trusted as a verdict for it.");
+      // The inventory after the journey, if one was asked for. Numbers, the engine's fixed words and the hash: no path, and nothing of a page.
+      if (inventoryAfter !== undefined) {
+        const taken = inventoryTaken as PageInventory | { readonly notTaken: InventoryNotTaken } | undefined;
+        if (taken === undefined || "notTaken" in taken) {
+          const why = {
+            "journey-not-completed": "the approved check's journey did not run to its end",
+            "browser-not-had": "the browser that can reach nothing but the target could not be had",
+            "journey-value-too-long": "a value the approved check typed, or its fixture answered, is longer than 256 characters, which no page's text can be held against, so no page was opened after it",
+            "journey-values-too-many": "the approved check's fixture answered with more values than are looked for (1,000, or deeper than 16), so no page was opened after it",
+            "no-time-left": "not enough of the run's time was left for it and for the checks after it",
+            "journey-not-accounted-for": "what the browser sent for the approved check did not come to rest, or was not accounted for, so no page was opened after it",
+            "check-not-carried-out": "the approved check was not carried out",
+            "not-assembled": "what was read of the pages could not be put together as an inventory",
+          } as const;
+          console.log(`No inventory was taken after the journey: ${why[taken?.notTaken ?? "check-not-carried-out"]}. Nothing was written to the inventory's file.`);
+        } else {
+          try {
+            await writeFile(values["inventory-out"]!, `${JSON.stringify(taken, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+            console.log(`Inventory of ${taken.pages.length} ${taken.pages.length === 1 ? "page" : "pages"}, taken after the approved check's journey, in the context it ran in, with no model. It is not evidence and establishes nothing.`);
+            taken.pages.forEach((page, index) => console.log(`  page ${index + 1}  ${page.notTaken !== undefined ? page.notReached === true ? "not reached (the time for the whole inventory was over)" : `not taken (${page.notTaken})` : `${page.elements.length} listed${page.truncated ? ", cut at a limit" : ""}`}`));
+            console.log(`inventory sha256 ${taken.sha256}`);
+            console.log(`Inventory written to ${values["inventory-out"]!}.`);
+          } catch (error) {
+            // A file this command began is not left half written. One that was there already is not this command's: it is left as it is.
+            if ((error as { code?: unknown } | undefined)?.code !== "EEXIST") await unlink(values["inventory-out"]!).catch(() => {});
+            console.error("The inventory could not be written. Nothing is written over a file that is there. The run's result was written.");
+          }
+        }
+      }
       // A result was written: that is what this status says, whatever the verdict in it, an errored one included.
       return 0;
     } catch (error) {
@@ -595,6 +686,8 @@ async function main(): Promise<number> {
         return 2;
       }
       console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own.");
+      // Said, and decided by nobody here: whether such an inventory may be sent to a paid model is the owner's open decision.
+      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can: a value split inside a word across elements, glued to other letters, spread over more than 512 characters where a text is cut, or shown in another encoding or spelling can remain; and other words of the synthetic fixture account's own details that a page behind a sign-in shows (a name the application keeps, for one) can be in it as words near an element. What the file may be used for beyond this machine, sending it to a paid model among them, is an open decision of the owner's (D1). The approval would bind the inventory's SHA-256, which covers the journey.");
       console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
       return 0;
     }
@@ -650,6 +743,8 @@ async function main(): Promise<number> {
     console.log(`criteria sha256  ${sha256Hex(criteria)}`);
     console.log(`inventory sha256 ${inventory.data.sha256}`);
     console.log(`input sha256     ${set.inputSha256}`);
+    // Information only: what was suggested does not depend on it.
+    if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): information only, and nothing was suggested otherwise for it.`);
     console.log(`Written to ${out}.`);
     return 0;
   }
