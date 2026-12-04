@@ -1901,12 +1901,18 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
     if (!facts || facts.displayed !== true || !Array.isArray(facts.places) || facts.places.length === 0) throw new Stop("element-not-displayed");
     // At every place: what the browser finds there is the element or inside it. Nothing lies over the text.
     // At a letter, it is the letter's own element, or the text itself: not something else inside the element, drawn over it.
-    for (const [x, y, holder] of facts.places) {
-      const hit = await hitAt(x, y);
-      if (hit === undefined) throw new Stop("element-not-displayed");
-      const held = holder === null ? (await call(element, HOLDS, [{ objectId: hit }])) === true : (await call(hit, HOLDER_PATH, [])) === holder;
-      if (!held) throw new Stop("element-not-displayed");
-    }
+    // Every place is asked, and every one must hold, as before. The browser is asked about all of them at once, not
+    // one after another: each question only looks, and none depends on another's answer. One after another, a
+    // number of twenty letters (sixty places, three questions each) took long enough on a busy machine that the
+    // engine read the text too seldom to say it stayed (`stayedNumber`), and the reading was unverified.
+    const holds = await Promise.all(
+      facts.places.map(async ([x, y, holder]) => {
+        const hit = await hitAt(x, y);
+        if (hit === undefined) return false;
+        return holder === null ? (await call(element, HOLDS, [{ objectId: hit }])) === true : (await call(hit, HOLDER_PATH, [])) === holder;
+      }),
+    );
+    if (!holds.every((held) => held)) throw new Stop("element-not-displayed");
     if (!keep) return { found, facts, asked, answered };
     const kept = session;
     session = undefined;
