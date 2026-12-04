@@ -132,6 +132,8 @@ const ListedPage = z.strictObject({
   otherHostBlocked: z.boolean(),
   /** Present when nothing of the page was taken. Such a page can be named by no draft. */
   notTaken: z.string().max(100).optional(),
+  /** Present, with `notTaken`, when the page was never opened: the time for the whole inventory was over before its turn. */
+  notReached: z.literal(true).optional(),
 });
 /**
  * A page inventory as it is read here: the shape the engine's inventory of pages writes, held strictly, since
@@ -773,7 +775,9 @@ const INPUT_DOMAIN = "releaseproof-draft-input-v1";
 /**
  * The hash of what a draft set was made from: the criteria's id and hash, every field of the inventory and of
  * each setup in a fixed sequence, and the most proposals asked for, written as JSON after a first member that
- * says what is hashed. Two inputs with the same hash are the same input.
+ * says what is hashed. Two inputs with the same hash are the same input. (A page's two fields that only some pages
+ * have, how many texts were left out for a journey's values and that it was never reached, are hashed only where
+ * they are there, last: an input without them is hashed as it always was.)
  */
 export function draftInputSha256(input: DraftInput): string {
   const locator = (one: ListedLocator) => (one.by === "testid" ? ["testid", one.value] : ["role", one.role, one.name]);
@@ -781,7 +785,7 @@ export function draftInputSha256(input: DraftInput): string {
     JSON.stringify([
       INPUT_DOMAIN,
       [input.criteria.revisionId, input.criteria.sha256],
-      [input.inventory.origin, input.inventory.sha256, input.inventory.pages.map((page) => [page.path, page.title, page.elements.map((element) => [locator(element.locator), element.kind, element.nearbyText, element.secretField]), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, ...(page.skippedJourneyValue === undefined ? [] : [page.skippedJourneyValue])])],
+      [input.inventory.origin, input.inventory.sha256, input.inventory.pages.map((page) => [page.path, page.title, page.elements.map((element) => [locator(element.locator), element.kind, element.nearbyText, element.secretField]), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null, ...(page.skippedJourneyValue === undefined ? [] : [page.skippedJourneyValue]), ...(page.notReached === true ? [true] : [])])],
       input.fixtures.map((fixture) => [fixture.name, fixture.method, fixture.path, fixture.body, fixture.fields]),
       input.maxProposals,
       // What an inventory taken after an approved journey was taken after. Of any other inventory, nothing: its input is hashed as it always was.

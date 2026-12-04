@@ -479,6 +479,8 @@ async function main(): Promise<number> {
           const why = {
             "journey-not-completed": "the approved check's journey did not run to its end",
             "browser-not-had": "the browser that can reach nothing but the target could not be had",
+            "journey-value-too-long": "a value the approved check typed, or its fixture answered, is longer than 256 characters, which no page's text can be held against, so no page was opened after it",
+            "journey-values-too-many": "the approved check's fixture answered with more values than are looked for (1,000, or deeper than 16), so no page was opened after it",
             "no-time-left": "not enough of the run's time was left for it and for the checks after it",
             "journey-not-accounted-for": "what the browser sent for the approved check did not come to rest, or was not accounted for, so no page was opened after it",
             "check-not-carried-out": "the approved check was not carried out",

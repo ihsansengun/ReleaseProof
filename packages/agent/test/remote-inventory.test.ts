@@ -10,7 +10,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { afterJourneyInventory, afterJourneyProblems, assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type AfterJourney, type InventoryElement, type InventoryPage, type PageInventory } from "../src/remote/inventory.ts";
-import { JOURNEY_VALUE_SHORTEST, journeyValueForm, type PageLooked } from "../src/remote/check.ts";
+import { SECRET_FIELDS } from "../src/execute/capture.ts";
+import type { PageLooked } from "../src/remote/check.ts";
+import { comparedForm, JOURNEY_TEXT_MARGIN, JOURNEY_VALUE_LONGEST, JOURNEY_VALUE_WITHIN_WORDS, journeyValueTest, numbersWritten } from "../src/remote/journey-values.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, "..", "src", "remote", "inventory.ts"), "utf8");
@@ -123,7 +125,8 @@ test("what a page hands back is held to its shape, and what is not of that shape
   })!;
   assert.equal(read.title, "");
   assert.equal(read.more, true, "something was dropped");
-  assert.deepEqual(read.candidates, [{ place: "1/0", kind: "field", marks: ["a", "c"], role: "", name: "n".repeat(200), secret: false, valuePlace: false, read: "", own: "", near: ["x", "y"] }]);
+  // (`widened`: the texts as the page handed them back, with nothing more to them here than is kept, since no margin was asked for.)
+  assert.deepEqual(read.candidates, [{ place: "1/0", kind: "field", marks: ["a", "c"], role: "", name: "n".repeat(200), secret: false, valuePlace: false, read: "", own: "", near: ["x", "y"], widened: ["", "n".repeat(200), "x", "y", ""] }]);
   // No more than the limit, however many a page hands back.
   const many = candidatesOf({ title: "", more: false, candidates: Array.from({ length: INVENTORY_LIMITS.candidates + 5 }, () => ({ place: "1", kind: "other" })) })!;
   assert.equal(many.candidates.length, INVENTORY_LIMITS.candidates);
@@ -228,22 +231,48 @@ test("an inventory taken after an approved journey is hashed under a first membe
 const pageHanding = (answer: unknown, journeyValueIn?: (text: string) => boolean): PageLooked => ({ ask: async () => answer, finds: async () => "one-there", ...(journeyValueIn === undefined ? {} : { journeyValueIn }) });
 const said = (change: Record<string, unknown>) => ({ place: "1", kind: "other", marks: [], role: "", name: "", secret: false, valuePlace: false, read: "", own: "", near: [], ...change });
 
-test("after a journey, nothing that holds a value the journey used is listed, however its case, its spacing or its form differs: it is left out and counted, and the title is blanked", async () => {
+test("a journey's values are compared as letters and digits only, in one form and case, as typed and with their numbers as the file writes them; a short one as whole words", () => {
+  assert.equal(comparedForm("  JANE\n​Fixture  "), "janefixture");
+  assert.equal(comparedForm("Ｊａｎｅ　Ｆｉｘｔｕｒｅ"), "janefixture");
+  assert.equal(comparedForm("Jane | Fixture"), comparedForm("jane.fixture"));
+  assert.equal(comparedForm("STRASSE"), comparedForm("Straße"));
+  assert.equal(comparedForm("İSTANBUL"), "istanbul");
+  assert.equal(numbersWritten("Flat 4 Rose Street, 1,284 and Ⅷ"), "Flat # Rose Street, # and #");
+  const test = journeyValueTest(["Jane Fixture", "jane.fixture@example.test", "Amy", "ab12", "Kq7x", "istanbul", "12345", "!!"])!;
+  // Separators between the letters, and none at all; any case; any form of the same letters.
+  for (const separator of ["", " ", "\n", "\u00a0", " | ", "\u200b", ".", "-", "\t \t", "\u2028"]) {
+    for (const text of [`Jane${separator}Fixture`, `JANE${separator}FIXTURE`, `jane${separator}fixture`, `Signed in as jAnE${separator}fIxTuRe, welcome`]) assert.equal(test(text), true, JSON.stringify(text));
+  }
+  assert.equal(test("re@example.test"), false, "a part of a value is not the value: the margin is what keeps a part from being written");
+  assert.equal(test("Ｊａｎｅ Ｆｉｘｔｕｒｅ"), true);
+  assert.equal(test("i̇stanbul and İSTANBUL"), true);
+  // A short one: as whole words, joined or not, never inside a word.
+  for (const text of ["Amy", "Hi, AMY!", "A my", "Am​y", "(amy)"]) assert.equal(test(text), true, text);
+  for (const text of ["Amyloid", "Tammy", "dreamy days"]) assert.equal(test(text), false, text);
+  // With digits: as typed, and as the file writes it ("ab#", "Kq#x"), which is short: as whole words. ("KQ 31 X" is
+  // neither, and is found once it is written, as "KQ # X": what is written is tested too.)
+  for (const text of ["ab12", "AB12", "code ab12 here", "ab #", "AB 99", "ab#", "Kq7x", "Kq#x", "KQ # X", "kq x"]) assert.equal(test(text), true, text);
+  for (const text of ["abc", "lab 13", "kqxz"]) assert.equal(test(text), false, text);
+  // A number alone, as typed; nothing of it is ever written but "#". A value with no letter or digit is not looked for.
+  assert.equal(test("Order 12345"), true);
+  assert.equal(test("!!"), false);
+  assert.equal(test(""), false);
+  // A value longer than the longest that can be held against a page's text gives no test at all.
+  assert.equal(journeyValueTest(["x".repeat(JOURNEY_VALUE_LONGEST)]) === undefined, false);
+  assert.equal(journeyValueTest(["x".repeat(JOURNEY_VALUE_LONGEST + 1)]), undefined);
+  assert.equal(JOURNEY_VALUE_WITHIN_WORDS, 4);
+  assert.ok(JOURNEY_TEXT_MARGIN >= 2 * JOURNEY_VALUE_LONGEST);
+});
+
+test("after a journey, nothing that holds a value the journey used is listed, however its case, its spacing or its form differs, alone or split between two texts: it is left out and counted, and the title is blanked", async () => {
   // What the check holds: the values of its fixture's answer and what it typed. The page is handed a test of them, and never them.
   const used = ["jane.fixture@example.test", "Jane Fixture", "gift  WRAP please", "Flat 4 Rose Street", "ab"];
-  const values = used.map(journeyValueForm).filter((value) => value.length >= JOURNEY_VALUE_SHORTEST);
-  const journeyValueIn = (text: string) => values.some((value) => journeyValueForm(text).includes(value));
-  assert.equal(values.length, 4, "a value shorter than four characters is not looked for");
-  assert.equal(journeyValueForm("  JANE\n\u200bFixture  "), "jane fixture");
-  assert.equal(journeyValueForm("Ｊａｎｅ　Ｆｉｘｔｕｒｅ"), "jane fixture");
-  assert.equal(journeyValueForm("STRASSE"), journeyValueForm("Straße"));
-  assert.equal(journeyValueForm("Flat 4 Rose Street"), journeyValueForm("Flat # Rose Street"));
-
+  const journeyValueIn = journeyValueTest(used)!;
   const answer = {
-    title: "Jane   FIXTURE \u2014 your account",
+    title: "Jane   FIXTURE — your account",
     more: false,
     candidates: [
-      said({ place: "1", marks: ["thanks"], own: "Thank you for your order", near: ["Your order"] }),
+      said({ place: "1", marks: ["thanks"], own: "Thank you", near: ["Your purchase"] }),
       // In the words near it, in another case.
       said({ place: "2", kind: "button", role: "button", name: "Sign out", near: ["Signed in as JANE.Fixture@Example.TEST"] }),
       // In its own words, with other spacing.
@@ -258,26 +287,55 @@ test("after a journey, nothing that holds a value the journey used is listed, ho
       said({ place: "7", marks: ["hidden"], own: "Jane x9y8z7w6v5 Fixture" }),
       // With a number in it, which the inventory writes as "#".
       said({ place: "8", marks: ["address"], own: "FLAT 4 Rose Street" }),
-      // A value shorter than four characters is no matter: "Plan ab" is listed.
-      said({ place: "9", marks: ["plan"], own: "Plan ab", near: ["Plan"] }),
+      // Split between two texts near it: each alone holds no value, together they do.
+      said({ place: "9", marks: ["split"], own: "Profile", near: ["Jane", "Fixture"] }),
+      // Joined with no space at all, as two text nodes are.
+      said({ place: "10", marks: ["joined"], own: "JaneFixture" }),
+      // Beyond what is kept of a text near it, from its end: the part that is kept holds no value, what was handed back does.
+      said({ place: "11", marks: ["edge"], own: "Continue", near: [[-80, `jane.fixture@example.test, thank you, it will be at your door shortly and well wrapped`]] }),
+      // A short value, as a whole word.
+      said({ place: "12", marks: ["plan"], own: "Plan ab", near: ["Plan"] }),
+      // And inside a word, where it is no matter.
+      said({ place: "13", marks: ["about"], own: "About this", near: ["Lab notes"] }),
+      // What the page wrote as its role, before it was cut to one word.
+      said({ place: "14", kind: "button", role: "jane", roleText: "jane fixture", name: "Open" }),
     ],
   };
   const asked = afterJourneyInventory("https://app.example", ["/me"], JOURNEY);
-  const taken = await asked.look(pageHanding(answer, journeyValueIn));
+  const questions: unknown[][] = [];
+  const page: PageLooked = { ...pageHanding(answer, journeyValueIn), ask: async (...values) => (questions.push(values.slice(1)), answer) };
+  const taken = await asked.look(page);
   const inventory: PageInventory = asked.assemble([{ taken, otherHostBlocked: false }]);
   const [listed] = inventory.pages;
-  assert.deepEqual(listed!.elements.map((one) => (one.locator.by === "testid" ? one.locator.value : one.locator.name)), ["plan", "thanks"]);
+  assert.deepEqual(listed!.elements.map((one) => (one.locator.by === "testid" ? one.locator.value : one.locator.name)), ["about", "thanks"]);
   assert.equal(listed!.title, "");
-  // Seven elements and the title.
-  assert.equal(listed!.skippedJourneyValue, 8);
+  // Twelve elements and the title.
+  assert.equal(listed!.skippedJourneyValue, 13);
   assert.equal(inventory.sha256, pageInventorySha256(inventory));
   // None of it is anywhere in the file, in any case or spacing: not in a locator, a title or a text.
   const file = JSON.stringify(inventory);
   for (const value of [/jane\W*fixture/i, /example\W*test/i, /gift\W*wrap/i, /rose\W*street/i]) assert.doesNotMatch(file, value);
-  assert.ok(values.every((value) => !journeyValueForm(file).includes(value)));
+  assert.equal(journeyValueIn(file), false);
+  // The page was asked with numbers only, the margin among them: nothing of a value is handed to it.
+  assert.deepEqual(questions, [[SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs, JOURNEY_TEXT_MARGIN]]);
 
   // Without the test, a page after a journey gives nothing: it is never listed unfiltered.
   await assert.rejects(asked.look(pageHanding(answer)));
+});
+
+test("what the page hands back of a text near an element is cut here, after the test, to what is kept of it: from its start, or from its end", () => {
+  const margin = JOURNEY_TEXT_MARGIN;
+  const before = `${"o".repeat(600)} last words`;
+  const read = candidatesOf({ title: "", more: false, candidates: [said({ near: [[-80, before.slice(-(80 + margin))], [120, "h".repeat(120 + margin)], [200, "s".repeat(200 + margin + 1)], [0, "none"], [201, "x"], "plain"], own: "w".repeat(200 + margin), name: "n".repeat(200 + margin) })] }, margin)!;
+  const [one] = read.candidates;
+  // Kept: the last 80 of the first, the first 120 of the second; the third is longer than was asked for and is dropped, as are a nothing and a length a page does not keep to.
+  assert.deepEqual(one!.near, [before.slice(-80).trim(), "h".repeat(120), "plain"]);
+  assert.deepEqual([one!.own.length, one!.name.length], [200, 200]);
+  // What was handed back is there whole for the test.
+  assert.ok(one!.widened.includes(before.slice(-(80 + margin))));
+  assert.ok(one!.widened.includes("w".repeat(200 + margin)));
+  // Without a margin, no more than is kept is taken.
+  assert.deepEqual(candidatesOf({ title: "", more: false, candidates: [said({ near: [[-80, before.slice(-(80 + margin))]] })] })!.candidates[0]!.near, []);
 });
 
 test("the paths of an inventory after a journey are held to the rule for any inventory's, at the most pages there are", () => {
@@ -422,6 +480,7 @@ test("the inventory presses, types and sends nothing, calls no model, and writes
     'import { SECRET_FIELDS } from "../execute/capture.ts";',
     'import { CHECK_LIMITS, readStrictNumber, staticPathProblems, UNSEEN_IN_TEXT, type PageLooked, type UnverifiedReason } from "./check.ts";',
     'import { readPagesProtected, type ProtectedRefusal } from "./protected-check.ts";',
+    'import { JOURNEY_TEXT_MARGIN, NUMERAL, NUMBERS } from "./journey-values.ts";',
     'import { admitRemoteRun, REMOTE_REQUEST_VERSION, RemoteRequestRefused, sha256Hex } from "./request.ts";',
   ]);
   assert.doesNotMatch(code, /drivers\/|Driver\b|anthropic|claude|model/i);

@@ -773,6 +773,27 @@ test("an inventory taken after an approved journey is drafted from as any other:
   }
 });
 
+test("an inventory with a page that was never reached, as the inventory writes one, is drafted from, plain and after a journey: the page is named by no draft, and the input's hash says it was not reached", async () => {
+  const journey = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
+  const unreached = page("/later", "", [], { notTaken: "time-ran-out", notReached: true });
+  const unopened = page("/later", "", [], { notTaken: "time-ran-out" });
+  for (const made of [(pages: InventoryPage[]) => inventoryOf(pages), (pages: InventoryPage[]) => assembled(plainInventory.origin, pages, INVENTORY_LIMITS.totalBytes, journey)]) {
+    const inventory = made([...PLAIN_PAGE, unreached]);
+    assert.ok(DraftInventory.safeParse(inventory).success, JSON.stringify(DraftInventory.safeParse(inventory).error?.issues));
+    const set = await drafted(inputOf(TEXT, inventory), new RulesProposer());
+    assert.ok(!("refused" in set), JSON.stringify(set));
+    assert.equal(set.inputSha256, draftInputSha256(inputOf(TEXT, inventory)));
+    // What is drafted is what is drafted without the page; the hash differs from that of the same page not said to be unreached.
+    const { inputSha256: _without, ...rest } = await drafted(inputOf(TEXT, made([...PLAIN_PAGE])), new RulesProposer());
+    const { inputSha256: _with, ...withIt } = set;
+    assert.deepEqual(withIt, rest);
+    assert.notEqual(draftInputSha256(inputOf(TEXT, inventory)), draftInputSha256(inputOf(TEXT, made([...PLAIN_PAGE, unopened]))));
+    assert.ok(!JSON.stringify(set).includes("/later"));
+    // Only `true`, and nothing else in its place.
+    for (const odd of [false, "true", 1]) assert.equal(DraftInventory.safeParse({ ...inventory, pages: inventory.pages.map((one) => (one.path === "/later" ? { ...one, notReached: odd } : one)) }).success, false, String(odd));
+  }
+});
+
 test("what cannot be drafted from is refused before a proposer is asked, and a proposer that costs money is never asked", async () => {
   const input = inputOf(TEXT, plainInventory);
   let asked = 0;

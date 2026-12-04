@@ -94,10 +94,12 @@ export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released" | 
 
 /**
  * Why no page of an inventory after a journey was opened. The journey did not run to its end; the browser could not
- * be had; not enough time was left; or the checkpoint's counts for the check did not come to rest, or did not
- * account for it, so that what the check sent was not known to be over.
+ * be had; a value the journey used was longer than a page's text can be held against
+ * (`journey-value-too-long`), or its fixture's answer held more values than are taken from one
+ * (`journey-values-too-many`); not enough time was left; or the checkpoint's counts for the check did not come to
+ * rest, or did not account for it, so that what the check sent was not known to be over.
  */
-type AfterJourneyNotTaken = "journey-not-completed" | "browser-not-had" | "no-time-left" | "journey-not-accounted-for";
+type AfterJourneyNotTaken = "journey-not-completed" | "browser-not-had" | "journey-value-too-long" | "journey-values-too-many" | "no-time-left" | "journey-not-accounted-for";
 
 /**
  * What was given as authorities, as certificates and nothing else: every certificate in it, each written out
@@ -216,6 +218,8 @@ function protectedBrowser(baseUrl: string, applicationAuthorities: ProtectedChec
  *
  * WITH `afterJourney`, the check is carried out the same way, and its record is made by the same code. What is
  * added comes after the record is made:
+ *   - Where the values the journey used cannot all be held against a page's text, no page is opened and nothing is
+ *     waited for (`journey-value-too-long`, `journey-values-too-many`).
  *   - How long is left is asked first (`afterJourneyMs`). With nothing left, no page is opened and nothing is waited for.
  *   - Then the checkpoint's counts are waited on to come to rest: to count nothing more (but the browser's own asking
  *     after its maker's services) for `JOURNEY_QUIET.quietMs`, for `JOURNEY_QUIET.mostMs` at most. Only if they do,
@@ -244,6 +248,8 @@ export async function carryOutProtectedCheck({ applicationAuthorities, afterJour
       : async (record, lookHere) => {
           const checkpoint = held.checkpoint();
           if (checkpoint === undefined) return;
+          // Values of the journey's that no page could be held against: no page, and nothing waited for.
+          if (typeof lookHere !== "function") return void (notTaken = lookHere.notHeld);
           const asked = performance.now();
           const totalMs = afterJourneyMs(afterJourney.timeLeftMs(), afterJourney.mostMs);
           if (totalMs === undefined) return void (notTaken = "no-time-left");

@@ -262,12 +262,14 @@ export type RemoteRunOptions = {
 
 /**
  * Why no inventory was taken after the journey. Fixed words, nothing of a page: the journey did not run to its
- * end, the browser could not be had (nothing was asked of the target for the check), not enough of the run's time
- * was left for it and for the checks after it, what the browser sent for the check was not known to be over or
- * was not accounted for, the check was never carried out (the run's time ran out before it, or it was not reached), or
+ * end, the browser could not be had (nothing was asked of the target for the check), a value the journey used was
+ * longer than a page's text can be held against or its fixture's answer held more values than are taken from one
+ * (so that no page could be looked at without perhaps writing one out), not enough of the run's time was left for
+ * it and for the checks after it, what the browser sent for the check was not known to be over or was not
+ * accounted for, the check was never carried out (the run's time ran out before it, or it was not reached), or
  * what was read could not be put together as an inventory.
  */
-export type InventoryNotTaken = "journey-not-completed" | "browser-not-had" | "no-time-left" | "journey-not-accounted-for" | "check-not-carried-out" | "not-assembled";
+export type InventoryNotTaken = "journey-not-completed" | "browser-not-had" | "journey-value-too-long" | "journey-values-too-many" | "no-time-left" | "journey-not-accounted-for" | "check-not-carried-out" | "not-assembled";
 
 /**
  * FOR THE ENGINE'S OWN TESTS ONLY. What carries out one approved check, in place of the one function a run

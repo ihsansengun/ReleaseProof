@@ -752,23 +752,52 @@ its end (`journey-not-completed`), the browser could not be had
 (`browser-not-had`), too little of the run's time was left
 (`no-time-left`), the checkpoint's counts for the check did not come to
 rest or did not account for it (`journey-not-accounted-for`), the check
-was not carried out (`check-not-carried-out`), or what was read could not
-be put together (`not-assembled`). The exit status and the result are the
+was not carried out (`check-not-carried-out`), a value the journey used
+is longer than 256 characters (`journey-value-too-long`), its fixture's
+answer held more than 1,000 values or was nested deeper than 16
+(`journey-values-too-many`), or what was read could not be put together
+(`not-assembled`). The exit status and the result are the
 run's either way. A file that could not be written whole is removed (one
 that was there already is never touched).
 
 **What the journey used is left out.** The check holds every value of its
 fixture's answer (each string and number in it) and every text it typed.
 The pages are handed a test of whether a text holds one of those values,
-never the values. An element is left out if its locator (any part of it),
-its nearby text, or the page's words it was described from hold one; a
-title that holds one is blanked. The comparison is case-folded, in one
-Unicode form (NFKC), with what is not seen taken out, runs of space as one
-and every number as `#`; values shorter than four characters after that
-are not looked for (a number alone is in the file as `#` at most, and a
-locator holding one is not listed). Each page says how many of its texts
-were left out (`skippedJourneyValue`, a number, on every page of such an
-inventory; hashed only where it is there). **Not covered:** words the
+never the values (`packages/agent/src/remote/journey-values.ts`).
+
+- *The comparison.* Value and text are both put in one Unicode form
+  (NFKC), case-folded, and stripped of everything that is not a letter or
+  a digit, so `Jane<br>Fixture`, `JANE | fixture` and `janefixture` are
+  one text. Each value is looked for as typed and with every number in it
+  written as `#`, as the file writes a page's text. A value of four
+  characters or more in that form is looked for anywhere in the text; a
+  shorter one as a whole word, or words standing next to each other
+  (`Amy` in `Hi, AMY!` and in `A<b>my</b>`, not in `Amyloid`). It finds
+  more than the value; that is meant.
+- *Before anything is cut.* The page's reader hands back every text it
+  cuts 512 characters longer than it keeps, on the side it cuts it on (the
+  margin is the one number it is given; it is given no value), and the
+  test is made on that, in Node, before the text is cut to what is kept.
+  A value no longer than 256 characters that reaches into what is kept is
+  then wholly in what was tested. A journey that used a longer value has
+  no inventory after it (above).
+- *Texts together.* An element is left out if any of its texts holds a
+  value, each alone or all of them joined (so a value split between an
+  element's label and its placeholder is found): its test ids, the role
+  the page wrote, its name, its own words, the texts near it, both as
+  handed back and as kept, and its locator and nearby text as written. A
+  title is blanked if it holds one, as the page had it or as it is
+  written.
+
+Each page says how many of its texts were left out
+(`skippedJourneyValue`, a number, on every page of such an inventory;
+hashed only where it is there). Also not caught: a value shown with more
+than 512 characters of other text inside it at a cut; a value shorter than
+four characters glued to other letters (`asAmy`); a value the page shows
+in a form other than its own letters (another encoding, a transliteration,
+a number written in words). An element whose words hold a number that is
+one of the fixture's values is left out, though the number itself would
+be written as `#`. **Not covered:** words the
 application shows that were neither typed by the check nor in its
 fixture's answer: a display name kept by the application for a seeded
 account, for one, is listed like any other words. Whether an inventory
@@ -801,11 +830,13 @@ lose one:
   `request-failed`); so does anything refused or failed on the way that
   the browser sends for the check after its counts came to rest, since it
   falls in some page's counts. With no page opened, nothing is taken
-  off. (Measured: a page of the inventory that sends a write has it held
-  and not sent, and now and then the browser lets the held write go,
-  without the engine's mark, as that page is closed. The checkpoint
-  refuses it and the application never has it; the check then says
-  nothing.) The record's `network` is the counts the check was held to.
+  off. A write a page of the inventory sends is held and not sent; the
+  page is not closed until the browser says each such write is over (for
+  no longer than the page's own time and the five-second grace), since the
+  browser library drops what it was told to do with a request of a page it
+  has begun to close, and the browser would then let that write go without
+  the engine's mark (the checkpoint would refuse it and the check lose its
+  verdict). The record's `network` is the counts the check was held to.
 - Where every page accounts for itself, the check's record and the result
   are what they would be without the inventory, and tests hold that.
 
@@ -820,7 +851,10 @@ member of its own, `releaseproof-page-inventory-v2`, with the run, the
 check's id and the check's hash; an inventory without `afterJourney` is
 hashed as before, byte for byte. `draft-checks` carries `afterJourney` into
 its set as information only (`inventoryTakenAfterJourney`); what is
-suggested does not depend on it. An approval of paid drafting binds the
+suggested does not depend on it. It reads a page that was never reached
+(`notReached: true`, with `notTaken: "time-ran-out"`) as the inventory
+writes it, plain or after a journey; no draft names such a page, and the
+draft input's hash covers the field only where it is there. An approval of paid drafting binds the
 inventory's SHA-256, which covers the journey.
 
 ## Drafted checks (suggestions, not approvals)

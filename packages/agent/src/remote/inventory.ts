@@ -38,6 +38,7 @@
 import { SECRET_FIELDS } from "../execute/capture.ts";
 import { CHECK_LIMITS, readStrictNumber, staticPathProblems, UNSEEN_IN_TEXT, type PageLooked, type UnverifiedReason } from "./check.ts";
 import { readPagesProtected, type ProtectedRefusal } from "./protected-check.ts";
+import { JOURNEY_TEXT_MARGIN, NUMERAL, NUMBERS } from "./journey-values.ts";
 import { admitRemoteRun, REMOTE_REQUEST_VERSION, RemoteRequestRefused, sha256Hex } from "./request.ts";
 
 /** The first member of what is hashed for an inventory. */
@@ -142,17 +143,8 @@ export type InventoryOptions = {
 const UNSEEN_EVERYWHERE = new RegExp(UNSEEN_IN_TEXT.source, "gu");
 const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const LONE_HALVES = new RegExp(LONE_HALF.source, "g");
-/**
- * What this file takes for a number, and writes as `#`:
- *   - every character Unicode calls a number: decimal digits of any script, letter numerals (the Roman numeral
- *     characters, Hangzhou numerals) and other numerals (superscripts, fractions, circled numbers);
- *   - the Han numerals, plain and financial, and the two pictures of a number that are not numbers to Unicode;
- *   - a run of those with the marks that group them or part them, and a sign standing before it, as one number.
- * It does NOT take a number written in words ("twelve", "douze") or in Latin letters ("VIII") for one: those
- * stay as they are. docs/check-runner.md says so.
- */
-const NUMERAL = String.raw`[\p{N}〇一二三四五六七八九十百千万萬億亿兆零壹貳贰參叁肆伍陸陆柒捌玖拾佰仟两兩廿卅卌皕壱弐参\u{1f51f}\u{1f4af}]`;
-const NUMBERS = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])[-+−])?${NUMERAL}+(?:[.,'   ]${NUMERAL}+)*`, "gu");
+// What this file takes for a number, and writes as `#`, is the rule of journey-values.ts (`NUMERAL`, `NUMBERS`),
+// which the comparison of a journey's values with a page's text holds to too.
 const HOLDS_NUMBER = new RegExp(NUMERAL, "u");
 const ANY_NUMERAL = new RegExp(NUMERAL, "gu");
 
@@ -251,9 +243,21 @@ export function listable(locator: InventoryLocator): boolean {
  * out. `read` is the element's text as the runner would read it, asked for only to tell a number from words;
  * it is handed back to be looked at and is kept nowhere, and it is not asked of an element that holds a field
  * (its shown text would hold what the field holds), which is then listed as `text`.
+ *
+ * WHAT IS CUT IS HANDED BACK LONGER, BY `margin`. Every text it cuts to a length (what stands before an element,
+ * from its end; a heading, a cell, a label, a name, its own words and what an author wrote on it, from their
+ * start; the title) it hands back `margin` characters longer than that, on the side it cuts it on, with how much
+ * of a text near the element is kept (`near`: `[kept, text]`, from its end where `kept` is below nought). It
+ * cuts nothing to the length that is kept: whoever takes the answer does, after it has looked at what stands
+ * across the cut (`takePage`, for the values a journey used). With a margin, a text it can only take in part some
+ * other way (a text node too long to take whole, or more text nodes than it walks), where that part may end
+ * inside what it hands back, it does not hand back at all. It is handed numbers only (the margin is one); no
+ * value it could be looking for is ever handed to it.
  */
-const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) {
+const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs, margin) {
   const began = performance.now();
+  // How many characters longer than it is kept each text that is cut is handed back, on the side it is cut on (above).
+  const widen = typeof margin === "number" && margin > 0 ? margin : 0;
   const getter = (proto, name) => { const found = Object.getOwnPropertyDescriptor(proto, name).get; return (node) => found.call(node); };
   const method = (proto, name) => { const found = proto[name]; return (node, ...values) => found.apply(node, values); };
   const doc = this;
@@ -358,9 +362,17 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     }
     return false;
   };
+  // A text is kept to "most" characters from its start (or, "fromEnd", from its end), and handed back "widen"
+  // characters longer on the side it is cut on (above). With a margin, a text that is cut short anywhere else where
+  // that could fall inside what is handed back (a text node too long to be taken whole, or more text nodes than are
+  // walked) is not handed back at all: what is handed back is the page's text as it stands, as far as it goes.
   const words = (node, most, fromEnd) => {
     if (!node) return "";
+    const wide = most + widen;
     let held = "";
+    // Where in what is held the last text node that was cut short begins, or -1; and whether the walk stopped with text nodes left.
+    let cutAt = -1;
+    let left = false;
     const take = (textNode) => {
       const data = dataOf(textNode);
       if (!/\\S/.test(data)) { held += " "; return; }
@@ -372,18 +384,24 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
       const rects = range.getClientRects();
       let drawn = false;
       for (let index = 0; index < rects.length && index < 8 && !drawn; index++) drawn = rects[index].width > 0 && rects[index].height > 0 && rects[index].right + scrollX > 0 && rects[index].bottom + scrollY > 0;
-      if (drawn) held += fromEnd ? data.slice(-most * 4) : data.slice(0, most * 4);
+      if (!drawn) return;
+      if (data.length > wide * 4) cutAt = held.length;
+      held += fromEnd ? data.slice(-wide * 4) : data.slice(0, wide * 4);
     };
     const kind = typeOf(node);
     if (kind === 3) take(node);
     else if (kind === 1) {
       const walker = walkerOf(doc, node, NodeFilter.SHOW_TEXT);
-      for (let at = walker.nextNode(), count = 0; at && count < 400 && (fromEnd || held.length < most * 4); at = walker.nextNode(), count++) take(at);
+      let at = walker.nextNode();
+      for (let count = 0; at && count < 400 && (fromEnd || held.length < wide * 4); at = walker.nextNode(), count++) take(at);
+      left = at !== null;
     }
     const one = held.replace(/\\s+/g, " ").trim();
-    return fromEnd ? one.slice(-most) : one.slice(0, most);
+    if (widen > 0 && !fromEnd && (left || cutAt >= 0) && one.length <= wide) return "";
+    if (widen > 0 && fromEnd && (left || (cutAt >= 0 && held.slice(cutAt).replace(/\\s+/g, " ").trim().length <= wide))) return "";
+    return fromEnd ? one.slice(-wide) : one.slice(0, wide);
   };
-  const out = { title: String(titleOf(doc) || "").slice(0, 2000), candidates: [], more: false };
+  const out = { title: String(titleOf(doc) || "").slice(0, 2000 + widen), candidates: [], more: false };
   const HEAD = "h1, h2, h3, h4, h5, h6, legend, caption, [role=heading]";
   // What the author wrote on an element to name it, taken only of an element that is itself drawn; a placeholder only while it is shown (the field is empty, which is all that is asked of it).
   const said = (el, name) => {
@@ -394,7 +412,7 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
         if (!matches(el, ":placeholder-shown") || none(drawn.color) || none(drawn.webkitTextFillColor || "") || !(parseFloat(drawn.fontSize) > 1) || Number(drawn.opacity) <= 0.01 || drawn.visibility !== "visible" || drawn.display === "none") return "";
       } catch (error) { return ""; }
     }
-    return String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+    return String(attr(el, name) || "").replace(/\\s+/g, " ").trim().slice(0, 200 + widen);
   };
   const byIds = (ids) => String(ids || "").split(/\\s+/).filter(Boolean).slice(0, 3).map((id) => words(byId(doc, id), 200)).filter(Boolean).join(" ");
   const labelsOf = (el) => {
@@ -405,35 +423,42 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     if (id) for (const label of Array.prototype.slice.call(allInDocument(doc, "label[for=" + JSON.stringify(String(id)) + "]"), 0, 2)) if (!found.includes(label)) found.push(label);
     return found.slice(0, 2);
   };
+  // Each text near the element, as [how much of it is kept, the text]: kept from its start, or from its end where
+  // the number is below nought, and handed back "widen" characters longer than that. Texts kept alike are one.
   const near = (el, field) => {
     const parts = [];
-    const add = (text) => { const one = String(text || "").replace(/\\s+/g, " ").trim().slice(0, 200); if (one && parts.length < 6 && !parts.includes(one)) parts.push(one); };
-    add(byIds(attr(el, "aria-labelledby")));
-    add(said(el, "aria-label"));
-    if (field) for (const label of labelsOf(el)) add(words(label, 200));
-    add(said(el, "placeholder"));
+    const kept = [];
+    const add = (text, keep) => {
+      const one = String(text || "").replace(/\\s+/g, " ").trim();
+      const narrow = (keep < 0 ? one.slice(keep) : one.slice(0, keep)).trim();
+      if (narrow && parts.length < 6 && !kept.includes(narrow)) { kept.push(narrow); parts.push([keep, keep < 0 ? one.slice(keep - widen) : one.slice(0, keep + widen)]); }
+    };
+    add(byIds(attr(el, "aria-labelledby")), 200);
+    add(said(el, "aria-label"), 200);
+    if (field) for (const label of labelsOf(el)) add(words(label, 200), 200);
+    add(said(el, "placeholder"), 200);
     // What stands just before it, on its own level: words, or an element that holds words and nothing else.
     let before = "";
     for (let at = previousOf(el), hops = 0; at && hops < 3 && before === "" && !(typeOf(at) === 1 && firstElementOf(at)); at = previousOf(at), hops++) before = words(at, 80, true);
-    add(before);
+    add(before, -80);
     const cell = closest(el, "td, dd");
-    if (cell && tagOf(cell) === "dd" && previousElementOf(cell)) add(words(previousElementOf(cell), 120));
+    if (cell && tagOf(cell) === "dd" && previousElementOf(cell)) add(words(previousElementOf(cell), 120), 120);
     if (cell && tagOf(cell) === "td") {
       const row = closest(cell, "tr");
       const cells = row ? childrenOf(row) : [];
-      if (cells[0] && cells[0] !== cell) add(words(cells[0], 120));
+      if (cells[0] && cells[0] !== cell) add(words(cells[0], 120), 120);
       const table = closest(cell, "table");
       const top = table ? all(table, "thead tr")[0] : null;
       const header = top ? childrenOf(top)[Array.prototype.indexOf.call(cells, cell)] : null;
-      if (header) add(words(header, 120));
+      if (header) add(words(header, 120), 120);
     }
     for (let at = el, steps = 0; at && steps < 200; steps++) {
       const previous = previousElementOf(at);
       if (!previous) { at = parentElementOf(at); continue; }
       at = previous;
-      if (matches(previous, HEAD)) { add(words(previous, 120)); break; }
+      if (matches(previous, HEAD)) { add(words(previous, 120), 120); break; }
       const inside = all(previous, HEAD);
-      if (inside.length > 0) { add(words(inside[inside.length - 1], 120)); break; }
+      if (inside.length > 0) { add(words(inside[inside.length - 1], 120), 120); break; }
     }
     return parts;
   };
@@ -485,18 +510,29 @@ const COLLECT = `function (pathOf, secret, mostCandidates, mostVisited, mostMs) 
     // Not of an element that holds a field: its shown text would hold what the field holds.
     const holdsField = (() => { try { return designed || editable(el) || all(el, FIELDS).length > 0; } catch (error) { return true; } })();
     if (valuePlace && kind === "other" && !holdsField) { try { read = String(shownTextOf(el) || "").trim().slice(0, 64); } catch (error) { read = ""; } }
-    out.candidates.push({ place, kind, marks, role, name: name.slice(0, 200), secret: matches(el, secret), valuePlace, read, own, near: near(el, field) });
+    out.candidates.push({ place, kind, marks, role, roleText: String(attr(el, "role") || "").slice(0, 200 + widen), name: name.slice(0, 200 + widen), secret: matches(el, secret), valuePlace, read, own, near: near(el, field) });
   }
   return out;
 }`;
 
-type Candidate = { place: string; kind: "field" | "button" | "link" | "other"; marks: string[]; role: string; name: string; secret: boolean; valuePlace: boolean; read: string; own: string; near: string[] };
+/**
+ * One element as the page handed it back. Its texts (`name`, `own`, `near`) are as they are kept, cut here to their
+ * lengths; `widened` holds the texts it was cut from, as they came (`margin` longer than what is kept, where they
+ * were cut), with what the page wrote as its role: they are for the test of a journey's values and for nothing else.
+ */
+type Candidate = { place: string; kind: "field" | "button" | "link" | "other"; marks: string[]; role: string; name: string; secret: boolean; valuePlace: boolean; read: string; own: string; near: string[]; widened: string[] };
+
+/** The most a name, an element's own words, or a text near it is kept to, in UTF-16 code units, as the page's reader keeps them. */
+const SAID_LENGTH = 200;
 
 /**
  * What the page handed back, held to its shape: anything in it that is not as the function above writes it is
- * dropped, since it came through a page. Undefined if the answer as a whole is not one.
+ * dropped, since it came through a page. Undefined if the answer as a whole is not one. `margin` is what the page
+ * was asked to hand back of a text beyond what is kept of it: no more than that is taken, and only here is a text
+ * cut to what is kept (a text near the element by what the page said is kept of it; a text near it given alone,
+ * as a page's reader once gave them all, is kept whole, at the most a text is).
  */
-export function candidatesOf(answer: unknown): { title: string; candidates: Candidate[]; more: boolean } | undefined {
+export function candidatesOf(answer: unknown, margin = 0): { title: string; candidates: Candidate[]; more: boolean } | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
   const { title, candidates, more } = answer as { title?: unknown; candidates?: unknown; more?: unknown };
   if (!Array.isArray(candidates)) return undefined;
@@ -504,14 +540,34 @@ export function candidatesOf(answer: unknown): { title: string; candidates: Cand
   let dropped = false;
   for (const one of candidates.slice(0, INVENTORY_LIMITS.candidates)) {
     const said = (typeof one === "object" && one !== null ? one : {}) as Record<string, unknown>;
-    const texts = (value: unknown, most: number) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length <= 200).slice(0, most) : []);
+    const texts = (value: unknown, most: number) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length <= SAID_LENGTH).slice(0, most) : []);
     const kind = said.kind;
     if (typeof said.place !== "string" || !/^[0-9s/]{0,4000}$/.test(said.place) || (kind !== "field" && kind !== "button" && kind !== "link" && kind !== "other")) {
       dropped = true;
       continue;
     }
-    const string = (value: unknown) => (typeof value === "string" ? value.slice(0, 200) : "");
-    kept.push({ place: said.place, kind, marks: texts(said.marks, 4), role: string(said.role), name: string(said.name), secret: said.secret === true, valuePlace: said.valuePlace === true, read: string(said.read), own: string(said.own), near: texts(said.near, 6) });
+    const string = (value: unknown, most = SAID_LENGTH) => (typeof value === "string" ? value.slice(0, most) : "");
+    const [name, own] = [string(said.name, SAID_LENGTH + margin), string(said.own, SAID_LENGTH + margin)];
+    const near = (Array.isArray(said.near) ? said.near : []).flatMap((item): { keep: number; text: string }[] => {
+      if (typeof item === "string") return item.length <= SAID_LENGTH ? [{ keep: SAID_LENGTH, text: item }] : [];
+      const [keep, text] = Array.isArray(item) && item.length === 2 ? (item as unknown[]) : [];
+      const fits = typeof keep === "number" && Number.isSafeInteger(keep) && keep !== 0 && Math.abs(keep) <= SAID_LENGTH && typeof text === "string" && text.length <= Math.abs(keep) + margin;
+      return fits ? [{ keep: keep as number, text: text as string }] : [];
+    }).slice(0, 6);
+    const cut = ({ keep, text }: { keep: number; text: string }) => (keep < 0 ? text.slice(keep) : text.slice(0, keep)).trim();
+    kept.push({
+      place: said.place,
+      kind,
+      marks: texts(said.marks, 4),
+      role: string(said.role),
+      name: name.slice(0, SAID_LENGTH),
+      secret: said.secret === true,
+      valuePlace: said.valuePlace === true,
+      read: string(said.read),
+      own: own.slice(0, SAID_LENGTH),
+      near: near.map(cut).filter((text) => text !== ""),
+      widened: [string(said.roleText, SAID_LENGTH + margin), name, ...near.map(({ text }) => text), own],
+    });
   }
   return { title: typeof title === "string" ? title : "", candidates: kept, more: more === true || dropped || candidates.length > INVENTORY_LIMITS.candidates };
 }
@@ -540,17 +596,27 @@ type Taken = Pick<InventoryPage, "title" | "elements" | "truncated" | "skippedAm
  * Looks at one open page: asks it for what a locator might name, and lists what the runner's own finder finds once, where it was said to be.
  *
  * On a page opened after an approved journey (`page.journeyValueIn` is there), nothing is listed that holds a value
- * the journey used: an element is left out if its locator (any part of it) or its nearby text holds one, or if
- * the page's words it was described from do; the title is blanked if it holds one, as written or as the page had
- * it. Each is counted (`skippedJourneyValue`). The test is asked of the text as the page had it and as it is
- * written here, so that neither the taking out of a token nor the writing of a number as `#` hides a value.
+ * the journey used (journey-values.ts says how one is looked for), and the test is asked BEFORE anything is cut or
+ * reduced, and of what is written too:
+ *   - The page's reader is asked to hand back every text it cuts `JOURNEY_TEXT_MARGIN` characters longer than it
+ *     keeps, on the side it cuts it on, and only the reader's answer is cut here, after the test: a value no longer
+ *     than the margin that reaches into what is kept is then wholly in what was tested.
+ *   - The title is blanked if it holds one: as the page had it, or as it is written.
+ *   - An element is left out if any of its texts holds one, each alone or all of them together (so that a value
+ *     split between two of them is found): its test ids, what the page wrote as its role, its name, its own words
+ *     and the texts near it as the page handed them back, the same as they are kept, and its locator and its
+ *     nearby text as they are written (taking out a token or writing a number as `#` can bring a value together).
+ * Each element left out and a title blanked counts one (`skippedJourneyValue`).
  */
 async function takePage(page: PageLooked, mostElements: number): Promise<Taken> {
-  const answer = candidatesOf(await page.ask(COLLECT, SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs));
   const journeyValueIn = page.journeyValueIn;
-  const holds = (texts: readonly string[]) => journeyValueIn !== undefined && texts.some((text) => journeyValueIn(text));
-  const title = pageText(answer?.title, INVENTORY_LIMITS.titleLength);
-  const titleHolds = holds([typeof answer?.title === "string" ? answer.title.slice(0, INVENTORY_LIMITS.titleLength * 16) : "", title]);
+  const margin = journeyValueIn === undefined ? 0 : JOURNEY_TEXT_MARGIN;
+  const answer = candidatesOf(await page.ask(COLLECT, SECRET_FIELDS, INVENTORY_LIMITS.candidates, INVENTORY_LIMITS.visited, INVENTORY_LIMITS.collectMs, margin), margin);
+  // Whether any of the texts holds a value the journey used: each alone, or all of them together.
+  const holds = (texts: readonly string[]) => journeyValueIn !== undefined && (texts.some((text) => journeyValueIn(text)) || journeyValueIn(texts.join(" ")));
+  const pageTitle = typeof answer?.title === "string" ? answer.title : "";
+  const title = pageText(pageTitle, INVENTORY_LIMITS.titleLength);
+  const titleHolds = holds([pageTitle, title]);
   const taken: Taken = {
     title: titleHolds ? "" : title,
     elements: [],
@@ -590,8 +656,9 @@ async function takePage(page: PageLooked, mostElements: number): Promise<Taken> 
     if (chosen !== undefined && !listed.has(key)) {
       listed.add(key);
       const element = describedAs(candidate, chosen);
-      // After a journey: nothing that holds a value it used, in what is written or in what that was made from.
-      if (holds([...encodedLocator(chosen), element.nearbyText, ...candidate.near, candidate.own])) taken.skippedJourneyValue! += 1;
+      // After a journey: nothing that holds a value it used, in what the page handed back, in what was kept of it,
+      // or in what is written.
+      if (holds([...candidate.marks, ...candidate.widened]) || holds([candidate.name, ...candidate.near, candidate.own]) || holds([...encodedLocator(chosen), element.nearbyText])) taken.skippedJourneyValue! += 1;
       else taken.elements.push(element);
     } else if (withDigits) taken.skippedWithDigits += 1;
     else if (ambiguous) taken.skippedAmbiguous += 1;
