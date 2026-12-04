@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modelInputOf } from "../src/draft/model-proposer.ts";
 import { draftChecks, type DraftInput, type DraftSet, type Proposer } from "../src/draft/propose.ts";
-import { criteriaWords, criteriaWordsIn, SHOWN_ROLES, shownLocator, wordsOf } from "../src/draft/strict-view.ts";
+import { criteriaWords, criteriaWordsIn, SHOWN_ROLES, shownLocator, TEST_ID_WORDS, testIdWords, wordsOf } from "../src/draft/strict-view.ts";
 import { pageText } from "../src/remote/inventory.ts";
 import { assembled, type InventoryElement, type InventoryLocator, type InventoryPage } from "../src/remote/inventory.ts";
 const shownText = (text: unknown, words: ReadonlySet<string>) => criteriaWordsIn(pageText(text, 1_000), words);
@@ -50,10 +50,19 @@ test("the words of the criteria text are the only words shown, compared in one f
 });
 
 test("a test id is shown only in its validated shape; a role only from the list, and named only with words of the criteria text", () => {
-  for (const value of ["purchase-points-credited", "checkoutPay", "points_total", "a"]) assert.ok(shownLocator(testid(value), WORDS), value);
+  for (const value of ["purchase-points-credited", "checkoutPay", "points_total", "a", "points-wool-throw-blanket", "latest-order-quantity-wool-throw-blanket"]) assert.ok(shownLocator(testid(value), WORDS), value);
+  // Every word of a test id must be one of the criteria text's or of the fixed list: never a name, an email, an address or a token.
+  assert.deepEqual(testIdWords("latestOrder-line_count"), ["latest", "order", "line", "count"]);
+  for (const value of ["customer-jane-doe", "edNgExampleTest", "addr-london-baker-street", "abcdefghijklmnopqrstuvwxyzabcdef", "xKqPzWvRtYuMnBvCxZq", "order-ed"]) assert.ok(!shownLocator(testid(value), WORDS), value);
+  // The test ids of the synthetic shop are shown (one built from a product's name, where the criteria text names it).
+  for (const value of ["cart-subtotal", "latest-order-line-count", "latest-order-purchase-points", "latest-order-welcome-points", "loyalty-balance", "order-total", "paid-orders-count", "potential-points", "purchase-points-credited", "welcome-bonus", "welcome-points-credited"]) assert.ok(shownLocator(testid(value), WORDS), value);
+  assert.ok(!shownLocator(testid("points-canvas-tote-bag"), WORDS));
+  for (const word of TEST_ID_WORDS) assert.match(word, /^[a-z]+$/);
   for (const value of ["row-2041", "a--b", "-a", "a-", "a.b", "a b", "a-b-c-d-e-f-g-h-i", "é-points", "x".repeat(33), `${"abcdefghij-".repeat(6)}abcd`]) assert.ok(!shownLocator(testid(value), WORDS), value);
   for (const [name, as] of [["Welcome bonus", "heading"], ["Wool Throw Blanket", "link"], ["Points", "button"], ["Order", "cell"]]) assert.ok(shownLocator(role(name!, as), WORDS), `${as} ${name}`);
   for (const [name, as] of [["Pay now", "button"], ["Proceed to checkout", "button"], ["Welcome bonus", "img"], ["Welcome bonus", "generic"], ["Points & bonus", "button"], ["Points  bonus", "button"], ["Ed Ng", "link"]]) assert.ok(!shownLocator(role(name!, as), WORDS), `${as} ${name}`);
+  // A name is shown only as written in one form: nothing rides on how it is spelt. (Mixed case is still a spelling the page gave.)
+  for (const name of ["\u{1D416}\u{1D428}\u{1D428}\u{1D425} Throw", "\uFF37\uFF4F\uFF4F\uFF4C Throw", "Wo\u043El Throw", "Woo\u0301l Throw", "Wool\u200B Throw"]) assert.ok(!shownLocator(role(name, "link"), WORDS), name);
   assert.ok(SHOWN_ROLES.includes("button") && !SHOWN_ROLES.includes("img") && !SHOWN_ROLES.includes("generic"));
 });
 
@@ -81,6 +90,7 @@ test("of an inventory read signed in, the model is shown test ids, roles named i
   });
   // Nothing of the customer, the session or the page's other words is in it.
   for (const shown of ["Ed", "Ng", "ed.ng", "example", "Signed", "Pay now", "Proceed", "Password", "credited for", "account and", "Complete"]) assert.ok(!sent.text.includes(shown), shown);
+  assert.ok(!sent.text.includes("localhost") && !sent.text.includes(JOURNEY.runId) && !sent.text.includes(JOURNEY.bindingId));
   // An inventory read signed out is shown as before: not by this filter.
   const before = JSON.parse(modelInputOf(inputOf(signedOut))!.text) as Record<string, unknown>;
   assert.equal(before.strict, undefined);
@@ -101,4 +111,16 @@ test("a model's proposal can name only what the stricter filter shows of a page 
   const rules = await asked("fixture", reading(role("Welcome bonus", "img")));
   const outside = await asked("model", reading(role("Welcome bonus", "img")), signedOut);
   for (const set of [rules, outside]) assert.doesNotMatch(JSON.stringify(set), /names an element that is not in the inventory for its page/);
+});
+
+test("of an inventory read signed in, a model's proposal on elements the filter shows is kept as any other", async () => {
+  const pages = [page([el(testid("welcome-points-credited"), "number", "Welcome bonus points"), el(testid("purchase-points-credited"), "number", "Points for the Wool Throw Blanket")], "/account", "Account")];
+  const inventory = assembled("http://localhost:3101", pages, undefined, JOURNEY);
+  const answer = {
+    proposals: [{ line: 3, id: "blanket-award", setup: { kind: "fresh-browser" }, steps: [{ kind: "see", path: "/account", locator: testid("welcome-points-credited"), value: { from: "quote", number: 1 } }], observation: { path: "/account", locator: testid("purchase-points-credited") }, rationale: "The points credited for the blanket." }],
+    notProposed: [],
+  };
+  const set = (await draftChecks(inputOf(inventory), { kind: "model", label: "a model stand-in", paid: false, propose: () => Promise.resolve(answer) } as Proposer)) as DraftSet;
+  assert.doesNotMatch(JSON.stringify(set.rejected), /not in the inventory/);
+  assert.equal(set.proposals.length + set.needsConditionValue.length + set.needsJourneyApproval.length + set.rejected.length, 1);
 });

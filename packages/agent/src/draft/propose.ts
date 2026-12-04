@@ -36,7 +36,7 @@ import { sha256Hex } from "../remote/request.ts";
 import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
 import { approvalProblems, PaidApprovalFile, setupsSha256, type PaidApproval } from "./paid-approval.ts";
-import { criteriaWords, shownLocator } from "./strict-view.ts";
+import { criteriaWords, shownElement } from "./strict-view.ts";
 
 // ---- limits ----------------------------------------------------------------------
 
@@ -899,7 +899,7 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
 
   // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (D1).
   const words = criteriaWords(read.input.criteria.text);
-  const shownTo = (element: { locator: ListedLocator }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownLocator(element.locator, words);
+  const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownElement(element, words);
   const context: Context = {
     input: frozen(read.input),
     lines: read.lines,

@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
+import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_A_PAGE_KEY, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
 import { draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -71,9 +71,9 @@ test("an inventory that is not what its hash says is not sent, and nothing is as
   assert.equal(asked, 0);
 });
 
-test("the page keys of a reply are put back as the paths they stand for; an unknown key is left, and no page has it", () => {
-  const back = withPaths({ ...reply, proposals: [...reply.proposals, { ...reply.proposals[0], observation: { path: "page-9", locator: { by: "testid", value: "x" } } }] }, modelInputOf(input)!.paths) as typeof reply;
-  assert.deepEqual(back.proposals.map((one) => [one.observation.path, one.steps[0]!.path]), [["/rewards", "/rewards"], ["/rewards", "/rewards"], ["page-9", "/rewards"]]);
+test("the page keys of a reply are put back as the paths they stand for; anything else given as a path, a real path among them, stands for no page", () => {
+  const back = withPaths({ ...reply, proposals: [...reply.proposals, { ...reply.proposals[0], observation: { path: "page-9", locator: { by: "testid", value: "x" } } }, { ...reply.proposals[0], observation: { path: "/rewards", locator: { by: "testid", value: "x" } } }] }, modelInputOf(input)!.paths) as typeof reply;
+  assert.deepEqual(back.proposals.map((one) => [one.observation.path, one.steps[0]!.path]), [["/rewards", "/rewards"], ["/rewards", "/rewards"], [NOT_A_PAGE_KEY, "/rewards"], [NOT_A_PAGE_KEY, "/rewards"]]);
 });
 
 test("the instructions forbid a value of the model's own, allow a journey only as an unapproved suggestion, and name the reply's reasons", () => {

@@ -19,7 +19,7 @@ import { describeApiError } from "../drivers/driver.ts";
 import { listable, pageInventorySha256, pageText } from "../remote/inventory.ts";
 import { sha256Hex } from "../remote/request.ts";
 import { criteriaLines, DRAFT_LIMITS, PROPOSER_REPLY_SHAPE, type DraftInput, type Proposer, type Rejected } from "./propose.ts";
-import { criteriaWords, criteriaWordsIn, shownLocator } from "./strict-view.ts";
+import { criteriaWords, criteriaWordsIn, shownElement } from "./strict-view.ts";
 
 /** At most this much output for one call: a reply for a few lines is far shorter. */
 export const MODEL_PROPOSER_MAX_OUTPUT_TOKENS = 8_000;
@@ -365,23 +365,24 @@ export function modelInputOf(input: DraftInput): { text: string; paths: Map<stri
         const elements = page.elements.filter((element) => !element.secretField && listable(element.locator)).map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: pageText(nearbyText, 1_000) }));
         return { path: key, title: pageText(page.title, 1_000), elements };
       }
-      const shown = page.elements.filter((element) => !element.secretField && listable(element.locator) && shownLocator(element.locator, words));
+      const shown = page.elements.filter((element) => listable(element.locator) && shownElement(element, words));
       const elements = shown.map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: criteriaWordsIn(pageText(nearbyText, 1_000), words) }));
       return { path: key, title: criteriaWordsIn(pageText(page.title, 1_000), words), elements, withheld: page.elements.length - shown.length };
     });
   return { text: JSON.stringify(strict ? { criteriaLines: lines, strict: true, pages } : { criteriaLines: lines, pages }), paths };
 }
 
-/** A reply with each page key put back as the path it stands for. A key that stands for nothing is left as it is: no page has it. */
+/** What a path a model gives that is not a page key stands as: no page has it, so nothing it names is found, and no path is confirmed by a guess. */
+export const NOT_A_PAGE_KEY = "(not a page key)";
+
+/** A reply with each page key put back as the path it stands for. Anything else given as a path stands as NOT_A_PAGE_KEY: no page has it. */
 export function withPaths(reply: unknown, paths: ReadonlyMap<string, string>): unknown {
   if (typeof reply !== "object" || reply === null || !Array.isArray((reply as { proposals?: unknown }).proposals)) return reply;
   const put = (place: unknown) => {
-    if (typeof place === "object" && place !== null && typeof (place as { path?: unknown }).path === "string") {
-      const path = paths.get((place as { path: string }).path);
-      if (path !== undefined) (place as { path: string }).path = path;
-    }
+    if (typeof place === "object" && place !== null && typeof (place as { path?: unknown }).path === "string") (place as { path: string }).path = paths.get((place as { path: string }).path) ?? NOT_A_PAGE_KEY;
   };
-  const copy = structuredClone(reply) as { proposals: unknown[] };
+  // A copy as JSON makes it: no two places in it are one object, so each path is put back once.
+  const copy = JSON.parse(JSON.stringify(reply)) as { proposals: unknown[] };
   for (const proposal of copy.proposals) {
     if (typeof proposal !== "object" || proposal === null) continue;
     put((proposal as { observation?: unknown }).observation);

@@ -348,9 +348,13 @@ customer details or arbitrary page contents." Of such an inventory the model
 is shown (`src/draft/strict-view.ts`), page by page, only:
 
 - elements found by a test id of a validated shape (ASCII letters in one to
-  eight parts joined by `-` or `_`, at most 64 characters), or by a role from
-  a fixed list (controls, and places a value is shown) whose accessible name
-  is made only of words of the criteria text; never a field of a secret kind;
+  eight parts joined by `-` or `_`, at most 64 characters) whose every word
+  (split at `-`, `_` and camel case) is a word of the criteria text or of a
+  fixed list of generic interface words (`TEST_ID_WORDS`: words of controls,
+  of a shop and of an account, never of a customer's details); or by a role
+  from a fixed list (controls, and places a value is shown) whose accessible
+  name is made only of words of the criteria text, written in one form
+  (NFKC); never a field of a secret kind;
 - each such element's kind, which the engine decides;
 - of the words near it and of the page's title, only words of the criteria
   text, lower-cased, in their order.
@@ -364,11 +368,14 @@ of the journey's own values (`docs/check-runner.md`) still runs when the
 inventory is taken; this one decides what reaches the model. An inventory
 read signed out is shown as before.
 
-What it does not do: a test id is the application's own name for an
-element, and its shape cannot tell whether the application built it from a
-customer's details (`order-jane`). Test ids are kept because the
-application's authors write them, and only synthetic data is approved. It
-also leaves the model fewer words: on the synthetic shop's checkout, a
+A path in the reply that is not a page key stands for no page, so a guessed
+path is never confirmed by the reasons the repair hands back.
+
+What it does not do: a test id an application builds of such words alone is
+shown whatever it was built from (`points-wool-throw-blanket`, of a
+product's name the criteria text names). `TEST_ID_WORDS` decides what is
+shown besides the criteria text's own words, so changing it is the owner's
+to review. It also leaves the model fewer words: on the synthetic shop's checkout, a
 button named "Pay now" or "Proceed to checkout" is withheld, since the
 criteria text does not use those words.
 
@@ -378,8 +385,10 @@ journey a customer would take, across pages, before the check reads: `open`,
 `fill` (a listed field, with a text of its own, never a secret) and `act`
 (a listed button or link, with the write it expects pressing it sends,
 `none` or one, the page it goes to named by its key). Nothing about how
-such a draft is kept changed: a draft with any such step is a journey, and
-goes to `needsJourneyApproval`, never to `proposals`; every step is marked
+such a draft is kept changed: a draft with a `fill`, an `act` or a setup is
+a journey, and goes to `needsJourneyApproval`, never to `proposals` (an
+`open` alone is not: a page reached directly, as the owner ruled on
+2 December 2026); every step is marked
 "a step of a journey the proposer suggests: nobody has approved it", every
 text it types "unverified suggestion of the proposer, not from the
 criteria", and its expected writes are a suggestion for a person to approve,

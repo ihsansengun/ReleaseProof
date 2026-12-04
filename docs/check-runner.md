@@ -830,9 +830,13 @@ hashed only where it is there).
   fixture's answer does not hold: a display name the application keeps
   for the seeded account, for one, is listed like any other words.
 
-What the file may be used for beyond the local machine, sending it to a
-paid model among them, is the owner's open decision D1, and it is not
-decided here.
+On 4 December 2026 the owner decided (D1) that such a file of synthetic
+pages may be sent to a paid model, subject to the final approval of the
+spending, through a stricter filter only: a model drafting checks is shown
+test ids made of words of the criteria text and of a fixed list of
+interface words, roles named only with words of the criteria text, and
+words of the criteria text (docs/design/DRAFTED-CHECKS.md). The
+best-effort filter above is not what decides what reaches the model.
 
 **What it changes of the check.** Each page is held as above (a write is
 held and not sent and ends that page; other hosts are blocked; nothing is
