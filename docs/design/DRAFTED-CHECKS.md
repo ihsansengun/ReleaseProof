@@ -304,7 +304,7 @@ other. It is asked only under an **approval file the owner wrote**
   decided on 4 December 2026: that it "explicitly cover the setup
   fingerprints and the exact model requests, including permitted repair
   attempts", and that "the approval fingerprint must correspond to the actual
-  request transmitted": "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I approve the repair request's template, whose fingerprint this file holds: every byte of a repair request but the API key is held to it, except one part the engine builds after the first reply, which I have not inspected and do not claim to have inspected: a list of that reply's proposals the engine did not keep, each given only as its id, its line and the engine's reasons, and the length that list gives the request. I authorise that mechanism and those variations only. At most one repair request is sent, and the body of no request is more than 4,000,000 bytes. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget."
+  request transmitted": "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I approve the repair request's template, whose fingerprint this file holds: every byte of a repair request but the API key is held to it, except one part the engine builds after the first reply, which I have not inspected and do not claim to have inspected: a list of that reply's proposals the engine did not keep, each given only as its id, its line where it is known, and the engine's reasons, and the length that list gives the request. I authorise that mechanism and those variations only. At most one repair request is sent, and the body of no request is more than 4,000,000 bytes. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget."
   The owner approved version 3 in substance on 4 December 2026 (evening),
   and asked that it "clearly distinguish the exact initial request from the
   bounded, dynamically constructed repair request. The owner authorises the
@@ -670,17 +670,23 @@ puts the key's value in the arguments of `env`: on Linux every account can
 read a process's arguments (`/proc/<pid>/cmdline`), and exec auditing
 (auditd, eBPF tools, the endpoint security of a managed Mac) records them,
 often off the machine. Two forms keep it off any command line, and both
-were checked to give the command exactly the three names:
+were checked to give the command exactly the three names from an ordinary
+environment. Where the shell was started with a name that is not a shell
+variable's (one with a `-` in it, say) or with an exported variable marked
+read-only, the bash form cannot remove it; the command is then refused, the
+name said, and nothing is sent:
 
 - **The key stays in the shell's environment** (bash), started from
   `packages/agent`:
-  `( for n in $(compgen -e); do case $n in PATH|HOME|ANTHROPIC_API_KEY) ;; *) unset "$n";; esac; done; exec "$NODE" --import tsx src/cli.ts draft-checks ... )`,
-  with `NODE` the path of the Node to run (`--print-model-input` prints the
+  `( for n in $(compgen -e); do case $n in PATH|HOME|ANTHROPIC_API_KEY) ;; *) unset "$n";; esac; done; exec "$RP_NODE" --import tsx src/cli.ts draft-checks ... )`,
+  with `RP_NODE` set, not exported, to the path of the Node to run (a
+  variable the loop unsets, such as an exported `NODE`, which npm sets,
+  would leave the command with no Node to start; `--print-model-input` prints the
   one it ran under). The key is where it was before: in the environment,
   which the owner's account can read and no other. `compgen` is bash's;
   zsh, macOS's own shell, needs a form of its own, not checked here.
 - **The key in a file of Node's** (any shell):
-  `env -i PATH="$PATH" HOME="$HOME" "$NODE" --env-file=<file> --import tsx src/cli.ts draft-checks ...`,
+  `env -i PATH="$PATH" HOME="$HOME" "$RP_NODE" --env-file=<file> --import tsx src/cli.ts draft-checks ...`,
   with `<file>` holding the one line `ANTHROPIC_API_KEY=...`, readable by
   the owner's account alone. The key is then also on disk, and the file is
   one more argument the owner checks: Node applies a `NODE_OPTIONS` it

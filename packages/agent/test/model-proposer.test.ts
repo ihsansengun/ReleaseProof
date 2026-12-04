@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_A_PAGE_KEY, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
-import { draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
+import { CONDITION_VALUES_THAT_STAND, draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { requestFingerprint } from "../src/draft/paid-request/rules.mjs";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -84,6 +84,23 @@ test("the instructions forbid a value of the model's own, allow a journey only a
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not\. A text you type is your suggestion, never an expected value\./);
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /never a password, a key or another secret/);
   for (const reason of ["no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value"]) assert.ok(MODEL_PROPOSER_INSTRUCTIONS.includes(`"${reason}"`), reason);
+});
+
+test("the instructions tell the model what the engine keeps: only a value the checked line states lets a check be proposed", () => {
+  // The engine's rule (propose.ts): a condition's value stands only if the quoted line states it.
+  assert.deepEqual([...CONDITION_VALUES_THAT_STAND], ["quote"]);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /\{"from":"quote","number":n\}: n is another number the checked line itself states, as that starting state, never the number the check reads and never another answer the line expects\. Only such a check can be proposed\./);
+  // A line that states one number has no condition among its numbers: the model is not steered to see that number
+  // on another element (a mirror element, docs/design/PRECONDITION-SUPPORT.md), which could only turn a real failure
+  // into unverified. A starting state the line's words or the steps fix may be suggested, as a value of the
+  // proposer's own that waits for a person (D2, 4 December 2026: the AI's preconditions are unapproved suggestions).
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Where the checked line states its starting state only in words, or the steps before the "see" bring it about, give that value as \{"from":"literal","value":\.\.\.\} and say in the rationale which words or steps fix it: such a check is not proposed, it waits for a person to confirm the value and record its basis\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /A value another line of the criteria text states is that statement's expected answer, never this check's starting state\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Where nothing in the checked line or the steps fixes the starting state, propose no check for that line: say so in "notProposed" with "no-condition-value"\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Never invent a value: a check's expected value is a number the checked line states, and a condition's value is another number it states or a starting state its words or the steps fix\./);
+  // And the engine keeps such a value out of the proposals, as the instructions say.
+  assert.ok(!(CONDITION_VALUES_THAT_STAND as readonly string[]).includes("literal"));
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /where the input says "strict": true, no number is shown at all/);
 });
 
 test("a journey a model proposes across pages is put before a person as an unapproved suggestion, never as a proposal: its page keys put back, what it types its own suggestion", async () => {

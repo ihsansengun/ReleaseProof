@@ -25,7 +25,7 @@ export const KEY_STANDS_FOR = "<ANTHROPIC_API_KEY>";
 /**
  * What stands, in the repair request that is approved, for the one part a reply decides: the list of the first
  * reply's proposals the engine did not keep, each with the id the model gave it (where it is a name a check could
- * have), the line it named, and the engine's reasons in its own words.
+ * have), the line it named where the criteria text holds that line, and the engine's reasons in its own words.
  */
 export const NOT_KEPT_STANDS_FOR = "<built from the first reply: each of its proposals the engine did not keep, as { id, line, reasons }>";
 
