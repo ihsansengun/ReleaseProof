@@ -817,7 +817,7 @@ async function main(): Promise<number> {
     console.log(`inventory sha256 ${inventory.data.sha256}`);
     console.log(`input sha256     ${set.inputSha256}`);
     // Information only: what was suggested does not depend on it.
-    if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): information only, and nothing was suggested otherwise for it.`);
+    if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): so no draft of it is a proposal: each that would be one waits for a person, and every draft says which journey its pages were read after.`);
     console.log(`Written to ${out}.`);
     return 0;
   }

@@ -834,9 +834,12 @@ On 4 December 2026 the owner decided (D1) that such a file of synthetic
 pages may be sent to a paid model, subject to the final approval of the
 spending, through a stricter filter only: a model drafting checks is shown
 test ids made of words of the criteria text and of a fixed list of
-interface words, roles named only with words of the criteria text, and
-words of the criteria text (docs/design/DRAFTED-CHECKS.md). The
-best-effort filter above is not what decides what reaches the model.
+interface words, roles named only with words of the criteria text, each
+such element's kind (which the engine decides), and words of the criteria
+text; nothing is counted (docs/design/DRAFTED-CHECKS.md). The best-effort
+filter above is not what decides what reaches the model. And no check
+drafted from such a file is a proposal: each waits for a person, and says
+which approved check's journey its pages were read after.
 
 **What it changes of the check.** Each page is held as above (a write is
 held and not sent and ends that page; other hosts are blocked; nothing is
@@ -884,8 +887,9 @@ Nothing reaches the application that the engine did not let go, either way.
 member of its own, `releaseproof-page-inventory-v2`, with the run, the
 check's id and the check's hash; an inventory without `afterJourney` is
 hashed as before, byte for byte. `draft-checks` carries `afterJourney` into
-its set as information only (`inventoryTakenAfterJourney`); what is
-suggested does not depend on it. It reads a page that was never reached
+its set (`inventoryTakenAfterJourney`), and no draft of such an inventory
+is a proposal: each waits for a person and says which approved check's
+journey its pages were read after (docs/design/DRAFTED-CHECKS.md). It reads a page that was never reached
 (`notReached: true`, with `notTaken: "time-ran-out"`) as the inventory
 writes it, plain or after a journey; no draft names such a page, and the
 draft input's hash covers the field only where it is there. An approval of paid drafting binds the

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modelInputOf } from "../src/draft/model-proposer.ts";
-import { draftChecks, type DraftInput, type DraftSet, type Proposer } from "../src/draft/propose.ts";
+import { afterJourneyNote, draftChecks, type DraftInput, type DraftSet, type Proposer } from "../src/draft/propose.ts";
 import { criteriaWords, criteriaWordsIn, SHOWN_ROLES, shownLocator, TEST_ID_WORDS, testIdWords, wordsOf } from "../src/draft/strict-view.ts";
 import { pageText } from "../src/remote/inventory.ts";
 import { assembled, type InventoryElement, type InventoryLocator, type InventoryPage } from "../src/remote/inventory.ts";
@@ -66,7 +66,7 @@ test("a test id is shown only in its validated shape; a role only from the list,
   assert.ok(SHOWN_ROLES.includes("button") && !SHOWN_ROLES.includes("img") && !SHOWN_ROLES.includes("generic"));
 });
 
-test("of an inventory read signed in, the model is shown test ids, roles named in criteria words, and criteria words only; the rest is counted, never described", () => {
+test("of an inventory read signed in, the model is shown test ids, roles named in criteria words, and criteria words only; the rest is neither described nor counted", () => {
   const sent = modelInputOf(inputOf(signedIn))!;
   assert.deepEqual(JSON.parse(sent.text), {
     criteriaLines: [
@@ -83,9 +83,8 @@ test("of an inventory read signed in, the model is shown test ids, roles named i
           { locator: testid("account-email"), kind: "text", nearbyText: "" },
           { locator: testid("purchase-points-credited"), kind: "number", nearbyText: "points order" },
         ],
-        withheld: 3,
       },
-      { path: "page-2", title: "", elements: [{ locator: testid("checkoutPay"), kind: "button", nearbyText: "order" }], withheld: 1 },
+      { path: "page-2", title: "", elements: [{ locator: testid("checkoutPay"), kind: "button", nearbyText: "order" }] },
     ],
   });
   // Nothing of the customer, the session or the page's other words is in it.
@@ -113,14 +112,26 @@ test("a model's proposal can name only what the stricter filter shows of a page 
   for (const set of [rules, outside]) assert.doesNotMatch(JSON.stringify(set), /names an element that is not in the inventory for its page/);
 });
 
-test("of an inventory read signed in, a model's proposal on elements the filter shows is kept as any other", async () => {
+test("of an inventory read signed in, a model's draft on elements the filter shows is kept, but never as a proposal: it says which journey its pages were read after", async () => {
   const pages = [page([el(testid("welcome-points-credited"), "number", "Welcome bonus points"), el(testid("purchase-points-credited"), "number", "Points for the Wool Throw Blanket")], "/account", "Account")];
-  const inventory = assembled("http://localhost:3101", pages, undefined, JOURNEY);
+  // A check that opens /account in a new browser and reads it: on pages read signed in, it rests on a sign-in it does not do.
   const answer = {
-    proposals: [{ line: 3, id: "blanket-award", setup: { kind: "fresh-browser" }, steps: [{ kind: "see", path: "/account", locator: testid("welcome-points-credited"), value: { from: "quote", number: 1 } }], observation: { path: "/account", locator: testid("purchase-points-credited") }, rationale: "The points credited for the blanket." }],
+    proposals: [{ line: 3, id: "blanket-award", setup: { kind: "fresh-browser" }, steps: [{ kind: "open", path: "/account" }, { kind: "see", path: "/account", locator: testid("welcome-points-credited"), value: { from: "quote", number: 1 } }], observation: { path: "/account", locator: testid("purchase-points-credited") }, rationale: "The points credited for the blanket." }],
     notProposed: [],
   };
-  const set = (await draftChecks(inputOf(inventory), { kind: "model", label: "a model stand-in", paid: false, propose: () => Promise.resolve(answer) } as Proposer)) as DraftSet;
-  assert.doesNotMatch(JSON.stringify(set.rejected), /not in the inventory/);
-  assert.equal(set.proposals.length + set.needsConditionValue.length + set.needsJourneyApproval.length + set.rejected.length, 1);
+  const drafted = async (inventory: DraftInput["inventory"]) => (await draftChecks(inputOf(inventory), { kind: "model", label: "a model stand-in", paid: false, propose: () => Promise.resolve(answer) } as Proposer)) as DraftSet;
+  // Read signed out, the same draft is a proposal, with nothing said of a journey.
+  const out = await drafted(assembled("http://localhost:3101", pages));
+  assert.equal(out.proposals.length, 1, JSON.stringify(out.rejected));
+  assert.ok(!JSON.stringify(out).includes("was read after the journey") && !JSON.stringify(out).includes("were read after the journey"));
+  // Read signed in, after an approved check's journey: not a proposal, listed as waiting for a person, and saying so.
+  const signed = await drafted(assembled("http://localhost:3101", pages, undefined, JOURNEY));
+  assert.equal(signed.proposals.length, 0);
+  assert.equal(signed.needsJourneyApproval.length, 1);
+  const [waiting] = signed.needsJourneyApproval;
+  assert.deepEqual(waiting!.journey, []);
+  assert.deepEqual(waiting!.notes, [...out.proposals[0]!.notes, afterJourneyNote(JOURNEY.bindingId)]);
+  assert.match(afterJourneyNote(JOURNEY.bindingId), /^The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in\. It does not do that journey itself/);
+  assert.deepEqual(waiting!.bindingIfApproved, out.proposals[0]!.binding);
+  assert.deepEqual(signed.inventoryTakenAfterJourney, JOURNEY);
 });

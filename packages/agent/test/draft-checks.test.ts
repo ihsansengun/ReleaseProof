@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputSha256, DraftInventory, FixtureProposer, NOT_PROPOSED_REASONS, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
+import { afterJourneyNote, CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputSha256, DraftInventory, FixtureProposer, NOT_PROPOSED_REASONS, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
 import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, questionsOf } from "../src/remote/binding-v2.ts";
 import { assembled, INVENTORY_LIMITS, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -747,7 +747,10 @@ test("the same input gives the same set, whatever sequence a reply has, and the 
   assert.equal(new Set([hash, ...others.map(draftInputSha256)]).size, others.length + 1);
 });
 
-test("an inventory taken after an approved journey is drafted from as any other: what it was taken after is carried into the set as information, and nothing is suggested otherwise for it", async () => {
+/** Values as JSON texts, in one order: to compare lists whose order is not the point. */
+const sortedJson = (values: unknown[]) => values.map((value) => JSON.stringify(value)).sort();
+
+test("an inventory taken after an approved journey is drafted from, but no draft of it is a proposal: each says which journey its pages were read after, and what it was taken after is carried into the set", async () => {
   const journey = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
   const after: DraftInventory = assembled(plainInventory.origin, PLAIN_PAGE, INVENTORY_LIMITS.totalBytes, journey);
   assert.ok(DraftInventory.safeParse(after).success);
@@ -755,18 +758,26 @@ test("an inventory taken after an approved journey is drafted from as any other:
   assert.equal(plainInventory.sha256, "86ab3af1afd1f12791754d085d17dce613525473c0db2d7ac92ff7bf5a38e156");
   assert.equal(draftInputSha256(inputOf(TEXT, plainInventory)), "27df11db9ee626a124f89efb1cea3de2e3812c36dec939c34df557c69bd141b4");
   const entries = [sound(1), sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "quote", number: 1 } }] }), sound(5, { id: "worse" })];
+  // The engine's rules propose nothing of this page outright (each of theirs waits for a value); the recorded entries do.
+  let proposedPlain = 0;
   for (const proposer of [() => new RulesProposer(), () => recorded(entries, [{ line: 5, reason: "no-element", note: "None." }])]) {
     const plain = await drafted(inputOf(TEXT, plainInventory), proposer());
     const taken = await drafted(inputOf(TEXT, after), proposer());
-    // The same suggestions, reasons and counts; the input's hash, which covers the inventory, and the one field that says what it was taken after differ.
-    const { inputSha256, inventoryTakenAfterJourney, ...rest } = taken;
-    const { inputSha256: plainSha256, ...plainRest } = plain;
+    // The same reasons and counts; the same checks drafted, but none of them a proposal, and each saying what it rests on.
+    const { inputSha256, inventoryTakenAfterJourney, proposals, needsJourneyApproval, needsConditionValue, ...rest } = taken;
+    const { inputSha256: plainSha256, proposals: plainProposals, needsJourneyApproval: plainJourneys, needsConditionValue: plainWaiting, ...plainRest } = plain;
     assert.deepEqual(rest, plainRest);
+    proposedPlain += plainProposals.length;
+    assert.deepEqual(proposals, []);
+    assert.deepEqual(sortedJson(needsJourneyApproval.map((one) => one.bindingIfApproved)), sortedJson([...plainProposals.map((one) => one.binding), ...plainJourneys.map((one) => one.bindingIfApproved)]));
+    for (const one of [...needsJourneyApproval, ...needsConditionValue]) assert.equal(one.notes.at(-1), afterJourneyNote(journey.bindingId));
+    assert.deepEqual(needsConditionValue.map((one) => ({ ...one, notes: one.notes.slice(0, -1) })), plainWaiting);
     assert.deepEqual(inventoryTakenAfterJourney, journey);
     assert.equal("inventoryTakenAfterJourney" in plain, false);
     assert.notEqual(inputSha256, plainSha256);
     assert.equal(inputSha256, draftInputSha256(inputOf(TEXT, after)));
   }
+  assert.ok(proposedPlain > 0);
   // Only those three fields, each of its own shape: anything more, or a field of another shape, is not an inventory to draft from.
   for (const odd of [{ ...journey, outcome: "verified" }, { ...journey, runId: "run-1" }, { ...journey, bindingId: "a b" }, { ...journey, bindingSha256: "B".repeat(64) }, { runId: journey.runId, bindingId: journey.bindingId }]) {
     assert.equal(DraftInventory.safeParse({ ...after, afterJourney: odd }).success, false, JSON.stringify(odd));
@@ -1005,12 +1016,17 @@ test("the command drafts from an inventory taken after an approved journey, says
     assert.equal(done.status, 0, done.stderr);
     const [plain, set] = [JSON.parse(readFileSync(plainOut, "utf8")) as DraftSet, JSON.parse(readFileSync(afterOut, "utf8")) as DraftSet];
     assert.deepEqual(set.inventoryTakenAfterJourney, journey);
-    const { inputSha256: _one, inventoryTakenAfterJourney: _journey, ...rest } = set;
-    const { inputSha256: _other, ...plainRest } = plain;
+    const { inputSha256: _one, inventoryTakenAfterJourney: _journey, proposals, needsJourneyApproval, needsConditionValue: waitingAfter, ...rest } = set;
+    const { inputSha256: _other, proposals: plainProposals, needsJourneyApproval: plainJourneys, needsConditionValue: _plainWaiting, ...plainRest } = plain;
     assert.deepEqual(rest, plainRest);
+    // What would be a proposal waits for a person instead, and says which journey its pages were read after.
+    assert.deepEqual(proposals, []);
+    assert.equal(needsJourneyApproval.length, plainProposals.length + plainJourneys.length);
+    assert.ok(needsJourneyApproval.length + waitingAfter.length > 0);
+    for (const one of [...needsJourneyApproval, ...waitingAfter]) assert.equal(one.notes.at(-1), afterJourneyNote(journey.bindingId));
     // Printed: the inventory's hash, which covers the journey, and the check's hash. Not the check's id, and not the run.
     assert.ok(done.stdout.includes(after.sha256));
-    assert.match(done.stdout, new RegExp(`^The inventory was taken after an approved check's journey \\(that check's sha256 ${journey.bindingSha256}\\): information only, and nothing was suggested otherwise for it\\.$`, "m"));
+    assert.match(done.stdout, new RegExp(`^The inventory was taken after an approved check's journey \\(that check's sha256 ${journey.bindingSha256}\\): so no draft of it is a proposal: each that would be one waits for a person, and every draft says which journey its pages were read after\\.$`, "m"));
     assert.ok(!`${done.stdout}${done.stderr}`.includes(journey.bindingId) && !`${done.stdout}${done.stderr}`.includes(journey.runId));
     // What it was taken after is in its hash: changed afterwards, or taken out, and the inventory is refused, before anything is written.
     for (const [name, changed] of [["other-check.json", { ...after, afterJourney: { ...journey, bindingId: "second-journey" } }], ["other-run.json", { ...after, afterJourney: { ...journey, runId: "a0000000-0000-4000-8000-000000000442" } }], ["none.json", { ...after, afterJourney: undefined }]] as const) {

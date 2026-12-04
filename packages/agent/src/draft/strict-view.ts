@@ -8,7 +8,7 @@
 //     "_"), or a role from a fixed list whose accessible name is made only of words of the criteria text;
 //   - the element's kind, which the engine decides (number, amount, text, field, button, link);
 //   - of its nearby words and of the page's title, only words of the criteria text, lower-cased, in their order.
-// Every other element is left out (counted, never described), and every other word is left out (not counted).
+// Every other element is left out, and every other word is left out; neither is counted.
 // Fields of a secret kind are left out whatever they are named. A number is never shown: the criteria text's own
 // numbers reach the model in its lines, not from a page.
 //

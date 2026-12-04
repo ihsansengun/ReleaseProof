@@ -571,7 +571,7 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     "const checkedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
     "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",
     // (And since E1 it prints, of a set of drafts from an inventory taken after a journey, the hash that inventory names the check by: a field read, and printed.)
-    "if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): information only, and nothing was suggested otherwise for it.`);",
+    "if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): so no draft of it is a proposal: each that would be one waits for a person, and every draft says which journey its pages were read after.`);",
   ]);
   assert.deepEqual(named(path.join("remote", "approved-run.ts")), [
     'import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";',

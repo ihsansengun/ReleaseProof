@@ -49,7 +49,7 @@ For each line that states a number a page should show, propose one check:
 
 You may propose the journey a customer would take before the check reads, across pages, as steps before the "see" steps: "open" a page (its key); "fill" a listed field with {"from":"literal","text":...} (never a password, a key or another secret); "act" on a listed button or link, with "expects" your suggestion of what pressing it sends: {"write":"none"}, or {"write":"one","method":...,"path":<the key of the page it is sent to>}. Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not. A text you type is your suggestion, never an expected value.
 Never invent a value: the only values are the numbers the criteria lines state. Never choose an element the inventory does not list.
-Where the input says "strict": true, its pages were read signed in, and only what the owner allows is shown of them: elements found by a test id, or by a role named only with words of the criteria text; and of the words near an element and of a page's title, only words of the criteria text. Every other element is left out ("withheld" counts them on each page) and every other word is left out. Do not guess at what is left out.
+Where the input says "strict": true, its pages were read signed in, and only what the owner allows is shown of them: elements found by a test id, or by a role named only with words of the criteria text; and of the words near an element and of a page's title, only words of the criteria text. Every other element is left out, and every other word is left out. Do not guess at what is left out.
 For a line you cannot propose a check for, say so in "notProposed", with "reason" one of: "no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value", and a short "note".
 Answer with the JSON object only.`;
 
@@ -367,7 +367,8 @@ export function modelInputOf(input: DraftInput): { text: string; paths: Map<stri
       }
       const shown = page.elements.filter((element) => listable(element.locator) && shownElement(element, words));
       const elements = shown.map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: criteriaWordsIn(pageText(nearbyText, 1_000), words) }));
-      return { path: key, title: criteriaWordsIn(pageText(page.title, 1_000), words), elements, withheld: page.elements.length - shown.length };
+      // How many were left out is not said: a count of a signed-in page's elements is a number of the page (orders, lines).
+      return { path: key, title: criteriaWordsIn(pageText(page.title, 1_000), words), elements };
     });
   return { text: JSON.stringify(strict ? { criteriaLines: lines, strict: true, pages } : { criteriaLines: lines, pages }), paths };
 }

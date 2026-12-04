@@ -348,7 +348,8 @@ customer details or arbitrary page contents." Of such an inventory the model
 is shown (`src/draft/strict-view.ts`), page by page, only:
 
 - elements found by a test id of a validated shape (ASCII letters in one to
-  eight parts joined by `-` or `_`, at most 64 characters) whose every word
+  eight parts joined by `-` or `_`, each part at most 32 letters, at most 64
+  characters in all) whose every word
   (split at `-`, `_` and camel case) is a word of the criteria text or of a
   fixed list of generic interface words (`TEST_ID_WORDS`: words of controls,
   of a shop and of an account, never of a customer's details); or by a role
@@ -359,9 +360,10 @@ is shown (`src/draft/strict-view.ts`), page by page, only:
 - of the words near it and of the page's title, only words of the criteria
   text, lower-cased, in their order.
 
-Every other element is left out, and counted (`withheld`); every other word
-is left out. The user text says `"strict": true`, and the system text says
-what that means. A model's reply is held to the same view: of such an
+Every other element is left out, and every other word is left out; neither
+is counted, since a count of a signed-in page's elements is itself a number
+of the page (how many orders, how many lines). The user text says
+`"strict": true`, and the system text says what that means. A model's reply is held to the same view: of such an
 inventory, a step or an observation that names an element the filter does
 not show is not kept, whether or not the page has it. The best-effort filter
 of the journey's own values (`docs/check-runner.md`) still runs when the
@@ -370,6 +372,19 @@ read signed out is shown as before.
 
 A path in the reply that is not a page key stands for no page, so a guessed
 path is never confirmed by the reasons the repair hands back.
+
+**No draft of such an inventory is a proposal.** Its pages were read in the
+journey's browser, signed in, and a draft does not do that journey itself:
+run as it stands, it would read those pages in a new browser, without it.
+A check must never assume silently that its starting state holds, so every
+draft of an inventory taken after a journey is listed apart: what would be
+a proposal goes to `needsJourneyApproval` (with no steps of its own, if it
+has none), and every draft listed, there or in `needsConditionValue`, ends
+its notes with the same fixed words (`afterJourneyNote`), naming the
+approved check whose journey its pages were read after. A person decides
+what it is run after. How such a draft is to be run after that journey
+(for one, that journey's approved steps put before it, as fixed steps) is
+not decided here. This holds whichever proposer drafted it.
 
 What it does not do: a test id an application builds of such words alone is
 shown whatever it was built from (`points-wool-throw-blanket`, of a
@@ -388,7 +403,8 @@ journey a customer would take, across pages, before the check reads: `open`,
 such a draft is kept changed: a draft with a `fill`, an `act` or a setup is
 a journey, and goes to `needsJourneyApproval`, never to `proposals` (an
 `open` alone is not: a page reached directly, as the owner ruled on
-2 December 2026); every step is marked
+2 December 2026; but of an inventory read after a journey, no draft is a
+proposal at all, as above); every step is marked
 "a step of a journey the proposer suggests: nobody has approved it", every
 text it types "unverified suggestion of the proposer, not from the
 criteria", and its expected writes are a suggestion for a person to approve,
@@ -608,9 +624,11 @@ decision to ask for.
   another time is given (`timeoutMs`). One that has not answered by then has
   said nothing: every line code knows no reason for comes out `no-answer`.
 - **What the inventory does not list cannot be drafted.** An inventory
-  opens each page with nothing stored and no setup. Elements that are only
-  there for a signed-in session, or after a step, are not in it, and a
-  proposal that names one is not kept. Elements whose locator holds a digit
+  taken the ordinary way opens each page with nothing stored and no setup.
+  Elements that are only there for a signed-in session, or after a step,
+  are not in it, and a proposal that names one is not kept. One taken after
+  an approved check's journey has them, through the stricter filter, and no
+  draft of it is a proposal (above). Elements whose locator holds a digit
   are not listed either.
 - **A write a step expects must be to a path of a page the inventory took.**
   An application that takes its writes at other paths cannot be drafted for.
