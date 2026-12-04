@@ -474,12 +474,27 @@ never by value, while `NODE_TLS_REJECT_UNAUTHORIZED` or `NODE_USE_ENV_PROXY`
 is set, or `--use-env-proxy` or `--tls-keylog` is in `NODE_OPTIONS` or among
 the options Node was started with, or Node was told to read a configuration
 file of its own (`--experimental-config-file`,
-`--experimental-default-config-file`), which can set either. Node looks for
-those two where its reader of such a file does: among all of the process's
-arguments, after the script as well as before it, by the start of their name
-(`-- --experimental-config-file=k.json` after the command reads `k.json`). So
-the engine looks for them there too, and refuses on any argument that starts
-with either name. An option is found as Node reads it:
+`--experimental-default-config-file`), which can set either, or an
+environment file of its own (`--env-file`, `--env-file-if-exists`), whose
+`NODE_OPTIONS` it applies. Node looks for these where its readers of such
+files do: among all of the process's arguments, after the script as well as
+before it (`-- --experimental-config-file=k.json` after the command reads
+`k.json`). It finds `--experimental-default-config-file` by the start of its
+name, and `--experimental-config-file` by its whole name. The engine looks
+there too, and refuses on any argument that starts with one of the three
+names, which is more than Node reads. (An environment file named after the
+script leaves the environment the engine reads as it was; one named before
+it shows there, and is checked as the environment is.)
+
+This holds only against a file that loads no code. A configuration or
+environment file can also have Node load code before the engine, and that
+code can take the file's own argument out of what the engine reads, as any
+code loaded first can (below). Here that code is chosen by an argument on
+the command line, not by the machine's own setup. So the owner checks the
+command line themselves: a paid run is the exact command shown, with
+nothing added before or after it.
+
+An option is found as Node reads it:
 `NODE_OPTIONS` split at spaces outside quotes, quotes dropped wherever they
 are, and `_` in an option's name read as `-` (`--use_env_proxy` is
 `--use-env-proxy`). And however a proxy was turned on, a request is not sent
@@ -497,12 +512,15 @@ Not refused, and the machine's own:
   certificate authority the machine trusts could, with a hold on its
   network, read and change a request after the check;
 - code Node is told to load before the engine (`--require`, `--import`,
-  `--experimental-loader`, a debugger by `--inspect`): such code runs in the
-  engine's own process, and can do anything the engine can, the key
-  included. Nothing the engine checks can hold it.
+  `--experimental-loader`, a debugger by `--inspect`, or any of these set by
+  a configuration or environment file): such code runs in the engine's own
+  process, and can do anything the engine can, the key included, and can
+  change what the engine reads of its own arguments. Nothing the engine
+  checks can hold it.
 
 So the owner runs a paid call on a machine, and in a shell, whose trusted
-authorities and loaded code are the owner's own.
+authorities and loaded code are the owner's own, with exactly the command
+shown.
 
 **What the file and the ledger do not do.** The approval file records the
 owner's decision and binds it to one run's inputs; it does not prove who

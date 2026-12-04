@@ -128,11 +128,15 @@ export const MODEL_CLIENT_ENVIRONMENT: readonly string[] = Object.freeze([
  * turned off), NODE_USE_ENV_PROXY, and, in NODE_OPTIONS or the options Node was started with, --use-env-proxy (each
  * routes the request through the proxy HTTPS_PROXY names, where it could be read and changed after the engine
  * checked it), --tls-keylog, and a configuration file of Node's (--experimental-config-file,
- * --experimental-default-config-file), which can set either without its being among the options. An option is found as Node reads it: NODE_OPTIONS split at spaces outside quotes,
- * quotes dropped, and "_" in an option's name read as "-". Node finds the two configuration-file options as it
- * reads a configuration file, not as it reads its options: among all of the process's arguments, those after the
- * script too, by the start of their name; so they are looked for there, likewise. A paid run is refused while any is set, by name, its
- * value never read out. And whatever turns a proxy on, a request is not sent while the network's own fetch is set
+ * --experimental-default-config-file), which can set either without its being among the options. An option is
+ * found as Node reads it: NODE_OPTIONS split at spaces outside quotes, quotes dropped, and "_" in an option's name
+ * read as "-". Node finds the two configuration-file options, and an environment file of its own (--env-file,
+ * whose NODE_OPTIONS it applies), not as it reads its options but among all of the process's arguments, those after
+ * the script too; so they are looked for there, likewise, on any argument that starts with their name (more than
+ * Node reads: see `NODE_CONFIG_FILE_OPTIONS`). This holds only against a file that loads no code: one that also has
+ * Node load code first can take its own argument out of what the engine reads, as any code loaded first can (below),
+ * so the owner runs exactly the command shown, with nothing added before or after it. A paid run is refused while
+ * any is set, by name, its value never read out. And whatever turns a proxy on, a request is not sent while the network's own fetch is set
  * to send it through anything but its plain agent (`plainDispatcher`). Not refused, and the machine's own
  * (docs/design/DRAFTED-CHECKS.md): which certificate authorities it trusts, and code it is told to load first.
  */
@@ -175,24 +179,36 @@ const optionName = (token: string) => {
 
 /**
  * The options that tell Node to read a configuration file of its own. Node's reader of such a file looks for them
- * among all of the process's arguments, after the script as well as before it, and by the start of their name
- * (`--experimental-default-config-file-x` reads one too), so they are looked for in the same way.
+ * among all of the process's arguments, after the script as well as before it: `--experimental-default-config-file`
+ * by the start of its name (`--experimental-default-config-file-x` reads one too), `--experimental-config-file` by
+ * its whole name, with its value after "=" or as the next argument. Any argument that starts with either name is
+ * refused, which is more than Node reads and so errs on the side of refusing.
  */
 const NODE_CONFIG_FILE_OPTIONS: readonly string[] = Object.freeze(["--experimental-config-file", "--experimental-default-config-file"]);
 
 /**
+ * The option that tells Node to read an environment file (`--env-file`, `--env-file-if-exists`). Node looks for it
+ * among the process's arguments up to "--", after the script too. From one after the script it applies the file's
+ * NODE_OPTIONS and leaves the environment the engine reads as it was; so any argument that starts with it is
+ * refused. (From one before the script, the file's variables show in the environment, and are checked there.)
+ */
+export const NODE_ENV_FILE_OPTION = "--env-file";
+
+/**
  * What of Node's own settings, by name, would let a request be routed or read elsewhere: none means none.
  * `execArgv` is the options Node was started with (process.execArgv); `argv` is all of the process's arguments
- * (process.argv), in which Node's reader of a configuration file looks for the options that name one.
+ * (process.argv), in which Node's readers of a configuration file and of an environment file look for the options
+ * that name one. Both are required: one left out would not be looked in.
  */
-export function nodeNetworkSteering(environment: Readonly<Record<string, string | undefined>>, execArgv: readonly string[], argv: readonly string[] = []): string[] {
+export function nodeNetworkSteering(environment: Readonly<Record<string, string | undefined>>, execArgv: readonly string[], argv: readonly string[]): string[] {
   const set = NODE_NETWORK_ENVIRONMENT.filter((name) => environment[name] !== undefined);
   const inOptions = new Set(nodeOptionTokens(environment.NODE_OPTIONS ?? "").map(optionName));
   const started = new Set(execArgv.map(optionName));
-  const namesConfigFile = (option: string) => (token: string) => token.startsWith(option) || optionName(token).startsWith(option);
+  const startsWithName = (option: string) => (token: string) => token.startsWith(option) || optionName(token).startsWith(option);
   for (const option of NODE_NETWORK_OPTIONS) if (inOptions.has(option)) set.push(`${option} in NODE_OPTIONS`);
-  for (const option of NODE_NETWORK_OPTIONS) if (started.has(option) || (NODE_CONFIG_FILE_OPTIONS.includes(option) && execArgv.some(namesConfigFile(option)))) set.push(`${option} among the options Node was started with`);
-  for (const option of NODE_CONFIG_FILE_OPTIONS) if (argv.some(namesConfigFile(option))) set.push(`${option} among the process's arguments`);
+  for (const option of NODE_NETWORK_OPTIONS) if (started.has(option) || (NODE_CONFIG_FILE_OPTIONS.includes(option) && execArgv.some(startsWithName(option)))) set.push(`${option} among the options Node was started with`);
+  for (const option of NODE_CONFIG_FILE_OPTIONS) if (argv.some(startsWithName(option))) set.push(`${option} among the process's arguments`);
+  if (argv.some(startsWithName(NODE_ENV_FILE_OPTION))) set.push(`${NODE_ENV_FILE_OPTION} among the process's arguments`);
   return set;
 }
 

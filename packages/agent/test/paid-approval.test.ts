@@ -696,6 +696,10 @@ test("what Node itself could read to send a request through a proxy, or to a ser
     for (const [option, after] of [["--experimental-config-file", ["--", "--experimental-config-file=k.json"]], ["--experimental-config-file", ["--experimental-config-file", "k.json"]], ["--experimental-default-config-file", ["--", "--experimental-default-config-file"]], ["--experimental-default-config-file", ["--experimental-default-config-file-anything"]]] as const) {
       assert.deepEqual(refusedFor({}, [], [...script, ...after]), [`${option} among the process's arguments is ${ends} it is set, whatever its value (not printed)`], after.join(" "));
     }
+    // Node's reader of an environment file finds it among the arguments after the script too, and applies its NODE_OPTIONS without their showing in the environment.
+    for (const after of [["--env-file=evil.env"], ["--env-file", "evil.env"], ["--env-file-if-exists=evil.env"], ["--", "--env-file=evil.env"]]) {
+      assert.deepEqual(refusedFor({}, [], [...script, ...after]), [`--env-file among the process's arguments is ${ends} it is set, whatever its value (not printed)`], after.join(" "));
+    }
     assert.deepEqual(NODE_NETWORK_OPTIONS, ["--use-env-proxy", "--tls-keylog", "--experimental-config-file", "--experimental-default-config-file"]);
     assert.deepEqual(refusedFor({ NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: "--use-env-proxy" }).map((problem) => problem.split(" set, which")[0]), ["NODE_USE_ENV_PROXY, --use-env-proxy in NODE_OPTIONS are"]);
     // Not refused: which authorities the machine trusts, a proxy Node's fetch does not use, another option alike in name.
