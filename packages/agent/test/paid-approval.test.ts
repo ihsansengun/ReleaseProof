@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, askBody, checkedRequest, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
+import { ApiAsker, askBody, checkedRequest, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, plainDispatcher, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
 import { approvalProblems, approvalRequest, asksProblems, EARLIER_APPROVAL, isLocalOrigin, OTHER_STATEMENT, OWNER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "../src/draft/paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
 import { openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
@@ -73,7 +73,7 @@ test("an approval holds for exactly its model, target, criteria text and invento
   assert.equal(PaidApprovalFile.safeParse(approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 })).success, false);
   assert.deepEqual(problemsOf({ approvedBy: "<the owner's name, written by the owner>" }), ["the approval is the engine's request, not completed by the owner"]);
   // The owner's words are the file's, as they are, in the wording the owner decided on 4 December 2026; nothing else may be added to it.
-  assert.equal(OWNER_STATEMENT, "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds; and at most one repair request, whose fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, an overload or a server error.");
+  assert.equal(OWNER_STATEMENT, "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose body's fingerprint this file holds; and at most one repair request, whose body's fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error.");
   assert.equal(approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }).statement, OWNER_STATEMENT);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, statement: OWNER_STATEMENT.replace("exactly", "") }).success, false);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, approvedByEngine: true }).success, false);
@@ -417,7 +417,7 @@ test("--print-model-input prints the first ask's exact request body and its SHA-
   assert.equal(cli(...common, "--print-model-input").stdout, printed.stdout);
   assert.equal(cli(...common, "--print-model-input", "--setups", setups).stdout, printed.stdout);
   assert.match(printed.stderr, /Nothing was asked, no key was read, no connection was opened and nothing was written\./);
-  assert.match(printed.stderr, /A second attempt of an ask \(after an overload, a lost connection or a server error\) sends the same bytes as the first\./);
+  assert.match(printed.stderr, /A second attempt of an ask \(after a lost connection, a rate limit, an overload or a server error\) sends the same bytes as the first\./);
   assert.match(printed.stderr, /The repair ask depends on the first reply in one part only: "notKept"/);
   assert.match(printed.stderr, /The setups \(--setups\) are not sent to the model/);
   // Where it goes, how it is sent, how the model is asked to think, and what in the environment refuses a paid run.
@@ -660,6 +660,13 @@ test("what may be sent, request by request: the one address, a POST, the headers
   for (const [name, value] of [["x-stainless-package-version", "1.10.0"], ["x-stainless-helper-method", "stream"], ["x-stainless-timeout", "600"], ["x-stainless-os", "MacOS"], ["x-stainless-arch", "arm64"], ["x-stainless-runtime", "node"], ["x-stainless-runtime-version", "v22.23.5"]] as const) nine.set(name, value);
   const all = checkedRequest(MODEL_API_URL, request({ headers: nine }), "test-key-not-real", heldTo);
   assert.ok(!("notSent" in all) && [...(all.init.headers as Headers).keys()].length === 14);
+  // Each platform the pinned client can name (its detect-platform), as it names it.
+  for (const [os, arch] of [["Windows", "x64"], ["Windows", "other:ia32"], ["Linux", "arm"], ["FreeBSD", "x32"], ["Other:sunos", "other:s390x"]]) {
+    const on = new Headers(nine);
+    on.set("x-stainless-os", os!);
+    on.set("x-stainless-arch", arch!);
+    assert.ok(!("notSent" in checkedRequest(MODEL_API_URL, request({ headers: on }), "test-key-not-real", heldTo)), `${os} ${arch}`);
+  }
 });
 
 test("what Node itself could read to send a request through a proxy, or to a server whose certificate it did not verify, refuses a paid run, by name and never by value; the machine's trusted authorities do not", inDirectory(async (directory) => {
@@ -667,7 +674,7 @@ test("what Node itself could read to send a request through a proxy, or to a ser
   const { file } = saved(directory, approval);
   const api = await standIn(() => NOTHING);
   const VALUE = "a-value-never-printed";
-  const ends = "set, which Node could read to send a request through a proxy or to a server whose certificate it did not verify: no paid run is made while";
+  const ends = "set, which Node could read to send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file: no paid run is made while";
   try {
     assert.deepEqual([...NODE_NETWORK_ENVIRONMENT], ["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY"]);
     const refusedFor = (environment: Record<string, string>, execArgv: string[] = []) => {
@@ -677,11 +684,14 @@ test("what Node itself could read to send a request through a proxy, or to a ser
       return opened.problems;
     };
     for (const name of NODE_NETWORK_ENVIRONMENT) for (const value of [VALUE, "", "1"]) assert.deepEqual(refusedFor({ [name]: value }), [`${name} is ${ends} it is set, whatever its value (not printed)`]);
-    for (const options of ["--use-env-proxy", `--max-old-space-size=4096 --use-env-proxy --title=${VALUE}`, '"--use-env-proxy"', "--use-env-proxy=1"]) assert.deepEqual(refusedFor({ NODE_OPTIONS: options }), [`--use-env-proxy in NODE_OPTIONS is ${ends} it is set, whatever its value (not printed)`], options);
-    assert.deepEqual(refusedFor({}, ["--import", "tsx", "--use-env-proxy"]), [`--use-env-proxy among the options Node was started with is ${ends} it is set, whatever its value (not printed)`]);
+    // Every spelling Node reads as the option: "_" for "-", quotes anywhere in it, a value after "=".
+    for (const options of ["--use-env-proxy", `--max-old-space-size=4096 --use-env-proxy --title=${VALUE}`, '"--use-env-proxy"', "--use-env-proxy=1", "--use_env_proxy", '--use-env-"proxy"', '"--use-env"-proxy', "--use_env-proxy"]) assert.deepEqual(refusedFor({ NODE_OPTIONS: options }), [`--use-env-proxy in NODE_OPTIONS is ${ends} it is set, whatever its value (not printed)`], options);
+    for (const options of ["--tls-keylog=/tmp/keys", "--tls_keylog /tmp/keys", '"--tls-keylog=/a b/keys"']) assert.deepEqual(refusedFor({ NODE_OPTIONS: options }), [`--tls-keylog in NODE_OPTIONS is ${ends} it is set, whatever its value (not printed)`], options);
+    for (const started of [["--import", "tsx", "--use-env-proxy"], ["--use_env_proxy"]]) assert.deepEqual(refusedFor({}, started), [`--use-env-proxy among the options Node was started with is ${ends} it is set, whatever its value (not printed)`]);
+    assert.deepEqual(refusedFor({}, ["--tls-keylog=/tmp/keys"]), [`--tls-keylog among the options Node was started with is ${ends} it is set, whatever its value (not printed)`]);
     assert.deepEqual(refusedFor({ NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: "--use-env-proxy" }).map((problem) => problem.split(" set, which")[0]), ["NODE_USE_ENV_PROXY, --use-env-proxy in NODE_OPTIONS are"]);
     // Not refused: which authorities the machine trusts, a proxy Node's fetch does not use, another option alike in name.
-    for (const [index, environment] of [{ NODE_EXTRA_CA_CERTS: "/a/ca.pem" }, { NODE_OPTIONS: "--use-openssl-ca --max-old-space-size=4096" }, { NODE_OPTIONS: "--use-system-ca --no-use-env-proxy" }, { HTTPS_PROXY: "http://127.0.0.1:9" }].entries()) {
+    for (const [index, environment] of [{ NODE_EXTRA_CA_CERTS: "/a/ca.pem" }, { NODE_OPTIONS: "--use-openssl-ca --max-old-space-size=4096" }, { NODE_OPTIONS: "--use-system-ca --no-use-env-proxy" }, { NODE_OPTIONS: '--title="--use-env-proxy"' }, { HTTPS_PROXY: "http://127.0.0.1:9" }].entries()) {
       const opened = openPaidDrafting(file, run, { ...KEY, ...environment }, { ledgerFile: ledgerIn(path.join(directory, `elsewhere-${index}`)), askerFor: api.askerFor, execArgv: ["--use-openssl-ca"] });
       assert.ok(!("problems" in opened), JSON.stringify(environment));
       opened.close();
@@ -693,6 +703,31 @@ test("what Node itself could read to send a request through a proxy, or to a ser
     api.close();
   }
 }));
+
+test("through the network's own fetch, a request is sent only by its plain agent: never while a proxy or another dispatcher is set for the process, and then nothing is sent or charged", async () => {
+  const key = Symbol.for("undici.globalDispatcher.1");
+  const held = (globalThis as Record<symbol, unknown>)[key];
+  class EnvHttpProxyAgent {}
+  class Agent {}
+  try {
+    for (const dispatcher of [new EnvHttpProxyAgent(), { dispatch: () => true }, Object.create(null)]) {
+      (globalThis as Record<symbol, unknown>)[key] = dispatcher;
+      assert.equal(plainDispatcher(), false);
+      const budget = new Budget({ maxUsd: 0.5, maxTokens: 2_000_000, maxMinutes: 10 }, DEFAULT_PRICES);
+      // No transport given: the network's own fetch, which is never reached.
+      const asker = new ApiAsker(MODEL, budget, { apiKey: "test-key-not-real", deadlineMs: 10_000 });
+      const first = firstAskOf(MODEL, input)!;
+      await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, first.user, { firstAskSha256: first.sha256 }));
+      assert.deepEqual([asker.attempts, budget.costUsd(), asker.notSent], [0, 0, [NOT_SENT.dispatcher]]);
+    }
+    for (const dispatcher of [undefined, new Agent()]) {
+      (globalThis as Record<symbol, unknown>)[key] = dispatcher;
+      assert.equal(plainDispatcher(), true);
+    }
+  } finally {
+    (globalThis as Record<symbol, unknown>)[key] = held;
+  }
+});
 
 test("anything in the environment the model client could read to send a request elsewhere, otherwise or with more refuses a paid run, by name and never by value, before any request or entry in the ledger", inDirectory(async (directory) => {
   const ledgerFile = ledgerIn(directory);

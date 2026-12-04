@@ -27,7 +27,7 @@ export const MODEL_PROPOSER_MAX_OUTPUT_TOKENS = 8_000;
  * is still being asked (and billed) once the answer is no longer waited for. At the deadline the request is aborted.
  */
 export const MODEL_PROPOSER_DEADLINE_MS = DRAFT_LIMITS.answerMs - 10_000;
-/** At most this many attempts for one ask: the second only after an overload, a lost connection or a server error. */
+/** At most this many attempts for one ask: the second only after a lost connection, a rate limit, an overload or a server error. */
 export const MODEL_PROPOSER_ATTEMPTS = 2;
 /** How long a second attempt waits first. */
 const RETRY_WAIT_MS = 3_000;
@@ -123,23 +123,70 @@ export const MODEL_CLIENT_ENVIRONMENT: readonly string[] = Object.freeze([
 ]);
 
 /**
- * What Node itself reads that could send a request elsewhere than the model API, or accept a certificate it did not
- * verify: NODE_TLS_REJECT_UNAUTHORIZED (verification turned off), NODE_USE_ENV_PROXY, and --use-env-proxy in
- * NODE_OPTIONS or the process's own options (each routes the request through the proxy HTTPS_PROXY names, where it
- * could be read and changed after the engine checked it). A paid run is refused while any is set, by name, its value
- * never read out. Not refused, and the machine's own (docs/design/DRAFTED-CHECKS.md): which certificate authorities
- * it trusts (NODE_EXTRA_CA_CERTS, --use-openssl-ca, --use-system-ca), and HTTPS_PROXY itself, which Node's fetch
- * does not use without one of the settings refused here.
+ * What Node itself reads that could send a request elsewhere than the model API, accept a certificate it did not
+ * verify, or write the keys of its connection where they could be read: NODE_TLS_REJECT_UNAUTHORIZED (verification
+ * turned off), NODE_USE_ENV_PROXY, and, in NODE_OPTIONS or the options Node was started with, --use-env-proxy (each
+ * routes the request through the proxy HTTPS_PROXY names, where it could be read and changed after the engine
+ * checked it) and --tls-keylog. An option is found as Node reads it: NODE_OPTIONS split at spaces outside quotes,
+ * quotes dropped, and "_" in an option's name read as "-". A paid run is refused while any is set, by name, its
+ * value never read out. And whatever turns a proxy on, a request is not sent while the network's own fetch is set
+ * to send it through anything but its plain agent (`plainDispatcher`). Not refused, and the machine's own
+ * (docs/design/DRAFTED-CHECKS.md): which certificate authorities it trusts, and code it is told to load first.
  */
 export const NODE_NETWORK_ENVIRONMENT: readonly string[] = Object.freeze(["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY"]);
-const ENV_PROXY_OPTION = /(^|\s)["']?--use-env-proxy(?=$|[\s="'])/;
+/** The options of Node that refuse a paid run, by the name Node reads them by. */
+export const NODE_NETWORK_OPTIONS: readonly string[] = Object.freeze(["--use-env-proxy", "--tls-keylog"]);
+
+/** NODE_OPTIONS as Node splits it: at a space outside quotes; a quote toggles quoting and is dropped; inside quotes, a backslash keeps the next character. */
+export function nodeOptionTokens(value: string): string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let quoted = false;
+  let started = false;
+  for (let at = 0; at < value.length; at++) {
+    const character = value[at]!;
+    if (character === "\\" && quoted && at + 1 < value.length) {
+      token += value[++at];
+      started = true;
+    } else if (character === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (character === " " && !quoted) {
+      if (started) tokens.push(token);
+      token = "";
+      started = false;
+    } else {
+      token += character;
+      started = true;
+    }
+  }
+  if (started) tokens.push(token);
+  return tokens;
+}
+
+/** An option's name as Node reads it: what comes before any "=", with "_" read as "-". */
+const optionName = (token: string) => {
+  const name = token.split("=")[0]!;
+  return name.startsWith("--") ? `--${name.slice(2).replaceAll("_", "-")}` : name;
+};
 
 /** What of Node's own settings, by name, would let a request be routed or read elsewhere: none means none. */
 export function nodeNetworkSteering(environment: Readonly<Record<string, string | undefined>>, execArgv: readonly string[]): string[] {
   const set = NODE_NETWORK_ENVIRONMENT.filter((name) => environment[name] !== undefined);
-  if (ENV_PROXY_OPTION.test(environment.NODE_OPTIONS ?? "")) set.push("--use-env-proxy in NODE_OPTIONS");
-  if (execArgv.some((option) => ENV_PROXY_OPTION.test(option))) set.push("--use-env-proxy among the options Node was started with");
+  const inOptions = new Set(nodeOptionTokens(environment.NODE_OPTIONS ?? "").map(optionName));
+  const started = new Set(execArgv.map(optionName));
+  for (const option of NODE_NETWORK_OPTIONS) if (inOptions.has(option)) set.push(`${option} in NODE_OPTIONS`);
+  for (const option of NODE_NETWORK_OPTIONS) if (started.has(option)) set.push(`${option} among the options Node was started with`);
   return set;
+}
+
+/** Where the network's own fetch keeps what it sends requests through, for the whole process. */
+const GLOBAL_DISPATCHER = Symbol.for("undici.globalDispatcher.1");
+
+/** Whether the network's own fetch would send a request through its plain agent: none set yet, or its own Agent; not a proxy or another dispatcher set for the process. */
+export function plainDispatcher(): boolean {
+  const dispatcher = (globalThis as Record<symbol, unknown>)[GLOBAL_DISPATCHER];
+  return dispatcher === undefined || (typeof dispatcher === "object" && dispatcher !== null && Object.getPrototypeOf(dispatcher)?.constructor?.name === "Agent");
 }
 
 /** What one ask's request body is held to: the approved hash of the first ask's whole body, or of the repair's with its "notKept" standing as NOT_KEPT_STANDS_FOR. */
@@ -152,6 +199,7 @@ export const NOT_SENT = {
   header: "the request was not sent: it carries a header the engine does not send, or one of its headers with another value, or lacks one",
   body: "the request was not sent: its body is not the approved one",
   outsideAnAsk: "the request was not sent: it is not the one request of an attempt of an ask",
+  dispatcher: "the request was not sent: the network's own fetch is set to send it through something other than its plain agent (a proxy, among others)",
 } as const;
 
 /** A request that was not sent, and why, in fixed words: nothing of it left this process, so nothing of it is charged. */
@@ -307,7 +355,7 @@ export interface Asker {
   ask(instructions: string, input: string, heldTo: HeldTo): Promise<unknown>;
 }
 
-/** Whether a failed attempt may be made once more: an overload, a lost connection, or the server's own error. */
+/** Whether a failed attempt may be made once more: a lost connection, a rate limit, an overload, or the server's own error. */
 function retriable(error: unknown): boolean {
   if (error instanceof Anthropic.APIConnectionError) return !(error instanceof Anthropic.APIConnectionTimeoutError);
   if (error instanceof Anthropic.APIError) return error.status === 429 || error.status === 529 || (error.status !== undefined && error.status >= 500);
@@ -326,8 +374,8 @@ type Sending = { heldTo: HeldTo; handedOver: boolean; notSent?: string };
  * - Before EACH attempt, its worst case must fit what is left: the prompt counted as one token a byte (a token is
  *   never shorter than a byte), with the reply's format and the API's own framing, all of it billed as a cache
  *   write; and the whole output allowance used.
- * - The client makes no attempt of its own (no retries in it). A second attempt is made only after an overload, a
- *   lost connection or a server error, and only if its own worst case still fits.
+ * - The client makes no attempt of its own (no retries in it). A second attempt is made only after a lost
+ *   connection, a rate limit, an overload or a server error, and only if its own worst case still fits.
  * - An attempt whose request was handed over to be sent, and that fails or is aborted, is charged its worst case:
  *   whether, and how much, it was billed is not known. One that answers is charged what it was billed. One whose
  *   request was never handed over (refused below, or stopped before) sent nothing, and is charged nothing.
@@ -342,6 +390,8 @@ export class ApiAsker implements Asker {
   private readonly client: Anthropic;
   private readonly apiKey: string;
   private readonly transport: Transport;
+  /** Whether requests go out by the network's own fetch (not a stand-in), and so through the process's dispatcher. */
+  private readonly ownFetch: boolean;
   private readonly deadlineMs: number;
   private started = 0;
   private sending: Sending | undefined;
@@ -370,6 +420,7 @@ export class ApiAsker implements Asker {
     if (!Object.hasOwn(MODEL_PRICES, model)) throw new BudgetExceeded(`the model "${model}" is not in the price list, so what a call to it costs is not known`);
     this.deadlineMs = Math.min(options.deadlineMs ?? MODEL_PROPOSER_DEADLINE_MS, MODEL_PROPOSER_DEADLINE_MS);
     this.apiKey = options.apiKey;
+    this.ownFetch = options.transport === undefined;
     this.transport = options.transport ?? ((url, init) => fetch(url, init));
     this.client = new Anthropic({
       apiKey: options.apiKey,
@@ -386,7 +437,9 @@ export class ApiAsker implements Asker {
   /** The client's one way out: a request is handed to the transport only as it was checked, and only as the one request of an attempt. */
   private send(url: unknown, init: unknown): Promise<Response> {
     const sending = this.sending;
-    const checked = sending === undefined || sending.handedOver ? { notSent: NOT_SENT.outsideAnAsk } : checkedRequest(url, init, this.apiKey, sending.heldTo);
+    let checked: ReturnType<typeof checkedRequest> = sending === undefined || sending.handedOver ? { notSent: NOT_SENT.outsideAnAsk } : checkedRequest(url, init, this.apiKey, sending.heldTo);
+    // Through the network's own fetch, only by its plain agent: never a proxy, however one was turned on.
+    if (!("notSent" in checked) && this.ownFetch && !plainDispatcher()) checked = { notSent: NOT_SENT.dispatcher };
     if ("notSent" in checked) {
       if (sending !== undefined && !sending.handedOver) sending.notSent = checked.notSent;
       return Promise.reject(new NotSent(checked.notSent));

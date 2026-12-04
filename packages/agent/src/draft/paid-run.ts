@@ -7,13 +7,13 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { Budget, DEFAULT_PRICES } from "../budget.ts";
 import { sha256Hex } from "../remote/request.ts";
-import { ApiAsker, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, ModelProposer, NODE_NETWORK_ENVIRONMENT, nodeNetworkSteering, NOT_KEPT_STANDS_FOR, repairAskOf, type Ask } from "./model-proposer.ts";
+import { ApiAsker, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, ModelProposer, NODE_NETWORK_ENVIRONMENT, NODE_NETWORK_OPTIONS, nodeNetworkSteering, NOT_KEPT_STANDS_FOR, repairAskOf, type Ask } from "./model-proposer.ts";
 import { approvalProblems, asksProblems, EARLIER_APPROVAL, hasOtherStatement, isEarlierApproval, OTHER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "./paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun, type LedgerState } from "./paid-ledger.ts";
 import type { DraftInput } from "./propose.ts";
 
 /** For the command to print: where every request goes, the API version it is sent with, and what a paid run is refused while it is set. */
-export { MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT };
+export { MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, NODE_NETWORK_OPTIONS };
 
 /**
  * What a paid run of this model over this input would send: the first ask, exactly, and the repair ask as it is
@@ -81,7 +81,7 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun & PaidAsks, 
   if (steering.length > 0) problems.push(`${steering.join(", ")} ${steering.length === 1 ? "is" : "are"} set in the environment, which the model client could read to change where a request goes, how it is authenticated or what it carries: no paid run is made while ${steering.length === 1 ? "it is" : "any of them is"} set, whatever ${steering.length === 1 ? "its value" : "their values"} (not printed)`);
   // What Node itself would read to route the request elsewhere or not verify where it goes: refused by name likewise.
   const routing = nodeNetworkSteering(environment, options.execArgv ?? process.execArgv);
-  if (routing.length > 0) problems.push(`${routing.join(", ")} ${routing.length === 1 ? "is" : "are"} set, which Node could read to send a request through a proxy or to a server whose certificate it did not verify: no paid run is made while ${routing.length === 1 ? "it is" : "any of them is"} set, whatever ${routing.length === 1 ? "its value" : "their values"} (not printed)`);
+  if (routing.length > 0) problems.push(`${routing.join(", ")} ${routing.length === 1 ? "is" : "are"} set, which Node could read to send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file: no paid run is made while ${routing.length === 1 ? "it is" : "any of them is"} set, whatever ${routing.length === 1 ? "its value" : "their values"} (not printed)`);
   if (problems.length > 0) return { problems };
   // The approval is known by what it says, not by its bytes: saving it again with other spacing is the same approval.
   const approvalSha256 = sha256Hex(JSON.stringify(approval.data, Object.keys(approval.data).sort()));

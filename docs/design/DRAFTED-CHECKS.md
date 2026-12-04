@@ -302,7 +302,7 @@ other. It is asked only under an **approval file the owner wrote**
 - It holds the owner's statement, in words that carry out what the owner
   decided on 4 December 2026 (that it "explicitly cover the setup
   fingerprints and the exact model requests, including permitted repair
-  attempts"): "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds; and at most one repair request, whose fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, an overload or a server error."
+  attempts"): "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose body's fingerprint this file holds; and at most one repair request, whose body's fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error."
   A file with other words (the earlier wording among them) is refused, and
   says to print a new request.
 - A run whose model, target, criteria text, inventory, setups or requests
@@ -381,8 +381,8 @@ What a run can send, and how much of it the approval fixes:
   its exact bytes. `askBody` (`src/draft/model-proposer.ts`) builds it to be
   printed and approved; what holds the bytes actually sent is the check
   below, where they are sent.
-- **A second attempt** of an ask (after an overload, a lost connection or a
-  server error) sends the same bytes as the first.
+- **A second attempt** of an ask (after a lost connection, a rate limit, an
+  overload or a server error) sends the same bytes as the first.
 - **The repair ask**, sent at most once and only if the engine did not keep
   some proposal of the first reply, depends on that reply in one part only:
   `notKept` in its user text, the list of the proposals not kept, each with
@@ -468,17 +468,32 @@ holds the list to every variable the installed client reads.
 
 Node itself is not the client, and some of what it reads could send a
 request through a proxy, where it could be read and changed after the check,
-or to a server whose certificate it did not verify. A paid run is refused
-likewise, by name and never by value, while `NODE_TLS_REJECT_UNAUTHORIZED`
-or `NODE_USE_ENV_PROXY` is set, or `--use-env-proxy` is in `NODE_OPTIONS` or
-among the options Node was started with. Not refused, and the machine's own:
-which certificate authorities it trusts (`NODE_EXTRA_CA_CERTS`,
-`--use-openssl-ca`, `--use-system-ca`; many machines set one, this project's
-cloud sandbox among them), and `HTTPS_PROXY`, which Node's `fetch` does not
-use without one of the settings refused. A certificate authority the machine
-trusts could, with a hold on its network, read and change a request after the
-check: the owner runs a paid call on a machine whose trusted authorities are
-the owner's own.
+to a server whose certificate it did not verify, or with the keys of its
+connection written to a file. A paid run is refused likewise, by name and
+never by value, while `NODE_TLS_REJECT_UNAUTHORIZED` or `NODE_USE_ENV_PROXY`
+is set, or `--use-env-proxy` or `--tls-keylog` is in `NODE_OPTIONS` or among
+the options Node was started with. An option is found as Node reads it:
+`NODE_OPTIONS` split at spaces outside quotes, quotes dropped wherever they
+are, and `_` in an option's name read as `-` (`--use_env_proxy` is
+`--use-env-proxy`). And however a proxy was turned on, a request is not sent
+while the network's own `fetch` is set, for the whole process, to send
+requests through anything but its plain agent (`plainDispatcher`): a proxy
+turned on by the environment shows there as another dispatcher.
+
+Not refused, and the machine's own:
+- which certificate authorities it trusts: `NODE_EXTRA_CA_CERTS`,
+  `--use-openssl-ca` and `--use-system-ca`, and, with OpenSSL's store,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`, `OPENSSL_CONF` and `--openssl-config`.
+  Many machines set one, this project's cloud sandbox among them. A
+  certificate authority the machine trusts could, with a hold on its
+  network, read and change a request after the check;
+- code Node is told to load before the engine (`--require`, `--import`,
+  `--experimental-loader`, a debugger by `--inspect`): such code runs in the
+  engine's own process, and can do anything the engine can, the key
+  included. Nothing the engine checks can hold it.
+
+So the owner runs a paid call on a machine, and in a shell, whose trusted
+authorities and loaded code are the owner's own.
 
 **What the file and the ledger do not do.** The approval file records the
 owner's decision and binds it to one run's inputs; it does not prove who
