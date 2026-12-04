@@ -5,6 +5,9 @@
 //     no configuration file;
 //   - its environment: empty. So nothing Node or anything else reads from an environment reaches it: no
 //     NODE_OPTIONS, no proxy, no extra certificate authorities, no TLS key log, no setting of the model client's.
+//     (On macOS the system itself may give a process started with an empty environment one variable,
+//     __CF_USER_TEXT_ENCODING, the text encoding of its own libraries: that one is allowed, there alone, with a value
+//     of its own form: see MACOS_OWN);
 //     (Not on Windows, where Node's process library copies PATH, SYSTEMROOT and others of the engine's own into
 //     any environment it starts a process with: there it finds itself not started so, and sends nothing; a paid
 //     run is not opened on Windows at all: see NOT_ON_WINDOWS);
@@ -49,13 +52,26 @@ export function senderEnvironment() {
 }
 
 /**
+ * The one variable macOS may itself give a process started with an empty environment: the text encoding its own
+ * libraries use, three hexadecimal numbers (`0x1F5:0x0:0x0`). Nothing the request is sent with reads it.
+ */
+const MACOS_OWN = Object.freeze({ name: "__CF_USER_TEXT_ENCODING", value: /^0x[0-9A-Fa-f]{1,8}:0x[0-9A-Fa-f]{1,8}:0x[0-9A-Fa-f]{1,8}$/ });
+
+/** Whether an environment is empty, but for what the platform itself puts in one (MACOS_OWN, on macOS alone). */
+function emptyEnvironment(env, platform) {
+  const names = Object.keys(env);
+  if (names.length === 0) return true;
+  return platform === "darwin" && names.length === 1 && names[0] === MACOS_OWN.name && MACOS_OWN.value.test(String(env[MACOS_OWN.name]));
+}
+
+/**
  * Whether this process was started as the engine starts the sending process: with no option of Node's, its script
- * as its one argument, nothing at all in its environment, no channel to another process, and an empty working
- * directory. `proc` is the process (or, in the tests, a stand-in with the same fields).
+ * as its one argument, nothing in its environment (see MACOS_OWN), no channel to another process, and an empty
+ * working directory. `proc` is the process (or, in the tests, a stand-in with the same fields).
  */
 export function startedAsSender(proc) {
   try {
-    return proc.execArgv.length === 0 && proc.argv.length === 2 && Object.keys(proc.env).length === 0 && proc.channel === undefined && readdirSync(proc.cwd()).length === 0;
+    return proc.execArgv.length === 0 && proc.argv.length === 2 && emptyEnvironment(proc.env, proc.platform) && proc.channel === undefined && readdirSync(proc.cwd()).length === 0;
   } catch {
     return false;
   }

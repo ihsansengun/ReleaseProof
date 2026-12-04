@@ -712,7 +712,7 @@ test("the sending process is started with nothing but its own script, no environ
     rmSync(empty, { recursive: true, force: true });
     rmSync(full, { recursive: true, force: true });
   }
-  // What it looks at, as it looks: nothing at all in its environment, whatever the platform; no channel to another process.
+  // What it looks at, as it looks: nothing in its environment but, on macOS, the one variable the system gives it; no channel to another process.
   const nothingIn = mkdtempSync(path.join(tmpdir(), "rp-sending-"));
   try {
     const like = { env: {}, execArgv: [] as string[], argv: ["node", SENDER_SCRIPT], cwd: () => nothingIn };
@@ -722,6 +722,13 @@ test("the sending process is started with nothing but its own script, no environ
     assert.equal(startedAsSender({ ...like, cwd: () => { throw new Error("no"); } }), false);
     assert.equal(startedAsSender({ ...like, env: { SYSTEMROOT: "C:\\Windows" } }), false);
     assert.equal(startedAsSender({ ...like, channel: {} }), false);
+    // On macOS alone, the one variable the system itself may give it, with a value of its own form.
+    const macos = { ...like, platform: "darwin", env: { __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0" } };
+    assert.equal(startedAsSender(macos), true);
+    assert.equal(startedAsSender({ ...macos, platform: "linux" }), false);
+    assert.equal(startedAsSender({ ...macos, env: { __CF_USER_TEXT_ENCODING: "--tls-keylog=/tmp/k" } }), false);
+    assert.equal(startedAsSender({ ...macos, env: { __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0", NODE_OPTIONS: "" } }), false);
+    assert.equal(startedAsSender({ ...macos, env: { NODE_OPTIONS: "" } }), false);
   } finally {
     rmSync(nothingIn, { recursive: true, force: true });
   }
