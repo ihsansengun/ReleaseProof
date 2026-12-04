@@ -2,13 +2,14 @@
 // asked and shown, built into one file for a control plane to carry, so that they are not written a second time.
 // This test builds it and holds the built file to the approval vectors and to a hash. Used by no run.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { wordsAsked } from "../src/remote/binding-v2.ts";
+import { AFTER_REFUSALS, afterJourneySetProblems, BindingV2, bindingV2Problems, bindingV2Sha256, FORMAT_2, interpretationOf, questionsOf, wordsAsked } from "../src/remote/binding-v2.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { buildApprovalKit } from "../scripts/build-approval-kit.mts";
+import { pairOf } from "./read-after-journey-pair.ts";
 import type { ApprovalVector } from "./vectors/approval-cases.ts";
 
 // Built beside this package's own modules, so that the schema library it leaves outside is found as it is here.
@@ -111,3 +112,55 @@ test("the built kit works out what supports each precondition as the engine does
     assert.deepEqual(kit.checkProblems(binding), refused, vector.name);
   }
 });
+
+// ---- a check carried out after a journey ---------------------------------------------------
+
+/**
+ * The kit as it was built before a check could be carried out after a journey, kept as its exact bytes: the file
+ * a control plane carried until this one. (Kept as text, so that nothing takes it for the engine's code.)
+ */
+const WITHOUT_AFTER = { file: new URL("./vectors/kits-without-after/approval-kit-v1.mjs.txt", import.meta.url), sha256: "031b2b9790d84f59d4711a952202c86f541267e968a746c8a614f74fc671da95" };
+
+test("the kit a control plane carried before refuses a check carried out after a journey: it is no binding to it, so it renders nothing for one and takes no approval of one", async () => {
+  const older = path.join(dir, "approval-kit-without-after.mjs");
+  copyFileSync(WITHOUT_AFTER.file, older);
+  assert.equal(sha256Hex(readFileSync(older, "utf8")), WITHOUT_AFTER.sha256, "the kit kept is not the bytes that were pinned before");
+  const kit = await import(pathToFileURL(older).href);
+  assert.equal(kit.TEMPLATE_VERSION, 1);
+  const { journey, read, criteria } = pairOf();
+  // The journey is a binding to it as to the engine: the same hash, the same text, the same answers.
+  const taken = kit.BindingV2.parse(journey);
+  assert.equal(kit.bindingV2Sha256(taken), bindingV2Sha256(journey));
+  assert.deepEqual(kit.interpretationOf(taken, criteria), interpretationOf(journey, criteria));
+  assert.deepEqual(kit.FORMAT_2.problems(taken, criteria), FORMAT_2.problems(journey, criteria));
+  assert.deepEqual(kit.wordsAsked(taken), wordsAsked(journey));
+  // The read is none, by its shape: refused as a key it does not know, before anything is rendered or asked.
+  assert.equal(kit.BindingV2.safeParse(read).success, false);
+  assert.equal(kit.FORMAT_2.parse(read).ok, false);
+  assert.match(kit.FORMAT_2.parse(read).problem, /after/);
+  assert.equal(kit.FORMAT_2.setProblems, undefined);
+});
+
+test("the built kit takes a check carried out after a journey as the engine does: its text, its hash, what it is asked, and the rules of its set", async () => {
+  await buildApprovalKit(file);
+  const kit = await import(pathToFileURL(file).href);
+  const pair = pairOf();
+  const { journey, read, criteria } = pair;
+  const taken = kit.BindingV2.parse(read);
+  assert.deepEqual(taken, read);
+  assert.equal(kit.bindingV2Sha256(taken), bindingV2Sha256(read));
+  assert.deepEqual(kit.interpretationOf(taken, criteria), interpretationOf(read, criteria));
+  assert.deepEqual(kit.questionsOf(taken, criteria), questionsOf(read, criteria));
+  assert.deepEqual(kit.wordsAsked(taken), wordsAsked(read));
+  assert.deepEqual(kit.FORMAT_2.problems(taken, criteria), []);
+  assert.deepEqual(kit.FORMAT_2.setProblems([journey, taken]), []);
+  // What is refused, it refuses in the engine's words: a read by itself, and a set.
+  const fixture = BindingV2.parse(pair.readRaw((binding) => (binding.setup = { kind: "fixture", method: "POST", path: "/fixture", body: '{"key":"{{key}}"}' })));
+  assert.deepEqual(kit.bindingV2Problems(fixture), bindingV2Problems(fixture));
+  assert.ok(kit.bindingV2Problems(fixture).includes(AFTER_REFUSALS.setup));
+  for (const set of [[read], [journey, read, BindingV2.parse(pairOf({ readId: "another-read" }).readRaw(undefined, journey))], [BindingV2.parse(pair.journeyRaw((binding) => (binding.setup = { kind: "fresh-browser" }))), read]]) {
+    assert.deepEqual(kit.FORMAT_2.setProblems(set), afterJourneySetProblems(set));
+    assert.ok(afterJourneySetProblems(set).length > 0);
+  }
+});
+
