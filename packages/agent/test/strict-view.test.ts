@@ -134,4 +134,11 @@ test("of an inventory read signed in, a model's draft on elements the filter sho
   assert.match(afterJourneyNote(JOURNEY.bindingId), /^The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in\. It does not do that journey itself/);
   assert.deepEqual(waiting!.bindingIfApproved, out.proposals[0]!.binding);
   assert.deepEqual(signed.inventoryTakenAfterJourney, JOURNEY);
+  // The most proposals a set may hold holds of such drafts too: past it, one is not kept, either way.
+  const two = { ...answer, proposals: [answer.proposals[0]!, { ...answer.proposals[0]!, id: "blanket-award-again" }] };
+  for (const inventory of [assembled("http://localhost:3101", pages), assembled("http://localhost:3101", pages, undefined, JOURNEY)]) {
+    const capped = (await draftChecks({ ...inputOf(inventory), maxProposals: 1 }, { kind: "model", label: "a model stand-in", paid: false, propose: () => Promise.resolve(two) } as Proposer)) as DraftSet;
+    assert.equal(capped.proposals.length + capped.needsJourneyApproval.length, 1);
+    assert.deepEqual(capped.rejected.map((one) => one.id), ["blanket-award-again"]);
+  }
 });

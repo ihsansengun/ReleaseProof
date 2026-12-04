@@ -963,20 +963,22 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
 
   // One sequence, whatever sequence a reply had: by line, by the place of the expected value, by name.
   const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  kept.sort((a, b) => a.line - b.line || a.at - b.at || byName(a.id, b.id));
+  const inSequence = (a: (typeof kept)[number], b: (typeof kept)[number]) => a.line - b.line || a.at - b.at || byName(a.id, b.id);
+  kept.sort(inSequence);
   // What types or presses anything is no proposal, nor is what rests on a value of the proposer's own: each is
   // listed apart, a journey before anything else, and takes no place among the proposals.
   // Nor is a draft of pages read after an approved check's journey: it rests on that journey's starting state,
   // signed in, which it does not reach itself. Each such draft is listed apart, and says so.
+  // The most proposals holds of what would be one either way: of such an inventory, past it a draft is not kept.
   const after = context.input.inventory.afterJourney;
-  const restsOnAJourney = (one: (typeof kept)[number]) => one.journey.length > 0 || (after !== undefined && one.ownValues.length === 0);
   const saysAfter = (one: (typeof kept)[number]) => (after === undefined ? one : { ...one, notes: [...one.notes, afterJourneyNote(after.bindingId)] });
-  const journeys = kept.filter(restsOnAJourney).map(saysAfter);
   const waiting = kept.filter((one) => one.journey.length === 0 && one.ownValues.length > 0).map(saysAfter);
-  kept = kept.filter((one) => !restsOnAJourney(one) && one.ownValues.length === 0);
+  let outright = kept.filter((one) => one.journey.length === 0 && one.ownValues.length === 0);
   const most = Math.min(context.input.maxProposals, DRAFT_LIMITS.proposals);
-  for (const over of kept.slice(most)) rejected.push({ id: over.id, line: over.line, reasons: [WHY.overCap] });
-  kept = kept.slice(0, most);
+  for (const over of outright.slice(most)) rejected.push({ id: over.id, line: over.line, reasons: [WHY.overCap] });
+  outright = outright.slice(0, most);
+  const journeys = [...kept.filter((one) => one.journey.length > 0), ...(after === undefined ? [] : outright)].sort(inSequence).map(saysAfter);
+  kept = after === undefined ? outright : [];
   rejected.sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || byName(a.id, b.id));
 
   const drafted = new Set([...kept, ...waiting, ...journeys].map((one) => one.line));
