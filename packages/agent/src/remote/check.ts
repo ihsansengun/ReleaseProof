@@ -447,9 +447,17 @@ const HOLDER_PATH = `function () {
   return node && node.ownerDocument === document ? pathOf(node) : null;
 }`;
 
-/** Whether a node the browser found at a place is the element or lies inside it, shadow trees included. */
+/**
+ * Whether a node the browser found at a place is the element or lies inside it, shadow trees included. As far up as
+ * `PATH_OF` goes and no further: a form can answer for its parent with one of its own fields, and the way up then
+ * never ends. Not found by then, it does not hold.
+ */
 const HOLDS = `function (hit) {
-  for (let at = hit; at; at = at.parentNode || at.host || null) if (at === this) return true;
+  let steps = 0;
+  for (let at = hit; at; at = at.parentNode || at.host || null) {
+    if (at === this) return true;
+    if (++steps >= 100000) return false;
+  }
   return false;
 }`;
 
@@ -1903,10 +1911,11 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
     // At a letter, it is the letter's own element, or the text itself: not something else inside the element, drawn over it.
     // Every place is asked, and every one must hold. The browser is asked about all of them at once: each question
     // only looks, and none depends on another's answer. (Asked one after another, the places of a long number, three
-    // questions each, take long enough on a busy machine that the text is read too seldom to say it stayed.) A place's
-    // node is found, and then asked where it lies, a little later than the rest of its questions are sent: a page
-    // that moves a node into the element in that moment passes that place, as it could between any two questions;
-    // the next read asks again.
+    // questions each, take long enough on a busy machine that the text is read too seldom to say it stayed.) Between
+    // finding a place's node and asking where it lies, the browser answers the other places' questions too: so the
+    // moment between the two, for every place, falls in one short time. A page that changes the nodes in that time
+    // passes a place only where the node then found is at the place's holder's path (at a letter), or inside the
+    // element (at its centre), as it could between any two questions asked one after another; the next read asks again.
     const holds = await Promise.all(
       facts.places.map(async ([x, y, holder]) => {
         const hit = await hitAt(x, y);
