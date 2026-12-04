@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, withPaths, type Asker } from "../src/draft/model-proposer.ts";
+import { ApiAsker, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
 import { draftChecks, FixtureProposer, PROPOSER_REPLY_SHAPE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -30,6 +30,8 @@ const inventory = assembled("http://localhost:3101", [
   page([el("order-total", "amount", "Total $154.00")], "/orders/1042", "Order 1042 for synthetic customer"),
 ]);
 const input: DraftInput = { criteria: { revisionId: "revision-1", sha256: sha256Hex(SHOP), text: SHOP }, inventory, fixtures: [], maxProposals: 10 };
+/** What an approval of asking this model about this input binds the model to be sent. */
+const approvedFor = (model: string, of: DraftInput = input): ApprovedAsks => ({ modelInputSha256: firstAskOf(model, of)!.sha256, modelRepairTemplateSha256: repairAskOf(model, of, NOT_KEPT_STANDS_FOR)!.sha256 });
 
 /** A reply a model could give: the shape of PROPOSER_REPLY_SHAPE, pages named by their keys, each condition's value taken from the other line. */
 const reply = {
@@ -65,7 +67,7 @@ test("an inventory that is not what its hash says is not sent, and nothing is as
   assert.equal(modelInputOf(tampered), undefined);
   let asked = 0;
   const asker: Asker = { model: "claude-sonnet-5-5", ask: () => ((asked += 1), Promise.resolve(reply)) };
-  assert.equal(await new ModelProposer(asker).propose(tampered), undefined);
+  assert.equal(await new ModelProposer(asker, approvedFor("claude-sonnet-5-5")).propose(tampered), undefined);
   assert.equal(asked, 0);
 });
 
@@ -85,7 +87,7 @@ test("the instructions forbid a value of the model's own and anything that types
 test("draftChecks refuses the model proposer without the owner's approval, since it costs money, and the model is never asked", async () => {
   let asked = 0;
   const asker: Asker = { model: "a-model", ask: () => ((asked += 1), Promise.resolve(reply)) };
-  const set = await draftChecks(input, new ModelProposer(asker));
+  const set = await draftChecks(input, new ModelProposer(asker, approvedFor("a-model")));
   assert.deepEqual(set, { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked without the owner's approval"] });
   assert.equal(asked, 0);
 });
@@ -172,7 +174,7 @@ test("one call: streamed, the reply's shape as its format, no retry of the clien
   try {
     const budget = new Budget(limits(0.5), DEFAULT_PRICES);
     const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
-    const got = (await new ModelProposer(asker).propose(input)) as typeof reply;
+    const got = (await new ModelProposer(asker, approvedFor("claude-sonnet-5-5")).propose(input)) as typeof reply;
     assert.deepEqual(got.proposals.map((one) => one.observation.path), ["/rewards", "/rewards"]);
     assert.equal(api.seen.length, 1);
     const body = api.seen[0]!.body as { model: string; max_tokens: number; system: string; messages: { content: string }[]; output_config: { format: unknown }; stream?: boolean };

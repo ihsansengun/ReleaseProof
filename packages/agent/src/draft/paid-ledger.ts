@@ -115,7 +115,9 @@ export function startPaidRun(approvalSha256: string, approval: PaidApproval, run
     if (all.spentUsd + per > PAID_DRAFTING_CEILINGS.maxUsdTotal + 1e-9) return { problem: `$${all.spentUsd.toFixed(4)} has been spent in all, of the owner's standing $${PAID_DRAFTING_CEILINGS.maxUsdTotal}, and one more run may spend up to $${per}` };
     if (mine.runs >= approval.maxRuns) return { problem: `the approved ${approval.maxRuns} run${approval.maxRuns === 1 ? " has" : "s have"} been made` };
     if (mine.spentUsd + per > approval.maxUsdTotal + 1e-9) return { problem: `$${mine.spentUsd.toFixed(4)} has been spent of the approved $${approval.maxUsdTotal}, and one more run may spend up to $${per}` };
-    write(file, { ...ledger, runs: [...ledger.runs, { id, approvalSha256, ...run, startedAt: new Date().toISOString(), usd: per, finished: false }] });
+    // The run is known in the ledger by these; the rest of what the approval binds is known by the approval's hash.
+    const { model, target, criteriaSha256, inventorySha256 } = run;
+    write(file, { ...ledger, runs: [...ledger.runs, { id, approvalSha256, model, target, criteriaSha256, inventorySha256, startedAt: new Date().toISOString(), usd: per, finished: false }] });
     return { ok: true as const };
   });
   if ("problem" in started) return started;

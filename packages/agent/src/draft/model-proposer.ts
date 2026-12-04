@@ -1,10 +1,8 @@
-// A proposer that asks a model: what it sends, how it asks, and how much it may spend. NOT ASKED BY ANYTHING YET.
-//
-// `draftChecks` refuses every proposer that costs money to ask (propose.ts: "Nothing here asks a proposer that
-// costs money: that is a decision of its own, taken elsewhere, by a person"), and the command line offers no
-// model proposer. So nothing in the engine calls this. It is here so that, once the owner approves a paid call
-// (the exact model, command, target and limits), what is asked and what it may cost are already written down and
-// tested against a stand-in for the model API, and the approval is of this code and nothing else.
+// A proposer that asks a model: what it sends, how it asks, and how much it may spend. Asked only by a paid run under
+// the owner's approval file, which binds the exact request body of the first ask, and the repair ask's body but for
+// the one part built from the first reply (`askBody`, `firstAskOf`, `repairAskOf`: the same code builds what is sent
+// and what is hashed). Before each ask the body is built again and its hash held to the approval: one that differs is
+// not sent.
 //
 // What a model is given: the lines of the approved criteria text, and the page inventory, checked against its
 // hash, with the fields of a secret kind and every locator that could not be listed left out, its words masked
@@ -18,6 +16,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, MODEL_PRICES } from "../budget.ts";
 import { describeApiError } from "../drivers/driver.ts";
 import { listable, pageInventorySha256, pageText } from "../remote/inventory.ts";
+import { sha256Hex } from "../remote/request.ts";
 import { criteriaLines, DRAFT_LIMITS, PROPOSER_REPLY_SHAPE, type DraftInput, type Proposer, type Rejected } from "./propose.ts";
 
 /** At most this much output for one call: a reply for a few lines is far shorter. */
@@ -50,6 +49,52 @@ Do not propose anything that types, presses or opens anything ("fill", "act", "o
 Never invent a value: the only values are the numbers the criteria lines state. Never choose an element the inventory does not list.
 For a line you cannot propose a check for, say so in "notProposed", with "reason" one of: "no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value", and a short "note".
 Answer with the JSON object only.`;
+
+/** The system text of the one repair: the instructions, and what the repair is. */
+export const MODEL_PROPOSER_REPAIR_INSTRUCTIONS = `${MODEL_PROPOSER_INSTRUCTIONS}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep, with its reasons. Answer for those only.`;
+
+/**
+ * What stands, in the repair ask that is approved, for the one part a reply decides: the list of the first reply's
+ * proposals the engine did not keep, each with the id the model gave it (where it is a name a check could have), the
+ * line it named, and the engine's reasons in its own words (which can name a field of the reply by its place).
+ */
+export const NOT_KEPT_STANDS_FOR = "<built from the first reply: each of its proposals the engine did not keep, as { id, line, reasons }>";
+
+/** The request one ask sends, as the client is handed it. `askBody` is what the client writes of it. */
+function askParams(model: string, system: string, user: string) {
+  return { model, max_tokens: MODEL_PROPOSER_MAX_OUTPUT_TOKENS, system, messages: [{ role: "user" as const, content: user }], output_config: { format: FORMAT } };
+}
+
+/**
+ * The request body one ask sends, byte for byte: the client writes its request as JSON, with `stream` after the
+ * fields it was handed (it streams). Every attempt of the ask sends these same bytes.
+ */
+export function askBody(model: string, system: string, user: string): string {
+  return JSON.stringify({ ...askParams(model, system, user), stream: true });
+}
+
+/** One ask as it would be sent: its system and user texts, its exact request body and that body's SHA-256, and what the page keys stand for. */
+export type Ask = { system: string; user: string; body: string; sha256: string; paths: Map<string, string> };
+
+const askOf = (model: string, system: string, user: string, paths: Map<string, string>): Ask => {
+  const body = askBody(model, system, user);
+  return { system, user, body, sha256: sha256Hex(body), paths };
+};
+
+/** The first ask of a draft: undefined if the inventory is not what its hash says it is (then nothing is asked). */
+export function firstAskOf(model: string, input: DraftInput): Ask | undefined {
+  const sent = modelInputOf(input);
+  return sent === undefined ? undefined : askOf(model, MODEL_PROPOSER_INSTRUCTIONS, sent.text, sent.paths);
+}
+
+/**
+ * The repair ask: the first ask's user text with `notKept` after it, and the repair's system text. With
+ * NOT_KEPT_STANDS_FOR as `notKept`, it is the repair as it is approved: everything but that list is fixed.
+ */
+export function repairAskOf(model: string, input: DraftInput, notKept: unknown): Ask | undefined {
+  const sent = modelInputOf(input);
+  return sent === undefined ? undefined : askOf(model, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, JSON.stringify({ ...(JSON.parse(sent.text) as object), notKept }), sent.paths);
+}
 
 /**
  * What one call is given, and the paths its page keys stand for: the lines of the criteria text and the inventory,
@@ -170,7 +215,7 @@ export class ApiAsker implements Asker {
         let response: Anthropic.Message;
         this.started++;
         try {
-          const stream = this.client.messages.stream({ model: this.model, max_tokens: MODEL_PROPOSER_MAX_OUTPUT_TOKENS, system: instructions, messages: [{ role: "user", content: input }], output_config: { format: FORMAT } }, { signal: abort.signal, maxRetries: 0 });
+          const stream = this.client.messages.stream(askParams(this.model, instructions, input), { signal: abort.signal, maxRetries: 0 });
           response = await stream.finalMessage();
         } catch (error) {
           this.budget.chargeUnknown(worst);
@@ -195,11 +240,17 @@ export class ApiAsker implements Asker {
   }
 }
 
+/** What the owner approved the model to be sent, by hash (paid-approval.ts). */
+export type ApprovedAsks = { modelInputSha256: string; modelRepairTemplateSha256: string };
+
 /**
- * The model as a proposer. It COSTS MONEY to ask (`paid: true`), so `draftChecks` refuses it as things stand. It
- * is asked at most twice for one draft (once, and once to repair what was not kept), each ask at most
- * MODEL_PROPOSER_ATTEMPTS attempts, every attempt within the budget. Its reply is handed back with the page keys put
- * back as paths: the engine judges every entry of it, as it judges any proposer's.
+ * The model as a proposer. It COSTS MONEY to ask (`paid: true`), so `draftChecks` refuses it without the owner's
+ * approval. It is asked at most twice for one draft (once, and once to repair what was not kept), each ask at most
+ * MODEL_PROPOSER_ATTEMPTS attempts, every attempt within the budget. Before each ask, the request is built again and
+ * held to what was approved: the first ask's whole body, and the repair's body with its list of what was not kept
+ * standing as NOT_KEPT_STANDS_FOR. One that is not the approved one is not sent (it throws: the draft has no reply).
+ * Its reply is handed back with the page keys put back as paths: the engine judges every entry of it, as it judges
+ * any proposer's.
  */
 export class ModelProposer implements Proposer {
   readonly kind = "model" as const;
@@ -208,23 +259,28 @@ export class ModelProposer implements Proposer {
   /** The model asked: what the owner's approval must name. */
   readonly model: string;
 
-  constructor(private readonly asker: Asker) {
+  constructor(
+    private readonly asker: Asker,
+    private readonly approved: ApprovedAsks,
+  ) {
     this.model = asker.model;
     this.label = `a model (${asker.model}), asked once, and once more to repair what was not kept`;
   }
 
   async propose(input: DraftInput): Promise<unknown> {
-    const sent = modelInputOf(input);
-    if (sent === undefined) return undefined;
-    return withPaths(await this.asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sent.text), sent.paths);
+    const ask = firstAskOf(this.model, input);
+    if (ask === undefined) return undefined;
+    if (ask.sha256 !== this.approved.modelInputSha256) throw new Error("the first ask is not the approved one, and was not sent");
+    return withPaths(await this.asker.ask(ask.system, ask.user), ask.paths);
   }
 
   async repair(input: DraftInput, rejected: readonly Rejected[]): Promise<unknown> {
-    const sent = modelInputOf(input);
-    if (sent === undefined) return undefined;
+    // Held to the approval as approved: with the one part the first reply decides standing as a fixed text.
+    if (repairAskOf(this.model, input, NOT_KEPT_STANDS_FOR)?.sha256 !== this.approved.modelRepairTemplateSha256) throw new Error("the repair ask is not built as approved, and was not sent");
     // The engine's reasons name a step or a field ("step 2 names a page..."), never a page's path.
     const notKept = rejected.map(({ id, line, reasons }) => ({ id, line, reasons }));
-    const text = JSON.stringify({ ...(JSON.parse(sent.text) as object), notKept });
-    return withPaths(await this.asker.ask(`${MODEL_PROPOSER_INSTRUCTIONS}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep, with its reasons. Answer for those only.`, text), sent.paths);
+    const ask = repairAskOf(this.model, input, notKept);
+    if (ask === undefined) return undefined;
+    return withPaths(await this.asker.ask(ask.system, ask.user), ask.paths);
   }
 }

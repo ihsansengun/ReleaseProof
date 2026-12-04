@@ -3,9 +3,12 @@
 // A model is asked to draft checks only with an approval file that the OWNER wrote and saved. The engine never
 // writes one: it prints what such a file would have to say (`--print-approval-request`), for the owner to read,
 // decide on, complete and save. The file binds the approval to exactly one model, one target origin, one criteria
-// text (its SHA-256), one inventory (its SHA-256) and a budget: the most per run, the most runs, and the most in
-// all. A run whose model, target, criteria or inventory is not the approved one is refused before anything is
-// asked.
+// text (its SHA-256), one inventory (its SHA-256), one list of setups (its SHA-256), what the model is sent (the
+// SHA-256 of the first ask's exact request body, and of the repair ask's body with the one part a reply decides
+// standing in for it, as `--print-model-input` prints them) and a budget: the most per run, the most runs, and
+// the most in all. A run whose model, target, criteria, inventory, setups or requests are not the approved ones is
+// refused before anything is asked. An approval of an earlier version, which bound less, is refused, never read as
+// one that binds what it does not.
 //
 // The file records the owner's decision; it does not prove who wrote it (anything that can write files as the
 // owner's account could write one). A paid call stays the owner's own only while the owner's API key is in no
@@ -19,19 +22,27 @@
 // all, at most two runs, local synthetic targets only. And the model must be one the price list names.
 import { z } from "zod";
 import { MODEL_PRICES } from "../budget.ts";
+import { sha256Hex } from "../remote/request.ts";
 
 /** The owner's standing limits on paid drafting, which no approval file can raise. */
 export const PAID_DRAFTING_CEILINGS = Object.freeze({ maxUsdPerRun: 1, maxUsdTotal: 2, maxRuns: 2 });
 
-/** The words the owner writes into the file, as they are: that it is their decision. */
+/**
+ * The words the owner writes into the file, as they are: that it is their decision. They are the words of #106,
+ * unchanged: version 2 binds the setups and what the model is sent as well (the file's own fields), and whether these
+ * words should name them is the owner's to say, not this file's.
+ */
 export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory and budget.";
+
+/** The version of the approval file: 2 binds the setups and what the model is sent, which version 1 did not. */
+export const PAID_APPROVAL_VERSION = 2;
 
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const Usd = z.number().finite().positive();
 
 export const PaidApprovalFile = z.strictObject({
   kind: z.literal("releaseproof-paid-drafting-approval"),
-  version: z.literal(1),
+  version: z.literal(PAID_APPROVAL_VERSION),
   /** The owner's own words, exactly OWNER_STATEMENT. */
   statement: z.literal(OWNER_STATEMENT),
   /** Who approved: the owner's name, as the owner writes it. */
@@ -43,14 +54,27 @@ export const PaidApprovalFile = z.strictObject({
   target: z.string().min(1).max(300),
   criteriaSha256: Sha256,
   inventorySha256: Sha256,
+  /** The setups offered (`--setups`), as setupsSha256 hashes them. They are not sent to the model: they decide what is kept of a reply that names one. */
+  setupsSha256: Sha256,
+  /** The SHA-256 of the first ask's request body, exactly as it is sent (`--print-model-input`). A second attempt sends the same bytes. */
+  modelInputSha256: Sha256,
+  /** The SHA-256 of the repair ask's request body with its list of what was not kept, the one part built from the first reply, standing as a fixed text. */
+  modelRepairTemplateSha256: Sha256,
   maxUsdPerRun: Usd,
   maxRuns: z.number().int().positive(),
   maxUsdTotal: Usd,
 });
 export type PaidApproval = z.infer<typeof PaidApprovalFile>;
 
-/** What a run is: the model, the target and the two texts it is asked about. */
-export type PaidRun = { model: string; target: string; criteriaSha256: string; inventorySha256: string };
+/** What a run is: the model, the target, the two texts it is asked about, and the setups that decide what is kept. */
+export type PaidRun = { model: string; target: string; criteriaSha256: string; inventorySha256: string; setupsSha256: string };
+/** What a run would send the model, by hash: worked out by the code that sends it (`paidRunOf`). */
+export type PaidAsks = { modelInputSha256: string; modelRepairTemplateSha256: string };
+
+/** The SHA-256 of the setups as the engine reads them: each as [name, method, path, body, fields], in the sequence given, as JSON. None is "[]". */
+export function setupsSha256(setups: readonly { name: string; method: string; path: string; body: string; fields: readonly string[] }[]): string {
+  return sha256Hex(JSON.stringify(setups.map((setup) => [setup.name, setup.method, setup.path, setup.body, setup.fields])));
+}
 
 /** Whether an origin is on this machine: a target of local synthetic data. */
 export function isLocalOrigin(origin: string): boolean {
@@ -63,8 +87,18 @@ export function isLocalOrigin(origin: string): boolean {
 }
 
 /** What an approval file would have to say for this run: for the owner to read, decide on, complete and save. */
-export function approvalRequest(run: PaidRun, budget: { maxUsdPerRun: number; maxRuns: number; maxUsdTotal: number }): Record<string, unknown> {
-  return { kind: "releaseproof-paid-drafting-approval", version: 1, statement: OWNER_STATEMENT, approvedBy: "<the owner's name, written by the owner>", approvedOn: "<YYYY-MM-DD, written by the owner>", model: run.model, target: run.target, criteriaSha256: run.criteriaSha256, inventorySha256: run.inventorySha256, ...budget };
+export function approvalRequest(run: PaidRun & PaidAsks, budget: { maxUsdPerRun: number; maxRuns: number; maxUsdTotal: number }): Record<string, unknown> {
+  return { kind: "releaseproof-paid-drafting-approval", version: PAID_APPROVAL_VERSION, statement: OWNER_STATEMENT, approvedBy: "<the owner's name, written by the owner>", approvedOn: "<YYYY-MM-DD, written by the owner>", model: run.model, target: run.target, criteriaSha256: run.criteriaSha256, inventorySha256: run.inventorySha256, setupsSha256: run.setupsSha256, modelInputSha256: run.modelInputSha256, modelRepairTemplateSha256: run.modelRepairTemplateSha256, ...budget };
+}
+
+/** Said of a file that is an approval of paid drafting of an earlier version, or without what the model is sent: never read as this version. */
+export const EARLIER_APPROVAL = "the approval is of an earlier version, which does not bind what the model is sent (it has no modelInputSha256), so it is refused: print a new request with --print-approval-request (and what the model would be sent with --print-model-input) for the owner to read and approve";
+
+/** Whether a file's content is an approval of paid drafting made before this version (or without what the model is sent). */
+export function isEarlierApproval(parsed: unknown): boolean {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+  const { kind, version } = parsed as { kind?: unknown; version?: unknown };
+  return kind === "releaseproof-paid-drafting-approval" && (version !== PAID_APPROVAL_VERSION || !Object.hasOwn(parsed, "modelInputSha256"));
 }
 
 /** The problems with an approval for a run: none means the run is the one approved, within the ceilings. */
@@ -77,10 +111,23 @@ export function approvalProblems(approval: PaidApproval, run: PaidRun): string[]
   if (!isLocalOrigin(run.target)) problems.push("the target is not on this machine: only local synthetic data is approved");
   if (approval.criteriaSha256 !== run.criteriaSha256) problems.push("the criteria text is not the approved one");
   if (approval.inventorySha256 !== run.inventorySha256) problems.push("the inventory is not the approved one");
+  if (approval.setupsSha256 !== run.setupsSha256) problems.push("the setups are not the approved ones");
   if (approval.maxUsdPerRun > PAID_DRAFTING_CEILINGS.maxUsdPerRun) problems.push(`the most per run is above the owner's standing limit of $${PAID_DRAFTING_CEILINGS.maxUsdPerRun}`);
   if (approval.maxUsdTotal > PAID_DRAFTING_CEILINGS.maxUsdTotal) problems.push(`the most in all is above the owner's standing limit of $${PAID_DRAFTING_CEILINGS.maxUsdTotal}`);
   if (approval.maxRuns > PAID_DRAFTING_CEILINGS.maxRuns) problems.push(`the most runs is above the owner's standing limit of ${PAID_DRAFTING_CEILINGS.maxRuns}`);
   if (approval.maxUsdPerRun > approval.maxUsdTotal) problems.push("the most per run is above the most in all");
+  return problems;
+}
+
+/**
+ * The problems with what a run would send the model, against the approval: none means each ask is built as the
+ * owner approved. Checked before the run is opened (nothing in the ledger, nothing sent), and again by the model
+ * proposer itself before each ask.
+ */
+export function asksProblems(approval: PaidApproval, asks: PaidAsks): string[] {
+  const problems: string[] = [];
+  if (approval.modelInputSha256 !== asks.modelInputSha256) problems.push("what the model would be sent first is not what was approved (modelInputSha256): see it with --print-model-input, and print a new request with --print-approval-request");
+  if (approval.modelRepairTemplateSha256 !== asks.modelRepairTemplateSha256) problems.push("the repair the model could be sent is not built as was approved (modelRepairTemplateSha256): see it with --print-model-input, and print a new request with --print-approval-request");
   return problems;
 }
 

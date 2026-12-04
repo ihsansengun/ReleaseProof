@@ -35,7 +35,7 @@ import { checkProblems, criteriaProblems } from "../remote/check.ts";
 import { sha256Hex } from "../remote/request.ts";
 import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
-import { approvalProblems, PaidApprovalFile, type PaidApproval } from "./paid-approval.ts";
+import { approvalProblems, PaidApprovalFile, setupsSha256, type PaidApproval } from "./paid-approval.ts";
 
 // ---- limits ----------------------------------------------------------------------
 
@@ -336,7 +336,7 @@ export type DraftOptions = {
   /**
    * The owner's approval of paid drafting, read from the file the owner wrote (paid-approval.ts). Without it, a
    * proposer that costs money is refused. With it, only a model proposer of the approved model is asked, and only
-   * for the approved criteria text and inventory, on a local target, within the owner's standing ceilings.
+   * for the approved criteria text, inventory and setups, on a local target, within the owner's standing ceilings.
    */
   paidApproval?: PaidApproval;
 };
@@ -867,7 +867,8 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
       model = undefined;
     }
     if (!approved.success || kind !== "model" || typeof model !== "string") return { refused: "input-not-accepted", problems: ["the owner's approval, or the proposer it is for, cannot be read"] };
-    const problems = approvalProblems(approved.data, { model, target: read.input.inventory.origin, criteriaSha256: read.input.criteria.sha256, inventorySha256: read.input.inventory.sha256 });
+    // What the model is sent is held to the approval where it is built, by the model proposer, before each ask.
+    const problems = approvalProblems(approved.data, { model, target: read.input.inventory.origin, criteriaSha256: read.input.criteria.sha256, inventorySha256: read.input.inventory.sha256, setupsSha256: setupsSha256(read.input.fixtures) });
     if (problems.length > 0) return { refused: "input-not-accepted", problems: problems.map((problem) => `not under the owner's approval: ${problem}`) };
   } else if (approval !== undefined) return { refused: "input-not-accepted", problems: ["an approval of paid drafting is given for a proposer that costs nothing"] };
 
