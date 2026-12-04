@@ -25,6 +25,7 @@ import { INVENTORY_LIMITS, pageInventorySha256, type PageInventory } from "../sr
 import { admitRemoteRun, RemoteRequestRefused, sha256Hex } from "../src/remote/request.ts";
 import { ERRORED_REASONS, type RemoteResult } from "../src/remote/result.ts";
 import { RemoteRecording, RemoteRunNotWritten, runRemote, type RemoteRun } from "../src/remote/run.ts";
+import { pairOf } from "./read-after-journey-pair.ts";
 
 const RUN = "a0000000-0000-4000-8000-000000000431";
 const WORKSPACE = "a0000000-0000-4000-8000-00000000000a";
@@ -585,6 +586,27 @@ test("a set that did not come out of the check of the signed statements for this
   const dir = out();
   await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets }, standIn({ a: "verified" }));
   assert.equal(written(dir).result.formatVersion, 2);
+});
+
+test("a signed set of a journey and the check after it is held as it was signed, and the run hands each of its checks on by itself to what carries a check out", async () => {
+  // (What carries a check out refuses the one after the journey before anything is asked of the application:
+  // remote-check.test.ts and remote-protected-check-run.test.ts hold that. Here it is stood in for.)
+  const pair = pairOf();
+  const snapshot = snapshotOf({ id: pair.snapshotId, content: pair.criteria });
+  const now = new Date();
+  const raw = request(NOWHERE, { criteria: [snapshotOf(RULES), snapshot] });
+  const run = authoriseForExecution(admitRemoteRun(raw, now, LOCAL), approvalsFor(raw, now), trusted, { expected: EXPECTED, ledger: memoryLedger(), now });
+  const bindings = [pair.journey, pair.read];
+  const statement = { bindingApprovalVersion: 1 as const, ...common(raw, snapshot, now), bindingFormatVersion: 2, bindingCount: 2, bindingsSha256: bindingsV2Sha256(bindings), approvedBy: "owner-a@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z" };
+  const sets = authoriseBindingsOfEitherVersion(run, { statements: [{ ...statement, signature: signed(signedBindingStatement(statement)) }], bindings }, trusted, now);
+  // The rules of such a set are asked again where the run holds its sets, and it stands.
+  const held = heldSets(sets, run);
+  assert.ok("sets" in held && held.sets[0] === sets[0]);
+  const stood = standIn({ "pair-journey": "verified" });
+  const dir = out();
+  await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets }, stood);
+  assert.deepEqual(stood.asked.map((asked) => asked.binding.id), ["pair-journey", "pair-read"]);
+  assert.deepEqual(written(dir).result.approvedChecks!.counts, { total: 2, verified: 1, failed: 0, unverified: 1 });
 });
 
 test("what a run carries out is the list as it was when the run began: a set put into the caller's list afterwards, or a place that answers differently the second time, is never carried out", async () => {
