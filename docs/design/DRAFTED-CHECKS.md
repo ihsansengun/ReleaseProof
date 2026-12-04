@@ -454,9 +454,10 @@ error:
 - line 13 is a label; line 14 is that request's fingerprint
   (`modelInputSha256`): the SHA-256 of lines 2 to 12 as UTF-8, each line but
   the last ending CR LF, the last ending with nothing, as
-  `sed -n 2,12p out | sed '$!s/$/\r/' | head -c -1 | sha256sum` prints it;
+  this prints it on Linux and macOS alike (with `out` the printed text):
+  `node -e 'const l=require("fs").readFileSync("out","utf8").split("\n").slice(1,12);console.log(require("crypto").createHash("sha256").update(l.join("\r\n")).digest("hex"))'`;
 - lines 15 to 28 are the same for the repair ask as approved
-  (`modelRepairTemplateSha256`, of lines 16 to 26 likewise).
+  (`modelRepairTemplateSha256`, of lines 16 to 26 likewise: `slice(15,26)`).
 
 The requests hold the criteria lines and the inventory's words as they would
 be sent: what is printed is as private as those files, and is not for a log
@@ -548,6 +549,9 @@ does nothing else (`src/draft/paid-request/`):
   of `{ id, line, reasons }`) and whose request, with that list put back as
   the fixed text, has the fingerprint `modelRepairTemplateSha256`. A request
   that fails is not sent, is charged nothing, and says why in fixed words.
+  (Of that list it checks the shape alone. Which ids, lines and reasons it
+  holds is the engine's own doing, before it hands the body over: the
+  sending process is not a second check of them.)
 - **What it sends**: it opens one connection, to `api.anthropic.com` on
   port 443, over TLS 1.2 or later, offering HTTP/1.1 alone, verified against
   the certificate authorities Node carries with it (`tls.rootCertificates`,
@@ -617,9 +621,10 @@ read only by the credential lookup that a key given in code skips. A test
 holds the list to every variable the installed client reads.
 
 **What it does not protect against.** The sending process holds the request
-to the approval against anything the engine's process, its options, its
-environment or its configuration could do to the request on its way out.
-It does not hold against:
+to the approval against any setting of the engine's process that Node or the
+model client reads (its options, its environment, a configuration or
+environment file of Node's): none reaches the sending process. It does not
+hold against code running in the engine's process (below), nor against:
 
 - **a compromised machine**: an operating system, a Node binary, or the
   engine's files on disk (`rules.mjs`, `sender.mjs`, `child.mjs` among them)
@@ -629,11 +634,17 @@ It does not hold against:
   (its `nodejs_conf` section, where the file has one);
 - **a compromised engine process**: the process that runs the command holds
   the key and builds the body. Code that runs in it can read the key, and can
-  start a process of its own that sends anything with it: code Node is told
-  to load into it, by `NODE_OPTIONS` inherited from the shell or by its own
-  options (`--require`, `--import`, a loader, a debugger attached by
-  `--inspect`), or the engine itself, changed. The sending process holds
-  what is sent through it, not what else such code does. (The engine does
+  start a process of its own that sends anything with it, or change how the
+  engine starts the sending process: code Node is told to load into it, by
+  `NODE_OPTIONS` inherited from the shell, by its own options (`--require`,
+  `--import`, a loader, a debugger attached by `--inspect`), or by a
+  configuration or environment file of Node's named on its command line
+  (`--experimental-config-file`, `--env-file`, after the script too), which
+  can then hide its own argument from the engine; or the engine itself,
+  changed. The sending process holds what is sent through it, not what else
+  such code does. So the owner checks the command line they run, every
+  argument of it, before the script and after `--`, and what `NODE_OPTIONS`
+  holds in their shell. (The engine does
   not refuse such options: it runs under `tsx`, which is itself loaded that
   way. Refusing a paid run whenever `NODE_OPTIONS` is set at all would be a
   rule of one line; it is the owner's to ask for.);
