@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, withPaths, type Asker } from "../src/draft/model-proposer.ts";
+import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
 import { draftChecks, FixtureProposer, PROPOSER_REPLY_SHAPE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -30,6 +30,8 @@ const inventory = assembled("http://localhost:3101", [
   page([el("order-total", "amount", "Total $154.00")], "/orders/1042", "Order 1042 for synthetic customer"),
 ]);
 const input: DraftInput = { criteria: { revisionId: "revision-1", sha256: sha256Hex(SHOP), text: SHOP }, inventory, fixtures: [], maxProposals: 10 };
+/** What an approval of asking this model about this input binds the model to be sent. */
+const approvedFor = (model: string, of: DraftInput = input): ApprovedAsks => ({ modelInputSha256: firstAskOf(model, of)!.sha256, modelRepairTemplateSha256: repairAskOf(model, of, NOT_KEPT_STANDS_FOR)!.sha256 });
 
 /** A reply a model could give: the shape of PROPOSER_REPLY_SHAPE, pages named by their keys, each condition's value taken from the other line. */
 const reply = {
@@ -65,7 +67,7 @@ test("an inventory that is not what its hash says is not sent, and nothing is as
   assert.equal(modelInputOf(tampered), undefined);
   let asked = 0;
   const asker: Asker = { model: "claude-sonnet-5-5", ask: () => ((asked += 1), Promise.resolve(reply)) };
-  assert.equal(await new ModelProposer(asker).propose(tampered), undefined);
+  assert.equal(await new ModelProposer(asker, approvedFor("claude-sonnet-5-5")).propose(tampered), undefined);
   assert.equal(asked, 0);
 });
 
@@ -85,7 +87,7 @@ test("the instructions forbid a value of the model's own and anything that types
 test("draftChecks refuses the model proposer without the owner's approval, since it costs money, and the model is never asked", async () => {
   let asked = 0;
   const asker: Asker = { model: "a-model", ask: () => ((asked += 1), Promise.resolve(reply)) };
-  const set = await draftChecks(input, new ModelProposer(asker));
+  const set = await draftChecks(input, new ModelProposer(asker, approvedFor("a-model")));
   assert.deepEqual(set, { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked without the owner's approval"] });
   assert.equal(asked, 0);
 });
@@ -164,6 +166,10 @@ async function fakeApi(answer: (n: number) => Answer): Promise<{ server: Server;
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen };
 }
 const limits = (maxUsd: number) => ({ maxTokens: 1_000_000, maxUsd, maxMinutes: 10 });
+/** The asker's one way out, to the stand-in: a request checked for the API's address is sent to the stand-in instead. */
+const to = (url: string) => (target: string, init: RequestInit) => fetch(target.replace("https://api.anthropic.com", url), init);
+/** An ask held to its own body's hash, as an approval of exactly it would hold it. */
+const held = (system: string, user: string) => ({ firstAskSha256: sha256Hex(askBody("claude-sonnet-5-5", system, user)) });
 const close = (server: Server) => (server.closeAllConnections(), server.close());
 const sentText = modelInputOf(input)!.text;
 
@@ -171,17 +177,19 @@ test("one call: streamed, the reply's shape as its format, no retry of the clien
   const api = await fakeApi(() => ({ status: 200, body: message(JSON.stringify(reply)) }));
   try {
     const budget = new Budget(limits(0.5), DEFAULT_PRICES);
-    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
-    const got = (await new ModelProposer(asker).propose(input)) as typeof reply;
+    const asker = new ApiAsker("claude-sonnet-5-5", budget, { apiKey: "test-key-not-real", transport: to(api.url) });
+    const got = (await new ModelProposer(asker, approvedFor("claude-sonnet-5-5")).propose(input)) as typeof reply;
     assert.deepEqual(got.proposals.map((one) => one.observation.path), ["/rewards", "/rewards"]);
     assert.equal(api.seen.length, 1);
-    const body = api.seen[0]!.body as { model: string; max_tokens: number; system: string; messages: { content: string }[]; output_config: { format: unknown }; stream?: boolean };
+    const body = api.seen[0]!.body as { model: string; max_tokens: number; system: string; messages: { content: string }[]; thinking: unknown; output_config: { effort: string; format: unknown }; stream?: boolean };
     assert.equal(body.model, "claude-sonnet-5-5");
     assert.equal(body.max_tokens, MODEL_PROPOSER_MAX_OUTPUT_TOKENS);
     assert.equal(body.system, MODEL_PROPOSER_INSTRUCTIONS);
     assert.equal(body.messages[0]!.content, sentText);
     assert.equal(body.stream, true);
     assert.deepEqual(body.output_config.format, JSON.parse(JSON.stringify(zodOutputFormat(PROPOSER_REPLY_SHAPE))));
+    // Adaptive thinking, at effort "medium": fixed, and in the body as it is printed and approved.
+    assert.deepEqual([body.thinking, body.output_config.effort], [{ type: "adaptive" }, "medium"]);
     // Sonnet's list prices: 2000 in at $2/M, 600 out at $10/M, in the "draft" stage; the stage before is back.
     assert.equal(Math.round(budget.costUsd() * 1e6) / 1e6, 0.01);
     assert.equal(budget.currentStage(), "setup");
@@ -194,16 +202,16 @@ test("a failed attempt is charged its worst case; one more attempt at most, each
   const api = await fakeApi(() => ({ status: 500 }));
   try {
     const budget = new Budget(limits(0.5), DEFAULT_PRICES);
-    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
+    const asker = new ApiAsker("claude-sonnet-5-5", budget, { apiKey: "test-key-not-real", transport: to(api.url) });
     const worst = asker.worstCase(MODEL_PROPOSER_INSTRUCTIONS, sentText);
-    await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText));
+    await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText, held(MODEL_PROPOSER_INSTRUCTIONS, sentText)));
     assert.equal(api.seen.length, 2);
     assert.equal(Math.round(budget.costUsd() * 1e9), Math.round(2 * worst * 1e9));
     // With room for only one worst case, the second attempt is refused before it is sent.
     const tight = new Budget(limits(worst * 1.5), DEFAULT_PRICES);
     const again = await fakeApi((n) => (n === 1 ? { status: 529 } : { status: 200, body: message(JSON.stringify(reply)) }));
     try {
-      await assert.rejects(new ApiAsker("claude-sonnet-5-5", tight, { client: { baseURL: again.url, apiKey: "test-key-not-real" } }).ask(MODEL_PROPOSER_INSTRUCTIONS, sentText), BudgetExceeded);
+      await assert.rejects(new ApiAsker("claude-sonnet-5-5", tight, { apiKey: "test-key-not-real", transport: to(again.url) }).ask(MODEL_PROPOSER_INSTRUCTIONS, sentText, held(MODEL_PROPOSER_INSTRUCTIONS, sentText)), BudgetExceeded);
       assert.equal(again.seen.length, 1);
     } finally {
       close(again.server);
@@ -217,8 +225,8 @@ test("at its deadline the ask is aborted and charged its worst case, and not tri
   const api = await fakeApi(() => "hang");
   try {
     const budget = new Budget(limits(0.5), DEFAULT_PRICES);
-    const asker = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 2_000 });
-    await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText));
+    const asker = new ApiAsker("claude-sonnet-5-5", budget, { apiKey: "test-key-not-real", transport: to(api.url), deadlineMs: 2_000 });
+    await assert.rejects(asker.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText, held(MODEL_PROPOSER_INSTRUCTIONS, sentText)));
     assert.equal(api.seen.length, 1);
     assert.ok(budget.costUsd() >= asker.worstCase(MODEL_PROPOSER_INSTRUCTIONS, sentText) - 1e-12);
   } finally {
@@ -230,12 +238,12 @@ test("no call is made when its worst case would pass the limit; a cut-off or unr
   const api = await fakeApi((n) => ({ status: 200, body: n === 1 ? message("{", "max_tokens") : message("not json") }));
   try {
     // 8000 output tokens at $10/M alone is $0.08: a limit of $0.05 refuses before anything is sent.
-    const poor = new ApiAsker("claude-sonnet-5-5", new Budget(limits(0.05), DEFAULT_PRICES), { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
-    await assert.rejects(poor.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText), BudgetExceeded);
+    const poor = new ApiAsker("claude-sonnet-5-5", new Budget(limits(0.05), DEFAULT_PRICES), { apiKey: "test-key-not-real", transport: to(api.url) });
+    await assert.rejects(poor.ask(MODEL_PROPOSER_INSTRUCTIONS, sentText, held(MODEL_PROPOSER_INSTRUCTIONS, sentText)), BudgetExceeded);
     assert.equal(api.seen.length, 0);
-    const asker = new ApiAsker("claude-sonnet-5-5", new Budget(limits(0.5), DEFAULT_PRICES), { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
-    assert.equal(await asker.ask("x", "y"), undefined);
-    assert.equal(await asker.ask("x", "y"), undefined);
+    const asker = new ApiAsker("claude-sonnet-5-5", new Budget(limits(0.5), DEFAULT_PRICES), { apiKey: "test-key-not-real", transport: to(api.url) });
+    assert.equal(await asker.ask("x", "y", held("x", "y")), undefined);
+    assert.equal(await asker.ask("x", "y", held("x", "y")), undefined);
   } finally {
     close(api.server);
   }
@@ -245,10 +253,10 @@ test("one ask at a time in the process, whichever asker makes it", async () => {
   const api = await fakeApi(() => "hang");
   try {
     const budget = new Budget(limits(0.5), DEFAULT_PRICES);
-    const first = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" }, deadlineMs: 2_000 });
-    const second = new ApiAsker("claude-sonnet-5-5", budget, { client: { baseURL: api.url, apiKey: "test-key-not-real" } });
-    const pending = first.ask("x", "y");
-    await assert.rejects(second.ask("x", "y"), BudgetExceeded);
+    const first = new ApiAsker("claude-sonnet-5-5", budget, { apiKey: "test-key-not-real", transport: to(api.url), deadlineMs: 2_000 });
+    const second = new ApiAsker("claude-sonnet-5-5", budget, { apiKey: "test-key-not-real", transport: to(api.url) });
+    const pending = first.ask("x", "y", held("x", "y"));
+    await assert.rejects(second.ask("x", "y", held("x", "y")), BudgetExceeded);
     await assert.rejects(pending);
     assert.equal(api.seen.length, 1);
   } finally {

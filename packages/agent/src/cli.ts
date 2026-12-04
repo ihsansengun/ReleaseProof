@@ -21,9 +21,9 @@ import { headline } from "./report/readiness.ts";
 import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
 import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
-import { draftChecks, DraftFixture, DraftInventory, DRAFT_LIMITS, FixtureProposer, RulesProposer, type Proposer } from "./draft/propose.ts";
+import { draftChecks, DraftFixture, draftInputProblems, DraftInventory, DRAFT_LIMITS, FixtureProposer, RulesProposer, type DraftInput, type Proposer } from "./draft/propose.ts";
 import { approvalRequest, isLocalOrigin, PAID_DRAFTING_CEILINGS } from "./draft/paid-approval.ts";
-import { openPaidDrafting } from "./draft/paid-run.ts";
+import { asksOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, NODE_NETWORK_OPTIONS, openPaidDrafting, paidRunOf } from "./draft/paid-run.ts";
 import { afterJourneyProblems, INVENTORY_LIMITS, inventoryPages, pageInventorySha256, type PageInventory } from "./remote/inventory.ts";
 import { approvedJourney } from "./remote/approved-run.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
@@ -125,7 +125,8 @@ const USAGE = `Usage:
   releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
         --proposer fixture|rules|model [--fixture <file>] [--setups <file>]
         [--model <id> (--paid-approval <file> | --print-approval-request
-        --max-usd <usd> --max-runs <n> --max-usd-total <usd>)]
+        --max-usd <usd> --max-runs <n> --max-usd-total <usd>
+        | --print-model-input)]
         [--max-proposals <n>] --out <file>
         suggest approved checks for a criteria text from a page inventory.
         What is written is a set of SUGGESTIONS: nothing in it is approved,
@@ -143,14 +144,31 @@ const USAGE = `Usage:
         "model" is the one that costs money: it asks --model, and only under
         --paid-approval <file>, an approval the OWNER wrote and saved, naming
         exactly this model, the inventory's target (on this machine only),
-        the criteria text's and the inventory's SHA-256 and a budget (a run,
-        runs, in all; never above $1, 2 and $2). The engine never writes one:
-        --print-approval-request prints what it would have to say, asks
-        nothing and writes nothing. Every paid run of this account is written
-        into one ledger (~/.releaseproof/paid-drafting-ledger.json), at its
-        whole per-run limit, before the model is asked; the limits of $2 and
-        2 runs hold across every approval file. The API key is read from
-        ANTHROPIC_API_KEY and never printed
+        the SHA-256 of the criteria text, of the inventory and of the setups,
+        what the model is sent (the SHA-256 of the first ask's exact request
+        body, and of the repair ask's with the one part the first reply
+        decides standing in for it) and a budget (a run, runs, in all; never
+        above $1, 2 and $2). The engine never writes one:
+        --print-approval-request prints what it would have to say, and
+        --print-model-input prints the request bodies the model would be
+        sent, with their SHA-256; neither asks anything, reads a key or
+        writes anything. Every request is held, as it is sent, to the one
+        address, the headers the engine sends (anthropic-version pinned, as
+        printed) and the approved SHA-256 of its body: one that differs is
+        not sent, and nothing is charged for it. An approval of an earlier
+        version is refused. The model thinks adaptively, at effort
+        "medium": fixed, and in the printed body. Every paid run of this
+        account is written into one ledger
+        (~/.releaseproof/paid-drafting-ledger.json), at its whole per-run
+        limit, before the model is asked; the limits of $2 and 2 runs hold
+        across every approval file. The API key is read from
+        ANTHROPIC_API_KEY and never printed. A paid run is refused while
+        the environment sets anything else the model client could read to
+        send a request elsewhere or otherwise (ANTHROPIC_BASE_URL,
+        ANTHROPIC_CUSTOM_HEADERS and the others --print-model-input names)
+        An input that drafting would refuse (the revision's form, more than
+        400 lines with text, a page, an element or a setup given twice) is
+        refused before anything is printed for it or a paid run is opened
         --out <file> must not exist yet, and is made readable by its owner
         alone
         --revision is the id of the criteria revision the checks are for
@@ -158,8 +176,9 @@ const USAGE = `Usage:
         ([{ "name", "method", "path", "body", "fields" }]); without it a
         suggestion can only start from a new browser
         The file must not exist yet: nothing is written over
-        Exit status: 0 when a set was written (it may hold no suggestion);
-        2 when it was refused or could not be written
+        Exit status: 0 when a set was written (it may hold no suggestion),
+        or a request or what the model would be sent was printed; 2 when it
+        was refused or could not be written
 
 Options:
   --driver api|bridge|recorded   how the model is attached (default api)
@@ -284,6 +303,7 @@ async function main(): Promise<number> {
       model: { type: "string" },
       "paid-approval": { type: "string" },
       "print-approval-request": { type: "boolean", default: false },
+      "print-model-input": { type: "boolean", default: false },
       "max-tokens": { type: "string" },
       "max-minutes": { type: "string" },
       recording: { type: "string" },
@@ -564,21 +584,25 @@ async function main(): Promise<number> {
 
   // Suggested checks. It takes no model driver and opens no browser: it reads three files and writes one.
   if (command === "draft-checks") {
-    // --print-approval-request asks nothing of anyone and writes nothing: it only prints what an approval would say.
+    // --print-approval-request and --print-model-input ask nothing of anyone, read no key and write nothing: they print
+    // what an approval would say, and what the model would be sent.
     const requestOnly = values["print-approval-request"] === true;
-    const need = requestOnly ? (["criteria", "revision", "inventory", "proposer"] as const) : (["criteria", "revision", "inventory", "proposer", "out"] as const);
+    const inputOnly = values["print-model-input"] === true;
+    const printOnly = requestOnly || inputOnly;
+    const need = printOnly ? (["criteria", "revision", "inventory", "proposer"] as const) : (["criteria", "revision", "inventory", "proposer", "out"] as const);
     const missing = need.filter((name) => !values[name]);
     if (scenarioFile !== undefined || missing.length > 0) {
       console.error(`draft-checks needs ${need.map((name) => `--${name}`).join(", ")} and nothing else to read.${missing.length > 0 ? ` Missing: ${missing.map((name) => `--${name}`).join(", ")}.` : ""}`);
       return 2;
     }
     // Which proposer is said here, by name. "fixture" and "rules" cost nothing. "model" costs money, and is asked only
-    // under an approval file the owner wrote, for exactly this model, target, criteria text, inventory and budget.
+    // under an approval file the owner wrote, for exactly this model, target, criteria text, inventory, setups and
+    // budget, and the model requests whose fingerprints it holds.
     if (values.proposer !== "fixture" && values.proposer !== "rules" && values.proposer !== "model") {
       console.error('draft-checks has three proposers: "fixture" and "rules", which call no model, and "model", which is asked only under the owner\'s approval file.');
       return 2;
     }
-    const paidFlags = (["model", "paid-approval", "print-approval-request", "max-usd", "max-usd-total", "max-runs"] as const).filter((name) => values[name] !== undefined && values[name] !== false);
+    const paidFlags = (["model", "paid-approval", "print-approval-request", "print-model-input", "max-usd", "max-usd-total", "max-runs"] as const).filter((name) => values[name] !== undefined && values[name] !== false);
     if (values.proposer !== "model" && paidFlags.length > 0) {
       console.error(`${paidFlags.map((name) => `--${name}`).join(", ")} ${paidFlags.length === 1 ? "is" : "are"} taken only with --proposer model.`);
       return 2;
@@ -588,15 +612,19 @@ async function main(): Promise<number> {
         console.error("--proposer model needs --model <id>: the one model the owner's approval names.");
         return 2;
       }
-      if (requestOnly === (values["paid-approval"] !== undefined)) {
-        console.error("--proposer model needs exactly one of --paid-approval <file> (the owner's approval, to draft under) and --print-approval-request (to print what such a file would say, and do nothing else).");
+      if (inputOnly && (requestOnly || (["paid-approval", "out", "max-proposals", "fixture", "max-usd", "max-usd-total", "max-runs"] as const).some((name) => values[name] !== undefined))) {
+        console.error("--print-model-input prints what the model would be sent, and does nothing else: --paid-approval, --print-approval-request, --out, --max-proposals, --fixture and a budget are not taken with it.");
         return 2;
       }
-      if (requestOnly && (["out", "setups", "max-proposals", "fixture"] as const).some((name) => values[name] !== undefined)) {
-        console.error("--print-approval-request prints a request and drafts nothing: --out, --setups, --max-proposals and --fixture are not taken with it.");
+      if (!inputOnly && requestOnly === (values["paid-approval"] !== undefined)) {
+        console.error("--proposer model needs exactly one of --paid-approval <file> (the owner's approval, to draft under) and --print-approval-request (to print what such a file would say, and do nothing else), or --print-model-input alone (to print what the model would be sent, and do nothing else).");
         return 2;
       }
-      if (requestOnly && !Object.hasOwn(MODEL_PRICES, values.model)) {
+      if (requestOnly && (["out", "max-proposals", "fixture"] as const).some((name) => values[name] !== undefined)) {
+        console.error("--print-approval-request prints a request and drafts nothing: --out, --max-proposals and --fixture are not taken with it.");
+        return 2;
+      }
+      if (printOnly && !Object.hasOwn(MODEL_PRICES, values.model)) {
         console.error("That model is not in the engine's price list, so what a call to it costs is not known, and no approval of it is asked for.");
         return 2;
       }
@@ -630,11 +658,11 @@ async function main(): Promise<number> {
       }
     }
     const out = values.out ?? "";
-    if (!requestOnly && await lstat(out).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT")) {
+    if (!printOnly && await lstat(out).then(() => true, (error: { code?: string }) => error?.code !== "ENOENT")) {
       console.error("The output file is already there, or cannot be looked for. Nothing is written over.");
       return 2;
     }
-    if (!requestOnly && !(await lstat(path.dirname(path.resolve(out))).then((found) => found.isDirectory(), () => false))) {
+    if (!printOnly && !(await lstat(path.dirname(path.resolve(out))).then((found) => found.isDirectory(), () => false))) {
       console.error("The output file's directory is not there. Nothing was drafted.");
       return 2;
     }
@@ -679,16 +707,53 @@ async function main(): Promise<number> {
         return 2;
       }
     }
-    const run = { model: values.model ?? "", target: inventory.data.origin, criteriaSha256: sha256Hex(criteria), inventorySha256: inventory.data.sha256 };
-    if (requestOnly) {
-      if (!isLocalOrigin(run.target)) {
-        console.error("The inventory's target is not on this machine: paid drafting is approved for local synthetic data only, so no request is printed.");
+    const input: DraftInput = { criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as DraftFixture[], maxProposals: most };
+    // Admitted as drafting would admit it, before anything is printed for it or a paid run is opened for it: an input
+    // that would never be drafted is given no request, nothing to approve and no entry in the ledger.
+    const inputProblems = draftInputProblems(input);
+    if (inputProblems.length > 0) {
+      console.error(`${printOnly ? "Nothing was printed" : "Nothing was drafted"}${values.proposer === "model" ? " and no model was asked" : ""}:\n${inputProblems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+      return 2;
+    }
+    if (printOnly) {
+      // Worked out by the code that builds what a run would send; nothing is asked, no key is read and nothing is written.
+      const run = paidRunOf(values.model!, input);
+      const asks = asksOf(values.model!, input);
+      if (run === undefined || asks === undefined) {
+        console.error("The inventory is not one this engine wrote, or was changed since: its shape or its hash does not hold.");
         return 2;
       }
-      console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own.");
+      if (!isLocalOrigin(run.target)) {
+        console.error(`The inventory's target is not on this machine: paid drafting is approved for local synthetic data only, so ${requestOnly ? "no request is printed" : "what the model would be sent is not printed"}.`);
+        return 2;
+      }
+      if (requestOnly) console.error("What an approval of this paid run would have to say, for the owner to read and decide on. Nothing was asked and nothing was written. To approve, the owner writes their name and the date in place of the two <...> values and saves it as a file of their own. What the model would be sent, which it binds by modelInputSha256 and modelRepairTemplateSha256, is printed by --print-model-input with the same files and model.");
+      else {
+        console.error("What the model would be sent by a paid run of this model over these files, for the owner to read. Nothing was asked, no key was read, no connection was opened and nothing was written. The request bodies hold the criteria text's lines and the inventory's words as they would be sent: keep what is printed as you keep those files.");
+        console.error(`Every request is a POST to ${MODEL_API_URL} and nowhere else, and is held there, as it is sent, to the approved SHA-256 of its body. Its headers are not in the body: content-type and accept (application/json), the key (never printed), anthropic-version (printed below; no other anthropic-* header is sent), and the client's own user-agent and nine x-stainless-* headers (its language, version and helper, its retry count and timeout, and its platform). A request with any other header, to any other address or with another body is not sent.`);
+        console.error('The model is asked with adaptive thinking at effort "medium" ("thinking" and "output_config.effort" in the body): fixed in the engine, and the owner\'s to change.');
+        console.error("A second attempt of an ask (after a lost connection, a rate limit, an overload or a server error) sends the same bytes as the first.");
+        console.error('The repair ask depends on the first reply in one part only: "notKept" in its user text, the list of the first reply\'s proposals the engine did not keep, each with the id the model gave it (where it is a name a check could have), the line it named and the engine\'s reasons in its own words. Everything else in it is fixed, and approved by its SHA-256.');
+        console.error("The setups (--setups) are not sent to the model: they decide what is kept of a reply that names one, and the approval binds them by setupsSha256.");
+        console.error(`A paid run is refused, before anything is written into the ledger or sent, while any of these is set in its environment, whatever its value: ${MODEL_CLIENT_ENVIRONMENT.join(", ")}. The model client could read them to change where a request goes, how it is authenticated or what it carries. The key is read from ANTHROPIC_API_KEY alone.`);
+        console.error(`It is refused likewise while ${NODE_NETWORK_ENVIRONMENT.join(" or ")} is set, or ${NODE_NETWORK_OPTIONS.join(" or ")} is among Node's options (in NODE_OPTIONS or as Node was started), however spelt, or either configuration-file option or an environment file (--env-file) is anywhere among the command's arguments: with them Node could send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file. And a request is not sent while Node's fetch is set to send it through anything but its plain agent. Which certificate authorities this machine trusts (NODE_EXTRA_CA_CERTS among them), and code Node is told to load first, are the machine's own, and are not checked: run exactly the command shown, with nothing added before or after it.`);
+      }
       // Said, and decided by nobody here: whether such an inventory may be sent to a paid model is the owner's open decision.
       if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can: a value split inside a word across elements, glued to other letters, spread over more than 512 characters where a text is cut, or shown in another encoding or spelling can remain; and other words of the synthetic fixture account's own details that a page behind a sign-in shows (a name the application keeps, for one) can be in it as words near an element. What the file may be used for beyond this machine, sending it to a paid model among them, is an open decision of the owner's (D1). The approval would bind the inventory's SHA-256, which covers the journey.");
-      console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
+      if (requestOnly) console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
+      else {
+        // Each body on a line of its own, exactly as it would be sent; each hash is of that line's bytes, without its end.
+        console.log("first ask: its request body, exactly as it would be sent (the next line, as UTF-8, without the line's end)");
+        console.log(asks.first.body);
+        console.log("first ask: the SHA-256 of that body (modelInputSha256)");
+        console.log(asks.first.sha256);
+        console.log('repair ask, sent at most once and only if the engine did not keep a proposal of the first reply: its request body as approved, with "notKept" standing for the list built from that reply (the next line)');
+        console.log(asks.repair.body);
+        console.log("repair ask: the SHA-256 of that body (modelRepairTemplateSha256)");
+        console.log(asks.repair.sha256);
+        console.log("anthropic-version: the API version every request is sent with (the next line), the one anthropic-* header sent");
+        console.log(MODEL_API_VERSION);
+      }
       return 0;
     }
     let proposer: Proposer = new RulesProposer();
@@ -699,7 +764,13 @@ async function main(): Promise<number> {
       if (recorded === undefined) return 2;
       proposer = new FixtureProposer(recorded.value);
     } else if (values.proposer === "model") {
-      // Opened only now, when every file has been read and checked: the run is written into the approval's ledger here.
+      // Opened only now, when every file has been read and checked: the run is written into the approval's ledger here,
+      // after what the model would be sent is held to the approval.
+      const run = paidRunOf(values.model!, input);
+      if (run === undefined) {
+        console.error("No model was asked. The inventory is not one this engine wrote, or was changed since: its shape or its hash does not hold.");
+        return 2;
+      }
       const opened = openPaidDrafting(values["paid-approval"]!, run);
       if ("problems" in opened) {
         console.error(`No model was asked. The run is not under the owner's approval:\n${opened.problems.map((problem) => `  - ${problem}`).join("\n")}`);
@@ -711,11 +782,12 @@ async function main(): Promise<number> {
     }
     let set: Awaited<ReturnType<typeof draftChecks>>;
     try {
-      set = await draftChecks({ criteria: { revisionId: values.revision!, sha256: run.criteriaSha256, text: criteria }, inventory: inventory.data, fixtures: fixtures as never, maxProposals: most }, proposer, paidRun === undefined ? {} : { paidApproval: paidRun.approval });
+      set = await draftChecks(input, proposer, paidRun === undefined ? {} : { paidApproval: paidRun.approval });
     } finally {
       if (paidRun !== undefined) {
         // What was spent, as the budget counted it: every attempt that failed is counted at its worst case.
         const spent = paidRun.close();
+        if (spent.notSent.length > 0) console.error(`Not sent:\n${spent.notSent.map((reason) => `  - ${reason}`).join("\n")}`);
         const ledger = "problem" in spent.ledger ? `the ledger could not be read back (${spent.ledger.problem})` : `under this approval $${spent.ledger.approval.spentUsd.toFixed(4)} in ${spent.ledger.approval.runs} run${spent.ledger.approval.runs === 1 ? "" : "s"}; in all $${spent.ledger.all.spentUsd.toFixed(4)} in ${spent.ledger.all.runs}`;
         console.error(`Spent this run: $${spent.spentUsd.toFixed(4)} (as counted)${spent.stillAsking ? ", with an ask still going: the run stays in the ledger at its whole limit" : ""}. The ledger says: ${ledger}.`);
       }
