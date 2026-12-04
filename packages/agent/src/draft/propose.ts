@@ -134,9 +134,14 @@ const ListedPage = z.strictObject({
 /**
  * A page inventory as it is read here: the shape the engine's inventory of pages writes, held strictly, since
  * it comes from a file. Whether its hash is the hash of what it holds is asked by whoever reads the file.
+ *
+ * One taken after an approved check's journey says so (`afterJourney`: the run, and that check's id and hash),
+ * and its hash covers that. It is carried into what is drafted as information, and nothing is drafted otherwise
+ * for it: what is suggested does not depend on the journey.
  */
 export const DraftInventory = z.strictObject({
   origin: z.string().max(300),
+  afterJourney: z.strictObject({ runId: z.uuid(), bindingId: Name, bindingSha256: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
   pages: z.array(ListedPage).max(DRAFT_LIMITS.pages),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
@@ -349,6 +354,11 @@ export type DraftSet = {
   /** The lines of the criteria text that hold text, counted. Each is in one of the five lists above. */
   lines: number;
   inputSha256: string;
+  /**
+   * Present when the inventory was taken after an approved check's journey: which run and which check, as the
+   * inventory says (its hash covers it). Information only: nothing above was drafted otherwise for it.
+   */
+  inventoryTakenAfterJourney?: { runId: string; bindingId: string; bindingSha256: string };
 };
 export type DraftRefused = { refused: "input-not-accepted"; problems: string[] };
 
@@ -772,6 +782,8 @@ export function draftInputSha256(input: DraftInput): string {
       [input.inventory.origin, input.inventory.sha256, input.inventory.pages.map((page) => [page.path, page.title, page.elements.map((element) => [locator(element.locator), element.kind, element.nearbyText, element.secretField]), page.truncated, page.skippedAmbiguous, page.skippedWithDigits, page.skippedUnaddressable, page.otherHostBlocked, page.notTaken ?? null])],
       input.fixtures.map((fixture) => [fixture.name, fixture.method, fixture.path, fixture.body, fixture.fields]),
       input.maxProposals,
+      // What an inventory taken after an approved journey was taken after. Of any other inventory, nothing: its input is hashed as it always was.
+      ...(input.inventory.afterJourney === undefined ? [] : [[input.inventory.afterJourney.runId, input.inventory.afterJourney.bindingId, input.inventory.afterJourney.bindingSha256]]),
     ]),
   );
 }
@@ -945,6 +957,7 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
     repairRounds,
     lines: context.lines.length,
     inputSha256: draftInputSha256(context.input),
+    ...(context.input.inventory.afterJourney === undefined ? {} : { inventoryTakenAfterJourney: { ...context.input.inventory.afterJourney } }),
   };
 }
 

@@ -39,6 +39,16 @@
  *     their records came from the one function that may write one. The check
  *     that threw has no record, and neither has any check after it: each is
  *     unverified, as not carried out. No word of what was thrown is kept.
+ *   - A run told to take a page inventory after one approved check's journey
+ *     (run.ts, `inventoryAfter`) names that check by its id: it must be one
+ *     binding of format version 2, and only one, among the sets
+ *     (`approvedJourney`). That check alone is handed `afterJourney`, and is
+ *     carried out exactly as the others: the protected check says how the
+ *     inventory is kept apart from it. The inventory is given no more of the
+ *     run's time than leaves, for every check after it, that check's own
+ *     limit and more (`PAST_A_CHECK_MS`): so a check after it is given the
+ *     time it would have been given without it, and the run's limit is never
+ *     passed for it.
  *   - If what was recorded cannot be counted as a whole, the records are
  *     counted one by one, in the sequence they were made. Two records that
  *     name one check are both left out first: which is the check's cannot
@@ -52,7 +62,7 @@
  */
 import { approvedChecksForResult, approvedChecksOf, type ApprovedChecks } from "./approved-verdict.ts";
 import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";
-import type { BindingV2 } from "./binding-v2.ts";
+import { bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";
 import { defaultLimitMs, type CheckRecord } from "./check.ts";
 import { carryOutProtectedCheck, type ProtectedCheckOptions } from "./protected-check.ts";
 
@@ -73,6 +83,23 @@ export type ApprovedOutcome = {
   /** The run's time limit was reached while the checks were being carried out. */
   readonly reachedLimit: boolean;
 };
+
+/**
+ * Past a check's own limit, what a check may still take, counted generously: the grace the runner gives a page that
+ * keeps the browser busy (five seconds), the closing of its context under it (five more at most), and the ending of
+ * its browser. An inventory after a journey leaves each check after it this much beside its own limit.
+ */
+const PAST_A_CHECK_MS = 15_000;
+
+/**
+ * The one binding of format version 2 among the sets that has this id, by its id and its hash, or undefined if
+ * there is none, or more than one: what a run told to take an inventory after a journey names, and is refused
+ * without. Its hash is worked out here, where bindings are, so that the run names no binding module.
+ */
+export function approvedJourney(sets: ApprovedSets, bindingId: unknown): { readonly bindingId: string; readonly bindingSha256: string } | undefined {
+  const found = sets.flatMap((set) => set.bindings).filter((binding) => (binding as { formatVersion?: unknown }).formatVersion === 2 && binding.id === bindingId);
+  return found.length === 1 ? { bindingId: found[0]!.id, bindingSha256: bindingV2Sha256(found[0] as BindingV2) } : undefined;
+}
 
 /** The run a set must have been authorised for: the very object that may start. */
 type OwnRun = Parameters<typeof isSignedSetFor>[1];
@@ -126,6 +153,11 @@ export async function carryOutApprovedChecks(of: {
   readonly applicationAuthorities?: ProtectedCheckOptions["applicationAuthorities"];
   /** In a run, absent. `runRemote` says who may give it. */
   readonly carryOut?: CarryOutOne;
+  /**
+   * For a run told to take a page inventory after one approved check's journey: that check's id, the most time
+   * the inventory may take, and what the protected check is handed for it. Given to that check alone.
+   */
+  readonly afterJourney?: { readonly bindingId: string; readonly mostMs: number } & Omit<NonNullable<ProtectedCheckOptions["afterJourney"]>, "totalLimitMs">;
 }): Promise<ApprovedOutcome> {
   let reachedLimit = false;
   // The record of every check that was carried out to its end. A check whose carrying out threw never has one.
@@ -133,6 +165,9 @@ export async function carryOutApprovedChecks(of: {
   let threw = false;
   try {
     const carryOut = of.carryOut ?? carryOutProtectedCheck;
+    // The checks to be carried out, in their sequence: of what comes after the one an inventory is taken after, as much time is left for them as they may take.
+    const planned = of.sets.flatMap((set) => (of.snapshots.some((snapshot) => snapshot.id === set.snapshotId && snapshot.sha256 === set.snapshotSha256) ? set.bindings : []));
+    let inventoried = false;
     carrying: for (const set of of.sets) {
       // Asked again, of this very set, now: what is carried out is what was signed for this run, or nothing is.
       if (!isSignedSetFor(set, of.run)) {
@@ -150,6 +185,15 @@ export async function carryOutApprovedChecks(of: {
           reachedLimit = true;
           break carrying;
         }
+        // The one check an inventory is taken after, once: of format version 2, by its id.
+        const named = of.afterJourney !== undefined && !inventoried && (binding as { formatVersion?: unknown }).formatVersion === 2 && binding.id === of.afterJourney.bindingId;
+        let afterJourney: ProtectedCheckOptions["afterJourney"];
+        if (named && of.afterJourney !== undefined) {
+          inventoried = true;
+          const { bindingId: _named, mostMs, ...given } = of.afterJourney;
+          const reserve = planned.slice(planned.indexOf(binding) + 1).reduce((sum, later) => sum + defaultLimitMs(later) + PAST_A_CHECK_MS, 0);
+          afterJourney = { ...given, totalLimitMs: () => Math.min(mostMs, of.deadline - of.now() - reserve) };
+        }
         records.push(
           await carryOut({
             baseUrl: of.baseUrl,
@@ -159,6 +203,7 @@ export async function carryOutApprovedChecks(of: {
             // No longer than the check's own limit, and never past the run's.
             limitMs: Math.max(1, Math.min(defaultLimitMs(binding), left)),
             ...(of.applicationAuthorities === undefined ? {} : { applicationAuthorities: of.applicationAuthorities }),
+            ...(afterJourney === undefined ? {} : { afterJourney }),
           }),
         );
       }

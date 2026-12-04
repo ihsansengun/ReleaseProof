@@ -978,7 +978,7 @@ test("one module makes a run's key and signs, the run alone uses it, the command
     '"sign-result": { type: "boolean", default: false },',
     'const signResult = values["sign-result"] === true;',
     "if (signResult) {",
-    "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });",
+    "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}), ...(inventoryAfter === undefined ? {} : { inventoryAfter }) });",
     "if (signResult) console.log(\"Signed with this run's own key: envelope.json, beside the result, and the key's public half in run-key.pub. This shows the result was not altered after it was signed. It is not trusted as a verdict for it.\");",
   ]);
   // Nothing in the source contacts a server for any of this: the three modules a signed run adds to reach for no network.

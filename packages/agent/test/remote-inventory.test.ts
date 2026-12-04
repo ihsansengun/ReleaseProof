@@ -3,12 +3,13 @@
 // started here and no model is involved. What it does with pages is in remote-inventory-pages.test.ts.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { afterJourneyInventory, afterJourneyProblems, assembled, candidatesOf, describedAs, INVENTORY_LIMITS, inventoryInputProblems, inventoryPages, kindOf, listable, pageInventorySha256, pageText, tokenLike, type AfterJourney, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, "..", "src", "remote", "inventory.ts"), "utf8");
@@ -174,6 +175,58 @@ test("the hash holds every field: a change to any of them is another hash", () =
   assert.equal(pageInventorySha256(JSON.parse(JSON.stringify(base)) as typeof base), hash);
 });
 
+// ---- an inventory taken after an approved journey -----------------------------------
+
+const JOURNEY: AfterJourney = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
+/** The fields of a page in the sequence they are hashed in, written out again here, so that what is hashed is said twice. */
+const encoded = (one: InventoryPage) => [one.path, one.title, one.elements.map((listed) => [listed.locator.by === "testid" ? ["testid", listed.locator.value] : ["role", listed.locator.role, listed.locator.name], listed.kind, listed.nearbyText, listed.secretField]), one.truncated, one.skippedAmbiguous, one.skippedWithDigits, one.skippedUnaddressable, one.otherHostBlocked, one.notTaken ?? null, one.notReached === true];
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+
+test("an inventory taken after an approved journey is hashed under a first member of its own, with what it was taken after; any other is hashed as it always was, byte for byte", () => {
+  const base = { origin: "https://app.example", pages: [page("/a", [element("a", { nearbyText: "Balance" })], { title: "Account" }), page("/b", [], { notTaken: "time-ran-out", notReached: true })] };
+  // Without a journey: the hash the engine gave this very inventory before E1 (commit 8c40c11), and the formula it had.
+  assert.equal(pageInventorySha256(base), "6232fa485b4aac1ceb5e113663d25ba4c875bf65448731d599f7c38c952914db");
+  assert.equal(pageInventorySha256(base), sha(JSON.stringify(["releaseproof-page-inventory-v1", base.origin, base.pages.map(encoded)])));
+  assert.equal(pageInventorySha256({ ...base, afterJourney: undefined }), pageInventorySha256(base));
+  // With one: another first member, and the run, the check's id and the check's hash after the origin.
+  const after = { ...base, afterJourney: JOURNEY };
+  assert.equal(pageInventorySha256(after), sha(JSON.stringify(["releaseproof-page-inventory-v2", base.origin, [JOURNEY.runId, JOURNEY.bindingId, JOURNEY.bindingSha256], base.pages.map(encoded)])));
+  assert.notEqual(pageInventorySha256(after), pageInventorySha256(base));
+  // Each of the three is bound: a change to any of them is another hash.
+  const changed = [{ runId: "a0000000-0000-4000-8000-000000000442" }, { bindingId: "second-journey" }, { bindingSha256: "c".repeat(64) }].map((change) => pageInventorySha256({ ...base, afterJourney: { ...JOURNEY, ...change } }));
+  assert.equal(new Set([pageInventorySha256(base), pageInventorySha256(after), ...changed]).size, 5);
+  // And the pages are still bound under it.
+  assert.notEqual(pageInventorySha256({ ...after, pages: [{ ...base.pages[0]!, title: "Accounts" }, base.pages[1]!] }), pageInventorySha256(after));
+
+  // Put together: what it was taken after by those three fields and no other, whatever it was handed, and the hash of the whole.
+  const handed = { ...JOURNEY, outcome: "verified", observedValue: "100", expected: "100", fixtureKey: "key-7", typed: "held-5566" } as AfterJourney;
+  const made = assembled(base.origin, base.pages, INVENTORY_LIMITS.totalBytes, handed);
+  assert.deepEqual(Object.keys(made), ["origin", "afterJourney", "pages", "sha256"]);
+  assert.deepEqual(made.afterJourney, JOURNEY);
+  assert.equal(made.sha256, pageInventorySha256(after));
+  for (const word of ["verified", "100", "key-7", "held-5566", "outcome", "observed", "expected", "fixture", "typed"]) assert.ok(!JSON.stringify({ ...made, sha256: "" }).includes(word), word);
+  // One put together without a journey is what it always was.
+  assert.deepEqual(assembled(base.origin, base.pages), { origin: base.origin, pages: base.pages, sha256: "6232fa485b4aac1ceb5e113663d25ba4c875bf65448731d599f7c38c952914db" });
+
+  // What the run is handed for it: the inventory's own limits and reading, and the pages put together the same way.
+  const asked = afterJourneyInventory(base.origin, ["/a", "/b"], handed);
+  assert.deepEqual([asked.paths, asked.pageLimitMs, asked.mostMs], [["/a", "/b"], INVENTORY_LIMITS.pageMs, INVENTORY_LIMITS.totalMs]);
+  const taken = { title: "Account", elements: [element("a", { nearbyText: "Balance" })], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0 };
+  assert.deepEqual(asked.assemble([{ taken, otherHostBlocked: false }, { stopped: "time-ran-out", notReached: true }]), made);
+  // A page of which nothing came back is the engine's error, and is said to be: nothing is made up for it.
+  assert.equal(asked.assemble([{ taken, otherHostBlocked: false }]).pages[1]!.notTaken, "engine-error");
+});
+
+test("the paths of an inventory after a journey are held to the rule for any inventory's, at the most pages there are", () => {
+  assert.deepEqual(afterJourneyProblems(["/account", "/checkout"]), []);
+  assert.deepEqual(afterJourneyProblems(Array.from({ length: INVENTORY_LIMITS.pages }, (_, index) => `/p${"abcdefghijklmnopqrstuvwxyz"[index]}`)), []);
+  const refused: unknown[] = [[], undefined, "/account", [""], ["account"], ["https://evil.example/x"], ["//evil.example/x"], ["/a?b=1"], ["/a#b"], ["/a", "/a"], [7], Array.from({ length: INVENTORY_LIMITS.pages + 1 }, (_, index) => `/p${index}`)];
+  for (const paths of refused) assert.ok(afterJourneyProblems(paths).length > 0, JSON.stringify(paths));
+  assert.match(afterJourneyProblems(Array.from({ length: INVENTORY_LIMITS.pages + 1 }, (_, index) => `/p${index}`)).join("\n"), /more paths are given than the most pages \(20\)/);
+  // Which path is wrong is said by its place, not by the path.
+  assert.ok(afterJourneyProblems(["/fine", "/secret-7c1f?token=x"]).every((problem) => !problem.includes("secret") && !problem.includes("token=")));
+});
+
 test("an inventory holds no more than its size, and a page that was cut says so", () => {
   const many = Array.from({ length: 50 }, (_, index) => element(`e-${"abcdefghij"[index % 10]}${"abcdefghij"[Math.floor(index / 10)]}`, { nearbyText: "w".repeat(100) }));
   const size = Buffer.byteLength(JSON.stringify(many[0]), "utf8");
@@ -314,13 +367,24 @@ test("the inventory presses, types and sends nothing, calls no model, and writes
   assert.doesNotMatch(code, /verdict|trusted|verified["']|["']failed["']|["']passed["']/i);
 });
 
-test("no run and no other part of the engine takes an inventory: the command does, and nothing else", () => {
+test("no run and no other part of the engine takes an inventory: the command does, and a remote run only when told to after a journey", () => {
   const src = path.join(here, "..", "src");
   const files = (spawnSync("find", [src, "-type", "f", "-name", "*.ts"], { encoding: "utf8" }).stdout || "").split("\n").filter(Boolean);
   assert.ok(files.length > 20);
+  const code = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // (In their code: the two parts that open pages for it say so in their notes, and take nothing from it.)
-  const users = files.filter((file) => !file.endsWith(path.join("remote", "inventory.ts")) && /inventory\.ts|inventoryPages|PageInventory|pageInventorySha256/.test(readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""))).map((file) => path.relative(src, file));
-  assert.deepEqual(users.sort(), ["cli.ts", "draft/model-proposer.ts"]);
+  const naming = /inventory\.ts|inventoryPages|PageInventory|pageInventorySha256|afterJourneyInventory|afterJourneyProblems/;
+  const users = files.filter((file) => !file.endsWith(path.join("remote", "inventory.ts")) && naming.test(code(file))).map((file) => path.relative(src, file));
+  assert.deepEqual(users.sort(), ["cli.ts", "draft/model-proposer.ts", "remote/run.ts"]);
+  // A remote run takes one only when told to, after one approved check's journey: these are its lines that name
+  // the inventory, and no others. It refuses paths by the inventory's own rule before anything is carried out,
+  // and hands what was read to the inventory to put together, after the record and the result are written.
+  assert.deepEqual(code(path.join(src, "remote", "run.ts")).split("\n").map((line) => line.trim()).filter((line) => naming.test(line)), [
+    'import { afterJourneyInventory, afterJourneyProblems, type PageInventory } from "./inventory.ts";',
+    "inventoryAfter?: { readonly bindingId: string; readonly paths: readonly string[]; readonly taken: (inventory: PageInventory | { readonly notTaken: InventoryNotTaken }) => void };",
+    "...afterJourneyProblems(options.inventoryAfter.paths).map((problem) => `the inventory after the journey: ${problem}`),",
+    "const inventory = afterJourney === undefined || options.inventoryAfter === undefined ? undefined : afterJourneyInventory(new URL(baseUrl).origin, options.inventoryAfter.paths, { runId: request.runId, ...afterJourney });",
+  ]);
   // The model proposer reads an inventory it is given, and takes none: it checks the hash, and masks the words
   // again, with the inventory's own pure helpers, and imports nothing else of it.
   const proposer = readFileSync(path.join(src, "draft", "model-proposer.ts"), "utf8");

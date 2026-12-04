@@ -4,8 +4,15 @@
  * inventory".
  *
  * IT IS NOT EVIDENCE AND ESTABLISHES NOTHING. No check is carried out, nothing is compared, and no verdict,
- * record or result comes of it: a remote run does not call it, and a run's result is what it was without it.
- * It says what a page held when it was looked at, in the page's own words, and a page can say anything.
+ * record or result comes of it: a run's result is what it was without it. It says what a page held when it was
+ * looked at, in the page's own words, and a page can say anything.
+ *
+ * Taken in one of two ways. By `inventoryPages`, each page in a browser context of its own with nothing stored,
+ * for the command `inventory`. Or, when a remote run is told to (`--inventory-after`), after one approved check's
+ * journey, in the context that journey ran in (its cookies and storage): only if the journey ran to its end, and
+ * with what it was taken after (`afterJourney`: the run, and that check's id and hash, and nothing of what the
+ * check came to) inside what is hashed (`afterJourneyInventory`, which the run uses). Pages are held to the same
+ * rules either way.
  *
  * What it is held to:
  *   - Only the pages the caller lists, each a static path of the one target, by the rule the `open`
@@ -33,6 +40,8 @@ import { admitRemoteRun, REMOTE_REQUEST_VERSION, RemoteRequestRefused, sha256Hex
 
 /** The first member of what is hashed for an inventory. */
 const INVENTORY_DOMAIN = "releaseproof-page-inventory-v1";
+/** The first member of what is hashed for an inventory taken after an approved journey: what it was taken after is hashed with it. */
+const INVENTORY_AFTER_JOURNEY_DOMAIN = "releaseproof-page-inventory-v2";
 
 /** The most an inventory holds, whatever it is asked for. */
 export const INVENTORY_LIMITS = {
@@ -95,7 +104,14 @@ export type InventoryPage = {
   notReached?: true;
 };
 
-export type PageInventory = { origin: string; pages: InventoryPage[]; sha256: string };
+/**
+ * What an inventory taken after an approved journey was taken after: the remote run, and the approved check
+ * whose journey it was, by its id and its hash. Nothing of what the check came to, of what it expected or read, of
+ * its setup or of anything it typed is in it.
+ */
+export type AfterJourney = { runId: string; bindingId: string; bindingSha256: string };
+
+export type PageInventory = { origin: string; afterJourney?: AfterJourney; pages: InventoryPage[]; sha256: string };
 
 /** Why no inventory was taken. With `input-not-accepted` nothing was started; with the others nothing was asked of the target. */
 export type InventoryRefused = { refused: "input-not-accepted"; problems: string[] } | { refused: ProtectedRefusal };
@@ -563,9 +579,16 @@ const encodedPage = (page: InventoryPage) => [page.path, page.title, page.elemen
  * The hash of an inventory: of its origin and its pages, every field of every page and element in a fixed
  * sequence, written as JSON after a first member that says what is hashed. Two inventories with the same hash
  * hold the same things. It says nothing about who made one: an inventory is signed by nobody.
+ *
+ * An inventory taken after an approved journey is hashed under a first member of its own, with what it was taken
+ * after (the run, and the check's id and hash) after its origin: whatever binds its hash binds the journey too. One
+ * that was not is hashed as it always was, byte for byte.
  */
-export function pageInventorySha256(inventory: Pick<PageInventory, "origin" | "pages">): string {
-  return sha256Hex(JSON.stringify([INVENTORY_DOMAIN, inventory.origin, inventory.pages.map(encodedPage)]));
+export function pageInventorySha256(inventory: Pick<PageInventory, "origin" | "pages" | "afterJourney">): string {
+  const pages = inventory.pages.map(encodedPage);
+  if (inventory.afterJourney === undefined) return sha256Hex(JSON.stringify([INVENTORY_DOMAIN, inventory.origin, pages]));
+  const { runId, bindingId, bindingSha256 } = inventory.afterJourney;
+  return sha256Hex(JSON.stringify([INVENTORY_AFTER_JOURNEY_DOMAIN, inventory.origin, [runId, bindingId, bindingSha256], pages]));
 }
 
 /**
@@ -573,7 +596,7 @@ export function pageInventorySha256(inventory: Pick<PageInventory, "origin" | "p
  * them in (by their locators, which are unique on a page), no more elements than the size limit holds (a page
  * that is cut says so), and the hash of the whole.
  */
-export function assembled(origin: string, pages: readonly InventoryPage[], totalBytes: number = INVENTORY_LIMITS.totalBytes): PageInventory {
+export function assembled(origin: string, pages: readonly InventoryPage[], totalBytes: number = INVENTORY_LIMITS.totalBytes, afterJourney?: AfterJourney): PageInventory {
   let left = totalBytes;
   const fitted = pages.map((page) => {
     const sorted = [...page.elements].sort((one, other) => {
@@ -594,7 +617,9 @@ export function assembled(origin: string, pages: readonly InventoryPage[], total
     }
     return { ...page, elements, truncated: page.truncated || cut };
   });
-  return { origin, pages: fitted, sha256: pageInventorySha256({ origin, pages: fitted }) };
+  // What it was taken after, by those three fields and no other.
+  const after = afterJourney === undefined ? {} : { afterJourney: { runId: afterJourney.runId, bindingId: afterJourney.bindingId, bindingSha256: afterJourney.bindingSha256 } };
+  return { origin, ...after, pages: fitted, sha256: pageInventorySha256({ origin, ...after, pages: fitted }) };
 }
 
 /**
@@ -642,16 +667,28 @@ export function inventoryInputProblems(options: InventoryOptions): { origin: str
   const maxPages = whole(asked.maxPages, INVENTORY_LIMITS.pages, "the most pages");
   const maxElementsPerPage = whole(asked.maxElementsPerPage, INVENTORY_LIMITS.elementsPerPage, "the most elements of a page");
   if (asked.maxSeconds !== undefined) whole(asked.maxSeconds, INVENTORY_LIMITS.totalMs / 1_000, "the most seconds");
-  if (!Array.isArray(asked.paths) || asked.paths.length === 0) problems.push("no path is given");
+  problems.push(...pathProblems(asked.paths, maxPages));
+  return problems.length > 0 ? { problems } : { origin, maxPages, maxElementsPerPage };
+}
+
+/** What is wrong with the paths an inventory is asked for: a list of static paths of the target, each once, no more than the most pages. */
+function pathProblems(paths: unknown, maxPages: number): string[] {
+  const problems: string[] = [];
+  if (!Array.isArray(paths) || paths.length === 0) problems.push("no path is given");
   else {
-    if (maxPages > 0 && asked.paths.length > maxPages) problems.push(`more paths are given than the most pages (${maxPages}): no page is left out without a word`);
+    if (maxPages > 0 && paths.length > maxPages) problems.push(`more paths are given than the most pages (${maxPages}): no page is left out without a word`);
     // Which path is wrong is said by its place in the list, not by the path: a refusal may be printed, and a path may be sensitive.
-    asked.paths.slice(0, INVENTORY_LIMITS.pages + 1).forEach((path, index) => {
+    paths.slice(0, INVENTORY_LIMITS.pages + 1).forEach((path, index) => {
       for (const problem of staticPathProblems(path)) problems.push(`path ${index + 1} ${problem}`);
     });
-    if (new Set(asked.paths).size !== asked.paths.length) problems.push("a path is given more than once");
+    if (new Set(paths).size !== paths.length) problems.push("a path is given more than once");
   }
-  return problems.length > 0 ? { problems } : { origin, maxPages, maxElementsPerPage };
+  return problems;
+}
+
+/** What is wrong with the paths an inventory after an approved journey is asked for: the rule for any inventory's paths, at the most pages there are. */
+export function afterJourneyProblems(paths: unknown): string[] {
+  return pathProblems(paths, INVENTORY_LIMITS.pages);
 }
 
 /**
@@ -666,14 +703,37 @@ export async function inventoryPages(options: InventoryOptions): Promise<PageInv
   const totalLimitMs = Math.min(INVENTORY_LIMITS.totalMs, (options.maxSeconds ?? Number.POSITIVE_INFINITY) * 1_000);
   const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs, totalLimitMs }, (page) => takePage(page, input.maxElementsPerPage));
   if ("refused" in read) return { refused: read.refused };
+  return assembled(input.origin, pagesOf(paths, read.pages));
+}
+
+/** The pages as they were read, one for each path, in the sequence of the paths. */
+type PagesRead = Extract<Awaited<ReturnType<typeof readPagesProtected<Taken>>>, { pages: unknown }>["pages"];
+
+/** Each path's page of an inventory, from what was read of it: what was taken, or why nothing was. */
+function pagesOf(paths: readonly string[], read: PagesRead): InventoryPage[] {
   const nothing = { title: "", elements: [], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0, otherHostBlocked: false };
-  return assembled(
-    input.origin,
-    paths.map((path, index): InventoryPage => {
-      const page = read.pages[index];
-      if (page === undefined) return { path, ...nothing, notTaken: "engine-error" };
-      if ("stopped" in page) return { path, ...nothing, notTaken: page.stopped, ...(page.notReached === true ? { notReached: true as const } : {}) };
-      return { path, ...page.taken, otherHostBlocked: page.otherHostBlocked };
-    }),
-  );
+  return paths.map((path, index): InventoryPage => {
+    const page = read[index];
+    if (page === undefined) return { path, ...nothing, notTaken: "engine-error" };
+    if ("stopped" in page) return { path, ...nothing, notTaken: page.stopped, ...(page.notReached === true ? { notReached: true as const } : {}) };
+    return { path, ...page.taken, otherHostBlocked: page.otherHostBlocked };
+  });
+}
+
+/**
+ * An inventory after an approved journey, for a remote run told to take one (run.ts): the pages to open, the
+ * limits of a page and of them all, how each page is looked at (by this file's own reading, the one the command
+ * uses), and how what was read is put together as an inventory with what it was taken after. The pages are
+ * opened by the protected check, in the context the journey ran in, and nowhere else (protected-check.ts). The
+ * paths are held to `afterJourneyProblems` by the run before it starts.
+ */
+export function afterJourneyInventory(origin: string, paths: readonly string[], journey: AfterJourney) {
+  return {
+    paths: [...paths],
+    pageLimitMs: INVENTORY_LIMITS.pageMs,
+    mostMs: INVENTORY_LIMITS.totalMs,
+    look: (page: PageLooked): Promise<unknown> => takePage(page, INVENTORY_LIMITS.elementsPerPage),
+    /** What was read is what `look` made of each page, and nothing else is handed back for one. */
+    assemble: (read: readonly unknown[]): PageInventory => assembled(origin, pagesOf(paths, read as PagesRead), INVENTORY_LIMITS.totalBytes, journey),
+  };
 }

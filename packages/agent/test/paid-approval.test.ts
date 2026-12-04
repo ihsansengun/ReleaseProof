@@ -8,12 +8,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
-import { ApiAsker, ModelProposer, type Asker } from "../src/draft/model-proposer.ts";
+import { ApiAsker, modelInputOf, ModelProposer, type Asker } from "../src/draft/model-proposer.ts";
 import { approvalProblems, approvalRequest, isLocalOrigin, OWNER_STATEMENT, PaidApprovalFile, type PaidApproval, type PaidRun } from "../src/draft/paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
 import { openPaidDrafting } from "../src/draft/paid-run.ts";
 import { draftChecks, RulesProposer, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
-import { assembled, type InventoryElement } from "../src/remote/inventory.ts";
+import { assembled, INVENTORY_LIMITS, type InventoryElement } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -273,6 +273,34 @@ test("the command prints the request for the owner to decide on, asks nothing an
   const away = cli("--criteria", criteria, "--revision", "revision-1", "--inventory", remote, "--proposer", "model", "--model", "claude-sonnet-5-5", "--print-approval-request", "--max-usd", "0.5", "--max-runs", "2", "--max-usd-total", "1");
   assert.equal(away.status, 2);
   assert.match(away.stderr, /not on this machine/);
+}));
+
+test("of an inventory taken after an approved journey, the request binds the hash, which covers the journey; whether it may be sent at all is said to be the owner's open decision, and is not made here", inDirectory((directory) => {
+  home = path.join(directory, "home");
+  const ledgerBefore = realLedger();
+  const journey = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
+  const after = assembled(inventory.origin, inventory.pages, INVENTORY_LIMITS.totalBytes, journey);
+  assert.notEqual(after.sha256, inventory.sha256);
+  writeFileSync(path.join(directory, "criteria.md"), SHOP);
+  const budget = ["--max-usd", "0.50", "--max-runs", "2", "--max-usd-total", "1.00"];
+  const printedFor = (taken: unknown) => {
+    writeFileSync(path.join(directory, "inventory.json"), JSON.stringify(taken));
+    return cli("--criteria", path.join(directory, "criteria.md"), "--revision", "revision-1", "--inventory", path.join(directory, "inventory.json"), "--proposer", "model", "--model", "claude-sonnet-5-5", "--print-approval-request", ...budget);
+  };
+  const printed = printedFor(after);
+  assert.equal(printed.status, 0, printed.stderr);
+  assert.deepEqual(JSON.parse(printed.stdout), approvalRequest({ ...run, inventorySha256: after.sha256 }, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }));
+  assert.match(printed.stderr, /Nothing was asked and nothing was written/);
+  assert.match(printed.stderr, /synthetic fixture account's own details .* Whether such an inventory may be sent to a paid model is an open decision of the owner's \(D1\)\./);
+  // Of any other inventory, nothing is said of it.
+  const plain = printedFor(inventory);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.doesNotMatch(plain.stderr, /D1|journey/);
+  assert.deepEqual(readdirSync(directory).sort(), ["criteria.md", "inventory.json"]);
+  assert.ok(!existsSync(home));
+  assert.equal(realLedger(), ledgerBefore);
+  // And what a model would be handed is the same for both: neither the run nor the check is in it.
+  assert.equal(modelInputOf({ ...input, inventory: after })!.text, modelInputOf(input)!.text);
 }));
 
 test("the command refuses a paid run without a key, before any ledger is written or anything is asked", inDirectory((directory) => {

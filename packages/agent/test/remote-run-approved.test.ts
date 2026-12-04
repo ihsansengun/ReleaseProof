@@ -16,11 +16,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { carryOutApprovedChecks, heldSets, type ApprovedSets, type CarryOutOne } from "../src/remote/approved-run.ts";
+import { approvedJourney, carryOutApprovedChecks, heldSets, type ApprovedSets, type CarryOutOne } from "../src/remote/approved-run.ts";
 import { authoriseForExecution, memoryLedger, scopeSha256, signedStatement, type Approval, type StartableRun, type TrustedKeys } from "../src/remote/authority.ts";
 import { Binding, bindingSha256, bindingsSha256, isSignedSetFor, signedBindingStatement } from "../src/remote/binding.ts";
 import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
-import type { CheckRecord } from "../src/remote/check.ts";
+import { defaultLimitMs, type CheckRecord } from "../src/remote/check.ts";
+import { INVENTORY_LIMITS, pageInventorySha256, type PageInventory } from "../src/remote/inventory.ts";
 import { admitRemoteRun, RemoteRequestRefused, sha256Hex } from "../src/remote/request.ts";
 import { ERRORED_REASONS, type RemoteResult } from "../src/remote/result.ts";
 import { RemoteRecording, RemoteRunNotWritten, runRemote, type RemoteRun } from "../src/remote/run.ts";
@@ -833,6 +834,204 @@ test("the command hands a run its signed statements of approved checks, refuses 
   assert.match(again.text, /already been started once/);
 });
 
+// ---- a page inventory after an approved check's journey ---------------------------------
+
+test("the check an inventory is taken after is one binding of the second format among the signed sets, and only one", () => {
+  const [a, b] = [two("a"), two("b")];
+  const { sets } = authorised([a, b]);
+  assert.deepEqual(approvedJourney(sets, "b"), { bindingId: "b", bindingSha256: bindingV2Sha256(b) });
+  assert.deepEqual(approvedJourney(sets, "a"), { bindingId: "a", bindingSha256: bindingV2Sha256(a) });
+  for (const id of ["c", "", "B", undefined, 7, ["b"]]) assert.equal(approvedJourney(sets, id), undefined, String(id));
+  // Two of that id, in two sets: which one is meant cannot be said.
+  assert.equal(approvedJourney([...sets, ...sets], "b"), undefined);
+  // Of the first format: known, never carried out, and no journey to take an inventory after.
+  assert.equal(approvedJourney(authorised([one("old-check")], {}, NOWHERE, 1).sets, "old-check"), undefined);
+  assert.equal(approvedJourney([], "b"), undefined);
+});
+
+/** What the protected check hands the inventory's `read`. */
+type InventoryAnswer = Parameters<NonNullable<Parameters<CarryOutOne>[0]["afterJourney"]>["read"]>[0];
+const TAKEN = { title: "Account", elements: [{ locator: { by: "testid" as const, value: "balance" }, kind: "number" as const, nearbyText: "Balance", secretField: false }], truncated: false, skippedAmbiguous: 0, skippedWithDigits: 0, skippedUnaddressable: 0 };
+/**
+ * A run of three checks, with or without an inventory asked for after the second: what each check was handed,
+ * the time the inventory was given, the bytes the run wrote, and what it handed over of the inventory. The
+ * stand-in for the first check uses `spent` of the run's time; the one for the second answers the inventory with
+ * `answer`, if it is handed one.
+ */
+async function threeChecks(of: { inventory: boolean; spent?: number; answer?: InventoryAnswer }) {
+  const checks = [two("a-first"), two("b-journey"), two("c-last")];
+  const { run, sets } = authorised(checks);
+  let at = still();
+  const asked: Parameters<CarryOutOne>[0][] = [];
+  const given: number[] = [];
+  const standInForCheck: CarryOutOne = async (options) => {
+    asked.push(options);
+    if (options.binding.id === "a-first") at += of.spent ?? 0;
+    if (options.afterJourney !== undefined) {
+      given.push(options.afterJourney.totalLimitMs());
+      if (of.answer !== undefined) options.afterJourney.read(of.answer);
+    }
+    return record(options.binding, "verified");
+  };
+  const dir = out();
+  const handed: { inventory: PageInventory | { readonly notTaken: string }; written: boolean }[] = [];
+  const inventoryAfter = { bindingId: "b-journey", paths: ["/account", "/checkout"], taken: (inventory: PageInventory | { readonly notTaken: string }) => void handed.push({ inventory, written: existsSync(path.join(dir, "result.json")) && existsSync(path.join(dir, "remote-run.json")) }) };
+  await runRemote({ run, recording: recording(), outDir: dir, now: () => at, approvedSets: sets, ...(of.inventory ? { inventoryAfter } : {}) }, { standInForCheck });
+  return { checks, asked, given, handed, bytes: readFileSync(path.join(dir, "result.json"), "utf8") + "\n" + readFileSync(path.join(dir, "remote-run.json"), "utf8") };
+}
+
+test("a run told to take an inventory after one check hands that check alone what it needs for one, writes the same bytes as without it, and hands the inventory over afterwards, bound to the run and to the check", async () => {
+  // The run has ten minutes. The first check uses all but 200 seconds of them.
+  const spent = 10 * 60_000 - 200_000;
+  const answer: InventoryAnswer = { pages: [{ taken: TAKEN, otherHostBlocked: false }, { stopped: "uncounted-write" }] };
+  const without = await threeChecks({ inventory: false, spent, answer });
+  const withIt = await threeChecks({ inventory: true, spent, answer });
+  // The record and the result: the same bytes.
+  assert.equal(withIt.bytes, without.bytes);
+  // The check it is taken after, and no other, is handed it; and each check is handed the limit it would have had.
+  assert.deepEqual(withIt.asked.map((one) => [one.binding.id, "afterJourney" in one]), [["a-first", false], ["b-journey", true], ["c-last", false]]);
+  assert.deepEqual(without.asked.map((one) => "afterJourney" in one), [false, false, false]);
+  assert.deepEqual(withIt.asked.map((one) => one.limitMs), without.asked.map((one) => one.limitMs));
+  const handedToCheck = withIt.asked[1]!.afterJourney!;
+  assert.deepEqual([handedToCheck.paths, handedToCheck.pageLimitMs], [["/account", "/checkout"], INVENTORY_LIMITS.pageMs]);
+  // Its time: what is left of the run's, less what the check after it may take, its own limit and more.
+  const [c] = [withIt.checks[2]!];
+  assert.deepEqual(withIt.given, [Math.min(INVENTORY_LIMITS.totalMs, 200_000 - (defaultLimitMs(c) + 15_000))]);
+  // Handed over once, after both files were written: the pages, with what they were taken after inside the hash.
+  assert.equal(withIt.handed.length, 1);
+  assert.equal(withIt.handed[0]!.written, true);
+  const inventory = withIt.handed[0]!.inventory as PageInventory;
+  assert.deepEqual(inventory.afterJourney, { runId: RUN, bindingId: "b-journey", bindingSha256: bindingV2Sha256(withIt.checks[1]!) });
+  assert.equal(inventory.origin, NOWHERE);
+  assert.equal(inventory.sha256, pageInventorySha256(inventory));
+  assert.deepEqual(inventory.pages.map((page) => [page.path, page.notTaken, page.elements.length]), [["/account", undefined, 1], ["/checkout", "uncounted-write", 0]]);
+  assert.deepEqual(Object.keys(inventory), ["origin", "afterJourney", "pages", "sha256"]);
+  // Nothing of what the check came to is in it.
+  assert.doesNotMatch(JSON.stringify({ ...inventory, sha256: "" }), /verified|observed|expected|outcome|"100"/);
+});
+
+test("where the journey did not run to its end, or the check was never carried out, the run hands over why, in fixed words, and writes the same bytes as without it", async () => {
+  // The check says its journey did not run to its end.
+  const notCompleted = await threeChecks({ inventory: true, answer: { notTaken: "journey-not-completed" } });
+  assert.equal(notCompleted.bytes, (await threeChecks({ inventory: false, answer: { notTaken: "journey-not-completed" } })).bytes);
+  assert.deepEqual(notCompleted.handed.map((one) => one.inventory), [{ notTaken: "journey-not-completed" }]);
+  // The check says nothing of it.
+  const unsaid = await threeChecks({ inventory: true });
+  assert.deepEqual(unsaid.handed.map((one) => one.inventory), [{ notTaken: "check-not-carried-out" }]);
+  // The run's time was used up before the check: it is not carried out, and the run says it ended early, as without.
+  const ranOut = await threeChecks({ inventory: true, spent: 10 * 60_000 });
+  assert.deepEqual(ranOut.asked.map((one) => one.binding.id), ["a-first"]);
+  assert.deepEqual(ranOut.handed.map((one) => one.inventory), [{ notTaken: "check-not-carried-out" }]);
+  assert.equal(ranOut.bytes, (await threeChecks({ inventory: false, spent: 10 * 60_000 })).bytes);
+  assert.match(ranOut.bytes, /"endedEarly"/);
+});
+
+test("an inventory after a journey that cannot be taken is refused before the run starts: nothing is carried out or written, and nothing is handed over", async () => {
+  const { run, sets } = authorised([two("a"), two("b")]);
+  const v1 = authorised([one("old-check")], {}, NOWHERE, 1);
+  const cases: [Parameters<typeof runRemote>[0], RegExp][] = [
+    [{ run, recording: recording(), outDir: "", inventoryAfter: { bindingId: "a", paths: ["/account"], taken: () => assert.fail("handed") } }, /only in a run that is given signed sets/],
+    [{ run, recording: recording(), outDir: "", approvedSets: sets, inventoryAfter: { bindingId: "c", paths: ["/account"], taken: () => assert.fail("handed") } }, /not one binding of format version 2, and only one/],
+    [{ run: v1.run, recording: recording(), outDir: "", approvedSets: v1.sets, inventoryAfter: { bindingId: "old-check", paths: ["/account"], taken: () => assert.fail("handed") } }, /not one binding of format version 2, and only one/],
+    [{ run, recording: recording(), outDir: "", approvedSets: sets, inventoryAfter: { bindingId: "a", paths: ["/account", "https://evil.example/x"], taken: () => assert.fail("handed") } }, /the inventory after the journey: path 2 /],
+    [{ run, recording: recording(), outDir: "", approvedSets: sets, inventoryAfter: { bindingId: "a", paths: [], taken: () => assert.fail("handed") } }, /no path is given/],
+    [{ run, recording: recording(), outDir: "", approvedSets: sets, inventoryAfter: { bindingId: "a", paths: Array.from({ length: INVENTORY_LIMITS.pages + 1 }, (_, index) => `/p${index}`), taken: () => assert.fail("handed") } }, /more paths are given than the most pages/],
+  ];
+  for (const [options, said] of cases) {
+    const dir = out();
+    const stood = standIn({});
+    await assert.rejects(runRemote({ ...options, outDir: dir, now: still }, stood), (error: unknown) => error instanceof RemoteRequestRefused && said.test(error.reasons.join("\n")));
+    assert.deepEqual(stood.asked, []);
+    assert.deepEqual(readdirSync(dir), []);
+    assert.doesNotMatch(String(said), /evil/);
+  }
+});
+
+test("where the browser for approved checks cannot be had, no inventory is taken after the journey, nothing is asked of the application, and the result is what it is without one", async () => {
+  const hits: string[] = [];
+  const { baseUrl, server } = await app("160", hits);
+  const searchPath = process.env.PATH;
+  process.env.PATH = mkdtempSync(path.join(tmpdir(), "rp-nothing-here-"));
+  try {
+    const plainDir = out();
+    const plain = authorised([two("a"), two("b")], {}, baseUrl);
+    await runRemote({ run: plain.run, recording: recording(), outDir: plainDir, approvedSets: plain.sets, now: still });
+    const handed: unknown[] = [];
+    const dir = out();
+    const { run, sets } = authorised([two("a"), two("b")], {}, baseUrl);
+    await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets, now: still, inventoryAfter: { bindingId: "a", paths: ["/account"], taken: (inventory) => void handed.push(inventory) } });
+    assert.deepEqual(handed, [{ notTaken: "browser-not-had" }]);
+    assert.deepEqual(hits, [], "the application was asked something");
+    // The checks' records hold how long each took: all else of the result and the record is the same.
+    const timeless = (dir: string) => JSON.stringify(written(dir).result, (key, value) => (key === "durationMs" ? 0 : value)) + JSON.stringify(written(dir).record, (key, value) => (key === "durationMs" ? 0 : value));
+    assert.equal(timeless(dir), timeless(plainDir));
+  } finally {
+    process.env.PATH = searchPath;
+    server.close();
+  }
+});
+
+test("the command refuses an inventory after a journey it cannot take before the run is claimed, with status 2, writing nothing; and where the journey does not run to its end it writes no inventory and says so in one line", async () => {
+  const dir = out();
+  const cli = path.resolve(import.meta.dirname, "../src/cli.ts");
+  const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? "" };
+  const now = new Date();
+  const raw = request(NOWHERE);
+  const file = (name: string, value: unknown) => (writeFileSync(path.join(dir, name), typeof value === "string" ? value : JSON.stringify(value)), path.join(dir, name));
+  const ledger = mkdtempSync(path.join(tmpdir(), "rp-ledger-"));
+  const v2 = file("checks.json", evidenceFor(raw, [two("journey-check")], now));
+  const v1 = file("checks-v1.json", evidenceFor(raw, [one("old-check")], now, 1));
+  const args = (outDir: string, more: string[]) => [
+    "--import", "tsx", cli, "run-remote", file("request.json", raw),
+    "--approvals", file("approvals.json", approvalsFor(raw, now)),
+    "--authority-keys", file("keys.json", { keys: [{ keyId: KEY_ID, publicKeyPem: controlPlane.publicKey.export({ type: "spki", format: "pem" }).toString() }] }),
+    "--expect-run", RUN, "--expect-workspace", WORKSPACE, "--expect-project", PROJECT,
+    "--ledger", ledger, "--recording", file("recording.json", recording()), "--out", outDir, "--allow-local-target",
+    ...more,
+  ];
+  const exec = (argv: string[]) =>
+    promisify(execFile)(process.execPath, argv, { env, cwd: path.resolve(import.meta.dirname, "..") }).then(
+      (done) => ({ code: 0, text: done.stdout + done.stderr }),
+      (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, text: error.stdout + error.stderr }),
+    );
+  const there = file("there.json", "kept as it is");
+  const inventoryOut = (index: number) => path.join(dir, `inventory-${index}.json`);
+  const three = (index: number, id = "journey-check", paths = "/account,/checkout") => ["--inventory-after", id, "--inventory-paths", paths, "--inventory-out", inventoryOut(index)];
+  const refusals: [(index: number) => string[], RegExp][] = [
+    [(index) => ["--approved-checks", v2, "--inventory-after", "journey-check"], /needs --inventory-after, --inventory-paths, --inventory-out, all three\. Missing: --inventory-paths, --inventory-out\./],
+    [(index) => ["--approved-checks", v2, "--inventory-paths", "/account", "--inventory-out", inventoryOut(index)], /Missing: --inventory-after\./],
+    [(index) => three(index), /taken only with --approved-checks/],
+    [(index) => ["--approved-checks", v2, ...three(index, "journey-check", "/account,https://evil.example/secret-7c1f")], /The inventory after the journey was refused:\n {2}- path 2 /],
+    [(index) => ["--approved-checks", v2, ...three(index, "journey-check", "/account,/account")], /a path is given more than once/],
+    [(index) => ["--approved-checks", v2, ...three(index, "journey-check", Array.from({ length: INVENTORY_LIMITS.pages + 1 }, (_, at) => `/p${at}`).join(","))], /more paths are given than the most pages \(20\)/],
+    [() => ["--approved-checks", v2, "--inventory-after", "journey-check", "--inventory-paths", "/account", "--inventory-out", there], /already there.*Nothing is written over/],
+    [() => ["--approved-checks", v2, "--inventory-after", "journey-check", "--inventory-paths", "/account", "--inventory-out", path.join(dir, "missing", "inventory.json")], /directory is not there/],
+    [(index) => ["--approved-checks", v2, ...three(index, "another-check")], /--inventory-after does not name one approved check of format version 2, and only one/],
+    [(index) => ["--approved-checks", v1, ...three(index, "old-check")], /--inventory-after does not name one approved check of format version 2, and only one/],
+  ];
+  for (const [index, [more, said]] of refusals.entries()) {
+    const outDir = path.join(dir, `refused-${index}`);
+    const refused = await exec(args(outDir, more(index)));
+    assert.equal(refused.code, 2, refused.text);
+    assert.match(refused.text, said, refused.text);
+    assert.doesNotMatch(refused.text, /evil\.example|secret-7c1f/);
+    assert.ok(!existsSync(path.join(outDir, "result.json")) && !existsSync(path.join(outDir, "remote-run.json")), String(index));
+    assert.ok(!existsSync(inventoryOut(index)), String(index));
+  }
+  assert.equal(readFileSync(there, "utf8"), "kept as it is");
+  assert.deepEqual(readdirSync(ledger), [], "a refused run was claimed");
+
+  // Nothing listens at the target: the journey cannot run to its end (or, on a machine that cannot have the
+  // browser for it, it is not started). The run is written and its status is its own; the inventory is not, and one line says so.
+  const done = await exec(args(path.join(dir, "out"), ["--approved-checks", v2, ...three(99)]));
+  assert.equal(done.code, 0, done.text);
+  assert.ok(existsSync(path.join(dir, "out", "result.json")));
+  assert.equal(done.text.match(/^No inventory was taken after the journey: .*\. Nothing was written to the inventory's file\.$/gm)?.length, 1, done.text);
+  assert.match(done.text, /^No inventory was taken after the journey: (the approved check's journey did not run to its end|the browser that can reach nothing but the target could not be had)\./m);
+  assert.ok(!existsSync(inventoryOut(99)));
+  assert.doesNotMatch(done.text, /\/account|\/checkout|journey-check/);
+});
+
 // ---- who may stand in for what carries a check out --------------------------------------
 
 test("only the engine's tests stand in for what carries a check out: every call of runRemote in the source has one argument, and nothing there writes a trusted result", () => {
@@ -856,17 +1055,17 @@ test("only the engine's tests stand in for what carries a check out: every call 
   assert.deepEqual(lines(runner, hooks), [
     "export type RemoteRunTestHooks = { standInForCheck?: CarryOutOne };",
     "export async function runRemote(options: RemoteRunOptions, forTestsOnly?: RemoteRunTestHooks): Promise<RemoteRun> {",
-    ": await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });",
+    ": await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck, afterJourney: inventoryAsked });",
   ]);
   // `runRemote` is named in three lines of the source and no more: where it is written, where the command takes
   // it in, and where the command calls it, with its options and nothing after them. Every line that so much as
   // names it is held here, so that it cannot be handed on under another name and called with a second argument.
   const namings = files.flatMap((file) => lines(file, /\brunRemote\b/).map((line) => [path.relative(src, file), line])).sort((x, y) => (x[0]! < y[0]! ? -1 : x[0]! > y[0]! ? 1 : 0));
   assert.deepEqual(namings, [
-    ["cli.ts", 'import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported } from "./remote/run.ts";'],
+    ["cli.ts", 'import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported, type InventoryNotTaken } from "./remote/run.ts";'],
     // (Since stage E2 of docs/design/RESULT-ENVELOPE.md the call also hands on whether the run signs its result,
-    // and still nothing after its options.)
-    ["cli.ts", "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });"],
+    // and since E1 the inventory after a journey, and still nothing after its options.)
+    ["cli.ts", "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}), ...(inventoryAfter === undefined ? {} : { inventoryAfter }) });"],
     [path.join("remote", "run.ts"), "export async function runRemote(options: RemoteRunOptions, forTestsOnly?: RemoteRunTestHooks): Promise<RemoteRun> {"],
   ]);
   // Outside the source one file more calls it: the demonstration against the synthetic shop, which a person runs
@@ -888,9 +1087,10 @@ test("only the engine's tests stand in for what carries a check out: every call 
   // before the run is claimed, and for the run as it starts. It builds no set itself.
   assert.deepEqual(lines(path.join(src, "cli.ts"), /authoriseBindingsOfEitherVersion|approvedSets/), [
     'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
-    "if (checksEvidence !== undefined) authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
+    // (Kept since E1, to ask of them, before the run is claimed, whether the check an inventory is to be taken after is one of them.)
+    "const checkedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
     "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",
-    "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}) });",
+    "const run = await runRemote({ run: startable, recording, manifest: targetManifest, outDir: values.out!, ...(approvedSets === undefined ? {} : { approvedSets }), ...(signResult ? { signResult } : {}), ...(inventoryAfter === undefined ? {} : { inventoryAfter }) });",
     "stated.verdict === \"errored\" && approvedSets !== undefined",
   ]);
   // Trust stays off: nothing in the source writes it on, and the run's record says false in one place.

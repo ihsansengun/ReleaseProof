@@ -46,6 +46,15 @@
  * writes that beside them as `envelope.json`: all three files, or none. It
  * contacts no server and holds no credential, and the result is no more
  * trusted for it: `verdictsTrusted` stays false.
+ *
+ * A run that is told to take a page inventory after one of its approved
+ * checks (`inventoryAfter`, off unless asked for) does one thing more, and
+ * changes no byte of the record or the result: after that check's journey
+ * has run to its end, it lists the given pages in the context the journey
+ * ran in (inventory.ts; the pages are opened where the check was carried
+ * out), and hands the list to its caller when the record and the result
+ * are written. The list is not evidence, and nothing of it reaches the
+ * record or the result.
  */
 import { trustedRoutes, type EvidenceRoute } from "../execute/kept.ts";
 import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -61,7 +70,8 @@ import { RemoteRequestRefused, unsupported } from "./request.ts";
 import { remoteResult, REMOTE_VIEWPORT, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./result.ts";
 import { makeRunKey, RemoteResultNotSigned, RunKeyNotWritten, type RunKey } from "./run-key.ts";
 import type { ApprovedChecks } from "./approved-verdict.ts";
-import { carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
+import { approvedJourney, carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
+import { afterJourneyInventory, afterJourneyProblems, type PageInventory } from "./inventory.ts";
 
 /** The longest quote of approved text a requirement may carry. */
 const MAX_QUOTE = 600;
@@ -233,7 +243,25 @@ export type RemoteRunOptions = {
    * the same bytes either way. It makes nothing trusted.
    */
   signResult?: boolean;
+  /**
+   * A page inventory after one approved check's journey (docs/check-runner.md, "After an approved journey"). Taken
+   * only with signed sets, after the check whose id is `bindingId` (one binding of format version 2, and only one,
+   * among them), of the static `paths` (no more than an inventory's most pages), in the browser context that
+   * check's journey ran in, and only if the journey ran to its end: every step done, the check verified or failed.
+   * Anything wrong with it refuses the run before anything is carried out. The check, the record and the result are
+   * what they would be without it. `taken` is told once, when the record and the result have been written: the
+   * inventory, or why there is none. It is not told if the run throws.
+   */
+  inventoryAfter?: { readonly bindingId: string; readonly paths: readonly string[]; readonly taken: (inventory: PageInventory | { readonly notTaken: InventoryNotTaken }) => void };
 };
+
+/**
+ * Why no inventory was taken after the journey. Fixed words, nothing of a page: the journey did not run to its
+ * end, the browser could not be had (nothing was asked of the target for the check), not enough of the run's time
+ * was left for it and for the checks after it, or the check was never carried out (the run's time ran out before
+ * it, or it was not reached).
+ */
+export type InventoryNotTaken = "journey-not-completed" | "browser-not-had" | "no-time-left" | "check-not-carried-out";
 
 /**
  * FOR THE ENGINE'S OWN TESTS ONLY. What carries out one approved check, in place of the one function a run
@@ -291,6 +319,18 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
     const held = heldSets(options.approvedSets, options.run);
     if ("refused" in held) throw new RemoteRequestRefused(held.refused);
     approvedSets = held.sets;
+  }
+  // A page inventory after a journey: with signed sets, after one approved check of the second format among them,
+  // of static paths. Refused before anything is carried out, as the command refuses it before the run is claimed.
+  let afterJourney: ReturnType<typeof approvedJourney>;
+  if (options.inventoryAfter !== undefined) {
+    const journey = approvedSets === undefined ? undefined : approvedJourney(approvedSets, options.inventoryAfter.bindingId);
+    const problems = [
+      ...(approvedSets === undefined ? ["an inventory after an approved check's journey is taken only in a run that is given signed sets of approved checks"] : journey === undefined ? ["the approved check an inventory is to be taken after is not one binding of format version 2, and only one, among the run's signed sets"] : []),
+      ...afterJourneyProblems(options.inventoryAfter.paths).map((problem) => `the inventory after the journey: ${problem}`),
+    ];
+    if (problems.length > 0 || journey === undefined) throw new RemoteRequestRefused(problems);
+    afterJourney = journey;
   }
   // Checked here as well as by the command, so that no caller can skip either.
   const cannot = unsupported(options.run);
@@ -402,12 +442,17 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
     results.push({ ...result, evidence: { ...result.evidence, dir: path.posix.join("scenarios", scenario.id) } });
   }
 
+  // The inventory after a journey, if one was asked for: how its pages are looked at and put together, and what
+  // the protected check said came of it. Nothing of it goes into the record or the result.
+  const inventory = afterJourney === undefined || options.inventoryAfter === undefined ? undefined : afterJourneyInventory(new URL(baseUrl).origin, options.inventoryAfter.paths, { runId: request.runId, ...afterJourney });
+  let inventoryRead: { readonly pages: readonly unknown[] } | { readonly notTaken: InventoryNotTaken } | undefined;
+  const inventoryAsked = inventory === undefined || afterJourney === undefined ? undefined : { bindingId: afterJourney.bindingId, mostMs: inventory.mostMs, paths: inventory.paths, pageLimitMs: inventory.pageLimitMs, look: inventory.look, read: (answer: typeof inventoryRead) => void (inventoryRead ??= answer) };
   // The approved checks, if the run was given signed sets: after the scenarios, one after another, within what
   // is left of the run's time. They stand beside the scenarios and change nothing of what those found.
   const approved =
     approvedSets === undefined
       ? undefined
-      : await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck });
+      : await carryOutApprovedChecks({ sets: approvedSets, run: options.run, snapshots, baseUrl, runId: request.runId, now, deadline, applicationAuthorities: options.applicationAuthorities, carryOut: forTestsOnly?.standInForCheck, afterJourney: inventoryAsked });
   if (approved?.reachedLimit) endedEarly ??= { reason: limitReached };
 
   const run: RemoteRun = {
@@ -468,6 +513,12 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
     // the run's key stays where it was written: it may have been registered already, and it says nothing.
     for (const name of names) for (const file of [unfinished(name), at(name)]) await rm(file, { force: true }).catch(() => {});
     throw error instanceof RemoteResultNotSigned ? new RemoteResultNotSigned() : new RemoteRunNotWritten();
+  }
+  // The record and the result are written: the inventory after the journey, if one was asked for, is handed over
+  // now, or why there is none. A check that was never carried out was never asked about it.
+  if (options.inventoryAfter !== undefined && inventory !== undefined) {
+    const read: typeof inventoryRead = inventoryRead;
+    options.inventoryAfter.taken(read === undefined ? { notTaken: "check-not-carried-out" } : "pages" in read ? inventory.assemble(read.pages) : { notTaken: read.notTaken });
   }
   return run;
 }

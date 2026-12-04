@@ -1772,7 +1772,34 @@ test("the runner is called by one part of the engine and by no run directly, and
     "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;",
     "function countable(sets: ApprovedSets, records: readonly CheckRecord[]): ApprovedChecks | undefined {",
     "const records: CheckRecord[] = [];",
+    // (And, for a run told to take an inventory after one check's journey, how long the checks after it may take:
+    // the inventory leaves them that, so that each is given the time it would have been given without it.)
+    "const reserve = planned.slice(planned.indexOf(binding) + 1).reduce((sum, later) => sum + defaultLimitMs(later) + PAST_A_CHECK_MS, 0);",
     "limitMs: Math.max(1, Math.min(defaultLimitMs(binding), left)),",
     "const kept: CheckRecord[] = [];",
+  ]);
+  // The looking that `lookAtPage` does is done in one other place: in the context an approved check's journey ran
+  // in, after its record is made, by the hook a check is given for the inventory after its journey. The runner
+  // names it in these lines and no others: `lookAtPage` itself, and the hook, which is handed a way to look at a
+  // page there and never the context.
+  const runnerText = (await readFile(runner, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(runnerText.split("\n").map((line) => line.trim()).filter((line) => /\blookedAt\b|\bafterJourney\b|\bhook\(/.test(line)), [
+    "readonly afterJourney?: (record: CheckRecord, lookHere: <T>(path: string, limitMs: number, look: (page: PageLooked) => Promise<T>) => ReturnType<typeof lookAtPage<T>>) => Promise<void>;",
+    "if (options.afterJourney === undefined) {",
+    "if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === \"verified\" || made.outcome === \"failed\")) {",
+    "const [hook, released] = [options.afterJourney, options.released];",
+    ".then(() => hook(made, (path, limitMs, look) => lookedAt({ journey }, { released, baseUrl: options.baseUrl, path, limitMs }, look)))",
+    "return lookedAt({ browser: options.browser }, options, look);",
+    "async function lookedAt<T>(",
+  ]);
+  // And that hook is given by one part of the engine: the protected check, for the inventory after a journey. No
+  // other file of the source names it as the runner's option. (approved-run.ts and run.ts name the protected
+  // check's option of that name, which the protected check's own test holds.)
+  const protectedText = (await readFile(path.join(src, "remote", "protected-check.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(protectedText.split("\n").map((line) => line.trim()).filter((line) => /lookAtPage\(|lookHere\b|afterJourney: hook/.test(line)), [
+    ": async (record, lookHere) => {",
+    "await inventory.read(afterJourney.paths, afterJourney.pageLimitMs, performance.now() + totalMs, (path, limitMs) => lookHere(path, limitMs, afterJourney.look));",
+    "const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released, ...(hook === undefined ? {} : { afterJourney: hook }) });",
+    "await reader.read(options.paths, options.pageLimitMs, until, (path, limitMs) => lookAtPage({ browser, released: held.released, baseUrl: options.baseUrl, path, limitMs }, look));",
   ]);
 });

@@ -541,8 +541,9 @@ person or by a program. No model is involved in taking it.
 
 **What it is not.** It is not evidence and it establishes nothing. No check
 is carried out, nothing is compared, and no verdict, record or result comes
-of it. No run takes one: the command does, and a test holds that nothing
-else in the engine's source uses it. A remote run reports
+of it. No run takes one unless it is told to take one after an approved
+check's journey (below): otherwise the command does, and a test holds that
+nothing else in the engine's source uses it. A remote run reports
 `verdictsTrusted: false` exactly as before. An inventory is signed by
 nobody; its `sha256` says that two inventories hold the same things and
 nothing about where one came from. What it says is what a page said when it
@@ -568,7 +569,7 @@ was looked at, and a page can say anything.
   error of its own or never comes to rest. A request to another host is
   blocked, as for a check; the page is still read, and its entry says it was
   kept from something (`otherHostBlocked`). Each page is opened in a browser
-  context of its own, and what one page does is not held against another,
+  context of its own (after an approved journey, in that journey's: below), and what one page does is not held against another,
   with one exception: what was refused on the way is counted when a page
   has been closed, and something a page sends late, as it is left, can be
   counted after that. It is then held against the page that follows, which
@@ -708,7 +709,7 @@ was looked at, and a page can say anything.
   hex digits), or a token parted by spaces, passes it in pieces, with its
   numerals written as `#`; and a token of letters alone is a word to it.
   Pages are opened without a session, which is where such secrets are
-  usually shown.
+  usually shown (but see "After an approved journey", below).
 - A form answers for a property with whatever field of its own bears that
   name. The inventory's own reading does not ask elements for their
   properties, so such a page is read; an element inside a form whose
@@ -716,8 +717,9 @@ was looked at, and a page can say anything.
   out (`truncated`). Two names, `getAttribute` and `hasAttribute`, stop the
   finder itself, which is the browser library's: such a page is not taken
   (`engine-error`), as a check on it would say nothing.
-- Pages are opened with nothing stored and no setup: a page that needs a
-  signed-in session shows what it shows without one. They are opened with
+- Pages are opened with nothing stored and no setup (other than after an
+  approved journey, below): a page that needs a signed-in session shows
+  what it shows without one. They are opened with
   the browser's own language and time zone, not with a binding's.
 - The words near an element are chosen by simple rules (a label, what
   stands before it, its row and column, the heading above). A hostile page
@@ -728,6 +730,49 @@ was looked at, and a page can say anything.
   and nothing of a page: counts, the engine's fixed words and the hash.
 - It was built and tested against stand-in pages made for its tests. It has
   not been used on a real application.
+
+### After an approved journey
+
+`releaseproof run-remote ... --approved-checks <file> --inventory-after <check id>
+--inventory-paths /account,/checkout --inventory-out <file>`: all three or
+none, and only with `--approved-checks`. Anything wrong with them (an id
+that is not exactly one check of format version 2 among the run's verified
+signed sets, a path the rule above refuses, more than 20 paths, an output
+file that is there already) refuses the run before it is claimed.
+
+**What it is.** The same inventory of the given pages, taken after one
+approved check's journey **in the isolated browser context that check ran
+in**, with its cookies and storage, and **only if the journey ran to its
+end**: every step done, and the check verified or failed. The file (new,
+mode 0600) is a page inventory with `afterJourney: { runId, bindingId,
+bindingSha256 }` added. Nothing of what the check came to (outcome,
+observed or expected value), of its fixture, or of what it typed is in it.
+Where the journey did not run to its end, the browser could not be had, or
+too little of the run's time was left, no file is written and one line says
+why; the exit status and the result are the run's.
+
+**What it changes of the check: nothing.** Its record, network counts, time
+limit and the result are what they would be without it, and tests hold
+that. Each page is held as above (a write is held and not sent and ends
+that page; other hosts are blocked; nothing is pressed or typed), and
+counted apart from the check: the check's counts are taken before the first
+page is opened, once everything it sent is accounted for and the checkpoint
+has counted nothing for a second. (A request sent for the check later than
+that would be counted against the inventory's first page instead; nothing
+reaches the application either way.) The pages share the journey's cookies
+and storage with each other.
+
+**It is not evidence, and it is bound by its hash**, taken under a first
+member of its own, `releaseproof-page-inventory-v2`, with the run, the
+check's id and the check's hash; an inventory without `afterJourney` is
+hashed as before, byte for byte. `draft-checks` carries `afterJourney` into
+its set as information only (`inventoryTakenAfterJourney`); what is
+suggested does not depend on it. An approval of paid drafting binds the
+inventory's SHA-256, which covers the journey.
+
+Pages behind a sign-in can show the synthetic fixture customer's details as
+nearby text; whether such an inventory may go to a paid model is the
+owner's open decision D1, and it is not decided here.
 
 ## Drafted checks (suggestions, not approvals)
 

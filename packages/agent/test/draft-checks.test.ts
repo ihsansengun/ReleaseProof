@@ -747,6 +747,32 @@ test("the same input gives the same set, whatever sequence a reply has, and the 
   assert.equal(new Set([hash, ...others.map(draftInputSha256)]).size, others.length + 1);
 });
 
+test("an inventory taken after an approved journey is drafted from as any other: what it was taken after is carried into the set as information, and nothing is suggested otherwise for it", async () => {
+  const journey = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
+  const after: DraftInventory = assembled(plainInventory.origin, PLAIN_PAGE, INVENTORY_LIMITS.totalBytes, journey);
+  assert.ok(DraftInventory.safeParse(after).success);
+  // The input of an inventory that was not is hashed as it was before E1 (commit 8c40c11), byte for byte.
+  assert.equal(plainInventory.sha256, "86ab3af1afd1f12791754d085d17dce613525473c0db2d7ac92ff7bf5a38e156");
+  assert.equal(draftInputSha256(inputOf(TEXT, plainInventory)), "27df11db9ee626a124f89efb1cea3de2e3812c36dec939c34df557c69bd141b4");
+  const entries = [sound(1), sound(3, { observation: CLOSED, steps: [{ kind: "see", ...OPEN, value: { from: "quote", number: 1 } }] }), sound(5, { id: "worse" })];
+  for (const proposer of [() => new RulesProposer(), () => recorded(entries, [{ line: 5, reason: "no-element", note: "None." }])]) {
+    const plain = await drafted(inputOf(TEXT, plainInventory), proposer());
+    const taken = await drafted(inputOf(TEXT, after), proposer());
+    // The same suggestions, reasons and counts; the input's hash, which covers the inventory, and the one field that says what it was taken after differ.
+    const { inputSha256, inventoryTakenAfterJourney, ...rest } = taken;
+    const { inputSha256: plainSha256, ...plainRest } = plain;
+    assert.deepEqual(rest, plainRest);
+    assert.deepEqual(inventoryTakenAfterJourney, journey);
+    assert.equal("inventoryTakenAfterJourney" in plain, false);
+    assert.notEqual(inputSha256, plainSha256);
+    assert.equal(inputSha256, draftInputSha256(inputOf(TEXT, after)));
+  }
+  // Only those three fields, each of its own shape: anything more, or a field of another shape, is not an inventory to draft from.
+  for (const odd of [{ ...journey, outcome: "verified" }, { ...journey, runId: "run-1" }, { ...journey, bindingId: "a b" }, { ...journey, bindingSha256: "B".repeat(64) }, { runId: journey.runId, bindingId: journey.bindingId }]) {
+    assert.equal(DraftInventory.safeParse({ ...after, afterJourney: odd }).success, false, JSON.stringify(odd));
+  }
+});
+
 test("what cannot be drafted from is refused before a proposer is asked, and a proposer that costs money is never asked", async () => {
   const input = inputOf(TEXT, plainInventory);
   let asked = 0;
@@ -936,6 +962,41 @@ test("the command writes a set of suggestions from files, prints counts and hash
       assert.equal(run.status, 2, args.join(" "));
       assert.match(run.stderr, said, args.join(" "));
       assert.ok(!existsSync(third), args.join(" "));
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the command drafts from an inventory taken after an approved journey, says so by the check's hash alone, and refuses one whose journey was changed after it was taken", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "rp-draft-after-"));
+  try {
+    const journey = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
+    const after = assembled(dogfoodInventory.origin, dogfoodInventory.pages as InventoryPage[], INVENTORY_LIMITS.totalBytes, journey);
+    const file = (name: string, content: string) => (writeFileSync(path.join(directory, name), content), path.join(directory, name));
+    const criteria = file("criteria.md", DOGFOOD);
+    const common = ["--criteria", criteria, "--revision", "revision-1", "--proposer", "rules"];
+    const plainOut = path.join(directory, "plain.json");
+    const afterOut = path.join(directory, "after.json");
+    assert.equal(cli(...common, "--inventory", file("plain.json.in", JSON.stringify(dogfoodInventory)), "--out", plainOut).status, 0);
+    const done = cli(...common, "--inventory", file("after.json.in", JSON.stringify(after)), "--out", afterOut);
+    assert.equal(done.status, 0, done.stderr);
+    const [plain, set] = [JSON.parse(readFileSync(plainOut, "utf8")) as DraftSet, JSON.parse(readFileSync(afterOut, "utf8")) as DraftSet];
+    assert.deepEqual(set.inventoryTakenAfterJourney, journey);
+    const { inputSha256: _one, inventoryTakenAfterJourney: _journey, ...rest } = set;
+    const { inputSha256: _other, ...plainRest } = plain;
+    assert.deepEqual(rest, plainRest);
+    // Printed: the inventory's hash, which covers the journey, and the check's hash. Not the check's id, and not the run.
+    assert.ok(done.stdout.includes(after.sha256));
+    assert.match(done.stdout, new RegExp(`^The inventory was taken after an approved check's journey \\(that check's sha256 ${journey.bindingSha256}\\): information only, and nothing was suggested otherwise for it\\.$`, "m"));
+    assert.ok(!`${done.stdout}${done.stderr}`.includes(journey.bindingId) && !`${done.stdout}${done.stderr}`.includes(journey.runId));
+    // What it was taken after is in its hash: changed afterwards, or taken out, and the inventory is refused, before anything is written.
+    for (const [name, changed] of [["other-check.json", { ...after, afterJourney: { ...journey, bindingId: "second-journey" } }], ["other-run.json", { ...after, afterJourney: { ...journey, runId: "a0000000-0000-4000-8000-000000000442" } }], ["none.json", { ...after, afterJourney: undefined }]] as const) {
+      const third = path.join(directory, `third-${name}`);
+      const refused = cli(...common, "--inventory", file(name, JSON.stringify(changed)), "--out", third);
+      assert.equal(refused.status, 2, name);
+      assert.match(refused.stderr, /its shape or its hash does not hold/, name);
+      assert.ok(!existsSync(third), name);
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

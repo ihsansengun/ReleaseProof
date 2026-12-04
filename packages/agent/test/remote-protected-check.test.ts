@@ -22,7 +22,8 @@ import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, UNVERIFIED_REASONS } from "../src/remote/check.ts";
 import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
-import { carryOutProtectedCheck, notAccounted, type NetworkCounts, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
+import { carryOutProtectedCheck, notAccounted, type NetworkCounts, type ProtectedCheckOptions, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
+import { afterJourneyInventory, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 
 const can = namespaceCommand() !== undefined;
@@ -152,6 +153,48 @@ function holdsNothingOfARequest(record: ProtectedCheckRecord, baseUrl: string) {
   assert.deepEqual(Object.keys(record).filter((key) => !["bindingId", "bindingSha256", "outcome", "reason", "refused", "contradictionSeen", "expected", "observedValue", "finalReadings", "stepsDone", "writesCounted", "requestsSeen", "readsGivenUp", "lastWriteAfterMs", "durationMs", "network"].includes(key)), []);
   if (record.network) assert.deepEqual(Object.keys(record.network).sort(), [...CHECKPOINT_OUTCOMES].sort());
 }
+
+// ---- a page inventory after the journey ----------------------------------------
+
+/** What the inventory after the journey is told came of it. */
+type InventoryAnswer = Parameters<NonNullable<ProtectedCheckOptions["afterJourney"]>["read"]>[0];
+/**
+ * The check, with an inventory of `paths` asked for after its journey, looked at and put together by the
+ * inventory's own functions (as a run does): the record, every answer the inventory was given, and the inventory.
+ */
+async function carryWithInventory(baseUrl: string, paths: string[], change: Record<string, unknown> = {}, runId = "run-1") {
+  const answers: InventoryAnswer[] = [];
+  const inventory = afterJourneyInventory(baseUrl, paths, { runId, bindingId: "balance-after-purchase", bindingSha256: "b".repeat(64) });
+  const record = await carryOutProtectedCheck({ baseUrl, runId, ...bound(change), afterJourney: { paths: inventory.paths, pageLimitMs: inventory.pageLimitMs, totalLimitMs: () => inventory.mostMs, look: inventory.look, read: (answer) => void answers.push(answer) } });
+  const answer = answers[0];
+  return { record, answers, taken: answer !== undefined && "pages" in answer ? inventory.assemble(answer.pages) : undefined };
+}
+/** A record, without what differs from one carrying out to the next by time alone: how long things took, and the browser's own asking after its maker's services. */
+const untimed = (record: ProtectedCheckRecord) => {
+  const { durationMs: _took, lastWriteAfterMs: _last, finalReadings, network, ...rest } = record;
+  return { ...rest, finalReadings: finalReadings.map(({ afterMs: _at, ...reading }) => reading), network: network === undefined ? undefined : { ...network, "refused-browser-own": 0 } };
+};
+/**
+ * The stand-in application, with a purchase that also hands the browser a cookie, and a receipt page that
+ * thanks a browser holding it and asks any other to sign in: what a page behind a sign-in is to a journey.
+ */
+const withReceipt = (more: Extra = {}): Extra => ({
+  ...more,
+  more: (key, request, response, ledger) => {
+    if (key === `POST /${TOKEN}/purchase`) {
+      (more.purchase ?? ((held) => void ((held.balance += 100), (held.count += 1))))(ledger);
+      response.writeHead(200, { "content-type": "application/json", "set-cookie": "bought=yes; Path=/; HttpOnly; SameSite=Strict" }).end('{"ok":true}');
+      return true;
+    }
+    if (key === `GET /${TOKEN}/receipt`) {
+      const bought = /(^|;\s*)bought=yes(;|$)/.test(request.headers.cookie ?? "");
+      response.writeHead(200, { "content-type": "text/html" }).end(`<html><head><title>Receipt</title></head><body>${bought ? '<p data-testid="thanks">Thank you for your order</p>' : '<p data-testid="sign-in">Please sign in</p>'}</body></html>`);
+      return true;
+    }
+    return more.more?.(key, request, response, ledger) ?? false;
+  },
+});
+const listedOn = (page: InventoryPage) => page.elements.map((element) => (element.locator.by === "testid" ? `testid:${element.locator.value}` : `${element.locator.role}:${element.locator.name}`));
 
 // ---- in the protected browser --------------------------------------------------
 
@@ -746,6 +789,132 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     }
   });
 
+  test("an inventory after the journey changes nothing of the check, and its pages are opened in the context the journey ran in", async () => {
+    const plain = await app(withReceipt());
+    let without: ProtectedCheckRecord;
+    try {
+      without = await carry(plain.baseUrl);
+    } finally {
+      await close(plain.server);
+    }
+    const { baseUrl, server, ledger } = await app(withReceipt());
+    try {
+      const { record, answers, taken } = await carryWithInventory(baseUrl, [`/${TOKEN}/receipt`]);
+      // The check: verified, as without it, and its record the same in everything but how long things took.
+      assert.equal(without.outcome, "verified", JSON.stringify(without));
+      assert.deepEqual(untimed(record), untimed(without));
+      assert.equal(ledger.count, 1);
+      // The check's counts are its own: what the checkpoint forwarded for it is what the application received
+      // before the inventory's page, which is not among them.
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+      assert.equal(record.network!.forwarded, ledger.requests.filter((line) => !line.includes("/receipt")).length);
+      holdsNothingOfARequest(record, baseUrl);
+      // The inventory: told once, one page, taken in the journey's context, where the purchase's cookie is.
+      assert.equal(answers.length, 1, JSON.stringify(answers));
+      assert.ok(taken, JSON.stringify(answers));
+      assert.deepEqual(taken.pages.map((page) => [page.path, page.notTaken]), [[`/${TOKEN}/receipt`, undefined]]);
+      assert.deepEqual(listedOn(taken.pages[0]!), ["testid:thanks"]);
+      assert.equal(taken.pages[0]!.title, "Receipt");
+      // Asked of the application for it: the page, once, with a plain read, after everything of the check's.
+      assert.deepEqual(ledger.requests.filter((line) => line.includes("/receipt")), [`GET /${TOKEN}/receipt`]);
+      assert.equal(ledger.requests.at(-1), `GET /${TOKEN}/receipt`);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("a write on a page of the inventory is held and not sent, and ends that page alone: the check and the other pages are as they would be", async () => {
+    let written = 0;
+    const { baseUrl, server, ledger } = await app(
+      withReceipt({
+        more: (key, _request, response) => {
+          if (key === `GET /${TOKEN}/writes`) return (response.writeHead(200, { "content-type": "text/html" }).end(`<html><body><p data-testid="shown">words</p><script>fetch('/${TOKEN}/changed', { method: 'POST', body: 'x' })</script></body></html>`), true);
+          if (key === `POST /${TOKEN}/changed`) return ((written += 1), response.writeHead(204).end(), true);
+          return false;
+        },
+      }),
+    );
+    try {
+      const { record, taken } = await carryWithInventory(baseUrl, [`/${TOKEN}/writes`, `/${TOKEN}/receipt`]);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+      assert.ok(taken);
+      assert.deepEqual(taken.pages.map((page) => [page.path, page.notTaken]), [[`/${TOKEN}/writes`, "uncounted-write"], [`/${TOKEN}/receipt`, undefined]]);
+      assert.deepEqual([taken.pages[0]!.elements, taken.pages[0]!.title], [[], ""]);
+      assert.deepEqual(listedOn(taken.pages[1]!), ["testid:thanks"]);
+      // The application heard of no write but the check's own purchase.
+      assert.equal(written, 0);
+      assert.deepEqual(ledger.requests.filter((line) => !line.startsWith("GET ")), [`POST /${TOKEN}/purchase`]);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("a journey that did not run to its end has no inventory, and nothing of one is asked of the application; one that ran to its end and failed has one, and is failed as before", async () => {
+    // Stopped by an unmet condition: not every step was done.
+    const unmet = await app(withReceipt());
+    try {
+      const { record, answers, taken } = await carryWithInventory(unmet.baseUrl, [`/${TOKEN}/receipt`], { steps: [see("count", "7")] });
+      assert.deepEqual([record.outcome, record.reason], ["unverified", "condition-not-met"], JSON.stringify(record));
+      assert.deepEqual(answers, [{ notTaken: "journey-not-completed" }]);
+      assert.equal(taken, undefined);
+      assert.deepEqual(unmet.ledger.requests.filter((line) => line.includes("/receipt")), []);
+    } finally {
+      await close(unmet.server);
+    }
+    // Every step done, and the application does not do what the criteria say: the journey ran to its end.
+    const failing = await app(withReceipt({ purchase: (held) => void (held.count += 1) }));
+    try {
+      const { record, answers, taken } = await carryWithInventory(failing.baseUrl, [`/${TOKEN}/receipt`]);
+      assert.equal(record.outcome, "failed", JSON.stringify(record));
+      assert.equal(record.contradictionSeen, true);
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+      assert.equal(answers.length, 1);
+      assert.ok(taken, JSON.stringify(answers));
+      assert.deepEqual(listedOn(taken.pages[0]!), ["testid:thanks"]);
+    } finally {
+      await close(failing.server);
+    }
+  });
+
+  test("what the checkpoint refuses while a page of the inventory is open is counted against that page, and never against the check", async () => {
+    // The page has the browser load another page ahead of time, unseen by the engine: refused at the checkpoint,
+    // as it is for a check (above). Here it comes after the check's record was made and its counts taken.
+    const ahead = `<script type="speculationrules">{"prerender":[{"urls":["/${TOKEN}/ahead"]}],"prefetch":[{"urls":["/${TOKEN}/ahead-too"]}]}</script>`;
+    const { baseUrl, server, ledger } = await app(
+      withReceipt({
+        more: (key, _request, response) => {
+          if (key !== `GET /${TOKEN}/loads-ahead`) return false;
+          return (response.writeHead(200, { "content-type": "text/html" }).end(`<html><body><p data-testid="shown">words</p>${ahead}</body></html>`), true);
+        },
+      }),
+    );
+    try {
+      const { record, taken } = await carryWithInventory(baseUrl, [`/${TOKEN}/receipt`, `/${TOKEN}/loads-ahead`]);
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual(butOrdinary(record.network!), NONE);
+      assert.ok(taken);
+      assert.deepEqual(taken.pages.map((page) => [page.path, page.notTaken]), [[`/${TOKEN}/receipt`, undefined], [`/${TOKEN}/loads-ahead`, "request-not-accounted"]]);
+      assert.deepEqual(ledger.requests.filter((line) => line.includes("ahead")), [`GET /${TOKEN}/loads-ahead`]);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("an inventory that is given no time opens no page, and the check is as it would be", async () => {
+    const { baseUrl, server, ledger } = await app(withReceipt());
+    try {
+      const answers: InventoryAnswer[] = [];
+      const inventory = afterJourneyInventory(baseUrl, [`/${TOKEN}/receipt`], { runId: "run-1", bindingId: "balance-after-purchase", bindingSha256: "b".repeat(64) });
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-1", ...bound(), afterJourney: { paths: inventory.paths, pageLimitMs: inventory.pageLimitMs, look: inventory.look, totalLimitMs: () => 0, read: (answer) => void answers.push(answer) } });
+      assert.equal(record.outcome, "verified", JSON.stringify(record));
+      assert.deepEqual(answers, [{ notTaken: "no-time-left" }]);
+      assert.deepEqual(ledger.requests.filter((line) => line.includes("/receipt")), []);
+    } finally {
+      await close(server);
+    }
+  });
+
   test("a check that says nothing for a reason of its own keeps that reason", async () => {
     const { baseUrl, server } = await app();
     try {
@@ -789,6 +958,19 @@ describe("where the protected browser cannot be had, the check says nothing and 
       await pause(300);
       assert.equal(started(), processes, "a process was left behind");
       assert.equal(leftBehind().length, written, "something written was left behind");
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("an inventory after the journey is not taken either: it is told the browser could not be had, and nothing is asked", async () => {
+    const { baseUrl, server, ledger } = await app(withReceipt());
+    try {
+      const { record, answers, taken } = await without(() => carryWithInventory(baseUrl, [`/${TOKEN}/receipt`]));
+      assert.deepEqual([record.outcome, record.reason], ["unverified", "browser-not-had"], JSON.stringify(record));
+      assert.deepEqual(answers, [{ notTaken: "browser-not-had" }]);
+      assert.equal(taken, undefined);
+      assert.deepEqual(ledger.requests, []);
     } finally {
       await close(server);
     }
@@ -961,7 +1143,11 @@ test("the protected check is called in one place, for the approved checks of a r
         'import { carryOutProtectedCheck, type ProtectedCheckOptions } from "./protected-check.ts";',
         "export type CarryOutOne = (options: ProtectedCheckOptions) => Promise<CheckRecord>;",
         'readonly applicationAuthorities?: ProtectedCheckOptions["applicationAuthorities"];',
+        // (And, for a run told to take an inventory after one check's journey, the protected check's option for it,
+        // which it hands to that one check alone.)
+        'readonly afterJourney?: { readonly bindingId: string; readonly mostMs: number } & Omit<NonNullable<ProtectedCheckOptions["afterJourney"]>, "totalLimitMs">;',
         "const carryOut = of.carryOut ?? carryOutProtectedCheck;",
+        'let afterJourney: ProtectedCheckOptions["afterJourney"];',
       ]);
     }
     // And by the page inventory, which looks at pages in that browser and carries no check out: every line of
@@ -973,6 +1159,9 @@ test("the protected check is called in one place, for the approved checks of a r
         'import { readPagesProtected, type ProtectedRefusal } from "./protected-check.ts";',
         'export type InventoryRefused = { refused: "input-not-accepted"; problems: string[] } | { refused: ProtectedRefusal };',
         "const read = await readPagesProtected({ baseUrl: input.origin, paths, pageLimitMs: INVENTORY_LIMITS.pageMs, totalLimitMs }, (page) => takePage(page, input.maxElementsPerPage));",
+        // (The shape of what it reads, named once, for the pages of an inventory after a journey too: those are
+        // opened by the protected check itself, for the one check a run is told to take an inventory after.)
+        'type PagesRead = Extract<Awaited<ReturnType<typeof readPagesProtected<Taken>>>, { pages: unknown }>["pages"];',
       ]);
     }
     // The demonstration is that one file, by its whole path, and no other of its name.

@@ -8,19 +8,22 @@
 // application: there is no other browser for an approved check.
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { promisify } from "node:util";
 import { authoriseForExecution, memoryLedger, scopeSha256, signedStatement, type TrustedKeys } from "../src/remote/authority.ts";
 import { signedBindingStatement } from "../src/remote/binding.ts";
 import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
+import { pageInventorySha256, type PageInventory } from "../src/remote/inventory.ts";
 import { namespaceCommand } from "../src/remote/isolated.ts";
 import { admitRemoteRun, sha256Hex } from "../src/remote/request.ts";
 import type { RemoteResult } from "../src/remote/result.ts";
-import { RemoteRecording, runRemote } from "../src/remote/run.ts";
+import { RemoteRecording, runRemote, type InventoryNotTaken } from "../src/remote/run.ts";
 
 const can = namespaceCommand() !== undefined;
 const required = process.env.RELEASEPROOF_REQUIRE_ISOLATION === "1";
@@ -216,5 +219,116 @@ test("a remote run carries its approved checks out for real, after its scenarios
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+});
+
+// ---- a page inventory after an approved check's journey ---------------------------------
+
+/** A run of the two checks above against `baseUrl`, signed here: the request, its approvals and the signed set, as files are made of them. */
+function signedRun(baseUrl: string, now: Date) {
+  const raw = {
+    requestVersion: 1,
+    runId: RUN,
+    workspaceId: WORKSPACE,
+    projectId: PROJECT,
+    target: { baseUrl: `${baseUrl}/`, allowedHosts: [new URL(baseUrl).host] },
+    criteria: [snapshotOf(RULES), snapshotOf(JOURNEY)],
+    limits: { maxUsd: 0, maxScenarios: 5, maxMinutes: 10 },
+  };
+  const common = (snapshot: { id: string; sha256: string }) => ({ keyId: KEY_ID, workspaceId: WORKSPACE, projectId: PROJECT, runId: RUN, targetOrigin: new URL(baseUrl).origin, scopeSha256: scopeSha256(raw as never), snapshotId: snapshot.id, snapshotSha256: snapshot.sha256, issuedAt: new Date(now.getTime() - 60_000).toISOString(), expiresAt: new Date(now.getTime() + 3_600_000).toISOString() });
+  const approvals = raw.criteria.map((snapshot) => {
+    const statement = { approvalVersion: 1 as const, ...common(snapshot), approvedBy: snapshot.approvedBy, approvedAt: snapshot.approvedAt };
+    return { ...statement, signature: signed(signedStatement(statement)) };
+  });
+  const bindings = [bound("first-journey"), bound("second-journey")];
+  const statement = { bindingApprovalVersion: 1 as const, ...common(snapshotOf(JOURNEY)), bindingFormatVersion: 2, bindingCount: 2, bindingsSha256: bindingsV2Sha256(bindings), approvedBy: "owner-a@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z" };
+  const checks = { statements: [{ ...statement, signature: signed(signedBindingStatement(statement)) }], bindings };
+  return { raw, approvals, bindings, checks };
+}
+/** A run's result and record, without what differs from one run to the next by time alone, and with the stand-in's port, which is another each time, as one word. */
+const timeless = (dir: string, baseUrl: string) => ["result.json", "remote-run.json"].map((name) => JSON.stringify(JSON.parse(readFileSync(path.join(dir, name), "utf8")), (key, value) => (/^(durationMs|atMs|startedAt|finishedAt|endedAt|at)$/.test(key) ? "(time)" : value), 2).replaceAll(new URL(baseUrl).host, "(target)")).join("\n");
+
+test("an inventory after an approved check's journey is taken in that journey's context and written by the command, bound to the run and the check, with none of what the check came to; the result is the same with it and without it", { timeout: 480_000 }, async () => {
+  const dir = mkdtempSync(path.join(ownTemporary, "inventory-"));
+  const servers: Server[] = [];
+  try {
+    // Without it: as the run is carried out today.
+    const plain = await app();
+    servers.push(plain.server);
+    const now = new Date();
+    const plainRun = signedRun(plain.baseUrl, now);
+    const run = authoriseForExecution(admitRemoteRun(plainRun.raw, now, { allowLocalTarget: true }), plainRun.approvals, trusted, { expected: { runId: RUN, workspaceId: WORKSPACE, projectId: PROJECT }, ledger: memoryLedger(), now });
+    const plainOut = path.join(dir, "plain");
+    await runRemote({ run, recording, outDir: plainOut, approvedSets: authoriseBindingsOfEitherVersion(run, plainRun.checks, trusted, now) });
+
+    // With it, by the command, after the first check: the journey that buys.
+    const shop = await app();
+    servers.push(shop.server);
+    const made = signedRun(shop.baseUrl, now);
+    const file = (name: string, value: unknown) => (writeFileSync(path.join(dir, name), JSON.stringify(value)), path.join(dir, name));
+    const inventoryFile = path.join(dir, "inventory.json");
+    const withOut = path.join(dir, "with");
+    const ledger = mkdtempSync(path.join(dir, "ledger-"));
+    const argv = [
+      "--import", "tsx", path.resolve(import.meta.dirname, "../src/cli.ts"), "run-remote", file("request.json", made.raw),
+      "--approvals", file("approvals.json", made.approvals),
+      "--authority-keys", file("keys.json", { keys: [{ keyId: KEY_ID, publicKeyPem: controlPlane.publicKey.export({ type: "spki", format: "pem" }).toString() }] }),
+      "--expect-run", RUN, "--expect-workspace", WORKSPACE, "--expect-project", PROJECT,
+      "--ledger", ledger, "--recording", file("recording.json", recording), "--out", withOut, "--allow-local-target",
+      "--approved-checks", file("checks.json", made.checks),
+      "--inventory-after", "first-journey", "--inventory-paths", "/journey/account,/journey/buy", "--inventory-out", inventoryFile,
+    ];
+    const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", TMPDIR: ownTemporary, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? "" };
+    const done = await promisify(execFile)(process.execPath, argv, { env, cwd: path.resolve(import.meta.dirname, "..") }).then(
+      (ran) => ({ code: 0, text: ran.stdout + ran.stderr }),
+      (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, text: error.stdout + error.stderr }),
+    );
+    assert.equal(done.code, 0, done.text);
+    // The record and the result: the same as without it, but for how long things took.
+    assert.equal(timeless(withOut, shop.baseUrl), timeless(plainOut, plain.baseUrl));
+
+    if (can) {
+      // The application took one purchase, the first check's, and was asked for the two pages once each, after it.
+      const purchase = shop.requests.indexOf("POST /journey/purchase");
+      assert.equal(shop.requests.filter((request) => request === "POST /journey/purchase").length, 1);
+      const pagesAfter = shop.requests.slice(purchase);
+      assert.ok(pagesAfter.includes("GET /journey/account") && pagesAfter.includes("GET /journey/buy"));
+      // The file: an inventory and what it was taken after, readable by its owner alone, bound by its hash.
+      const text = readFileSync(inventoryFile, "utf8");
+      assert.equal(statSync(inventoryFile).mode & 0o777, 0o600);
+      const inventory = JSON.parse(text) as PageInventory;
+      assert.deepEqual(Object.keys(inventory), ["origin", "afterJourney", "pages", "sha256"]);
+      assert.deepEqual(inventory.afterJourney, { runId: RUN, bindingId: "first-journey", bindingSha256: bindingV2Sha256(made.bindings[0]!) });
+      assert.equal(inventory.origin, new URL(shop.baseUrl).origin);
+      assert.equal(inventory.sha256, pageInventorySha256(inventory));
+      // Taken after the purchase, in its context: the balance and the count are there, as numbers, written as signs.
+      const listed = inventory.pages.map((page) => [page.path, page.notTaken, page.elements.map((element) => (element.locator.by === "testid" ? `testid:${element.locator.value}` : `${element.locator.role}:${element.locator.name}`))]);
+      assert.deepEqual(listed, [["/journey/account", undefined, ["testid:balance", "testid:count"]], ["/journey/buy", undefined, ["button:Buy"]]]);
+      // None of what the check came to, expected, read or typed: no outcome, no value, no expected value, no key.
+      assert.doesNotMatch(JSON.stringify({ ...inventory, sha256: "" }), /\b100\b|verified|failed|outcome|observed|expected|fixture|typed|value shown/);
+      assert.ok(inventory.pages.every((page) => !/\d/.test(page.title + page.elements.map((element) => element.nearbyText).join(""))), text);
+      // What is printed: counts, fixed words and the hash.
+      assert.match(done.text, /^Inventory of 2 pages, taken after the approved check's journey, in the context it ran in, with no model\. It is not evidence and establishes nothing\.$/m);
+      assert.match(done.text, new RegExp(`^inventory sha256 ${inventory.sha256}$`, "m"));
+      assert.doesNotMatch(done.text, /\/journey\/|first-journey/);
+    } else {
+      assert.match(done.text, /^No inventory was taken after the journey: the browser that can reach nothing but the target could not be had\. Nothing was written to the inventory's file\.$/m);
+      assert.ok(!existsSync(inventoryFile));
+      assert.deepEqual(shop.requests.filter((request) => request.includes("/journey/")), []);
+    }
+
+    // After the second check, whose journey finds a purchase already made and does not run to its end: no inventory, and the result is the same.
+    const again = await app();
+    servers.push(again.server);
+    const second = signedRun(again.baseUrl, now);
+    const secondRun = authoriseForExecution(admitRemoteRun(second.raw, now, { allowLocalTarget: true }), second.approvals, trusted, { expected: { runId: RUN, workspaceId: WORKSPACE, projectId: PROJECT }, ledger: memoryLedger(), now });
+    const handed: (PageInventory | { readonly notTaken: InventoryNotTaken })[] = [];
+    const secondOut = path.join(dir, "second");
+    await runRemote({ run: secondRun, recording, outDir: secondOut, approvedSets: authoriseBindingsOfEitherVersion(secondRun, second.checks, trusted, now), inventoryAfter: { bindingId: "second-journey", paths: ["/journey/account"], taken: (taken) => void handed.push(taken) } });
+    assert.deepEqual(handed, [{ notTaken: can ? "journey-not-completed" : "browser-not-had" }]);
+    assert.equal(timeless(secondOut, again.baseUrl), timeless(plainOut, plain.baseUrl));
+    assert.equal(again.requests.filter((request) => request === "GET /journey/account").length, plain.requests.filter((request) => request === "GET /journey/account").length);
+  } finally {
+    for (const server of servers) (server.closeAllConnections(), server.close());
   }
 });
