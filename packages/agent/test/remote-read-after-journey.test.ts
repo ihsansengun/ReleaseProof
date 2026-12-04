@@ -132,9 +132,18 @@ test("the text of a read says what it is: the journey by its id and its binding'
   const asked = wordsAsked(read);
   assert.deepEqual(asked.association?.code, JOURNEY_ESTABLISHES_STATE);
   assert.ok(text.includes(`\n(${asked.association!.code})\n${asked.association!.words}\n`));
-  // Everything else it is asked is what the same check without `after` is asked.
-  const { association: _association, ...rest } = asked;
-  assert.deepEqual(rest, wordsAsked(BindingV2.parse({ ...read, after: undefined })));
+  // Its own steps only open and read, so the affirmation and the question about a marked condition name the
+  // journey's steps with its own; everything else it is asked is what the same check without `after` is asked.
+  const alone = wordsAsked(BindingV2.parse({ ...read, after: undefined }));
+  assert.match(asked.affirmed.words, /only under a condition that neither the steps of the journey above nor this check's own make true\./);
+  assert.match(alone.affirmed.words, /only under a condition that the steps do not make true\./);
+  assert.equal(asked.questions["condition-established"], "The steps of the journey above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.");
+  assert.ok(text.includes(`\nWHAT YOU AFFIRMED\n(${asked.affirmed.code})\n${asked.affirmed.words}\n`), text);
+  assert.doesNotMatch(text, /only under a condition that the steps do not make true/);
+  const { association: _association, affirmed: _affirmed, questions, ...rest } = asked;
+  const { affirmed: _alone, questions: aloneQuestions, ...aloneRest } = alone;
+  assert.deepEqual(rest, aloneRest);
+  assert.deepEqual({ ...questions, "condition-established": "" }, { ...aloneQuestions, "condition-established": "" });
   // The journey's own text does not change for a read naming it.
   assert.equal(textOf(journey), textOf(pairOf().journey));
 });

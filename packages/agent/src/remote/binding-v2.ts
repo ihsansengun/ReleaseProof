@@ -404,6 +404,18 @@ const NOTHING_ELSE = (n: string) =>
 const AFFIRMATION = (n: string) =>
   `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
 /**
+ * The same affirmation, of a check carried out after a journey (`after`): its own steps only open pages and read,
+ * so what makes a condition true is the journey's steps with its own. Rendered only for a binding with `after`.
+ */
+const AFFIRMATION_AFTER = (n: string) =>
+  `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that neither the steps of the journey above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
+/** The question about a marked condition, of a check carried out after a journey: the journey's steps make it true. */
+const CONDITION_ESTABLISHED_AFTER = "The steps of the journey above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.";
+/** The words of a question as the approver of this binding is asked it. */
+const questionOf = (binding: BindingV2, code: ConfirmationCode, n: string) =>
+  binding.after !== undefined && code === "condition-established" ? CONDITION_ESTABLISHED_AFTER : QUESTIONS[code](n);
+const affirmationOf = (binding: BindingV2, n: string) => (binding.after === undefined ? AFFIRMATION(n) : AFFIRMATION_AFTER(n));
+/**
  * What a check carried out after a journey is, in the text its approver is shown: the journey by its id and its
  * binding's hash, both in full, and what the engine does with the two. True of what the engine does from the first
  * stage that takes `after` (which carries no such check out, and refuses each one before anything is asked of the
@@ -517,7 +529,9 @@ function surroundings(criteria: string, start: number, end: number) {
  * back out of that text. Pure, and it decides nothing: whether anything is asked at all is `questionsOf`'s.
  *
  * And, only for a check carried out after a journey (`after`), the affirmation of that association, which is
- * asked by itself: `association`. A binding without `after` is given exactly what it was given before.
+ * asked by itself: `association`; and the affirmation and the question about a marked condition in the words of
+ * such a check, whose condition the journey's steps make true. A binding without `after` is given exactly what
+ * it was given before.
  */
 export type WordsAsked = {
   affirmed: { code: typeof AFFIRMED; words: string };
@@ -528,9 +542,9 @@ export type WordsAsked = {
 export function wordsAsked(binding: BindingV2): WordsAsked {
   const n = inWords(binding.expected.value);
   return {
-    affirmed: { code: AFFIRMED, words: AFFIRMATION(n) },
+    affirmed: { code: AFFIRMED, words: affirmationOf(binding, n) },
     nothingElse: { code: NOTHING_ELSE_GOVERNS, words: NOTHING_ELSE(n) },
-    questions: { "not-a-rate": QUESTIONS["not-a-rate"](n), "condition-established": QUESTIONS["condition-established"](n), "whole-statement": QUESTIONS["whole-statement"](n) },
+    questions: { "not-a-rate": questionOf(binding, "not-a-rate", n), "condition-established": questionOf(binding, "condition-established", n), "whole-statement": questionOf(binding, "whole-statement", n) },
     ...(binding.after === undefined ? {} : { association: { code: JOURNEY_ESTABLISHES_STATE, words: ASSOCIATION } }),
   };
 }
@@ -683,7 +697,7 @@ function render(binding: BindingV2, criteria: string): string {
     `The value is read ${binding.settling.readings} times on pages opened anew, and once more on one page that is kept open.`,
   ]);
 
-  section("WHAT YOU AFFIRMED", [`(${binding.affirmed})`, AFFIRMATION(n)]);
+  section("WHAT YOU AFFIRMED", [`(${binding.affirmed})`, affirmationOf(binding, n)]);
 
   const confirmed: string[] = [`Wording list version ${binding.safeguardVersion}.`];
   if (binding.confirmations.length === 0) confirmed.push("Nothing was asked about the wording of this requirement.");
@@ -691,7 +705,7 @@ function render(binding: BindingV2, criteria: string): string {
     if (entry.end <= entry.start || entry.end > criteria.length) throw new Refused("a confirmation's place lies outside the criteria text");
     const raised = criteria.slice(entry.start, entry.end).split("\n").map((line) => line.replace(/\r$/, ""));
     if (raised.some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
-    confirmed.push(`Question ${index + 1} of ${binding.confirmations.length} (${entry.code}): ${QUESTIONS[entry.code](n)}`, `The marked text, characters ${entry.start} to ${entry.end} of the criteria text:`, ...blocks(raised));
+    confirmed.push(`Question ${index + 1} of ${binding.confirmations.length} (${entry.code}): ${questionOf(binding, entry.code, n)}`, `The marked text, characters ${entry.start} to ${entry.end} of the criteria text:`, ...blocks(raised));
   });
   section("WHAT YOU CONFIRMED", confirmed);
 
