@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, askBody, checkedRequest, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, plainDispatcher, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
+import { ApiAsker, askBody, checkedRequest, firstAskOf, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, NODE_NETWORK_ENVIRONMENT, NODE_NETWORK_OPTIONS, plainDispatcher, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
 import { approvalProblems, approvalRequest, asksProblems, EARLIER_APPROVAL, isLocalOrigin, OTHER_STATEMENT, OWNER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "../src/draft/paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
 import { openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
@@ -689,6 +689,9 @@ test("what Node itself could read to send a request through a proxy, or to a ser
     for (const options of ["--tls-keylog=/tmp/keys", "--tls_keylog /tmp/keys", '"--tls-keylog=/a b/keys"']) assert.deepEqual(refusedFor({ NODE_OPTIONS: options }), [`--tls-keylog in NODE_OPTIONS is ${ends} it is set, whatever its value (not printed)`], options);
     for (const started of [["--import", "tsx", "--use-env-proxy"], ["--use_env_proxy"]]) assert.deepEqual(refusedFor({}, started), [`--use-env-proxy among the options Node was started with is ${ends} it is set, whatever its value (not printed)`]);
     assert.deepEqual(refusedFor({}, ["--tls-keylog=/tmp/keys"]), [`--tls-keylog among the options Node was started with is ${ends} it is set, whatever its value (not printed)`]);
+    // A configuration file of Node's can set either without its being among the options.
+    for (const started of [["--experimental-default-config-file"], ["--experimental-config-file=node.config.json"], ["--experimental_config_file", "node.config.json"]]) assert.equal(refusedFor({}, started).length, 1, started.join(" "));
+    assert.deepEqual(NODE_NETWORK_OPTIONS, ["--use-env-proxy", "--tls-keylog", "--experimental-config-file", "--experimental-default-config-file"]);
     assert.deepEqual(refusedFor({ NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: "--use-env-proxy" }).map((problem) => problem.split(" set, which")[0]), ["NODE_USE_ENV_PROXY, --use-env-proxy in NODE_OPTIONS are"]);
     // Not refused: which authorities the machine trusts, a proxy Node's fetch does not use, another option alike in name.
     for (const [index, environment] of [{ NODE_EXTRA_CA_CERTS: "/a/ca.pem" }, { NODE_OPTIONS: "--use-openssl-ca --max-old-space-size=4096" }, { NODE_OPTIONS: "--use-system-ca --no-use-env-proxy" }, { NODE_OPTIONS: '--title="--use-env-proxy"' }, { HTTPS_PROXY: "http://127.0.0.1:9" }].entries()) {

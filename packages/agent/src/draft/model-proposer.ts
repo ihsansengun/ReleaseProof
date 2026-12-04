@@ -127,7 +127,8 @@ export const MODEL_CLIENT_ENVIRONMENT: readonly string[] = Object.freeze([
  * verify, or write the keys of its connection where they could be read: NODE_TLS_REJECT_UNAUTHORIZED (verification
  * turned off), NODE_USE_ENV_PROXY, and, in NODE_OPTIONS or the options Node was started with, --use-env-proxy (each
  * routes the request through the proxy HTTPS_PROXY names, where it could be read and changed after the engine
- * checked it) and --tls-keylog. An option is found as Node reads it: NODE_OPTIONS split at spaces outside quotes,
+ * checked it), --tls-keylog, and a configuration file of Node's (--experimental-config-file,
+ * --experimental-default-config-file), which can set either without its being among the options. An option is found as Node reads it: NODE_OPTIONS split at spaces outside quotes,
  * quotes dropped, and "_" in an option's name read as "-". A paid run is refused while any is set, by name, its
  * value never read out. And whatever turns a proxy on, a request is not sent while the network's own fetch is set
  * to send it through anything but its plain agent (`plainDispatcher`). Not refused, and the machine's own
@@ -135,7 +136,7 @@ export const MODEL_CLIENT_ENVIRONMENT: readonly string[] = Object.freeze([
  */
 export const NODE_NETWORK_ENVIRONMENT: readonly string[] = Object.freeze(["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY"]);
 /** The options of Node that refuse a paid run, by the name Node reads them by. */
-export const NODE_NETWORK_OPTIONS: readonly string[] = Object.freeze(["--use-env-proxy", "--tls-keylog"]);
+export const NODE_NETWORK_OPTIONS: readonly string[] = Object.freeze(["--use-env-proxy", "--tls-keylog", "--experimental-config-file", "--experimental-default-config-file"]);
 
 /** NODE_OPTIONS as Node splits it: at a space outside quotes; a quote toggles quoting and is dropped; inside quotes, a backslash keeps the next character. */
 export function nodeOptionTokens(value: string): string[] {

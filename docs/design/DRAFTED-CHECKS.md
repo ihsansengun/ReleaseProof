@@ -472,13 +472,17 @@ to a server whose certificate it did not verify, or with the keys of its
 connection written to a file. A paid run is refused likewise, by name and
 never by value, while `NODE_TLS_REJECT_UNAUTHORIZED` or `NODE_USE_ENV_PROXY`
 is set, or `--use-env-proxy` or `--tls-keylog` is in `NODE_OPTIONS` or among
-the options Node was started with. An option is found as Node reads it:
+the options Node was started with, or Node was told to read a configuration
+file of its own (`--experimental-config-file`,
+`--experimental-default-config-file`), which can set either. An option is found as Node reads it:
 `NODE_OPTIONS` split at spaces outside quotes, quotes dropped wherever they
 are, and `_` in an option's name read as `-` (`--use_env_proxy` is
 `--use-env-proxy`). And however a proxy was turned on, a request is not sent
 while the network's own `fetch` is set, for the whole process, to send
 requests through anything but its plain agent (`plainDispatcher`): a proxy
-turned on by the environment shows there as another dispatcher.
+turned on by the environment shows there as another dispatcher. (It knows
+the plain agent by its class's name, so code loaded into the process could
+pass it off: such code is the machine's own, below.)
 
 Not refused, and the machine's own:
 - which certificate authorities it trusts: `NODE_EXTRA_CA_CERTS`,
