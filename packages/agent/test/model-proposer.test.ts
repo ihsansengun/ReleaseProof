@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_A_PAGE_KEY, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
-import { draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
+import { CONDITION_VALUES_THAT_STAND, draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { requestFingerprint } from "../src/draft/paid-request/rules.mjs";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -84,6 +84,14 @@ test("the instructions forbid a value of the model's own, allow a journey only a
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not\. A text you type is your suggestion, never an expected value\./);
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /never a password, a key or another secret/);
   for (const reason of ["no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value"]) assert.ok(MODEL_PROPOSER_INSTRUCTIONS.includes(`"${reason}"`), reason);
+});
+
+test("the instructions tell the model what the engine keeps: only a value the checked line states lets a check be proposed", () => {
+  // The engine's rule (propose.ts): a condition's value stands only if the quoted line states it.
+  assert.deepEqual([...CONDITION_VALUES_THAT_STAND], ["quote"]);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /\{"from":"quote","number":n\} when the checked line itself states it\. Only such a check can be proposed\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /A value another line of the criteria text states \(\{"from":"line",[^)]*\) is that statement's expected answer, not proof of the page's starting state, and a value of your own \(\{"from":"literal"\}\) is a guess: a check with either is not proposed, it waits for a person to state the value\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /where the input says "strict": true, no number is shown at all/);
 });
 
 test("a journey a model proposes across pages is put before a person as an unapproved suggestion, never as a proposal: its page keys put back, what it types its own suggestion", async () => {
