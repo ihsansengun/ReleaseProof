@@ -11,6 +11,7 @@ import { sha256Hex } from "../remote/request.ts";
 import { ApiAsker, firstAskOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, ModelProposer, NOT_KEPT_STANDS_FOR, repairAskOf, type Ask } from "./model-proposer.ts";
 import { approvalProblems, asksProblems, EARLIER_APPROVAL, hasOtherStatement, isEarlierApproval, OTHER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "./paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun, type LedgerState } from "./paid-ledger.ts";
+import { MACOS_OWN } from "./paid-request/sender.mjs";
 import type { DraftInput } from "./propose.ts";
 
 /** For the command to print: where every request goes, the API version it is sent with, what stands for the key, and what a paid run is refused while it is set. */
@@ -52,6 +53,30 @@ export type PaidDraftingOptions = { ledgerFile?: string; askerFor?: (model: stri
 export const NOT_ON_WINDOWS = "no paid run is made on Windows: there the sending process cannot be started without some of this command's own environment (Node copies PATH, SYSTEMROOT and others into it), so it would refuse to send; run it on Linux or macOS (or in WSL)";
 
 /**
+ * The names the environment of the command that makes a paid run may hold, and no others: the key, where to find
+ * programs, and the home directory (where the ledger is kept). The owner, 4 December 2026: "Approve refusing paid
+ * execution whenever NODE_OPTIONS is set. Ensure the parent process holding the API key also starts in a clean
+ * environment." This command's process holds the key, so it is started with nothing else in its environment
+ * (`env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node --import tsx src/cli.ts ...`).
+ * On macOS the system adds one name of its own, allowed there alone, with a value of its own form (MACOS_OWN).
+ * What this cannot do: code already loaded into this process when it started, or a machine that was tampered
+ * with, is outside it (docs/design/DRAFTED-CHECKS.md).
+ */
+export const PAID_RUN_ENVIRONMENT: readonly string[] = Object.freeze(["ANTHROPIC_API_KEY", "HOME", "PATH"]);
+
+/** The names of an environment a paid run may not be made with, sorted: any name but PAID_RUN_ENVIRONMENT's (and macOS's own). */
+export function namesNotAllowed(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string[] {
+  return Object.keys(environment)
+    .filter((name) => environment[name] !== undefined && !PAID_RUN_ENVIRONMENT.includes(name))
+    .filter((name) => !(platform === "darwin" && name === MACOS_OWN.name && MACOS_OWN.value.test(String(environment[name]))))
+    .sort();
+}
+
+/** Why no paid run is made while NODE_OPTIONS is set, whatever its value. */
+export const NODE_OPTIONS_SET =
+  "NODE_OPTIONS is set in the environment: no paid run is made while it is, whatever its value (not printed). Code it tells Node to load would run in this command's own process, which holds the key, and no check made from inside that process could hold against it";
+
+/**
  * Opens a paid drafting run, or says every reason it may not be: nothing is asked of anyone, and nothing is written
  * into the ledger, before this succeeds. `run` is what `paidRunOf` says of the input that will be drafted.
  */
@@ -86,6 +111,11 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun & PaidAsks, 
   // What the client would read to send elsewhere, otherwise or more: refused by name, whatever its value (never read out).
   const steering = MODEL_CLIENT_ENVIRONMENT.filter((name) => environment[name] !== undefined);
   if (steering.length > 0) problems.push(`${steering.join(", ")} ${steering.length === 1 ? "is" : "are"} set in the environment, which the model client could read to change where a request goes, how it is authenticated or what it carries: no paid run is made while ${steering.length === 1 ? "it is" : "any of them is"} set, whatever ${steering.length === 1 ? "its value" : "their values"} (not printed)`);
+  if (environment.NODE_OPTIONS !== undefined) problems.push(NODE_OPTIONS_SET);
+  // The command that holds the key is started in a clean environment: nothing but PAID_RUN_ENVIRONMENT's names. Each
+  // other name is said (never its value); those already said above are not said again.
+  const others = namesNotAllowed(environment, options.platform ?? process.platform).filter((name) => name !== "NODE_OPTIONS" && !steering.includes(name));
+  if (others.length > 0) problems.push(`the environment holds ${others.length === 1 ? "a name" : "names"} other than ${PAID_RUN_ENVIRONMENT.join(", ")}: ${others.join(", ")} (values not printed). The command that holds the key is started with nothing else: env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node --import tsx src/cli.ts draft-checks ...`);
   // What Node itself reads (its options, NODE_OPTIONS, a proxy, a TLS key log, extra certificate authorities) is not
   // looked at: the request is sent by a process of its own, started with none of it (paid-request/sender.mjs). But
   // not on Windows, where that process cannot be started with none.

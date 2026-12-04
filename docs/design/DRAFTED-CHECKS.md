@@ -5,6 +5,7 @@
 ```
 releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
     --proposer fixture|rules|model [--fixture <file>] [--setups <file>]
+    [--test-id-words <file>]
     [--model <id> (--paid-approval <file> | --print-approval-request
     --max-usd <usd> --max-runs <n> --max-usd-total <usd>
     | --print-model-input)]
@@ -303,9 +304,14 @@ other. It is asked only under an **approval file the owner wrote**
   decided on 4 December 2026: that it "explicitly cover the setup
   fingerprints and the exact model requests, including permitted repair
   attempts", and that "the approval fingerprint must correspond to the actual
-  request transmitted": "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds, taken over every byte of the request as it is sent but the API key; and at most one repair request, whose fingerprint this file holds likewise, except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply, and the length that list gives the request. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error."
-  These words (version 3) are the engine's own, written for that decision;
-  that they say what the owner approves is the owner's to confirm.
+  request transmitted": "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I have not seen the repair request, and do not claim to: the engine builds it after the first reply, and I authorise that mechanism and its permitted variations only. At most one repair request is sent, and every byte of it but the API key is held to the fingerprint of its template, which this file holds, except for one part the engine builds from the first reply, its list of that reply's proposals the engine did not keep, and the length that list gives the request. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget."
+  The owner approved these words (version 3) in substance on 4 December
+  2026 (evening), and asked that they "clearly distinguish the exact initial
+  request from the bounded, dynamically constructed repair request. The
+  owner authorises the repair mechanism and its permitted variations,
+  rather than claiming to have inspected future response-dependent bytes";
+  they now do. The fingerprints, the limit on attempts and the budget are
+  enforced as before.
   A file with other words (the earlier wording among them) is refused, and
   says to print a new request.
 - A run whose model, target, criteria text, inventory, setups or requests
@@ -414,7 +420,7 @@ criteria text does not use those words.
 
 **What a model may propose: whole journeys, as suggestions (the owner's
 decision D2, 4 December 2026).** The system text lets the model propose the
-journey a customer would take, across pages, before the check reads: `open`,
+journey a user would take, across pages, before the check reads: `open`,
 `fill` (a listed field, with a text of its own, never a secret) and `act`
 (a listed button or link, with the write it expects pressing it sends,
 `none` or one, the page it goes to named by its key). Nothing about how
@@ -431,7 +437,8 @@ value: the only expected values are the numbers the criteria lines state.
 
 **What the model is sent, exactly (`--print-model-input`).** With
 `--proposer model`, the same `--criteria`, `--revision`, `--inventory`,
-`--model` (and `--setups`, which change nothing of it), the command prints
+`--test-id-words` (where the paid run will be given it), `--model` (and
+`--setups`, which change nothing of it), the command prints
 the requests a paid run would send, and their fingerprints, and exits 0. It
 asks nothing of anyone, needs no approval file, opens no connection, reads no
 key and writes nothing. It is refused with `--paid-approval`,
@@ -496,6 +503,13 @@ What a run can send, and how much of it the approval fixes:
   standing as a fixed text. Its `Content-Length` is that body's: the one
   sent is the length of the body with the list in place, the only other
   difference the list makes.
+- **The application's test-id words** (`--test-id-words`) decide which
+  elements of pages read signed in are in both asks' requests, so both
+  fingerprints bind what they change of what is sent; the approval does not
+  name the file otherwise. Printed and run with different words, or one with
+  them and one without, the requests differ, and the run is refused. The
+  file is the application's: an edit to it, committed or not, shows in the
+  printed request, and an approval binds only the request it was printed for.
 - **The setups** (`--setups`) are not sent to the model. They decide what is
   kept of a reply that names one (a setup named in a reply is one the setups
   offer, or it is not kept), so the approval binds them by `setupsSha256`:
@@ -642,12 +656,21 @@ hold against code running in the engine's process (below), nor against:
   (`--experimental-config-file`, `--env-file`, after the script too), which
   can then hide its own argument from the engine; or the engine itself,
   changed. The sending process holds what is sent through it, not what else
-  such code does. So the owner checks the command line they run, every
-  argument of it, before the script and after `--`, and what `NODE_OPTIONS`
-  holds in their shell. (The engine does
-  not refuse such options: it runs under `tsx`, which is itself loaded that
-  way. Refusing a paid run whenever `NODE_OPTIONS` is set at all would be a
-  rule of one line; it is the owner's to ask for.);
+  such code does. So, as the owner decided on 4 December 2026 (evening:
+  "Approve refusing paid execution whenever NODE_OPTIONS is set. Ensure the
+  parent process holding the API key also starts in a clean environment"),
+  a paid run is refused while `NODE_OPTIONS` is set, whatever its value, and
+  while the command's environment holds any name but `ANTHROPIC_API_KEY`,
+  `PATH` and `HOME` (and, on macOS, the one name the system adds, with a
+  value of its own form). Each other name is said, never its value. The
+  command is started so:
+  `env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node --import tsx src/cli.ts draft-checks ...`.
+  Its options are not refused (`--import tsx` is one, and loads the
+  engine's TypeScript), so the owner still checks the command line they
+  run, every argument of it, before the script and after `--`. And none of
+  this reaches a process or a machine that is already compromised: code
+  that ran in the engine's process before it could check anything, or a
+  tampered Node, is outside it;
 - **other processes of the owner's account while the run lasts**: any of
   them can read the key from the engine process's environment, attach a
   debugger to either process (a signal starts Node's inspector), or trace

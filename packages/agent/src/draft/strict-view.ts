@@ -5,8 +5,8 @@
 // An inventory taken after an approved check's journey (`afterJourney`) was read in that journey's signed-in
 // browser. Of such an inventory a model is shown, page by page, only:
 //   - elements whose locator is a test id of a validated shape (letters, in at most eight parts joined by "-" or
-//     "_") made only of words of the criteria text and of the application's own test-id words, given with the
-//     inventory (`--test-id-words`), or a role from a fixed list whose accessible name is made only of words of
+//     "_") made only of words of the criteria text and of the application's own test-id words, given beside the
+//     inventory (`--test-id-words`; not in it, nor in its hash), or a role from a fixed list whose accessible name is made only of words of
 //     the criteria text;
 //   - the element's kind, which the engine decides (number, amount, text, field, button, link);
 //   - of its nearby words and of the page's title, only words of the criteria text, lower-cased, in sequence.
@@ -59,7 +59,7 @@ const TEST_ID = /^(?=.{1,64}$)[A-Za-z]{1,32}(?:[-_][A-Za-z]{1,32}){0,7}$/;
 
 /**
  * A word an application may give as one of its own test-id words: lower-case ASCII letters, at most 32. Such words
- * are the application's knowledge, not the engine's: they come with the inventory, from a file the application keeps
+ * are the application's knowledge, not the engine's: they are given beside the inventory (not in it, nor in its hash), from a file the application keeps
  * (`--test-id-words`), and are held to its own test ids by a test of that application. A test id is shown only if
  * every word of it (split at "-", "_" and where a lower-case letter meets a capital) is one of these or a word of the
  * criteria text, so a test id built from a name, an email, an address or a token is withheld. Without such a list,

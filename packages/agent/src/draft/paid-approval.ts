@@ -36,10 +36,12 @@ export const PAID_DRAFTING_CEILINGS = Object.freeze({ maxUsdPerRun: 1, maxUsdTot
  * whole request as the sending process writes it (paid-request/rules.mjs), its head and its body, with a fixed text
  * in place of the key; the repair's fingerprint is of its request with the one part built from the first reply
  * standing as a fixed text (modelRepairTemplateSha256), which also gives the request its length; and an ask may be
- * attempted twice (MODEL_PROPOSER_ATTEMPTS). They must not be changed without the owner: this wording (version 3) is
- * put to the owner to confirm before any approval is written with it.
+ * attempted twice (MODEL_PROPOSER_ATTEMPTS). The owner approved version 3 "in substance" on 4 December 2026 (evening),
+ * and asked that it "clearly distinguish the exact initial request from the bounded, dynamically constructed repair
+ * request. The owner authorises the repair mechanism and its permitted variations, rather than claiming to have
+ * inspected future response-dependent bytes": these are those words. They must not be changed without the owner.
  */
-export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds, taken over every byte of the request as it is sent but the API key; and at most one repair request, whose fingerprint this file holds likewise, except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply, and the length that list gives the request. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error.";
+export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I have not seen the repair request, and do not claim to: the engine builds it after the first reply, and I authorise that mechanism and its permitted variations only. At most one repair request is sent, and every byte of it but the API key is held to the fingerprint of its template, which this file holds, except for one part the engine builds from the first reply, its list of that reply's proposals the engine did not keep, and the length that list gives the request. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget.";
 
 /** Why a file with other words (an earlier wording among them) is not read as the owner's approval, and what to do instead. */
 export const OTHER_STATEMENT = "the approval's statement is not the owner's words this engine asks for (an earlier wording, it may be), so it is refused: print a new request with --print-approval-request";

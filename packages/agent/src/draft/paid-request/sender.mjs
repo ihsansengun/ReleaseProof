@@ -55,7 +55,7 @@ export function senderEnvironment() {
  * The one variable macOS may itself give a process started with an empty environment: the text encoding its own
  * libraries use, three hexadecimal numbers (`0x1F5:0x0:0x0`). Nothing the request is sent with reads it.
  */
-const MACOS_OWN = Object.freeze({ name: "__CF_USER_TEXT_ENCODING", value: /^0x[0-9A-Fa-f]{1,8}:0x[0-9A-Fa-f]{1,8}:0x[0-9A-Fa-f]{1,8}$/ });
+export const MACOS_OWN = Object.freeze({ name: "__CF_USER_TEXT_ENCODING", value: /^0x[0-9A-Fa-f]{1,8}:0x[0-9A-Fa-f]{1,8}:0x[0-9A-Fa-f]{1,8}$/ });
 
 /** Whether an environment is empty, but for what the platform itself puts in one (MACOS_OWN, on macOS alone). */
 function emptyEnvironment(env, platform) {

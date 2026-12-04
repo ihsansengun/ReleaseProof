@@ -21,7 +21,7 @@ import { connectToApi, REFUSED, serve, startedAsSender } from "../src/draft/paid
 import { ENDED_BEFORE_SENDING, isolatedTransport, RefusedBeforeSending, responseFrom, SENDER_SCRIPT } from "../src/draft/paid-request/transport.ts";
 import { approvalProblems, approvalRequest, asksProblems, EARLIER_APPROVAL, isLocalOrigin, OTHER_STATEMENT, OWNER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "../src/draft/paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
-import { NOT_ON_WINDOWS, openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
+import { namesNotAllowed, NODE_OPTIONS_SET, NOT_ON_WINDOWS, openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
 import { draftChecks, RulesProposer, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, INVENTORY_LIMITS, type InventoryElement } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -82,7 +82,7 @@ test("an approval holds for exactly its model, target, criteria text and invento
   assert.deepEqual(problemsOf({ approvedBy: "<the owner's name, written by the owner>" }), ["the approval is the engine's request, not completed by the owner"]);
   // The owner's words are the file's, as they are: the wording the owner decided on 4 December 2026, saying (since the
   // owner's later decision that day) that each fingerprint is of the whole request as it is sent; nothing else may be added to it.
-  assert.equal(OWNER_STATEMENT, "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds, taken over every byte of the request as it is sent but the API key; and at most one repair request, whose fingerprint this file holds likewise, except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply, and the length that list gives the request. Each may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error.");
+  assert.equal(OWNER_STATEMENT, "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I have not seen the repair request, and do not claim to: the engine builds it after the first reply, and I authorise that mechanism and its permitted variations only. At most one repair request is sent, and every byte of it but the API key is held to the fingerprint of its template, which this file holds, except for one part the engine builds from the first reply, its list of that reply's proposals the engine did not keep, and the length that list gives the request. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget.");
   assert.equal(approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }).statement, OWNER_STATEMENT);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, statement: OWNER_STATEMENT.replace("exactly", "") }).success, false);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, approvedByEngine: true }).success, false);
@@ -451,7 +451,8 @@ test("--print-model-input prints the first ask's exact request and its fingerpri
   // Where it goes, how it is sent, how the model is asked to think, and what in the environment refuses a paid run.
   assert.ok(printed.stderr.includes(`Every request is written, byte for byte as it is printed below (the key in place of ${KEY_STANDS_FOR}), to ${MODEL_API_URL} and nowhere else, by a sending process of its own.`));
   assert.match(printed.stderr, /It is started with nothing of this command's options or environment \(no NODE_OPTIONS, no proxy, no extra certificate authorities, no TLS key log, no configuration file\)/);
-  assert.match(printed.stderr, /What this does not protect against: a machine, a Node or engine files on disk that were tampered with; this command's own process, which holds the key and builds the request, if it is itself compromised \(code Node is told to load into it, by NODE_OPTIONS, by its own options, such as --require, --import, a loader or --inspect, or by a configuration or environment file of Node's named anywhere on its command line, runs in it and can read the key: check every argument of the command you run, and NODE_OPTIONS\); and any other process of this account while the run lasts/);
+  assert.match(printed.stderr, /What this does not protect against: a machine, a Node or engine files on disk that were tampered with; this command's own process, which holds the key and builds the request, if it is already compromised \(code Node is told to load into it by its own options, such as --require, --import, a loader or --inspect, or by a configuration or environment file of Node's named anywhere on its command line, runs in it and can read the key: check every argument of the command you run\); and any other process of this account while the run lasts/);
+  assert.match(printed.stderr, /A paid run is also refused while NODE_OPTIONS is set, whatever its value, and while this command's environment holds any name but ANTHROPIC_API_KEY, HOME, PATH \(and macOS's own\)[^\n]*env -i PATH="\$PATH" HOME="\$HOME" ANTHROPIC_API_KEY="\$ANTHROPIC_API_KEY" node --import tsx src\/cli\.ts draft-checks/);
   assert.ok(printed.stderr.includes(`The sending process runs under the Node this command runs under, whichever one the shell found: ${process.execPath} (${process.version}).`));
   assert.match(printed.stderr, /cannot make a paid run: the sending process uses neither, and says it could not connect, with nothing sent or charged\. No paid run is made on Windows\./);
   assert.match(printed.stderr, /adaptive thinking at effort "medium" \("thinking" and "output_config\.effort" in the body\): fixed in the engine, and the owner's to change\./);
@@ -935,6 +936,27 @@ test("anything in the environment the model client could read to send a request 
     // Nor is one opened on Windows, where the sending process cannot be started without the command's environment.
     const windows = openPaidDrafting(file, run, KEY, { ledgerFile, askerFor: api.askerFor, platform: "win32" });
     assert.deepEqual("problems" in windows && windows.problems, [NOT_ON_WINDOWS]);
+    // NODE_OPTIONS refuses a paid run whatever its value, an empty one too (the owner, 4 December 2026, evening).
+    for (const value of [VALUE, "", "--require ./x.js"]) {
+      const options = openPaidDrafting(file, run, { ...KEY, NODE_OPTIONS: value }, { ledgerFile, askerFor: api.askerFor, platform: "linux" });
+      assert.deepEqual("problems" in options && options.problems, [NODE_OPTIONS_SET]);
+    }
+    // The command that holds the key starts in a clean environment: the key, PATH and HOME, and nothing else, each
+    // other name said and never its value.
+    const clean = { ...KEY, PATH: "/usr/bin:/bin", HOME: directory };
+    const dirty = openPaidDrafting(file, run, { ...clean, npm_config_prefix: VALUE, LANG: VALUE, SSLKEYLOGFILE: VALUE }, { ledgerFile, askerFor: api.askerFor, platform: "linux" });
+    assert.ok("problems" in dirty && dirty.problems.length === 1, JSON.stringify(dirty));
+    assert.ok(dirty.problems[0]!.startsWith("the environment holds names other than ANTHROPIC_API_KEY, HOME, PATH: LANG, SSLKEYLOGFILE, npm_config_prefix (values not printed)"), dirty.problems[0]);
+    assert.ok(!dirty.problems[0]!.includes(VALUE));
+    // Said once: a name of the model client's, or NODE_OPTIONS, is not said again among the others.
+    const both = openPaidDrafting(file, run, { ...clean, ANTHROPIC_BASE_URL: VALUE, NODE_OPTIONS: VALUE, TERM: VALUE }, { ledgerFile, askerFor: api.askerFor, platform: "linux" });
+    assert.ok("problems" in both && both.problems.length === 3 && both.problems[2]!.includes(": TERM (values not printed)"), JSON.stringify(both));
+    // On macOS, the one name the system adds, with a value of its own form, is allowed there alone.
+    const own = { __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0" };
+    assert.deepEqual(namesNotAllowed({ ...clean, ...own }, "darwin"), []);
+    assert.deepEqual(namesNotAllowed({ ...clean, ...own }, "linux"), ["__CF_USER_TEXT_ENCODING"]);
+    assert.deepEqual(namesNotAllowed({ ...clean, __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0; rm" }, "darwin"), ["__CF_USER_TEXT_ENCODING"]);
+    assert.deepEqual(namesNotAllowed(clean, "linux"), []);
     // Not one asker made, not one request, nothing in the ledger.
     assert.deepEqual([api.askers, api.received.length, existsSync(ledgerFile)], [0, 0, false]);
   } finally {
