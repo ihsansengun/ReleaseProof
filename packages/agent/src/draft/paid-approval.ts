@@ -31,9 +31,11 @@ export const PAID_DRAFTING_CEILINGS = Object.freeze({ maxUsdPerRun: 1, maxUsdTot
  * The words the owner writes into the file, as they are: that it is their decision. On 4 December 2026 the owner
  * decided that the statement "explicitly cover the setup fingerprints and the exact model requests, including
  * permitted repair attempts" (docs/MISSION.md's decision record; RPAI-32); these words carry that out, and are shown
- * to the owner in the pull request that sets them. They must not be changed without the owner.
+ * to the owner in the pull request that sets them. They say what is fingerprinted as it is: the repair's fingerprint
+ * is of its request with the one part built from the first reply standing as a fixed text (modelRepairTemplateSha256),
+ * and an ask may be attempted twice (MODEL_PROPOSER_ATTEMPTS). They must not be changed without the owner.
  */
-export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly the model requests whose fingerprints this file holds: the first request, and the one permitted repair request after it.";
+export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds; and at most one repair request, whose fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, an overload or a server error.";
 
 /** Why a file with other words (an earlier wording among them) is not read as the owner's approval, and what to do instead. */
 export const OTHER_STATEMENT = "the approval's statement is not the owner's words this engine asks for (an earlier wording, it may be), so it is refused: print a new request with --print-approval-request";

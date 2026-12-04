@@ -122,6 +122,26 @@ export const MODEL_CLIENT_ENVIRONMENT: readonly string[] = Object.freeze([
   "ANTHROPIC_OPEN_TELEMETRY_TRACES_MAX_CONTENT_BYTES",
 ]);
 
+/**
+ * What Node itself reads that could send a request elsewhere than the model API, or accept a certificate it did not
+ * verify: NODE_TLS_REJECT_UNAUTHORIZED (verification turned off), NODE_USE_ENV_PROXY, and --use-env-proxy in
+ * NODE_OPTIONS or the process's own options (each routes the request through the proxy HTTPS_PROXY names, where it
+ * could be read and changed after the engine checked it). A paid run is refused while any is set, by name, its value
+ * never read out. Not refused, and the machine's own (docs/design/DRAFTED-CHECKS.md): which certificate authorities
+ * it trusts (NODE_EXTRA_CA_CERTS, --use-openssl-ca, --use-system-ca), and HTTPS_PROXY itself, which Node's fetch
+ * does not use without one of the settings refused here.
+ */
+export const NODE_NETWORK_ENVIRONMENT: readonly string[] = Object.freeze(["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY"]);
+const ENV_PROXY_OPTION = /(^|\s)["']?--use-env-proxy(?=$|[\s="'])/;
+
+/** What of Node's own settings, by name, would let a request be routed or read elsewhere: none means none. */
+export function nodeNetworkSteering(environment: Readonly<Record<string, string | undefined>>, execArgv: readonly string[]): string[] {
+  const set = NODE_NETWORK_ENVIRONMENT.filter((name) => environment[name] !== undefined);
+  if (ENV_PROXY_OPTION.test(environment.NODE_OPTIONS ?? "")) set.push("--use-env-proxy in NODE_OPTIONS");
+  if (execArgv.some((option) => ENV_PROXY_OPTION.test(option))) set.push("--use-env-proxy among the options Node was started with");
+  return set;
+}
+
 /** What one ask's request body is held to: the approved hash of the first ask's whole body, or of the repair's with its "notKept" standing as NOT_KEPT_STANDS_FOR. */
 export type HeldTo = { firstAskSha256: string } | { repairTemplateSha256: string };
 
@@ -149,7 +169,24 @@ const fixedHeaders = (apiKey: string) =>
     ["anthropic-version", MODEL_API_VERSION],
     ["user-agent", CLIENT_USER_AGENT],
   ]);
-const CLIENTS_OWN = /^x-stainless-[a-z0-9-]+$/;
+/**
+ * The client's own headers, by their exact names, each with what its value may be: the nine the pinned client sends
+ * with a streamed message (its language, version and helper, its retry count and timeout, and the platform it runs
+ * on). No other x-stainless-* header is sent.
+ */
+const PLATFORM = /^[A-Za-z0-9._:-]{1,64}$/;
+const CLIENTS_OWN = new Map<string, RegExp>([
+  ["x-stainless-lang", /^js$/],
+  ["x-stainless-package-version", /^1\.10\.0$/],
+  ["x-stainless-helper-method", /^stream$/],
+  ["x-stainless-retry-count", /^0$/],
+  ["x-stainless-timeout", /^[0-9]{1,7}$/],
+  ["x-stainless-os", PLATFORM],
+  ["x-stainless-arch", PLATFORM],
+  ["x-stainless-runtime", PLATFORM],
+  ["x-stainless-runtime-version", PLATFORM],
+]);
+const clientsOwn = (name: string, value: string) => CLIENTS_OWN.get(name)?.test(value) === true;
 
 /** A list of what was not kept as the repair's approval describes it: entries of an id, a line and the engine's reasons, nothing else. */
 const notKeptList = (value: unknown) =>
@@ -181,7 +218,7 @@ function approvedBody(body: string, heldTo: HeldTo): boolean {
  * A request as it may be sent, built anew from exactly what was checked; or why it may not be. It may be sent only
  * as a POST to MODEL_API_URL with nothing after it; asking nothing of the connection but its method, headers, body
  * and signal; with the headers the engine sends, each with its one value (the key's as "Bearer <key>"), and the
- * client's own x-stainless-* headers, and no other (no anthropic-beta, no anthropic-workspace-id, no other
+ * client's own x-stainless-* headers by their nine names (CLIENTS_OWN), and no other (no anthropic-beta, no anthropic-workspace-id, no other
  * anthropic-*); and with a body that is text, whose bytes are the approved ones.
  */
 export function checkedRequest(url: unknown, init: unknown, apiKey: string, heldTo: HeldTo): { url: string; init: RequestInit } | { notSent: string } {
@@ -196,7 +233,7 @@ export function checkedRequest(url: unknown, init: unknown, apiKey: string, held
     return { notSent: NOT_SENT.header };
   }
   const fixed = fixedHeaders(apiKey);
-  for (const [name, value] of sent) if (fixed.has(name) ? fixed.get(name) !== value : !CLIENTS_OWN.test(name)) return { notSent: NOT_SENT.header };
+  for (const [name, value] of sent) if (fixed.has(name) ? fixed.get(name) !== value : !clientsOwn(name, value)) return { notSent: NOT_SENT.header };
   if ([...fixed.keys()].some((name) => !sent.has(name))) return { notSent: NOT_SENT.header };
   if (typeof body !== "string" || !approvedBody(body, heldTo)) return { notSent: NOT_SENT.body };
   return { url: MODEL_API_URL, init: { method: "POST", headers: sent, body, ...(signal ? { signal } : {}) } };

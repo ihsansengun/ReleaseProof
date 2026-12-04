@@ -299,8 +299,10 @@ other. It is asked only under an **approval file the owner wrote**
   `modelRepairTemplateSha256`, below), and a budget: the most per run, the
   most runs, the most in all. No file can go above $1 a run, two runs or $2
   in all (the owner's standing limits).
-- It holds the owner's statement, in the words the owner decided on
-  4 December 2026: "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly the model requests whose fingerprints this file holds: the first request, and the one permitted repair request after it."
+- It holds the owner's statement, in words that carry out what the owner
+  decided on 4 December 2026 (that it "explicitly cover the setup
+  fingerprints and the exact model requests, including permitted repair
+  attempts"): "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly these model requests: the first request, whose fingerprint this file holds; and at most one repair request, whose fingerprint this file holds except for its list of the first reply's proposals the engine did not keep, a list the engine builds from that reply. Each may be sent a second time, and billed again, after a lost connection, an overload or a server error."
   A file with other words (the earlier wording among them) is refused, and
   says to print a new request.
 - A run whose model, target, criteria text, inventory, setups or requests
@@ -419,8 +421,13 @@ be sent, and which hands it on only:
 - with these headers and no other: `content-type` and `accept`,
   `application/json`; `authorization`, `Bearer` and the key;
   `anthropic-version`, `2026-10-21`; `user-agent`, the client's own
-  (`Anthropic/JS 1.10.0`); and the client's `x-stainless-*` headers (its
-  platform, versions, retry count and timeout). No `anthropic-beta`, no
+  (`Anthropic/JS 1.10.0`); and nine of the client's own headers, by name,
+  each held to what its value may be: `x-stainless-lang` (`js`),
+  `x-stainless-package-version` (`1.10.0`), `x-stainless-helper-method`
+  (`stream`), `x-stainless-retry-count` (`0`), `x-stainless-timeout` (digits),
+  and `x-stainless-os`, `-arch`, `-runtime` and `-runtime-version` (a short
+  name of letters, digits and `._:-`). No other `x-stainless-*`, no
+  `anthropic-beta`, no
   `anthropic-workspace-id`, no other `anthropic-*`. Below the check, the
   network's own fetch adds the host, the connection, the length, and that
   any encoding, language and mode of fetching is taken;
@@ -457,9 +464,21 @@ name and never by value: `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`,
 (it checks no webhook), the variables of its worker for hosted environments
 (not run here), and `HOME`, `XDG_CONFIG_HOME`, `APPDATA` and `USERPROFILE`,
 read only by the credential lookup that a key given in code skips. A test
-holds the list to every variable the installed client reads. Not covered,
-since the client does not read it: a proxy or a certificate authority the
-Node process itself is told to use.
+holds the list to every variable the installed client reads.
+
+Node itself is not the client, and some of what it reads could send a
+request through a proxy, where it could be read and changed after the check,
+or to a server whose certificate it did not verify. A paid run is refused
+likewise, by name and never by value, while `NODE_TLS_REJECT_UNAUTHORIZED`
+or `NODE_USE_ENV_PROXY` is set, or `--use-env-proxy` is in `NODE_OPTIONS` or
+among the options Node was started with. Not refused, and the machine's own:
+which certificate authorities it trusts (`NODE_EXTRA_CA_CERTS`,
+`--use-openssl-ca`, `--use-system-ca`; many machines set one, this project's
+cloud sandbox among them), and `HTTPS_PROXY`, which Node's `fetch` does not
+use without one of the settings refused. A certificate authority the machine
+trusts could, with a hold on its network, read and change a request after the
+check: the owner runs a paid call on a machine whose trusted authorities are
+the owner's own.
 
 **What the file and the ledger do not do.** The approval file records the
 owner's decision and binds it to one run's inputs; it does not prove who
