@@ -11,15 +11,17 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import net from "node:net";
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import tls from "node:tls";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiAsker, askBody, firstAskOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, requestOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
 import { checkRequest, requestFingerprint, requestText } from "../src/draft/paid-request/rules.mjs";
-import { REFUSED, serve, startedAsSender } from "../src/draft/paid-request/sender.mjs";
+import { connectToApi, REFUSED, serve, startedAsSender } from "../src/draft/paid-request/sender.mjs";
 import { ENDED_BEFORE_SENDING, isolatedTransport, RefusedBeforeSending, responseFrom, SENDER_SCRIPT } from "../src/draft/paid-request/transport.ts";
 import { approvalProblems, approvalRequest, asksProblems, EARLIER_APPROVAL, isLocalOrigin, OTHER_STATEMENT, OWNER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "../src/draft/paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
-import { openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
+import { NOT_ON_WINDOWS, openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
 import { draftChecks, RulesProposer, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, INVENTORY_LIMITS, type InventoryElement } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -449,7 +451,9 @@ test("--print-model-input prints the first ask's exact request and its fingerpri
   // Where it goes, how it is sent, how the model is asked to think, and what in the environment refuses a paid run.
   assert.ok(printed.stderr.includes(`Every request is written, byte for byte as it is printed below (the key in place of ${KEY_STANDS_FOR}), to ${MODEL_API_URL} and nowhere else, by a sending process of its own.`));
   assert.match(printed.stderr, /It is started with nothing of this command's options or environment \(no NODE_OPTIONS, no proxy, no extra certificate authorities, no TLS key log, no configuration file\)/);
-  assert.match(printed.stderr, /What this does not protect against: a machine, a Node or engine files on disk that were tampered with; and this command's own process, which holds the key and builds the request, if it is itself compromised/);
+  assert.match(printed.stderr, /What this does not protect against: a machine, a Node or engine files on disk that were tampered with; this command's own process, which holds the key and builds the request, if it is itself compromised \(code Node is told to load into it, by NODE_OPTIONS or its own options, such as --require, --import, a loader or --inspect, runs in it and can read the key\); and any other process of this account while the run lasts/);
+  assert.ok(printed.stderr.includes(`The sending process runs under the Node this command runs under, whichever one the shell found: ${process.execPath} (${process.version}).`));
+  assert.match(printed.stderr, /cannot make a paid run: the sending process uses neither, and says it could not connect, with nothing sent or charged\. No paid run is made on Windows\./);
   assert.match(printed.stderr, /adaptive thinking at effort "medium" \("thinking" and "output_config\.effort" in the body\): fixed in the engine, and the owner's to change\./);
   assert.ok(printed.stderr.includes(`A paid run is refused, before anything is written into the ledger or sent, while any of these is set in its environment, whatever its value: ${MODEL_CLIENT_ENVIRONMENT.join(", ")}.`));
   const { request: printedRequest, sha256, body, repairRequest, repairSha256, repairTemplate } = printedRequests(printed.stdout);
@@ -708,23 +712,40 @@ test("the sending process is started with nothing but its own script, no environ
     rmSync(empty, { recursive: true, force: true });
     rmSync(full, { recursive: true, force: true });
   }
-  // What it looks at, as it looks.
-  const like = { platform: "linux", env: {}, execArgv: [] as string[], argv: ["node", SENDER_SCRIPT], cwd: () => here };
-  assert.equal(startedAsSender({ ...like, cwd: () => path.join(here, "a-place-that-is-not-there") }), false);
-  assert.equal(startedAsSender({ ...like, platform: "win32", env: { SystemRoot: "C:\\Windows" }, cwd: () => { throw new Error("no"); } }), false);
+  // What it looks at, as it looks: nothing at all in its environment, whatever the platform; no channel to another process.
+  const nothingIn = mkdtempSync(path.join(tmpdir(), "rp-sending-"));
+  try {
+    const like = { env: {}, execArgv: [] as string[], argv: ["node", SENDER_SCRIPT], cwd: () => nothingIn };
+    assert.equal(startedAsSender(like), true);
+    assert.equal(startedAsSender({ ...like, cwd: () => here }), false);
+    assert.equal(startedAsSender({ ...like, cwd: () => path.join(here, "a-place-that-is-not-there") }), false);
+    assert.equal(startedAsSender({ ...like, cwd: () => { throw new Error("no"); } }), false);
+    assert.equal(startedAsSender({ ...like, env: { SYSTEMROOT: "C:\\Windows" } }), false);
+    assert.equal(startedAsSender({ ...like, channel: {} }), false);
+  } finally {
+    rmSync(nothingIn, { recursive: true, force: true });
+  }
   // Its own program and the module it reads: plain JavaScript that reads nothing but Node's own modules and each other.
   const own = ["child.mjs", "sender.mjs", "rules.mjs"].map((name) => readFileSync(path.join(SRC, "draft", "paid-request", name), "utf8"));
-  for (const text of own) for (const [, from] of text.matchAll(/^import .* from "([^"]+)";$/gm)) assert.ok(/^node:(fs|tls|crypto)$/.test(from!) || /^\.\/(sender|rules)\.mjs$/.test(from!), from);
+  for (const text of own) {
+    const imports = [...text.matchAll(/^import .* from "([^"]+)";$/gm)].map((found) => found[1]!);
+    for (const from of imports) assert.ok(/^node:(fs|tls|crypto)$/.test(from) || /^\.\/(sender|rules)\.mjs$/.test(from), from);
+    // Every import is one of those lines, and nothing is loaded any other way: no other line names a module to load
+    // (as a re-export would: `export … from "…"`), and nothing is loaded by a call.
+    assert.equal((text.match(/^import\b/gm) ?? []).length, imports.length);
+    assert.equal((text.match(/\bfrom\s*["'`][^"'`\n]*["'`]\s*;?\s*$/gm) ?? []).length, imports.length);
+    assert.doesNotMatch(text, /\bimport\s*\(|\brequire\s*\(|createRequire|^export\s*\*|process\.(binding|dlopen)/m);
+  }
   // It is told the key, the body and what the body is held to on its input, never in its arguments or environment.
   const transport = readFileSync(path.join(SRC, "draft", "paid-request", "transport.ts"), "utf8");
-  assert.match(transport, /spawn\(process\.execPath, \[SENDER_SCRIPT\], \{ cwd: directory, env: senderEnvironment\(process\.platform, process\.env\), stdio: \["pipe", "pipe", "ignore"\], shell: false, windowsHide: true \}\)/);
+  assert.match(transport, /spawn\(process\.execPath, \[SENDER_SCRIPT\], \{ cwd: directory, env: senderEnvironment\(\), stdio: \["pipe", "pipe", "ignore"\], shell: false, windowsHide: true \}\)/);
   assert.match(transport, /child\.stdin\.end\(JSON\.stringify\(request\)\)/);
 });
 
-test("the sending process writes exactly the bytes held to the fingerprint, only after it has said it is sending; and passes the answer back as it came", async () => {
+test("the sending process writes exactly the bytes held to the fingerprint, only once it is connected and has said it is sending; and passes the answer back as it came", async () => {
   const first = firstAskOf(MODEL, input)!;
   const request = { key: "test-key-not-real", body: first.body, heldTo: { firstAskSha256: first.sha256 } };
-  const run = async (handed: unknown, answer: string, startedRight = true) => {
+  const run = async (handed: unknown, answer: string, startedRight = true, connects = true) => {
     const written: Buffer[] = [];
     let connected = 0;
     const output = new PassThrough();
@@ -734,11 +755,14 @@ test("the sending process writes exactly the bytes held to the fingerprint, only
     input.end(typeof handed === "string" ? handed : JSON.stringify(handed));
     const connect = async () => {
       connected += 1;
-      // What it says first is already out when it connects.
-      assert.match(Buffer.concat(said).toString("utf8"), /^\{"sending":true\}\n$/);
+      // It has said nothing yet when it connects.
+      assert.equal(Buffer.concat(said).length, 0);
+      if (!connects) throw new Error("not connected");
       const socket = new PassThrough();
       const duplex = new (await import("node:stream")).Duplex({
         write(chunk: Buffer, _encoding, done) {
+          // That it is sending is already out when the first byte of the request is written.
+          if (written.length === 0) assert.equal(Buffer.concat(said).toString("utf8"), '{"sending":true}\n');
           written.push(chunk);
           if (Buffer.concat(written).toString("utf8").length >= requestText(request.key, request.body).length) setImmediate(() => (socket.end(answer), undefined));
           done();
@@ -750,6 +774,7 @@ test("the sending process writes exactly the bytes held to the fingerprint, only
       return duplex;
     };
     const code = await serve({ input, output, startedRight, connect });
+    await new Promise((resolve) => setImmediate(resolve));
     return { code, connected, written: Buffer.concat(written).toString("utf8"), said: Buffer.concat(said).toString("utf8") };
   };
   const sent = await run(request, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}");
@@ -769,6 +794,34 @@ test("the sending process writes exactly the bytes held to the fingerprint, only
     const one = await run(handed, "", startedRight);
     assert.deepEqual([one.code, one.connected, one.written, one.said], [0, 0, "", `${JSON.stringify({ refused: reason })}\n`], reason);
   }
+  // Not connected, or not verified: it says so, and wrote nothing of the request.
+  const unconnected = await run(request, "", true, false);
+  assert.deepEqual([unconnected.code, unconnected.connected, unconnected.written, unconnected.said], [0, 1, "", `${JSON.stringify({ refused: REFUSED.notConnected })}\n`]);
+});
+
+test("the one connection the sending process opens is to the API's host on port 443, over TLS 1.2 or later, offering HTTP/1.1 alone, verified against Node's own certificate authorities and the host's name", async () => {
+  const taken: unknown[] = [];
+  const real = tls.connect;
+  const answering = (how: (socket: EventEmitter & { authorized?: boolean; destroy(): void }) => void) =>
+    ((options: unknown) => {
+      taken.push(options);
+      const socket = Object.assign(new EventEmitter(), { authorized: undefined as boolean | undefined, destroy: () => undefined });
+      setImmediate(() => how(socket));
+      return socket;
+    }) as unknown as typeof tls.connect;
+  try {
+    tls.connect = answering((socket) => socket.emit("error", new Error("refused")));
+    await assert.rejects(connectToApi());
+    // Connected, but not verified: not taken as connected.
+    tls.connect = answering((socket) => ((socket.authorized = false), socket.emit("secureConnect")));
+    await assert.rejects(connectToApi());
+    tls.connect = answering((socket) => ((socket.authorized = true), socket.emit("secureConnect")));
+    await connectToApi();
+  } finally {
+    tls.connect = real;
+  }
+  const asked = { host: "api.anthropic.com", port: 443, servername: "api.anthropic.com", ca: tls.rootCertificates, rejectUnauthorized: true, minVersion: "TLSv1.2", ALPNProtocols: ["http/1.1"] };
+  assert.deepEqual(taken, [asked, asked, asked]);
 });
 
 test("the answer a sending process passes back is read as HTTP/1.1: whole, by its length, its chunks or the connection's end; anything else is a lost connection, and a process that did not say it was sending sent nothing", async () => {
@@ -799,7 +852,11 @@ test("the answer a sending process passes back is read as HTTP/1.1: whole, by it
   const notSending = (error: unknown, reason: string) => error instanceof RefusedBeforeSending && error.message === reason;
   await assert.rejects(read(`${JSON.stringify({ refused: NOT_SENT.body })}\n`), (error) => notSending(error, NOT_SENT.body));
   await assert.rejects(read(`${JSON.stringify({ refused: REFUSED.started })}\n`), (error) => notSending(error, REFUSED.started));
-  for (const other of [`${JSON.stringify({ refused: "any other words" })}\n`, "", "HTTP/1.1 200 OK\r\n\r\n", '{"sending":"yes"}\n']) await assert.rejects(read(other), (error) => notSending(error, ENDED_BEFORE_SENDING), JSON.stringify(other));
+  await assert.rejects(read(`${JSON.stringify({ refused: REFUSED.notConnected })}\n`), (error) => notSending(error, REFUSED.notConnected));
+  // Ended before its first line was whole: it writes no byte of the request before that line.
+  for (const other of ["", '{"sending":tr']) await assert.rejects(read(other), (error) => notSending(error, ENDED_BEFORE_SENDING), JSON.stringify(other));
+  // A whole first line that is not its own: what was sent is not known, and it is taken as a lost connection.
+  for (const other of [`${JSON.stringify({ refused: "any other words" })}\n`, "HTTP/1.1 200 OK\r\n\r\n", '{"sending":"yes"}\n', '{"sending":true,"more":1}\n', "\n"]) await assert.rejects(read(other), TypeError, JSON.stringify(other));
 });
 
 test("an attempt the sending process did not send is not counted, nor charged: as one refused before it was handed over", async () => {
@@ -808,6 +865,27 @@ test("an attempt the sending process did not send is not counted, nor charged: a
   const asker = new ApiAsker(MODEL, budget, { apiKey: "test-key-not-real", transport: () => Promise.reject(new RefusedBeforeSending(REFUSED.started)), deadlineMs: 10_000 });
   await assert.rejects(asker.ask(first.system, first.user, { firstAskSha256: first.sha256 }), (error: unknown) => error instanceof NotSent && error.message === REFUSED.started);
   assert.deepEqual([asker.attempts, budget.costUsd(), asker.notSent], [0, 0, [REFUSED.started]]);
+  // Nor one whose sending process could not be started, or could not connect.
+  const notStarted = new ApiAsker(MODEL, budget, { apiKey: "test-key-not-real", transport: () => { throw new Error("no process to be had"); }, deadlineMs: 10_000 });
+  await assert.rejects(notStarted.ask(first.system, first.user, { firstAskSha256: first.sha256 }), (error: unknown) => error instanceof NotSent && error.message === ENDED_BEFORE_SENDING);
+  const unconnected: Transport = (request, signal) => {
+    const [handed, said] = [new PassThrough(), new PassThrough()];
+    const finished = serve({ input: handed, output: said, startedRight: true, connect: () => Promise.reject(new Error("no route")) }).then((code) => (said.end(), code));
+    handed.end(JSON.stringify(request));
+    return responseFrom(said, finished, signal, () => undefined);
+  };
+  const notConnected = new ApiAsker(MODEL, budget, { apiKey: "test-key-not-real", transport: unconnected, deadlineMs: 10_000 });
+  await assert.rejects(notConnected.ask(first.system, first.user, { firstAskSha256: first.sha256 }), (error: unknown) => error instanceof NotSent && error.message === REFUSED.notConnected);
+  assert.deepEqual([notStarted.attempts, notConnected.attempts, budget.costUsd()], [0, 0, 0]);
+  // The engine's own transport, where no temporary directory can be made for the process: nothing is started or sent.
+  const tmp = process.env.TMPDIR;
+  try {
+    process.env.TMPDIR = path.join(here, "a-place-that-is-not-there");
+    await assert.rejects(isolatedTransport({ key: "test-key-not-real", body: first.body, heldTo: { firstAskSha256: first.sha256 } }), (error: unknown) => error instanceof RefusedBeforeSending && error.message === ENDED_BEFORE_SENDING);
+  } finally {
+    if (tmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = tmp;
+  }
   // One that was handed over and lost is counted, and charged its worst case.
   const lost = new ApiAsker(MODEL, budget, { apiKey: "test-key-not-real", transport: () => Promise.reject(new TypeError("lost")), deadlineMs: 10_000 });
   await assert.rejects(lost.ask(first.system, first.user, { firstAskSha256: first.sha256 }));
@@ -832,6 +910,9 @@ test("anything in the environment the model client could read to send a request 
     }
     const two = openPaidDrafting(file, run, { ...KEY, ANTHROPIC_BASE_URL: VALUE, ANTHROPIC_CUSTOM_HEADERS: VALUE }, { ledgerFile, askerFor: api.askerFor });
     assert.deepEqual("problems" in two && two.problems.map((problem) => problem.split(" set in")[0]), ["ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS are"]);
+    // Nor is one opened on Windows, where the sending process cannot be started without the command's environment.
+    const windows = openPaidDrafting(file, run, KEY, { ledgerFile, askerFor: api.askerFor, platform: "win32" });
+    assert.deepEqual("problems" in windows && windows.problems, [NOT_ON_WINDOWS]);
     // Not one asker made, not one request, nothing in the ledger.
     assert.deepEqual([api.askers, api.received.length, existsSync(ledgerFile)], [0, 0, false]);
   } finally {

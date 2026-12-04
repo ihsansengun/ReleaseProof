@@ -3,22 +3,26 @@
 //   - the program: the Node the engine itself runs under (process.execPath), and no other;
 //   - its arguments: child.mjs alone. No option of Node's: none the engine was started with, none from NODE_OPTIONS,
 //     no configuration file;
-//   - its environment: empty (on Windows, SYSTEMROOT alone, without which it cannot open a connection). So nothing
-//     Node or anything else reads from an environment reaches it: no NODE_OPTIONS, no proxy, no extra certificate
-//     authorities, no TLS key log, no setting of the model client's;
+//   - its environment: empty. So nothing Node or anything else reads from an environment reaches it: no
+//     NODE_OPTIONS, no proxy, no extra certificate authorities, no TLS key log, no setting of the model client's.
+//     (Not on Windows, where Node's process library copies PATH, SYSTEMROOT and others of the engine's own into
+//     any environment it starts a process with: there it finds itself not started so, and sends nothing; a paid
+//     run is not opened on Windows at all: see NOT_ON_WINDOWS);
 //   - its working directory: a new, empty one of its own, removed afterwards;
 //   - what it is handed: the key, the body and the fingerprint the body is held to, on its input; never in its
 //     arguments or environment.
 // It looks, itself, at whether it was started so (`startedAsSender`), and holds the request to the approved
-// fingerprint (rules.mjs) before it says anything else. Only then does it open a connection: to api.anthropic.com,
+// fingerprint (rules.mjs) before it does anything else. Only then does it open a connection: to api.anthropic.com,
 // port 443, over TLS 1.2 or later, verified against the certificate authorities Node carries with it and against
-// the host's name, without a proxy. It writes the exact bytes it held to the fingerprint (the key in its one place)
-// and passes back, unread, what the API answers. It writes nothing anywhere else: no log, no file, no error text.
+// the host's name, without a proxy. Once it is connected, it says it is sending; once that is written out, it
+// writes the exact bytes it held to the fingerprint (the key in its one place) and passes back, unread, what the
+// API answers. It writes nothing anywhere else: no log, no file, no error text.
 //
 // What it says, on its output: first one line, {"sending":true} or {"refused":<fixed words>}; after "sending", the
-// API's answer as it arrives. It opens no connection before that line has been written out, so a process that ends
-// without it sent nothing. Its exit code: 0 once the connection ended as it should, 2 if it was lost or could not
-// be opened, 3 at the end of its lifetime.
+// API's answer as it arrives. It writes no byte of the request before that line has been written out, so a process
+// that ends without it sent nothing, and nothing of it can have been billed: one that could not connect says so
+// (REFUSED.notConnected). Its exit code: 0 once it has refused, or once the connection ended as it should; 2 if the
+// connection was lost; 3 at the end of its lifetime.
 import { readdirSync } from "node:fs";
 import tls from "node:tls";
 import { BODY_LIMIT_BYTES, checkRequest, MODEL_API_HOST } from "./rules.mjs";
@@ -36,23 +40,22 @@ export const SENDER_LIMITS = Object.freeze({
 export const REFUSED = Object.freeze({
   started: "the request was not sent: the sending process was not started as the engine starts it (with nothing but its own script, no environment and an empty working directory of its own)",
   input: "the request was not sent: what the sending process was handed is not one request as the engine hands it over",
+  notConnected: "the request was not sent: the sending process could not open a verified connection to the model API (it uses no proxy, and trusts only the certificate authorities Node carries with it)",
 });
 
-/** The environment the sending process is started with: nothing; on Windows, SYSTEMROOT alone, where it is set. */
-export function senderEnvironment(platform, environment) {
-  return platform === "win32" && typeof environment.SYSTEMROOT === "string" ? { SYSTEMROOT: environment.SYSTEMROOT } : {};
+/** The environment the sending process is started with: nothing. */
+export function senderEnvironment() {
+  return {};
 }
 
 /**
  * Whether this process was started as the engine starts the sending process: with no option of Node's, its script
- * as its one argument, nothing in its environment but what `senderEnvironment` allows, and an empty working
+ * as its one argument, nothing at all in its environment, no channel to another process, and an empty working
  * directory. `proc` is the process (or, in the tests, a stand-in with the same fields).
  */
 export function startedAsSender(proc) {
   try {
-    const allowed = Object.keys(senderEnvironment(proc.platform, proc.env)).map((name) => name.toUpperCase());
-    const named = Object.keys(proc.env).map((name) => (proc.platform === "win32" ? name.toUpperCase() : name));
-    return proc.execArgv.length === 0 && proc.argv.length === 2 && named.every((name) => allowed.includes(name)) && readdirSync(proc.cwd()).length === 0;
+    return proc.execArgv.length === 0 && proc.argv.length === 2 && Object.keys(proc.env).length === 0 && proc.channel === undefined && readdirSync(proc.cwd()).length === 0;
   } catch {
     return false;
   }
@@ -125,14 +128,16 @@ export async function serve({ input, output, startedRight, connect = connectToAp
     await say({ refused: checked.notSent });
     return 0;
   }
-  // Said, and written out, before any connection is opened: a process that ends without this line sent nothing.
-  await say({ sending: true });
   let socket;
   try {
     socket = await connect();
   } catch {
-    return 2;
+    // Connected to nothing, or to something that was not verified: no byte of the request was written.
+    await say({ refused: REFUSED.notConnected });
+    return 0;
   }
+  // Said, and written out, before any byte of the request is: a process that ends without this line sent nothing.
+  await say({ sending: true });
   return new Promise((resolve) => {
     let lost = false;
     socket.on("error", () => (lost = true));

@@ -19,7 +19,7 @@ import { describeApiError } from "../drivers/driver.ts";
 import { listable, pageInventorySha256, pageText } from "../remote/inventory.ts";
 import { criteriaLines, DRAFT_LIMITS, PROPOSER_REPLY_SHAPE, type DraftInput, type Proposer, type Rejected } from "./propose.ts";
 import { checkRequest, KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, NOT_KEPT_STANDS_FOR, NOT_SENT as REQUEST_NOT_SENT, requestFingerprint, requestText, type HeldTo } from "./paid-request/rules.mjs";
-import { isolatedTransport, RefusedBeforeSending, type Transport } from "./paid-request/transport.ts";
+import { ENDED_BEFORE_SENDING, isolatedTransport, RefusedBeforeSending, type Transport } from "./paid-request/transport.ts";
 import { criteriaWords, criteriaWordsIn, shownElement } from "./strict-view.ts";
 
 /** At most this much output for one call: a reply for a few lines is far shorter. */
@@ -336,7 +336,14 @@ export class ApiAsker implements Asker {
     if ("notSent" in checked) return refuse(checked.notSent);
     sending.handedOver = true;
     this.started++;
-    return this.transport({ key: this.apiKey, body: taken.body, heldTo: sending.heldTo }, taken.signal).catch((error: unknown) => {
+    // A transport that could not even begin (it threw before it gave back a promise) sent nothing.
+    let pending: Promise<Response>;
+    try {
+      pending = this.transport({ key: this.apiKey, body: taken.body, heldTo: sending.heldTo }, taken.signal);
+    } catch {
+      pending = Promise.reject(new RefusedBeforeSending(ENDED_BEFORE_SENDING));
+    }
+    return pending.catch((error: unknown) => {
       // Nothing left the machine: as if it had been refused here.
       if (error instanceof RefusedBeforeSending) {
         sending.handedOver = false;

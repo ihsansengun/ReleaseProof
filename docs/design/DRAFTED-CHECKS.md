@@ -521,21 +521,25 @@ an isolated working directory". So a request is written by a process that
 does nothing else (`src/draft/paid-request/`):
 
 - **How it is started** (`transport.ts`), anew for each attempt of an ask:
-  the program is the Node the engine runs under (`process.execPath`); its
-  one argument is its own script (`child.mjs`), with no option of Node's;
-  its environment is empty (on Windows, `SYSTEMROOT` alone, without which it
-  cannot open a connection); its working directory is a new, empty one of
-  its own, removed when it ends; no shell. So nothing Node reads from its
+  the program is the Node the engine runs under (`process.execPath`: the one
+  the owner's shell found for the command, which `--print-model-input` names
+  with its version); its one argument is its own script (`child.mjs`), with
+  no option of Node's; its environment is empty; its working directory is a
+  new, empty one of its own, removed when it ends; no shell. So nothing Node reads from its
   options or its environment reaches it: no `NODE_OPTIONS`, no
   `--use-env-proxy`, `HTTPS_PROXY` or `NODE_USE_ENV_PROXY`, no
   `NODE_EXTRA_CA_CERTS` or `SSL_CERT_*`, no `--tls-keylog`, no
   `NODE_TLS_REJECT_UNAUTHORIZED`, no configuration file, no `--require` or
   `--import`, no `LD_PRELOAD`. It is handed the key, the body and the approved fingerprint
   the body is held to, as one JSON text on its input, never in its arguments
-  or environment.
+  or environment. (Not on Windows, where Node's process library copies some
+  of the engine's own environment, `PATH` and `SYSTEMROOT` among it, into any
+  process it starts: there the sending process would find itself not started
+  so and send nothing, and no paid run is opened at all.)
 - **What it checks before anything else** (`sender.mjs`): that it was
   started so (no option of Node's, its script as its one argument, nothing
-  in its environment but what is allowed, an empty working directory);
+  in its environment, no channel to another process, an empty working
+  directory);
   then (`rules.mjs`) that the key can be written into a request as it is
   (letters, digits, `-` and `_`), and that the request made of the body is
   the approved one: the first ask's, whose fingerprint is
@@ -544,14 +548,16 @@ does nothing else (`src/draft/paid-request/`):
   of `{ id, line, reasons }`) and whose request, with that list put back as
   the fixed text, has the fingerprint `modelRepairTemplateSha256`. A request
   that fails is not sent, is charged nothing, and says why in fixed words.
-- **What it sends**: once it has written that it is sending (and before,
-  nothing), it opens one connection, to `api.anthropic.com` on port 443, over
-  TLS 1.2 or later, offering HTTP/1.1 alone, verified against the
-  certificate authorities Node carries with it (`tls.rootCertificates`, not
-  the machine's) and the host's name, without a proxy; writes the exact
-  bytes the fingerprint is of, with the key in its one place; and passes
-  back, unread, what the API answers. It writes no log, no file, no error
-  text.
+- **What it sends**: it opens one connection, to `api.anthropic.com` on
+  port 443, over TLS 1.2 or later, offering HTTP/1.1 alone, verified against
+  the certificate authorities Node carries with it (`tls.rootCertificates`,
+  not the machine's) and the host's name, without a proxy. Once it is
+  connected, it writes that it is sending; once that is written out (and
+  before, no byte of the request), it writes the exact bytes the fingerprint
+  is of, with the key in its one place, and passes back, unread, what the
+  API answers. One that cannot connect, or whose connection is not verified,
+  says so in fixed words: nothing of the request left it, and nothing is
+  charged. It writes no log, no file, no error text.
 - **The rules are one piece of code.** `rules.mjs` builds the request that
   is printed, the one that is fingerprinted for the approval, and the one
   the sending process writes: plain JavaScript that imports `node:crypto`
@@ -567,7 +573,12 @@ does nothing else (`src/draft/paid-request/`):
   to the end of a connection that ended as it should; no encoding but
   `identity`) into what the client reads. A request is handed over at most
   once per attempt, and one the sending process did not send is taken back:
-  not counted, not charged.
+  not counted, not charged, not tried again. Not sent: one it refused in its
+  own words, one it could not connect for, and one whose process could not
+  be started or ended before it wrote a whole first line. A first line that
+  is anything else is not its own: what was sent is not known, so the
+  attempt is counted and charged at its worst case, as a lost connection
+  is.
 
 A test starts the real sending process with each of the things it must not
 be started with (an option of Node's, a second argument, a variable, a file
@@ -617,11 +628,22 @@ It does not hold against:
   whatever its environment, of the machine's own OpenSSL configuration file
   (its `nodejs_conf` section, where the file has one);
 - **a compromised engine process**: the process that runs the command holds
-  the key and builds the body. Code that runs in it (loaded first by
-  `--require`, `--import`, a loader, or a debugger attached by `--inspect`;
-  or the engine itself, changed) can read the key, and can start a process
-  of its own that sends anything with it. The sending process holds what is
-  sent through it, not what else such code does;
+  the key and builds the body. Code that runs in it can read the key, and can
+  start a process of its own that sends anything with it: code Node is told
+  to load into it, by `NODE_OPTIONS` inherited from the shell or by its own
+  options (`--require`, `--import`, a loader, a debugger attached by
+  `--inspect`), or the engine itself, changed. The sending process holds
+  what is sent through it, not what else such code does. (The engine does
+  not refuse such options: it runs under `tsx`, which is itself loaded that
+  way. Refusing a paid run whenever `NODE_OPTIONS` is set at all would be a
+  rule of one line; it is the owner's to ask for.);
+- **other processes of the owner's account while the run lasts**: any of
+  them can read the key from the engine process's environment, attach a
+  debugger to either process (a signal starts Node's inspector), or trace
+  them. So a paid run is made with nothing else running as that account
+  that the owner does not trust: no agent, above all;
+- **the Node it runs under**: the one the shell finds for the command.
+  `--print-model-input` names its path and version;
 - **the certificate authorities Node carries**: the API's certificate is
   verified against Node's own list, as that version of Node was built. A
   certificate authority on that list that issued a false certificate for
@@ -633,8 +655,10 @@ It does not hold against:
 A machine that reaches the internet only through a proxy, or that inspects
 TLS with a certificate authority of its own (this project's cloud sandbox
 does both), cannot make a paid run: the sending process uses neither, by
-design. So the owner runs a paid call on their own machine, in their own
-terminal, with their key given for the one command.
+design, and says it could not connect, with nothing sent or charged. No paid
+run is made on Windows (above). So the owner runs a paid call on their own
+machine (Linux or macOS), in their own terminal, with their key given for
+the one command.
 
 **What the file and the ledger do not do.** The approval file records the
 owner's decision and binds it to one run's inputs; it does not prove who

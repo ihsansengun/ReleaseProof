@@ -1,6 +1,6 @@
 // THE ONE WAY A PAID REQUEST LEAVES THE ENGINE: handed to a sending process of its own (sender.mjs), started anew
-// for each attempt with a known program, fixed arguments, an empty environment and an empty working directory of
-// its own. Nothing of the engine's own process (its options, its environment, its proxies, its certificate
+// for each attempt with the Node this engine runs under, fixed arguments, an empty environment and an empty
+// working directory of its own. Nothing of the engine's own process (its options, its environment, its proxies, its certificate
 // authorities, its network's settings, what the model client was told) reaches the request: the sending process
 // is given the key, the body and the approved fingerprint, holds the body to that fingerprint, and writes the
 // request itself, byte for byte as rules.mjs builds it (the bytes the fingerprint is of). The answer comes back
@@ -9,11 +9,11 @@
 // What it does not protect against (docs/design/DRAFTED-CHECKS.md): a machine, a Node, or engine files on disk that
 // were tampered with; and the engine's own process, which holds the key and builds the request, if it is itself
 // compromised (code it was told to load first among it).
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { NOT_SENT as REQUEST_NOT_SENT, type HeldTo } from "./rules.mjs";
 import { REFUSED, senderEnvironment } from "./sender.mjs";
@@ -30,8 +30,8 @@ export type Transport = (request: PaidRequest, signal?: AbortSignal) => Promise<
 /** A request the sending process did not send, and why, in fixed words: nothing of it left the machine. */
 export class RefusedBeforeSending extends Error {}
 
-/** Said of a sending process that ended, or could not be started, before it said it was sending: it opened no connection. */
-export const ENDED_BEFORE_SENDING = "the request was not sent: the sending process ended before it said it was sending";
+/** Said of a sending process that ended, or could not be started, before it said it was sending: it wrote no byte of the request. */
+export const ENDED_BEFORE_SENDING = "the request was not sent: the sending process could not be started, or ended before it said it was sending";
 
 /** Every reason the sending process gives for not sending, in its fixed words: any other text is not passed on. */
 const REFUSALS: readonly string[] = [...Object.values(REFUSED), ...Object.values(REQUEST_NOT_SENT)];
@@ -53,8 +53,17 @@ const lostConnection = (signal: AbortSignal | undefined) => (signal?.aborted ? (
  */
 export const isolatedTransport: Transport = (request, signal) => {
   if (signal?.aborted) return Promise.reject(lostConnection(signal));
-  const directory = mkdtempSync(path.join(tmpdir(), "releaseproof-sending-"));
-  const child = spawn(process.execPath, [SENDER_SCRIPT], { cwd: directory, env: senderEnvironment(process.platform, process.env), stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true });
+  // A process that cannot be started (no temporary directory to be had, no process or file to be had) sends nothing.
+  let directory: string | undefined;
+  let child: ChildProcessByStdio<Writable, Readable, null>;
+  try {
+    directory = mkdtempSync(path.join(tmpdir(), "releaseproof-sending-"));
+    child = spawn(process.execPath, [SENDER_SCRIPT], { cwd: directory, env: senderEnvironment(), stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true });
+  } catch {
+    if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+    return Promise.reject(new RefusedBeforeSending(ENDED_BEFORE_SENDING));
+  }
+  const made = directory;
   const stop = () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   };
@@ -64,7 +73,7 @@ export const isolatedTransport: Transport = (request, signal) => {
       if (ended) return;
       ended = true;
       signal?.removeEventListener("abort", stop);
-      rmSync(directory, { recursive: true, force: true });
+      rmSync(made, { recursive: true, force: true });
       resolve(code);
     };
     child.once("error", () => end(null));
@@ -79,9 +88,10 @@ export const isolatedTransport: Transport = (request, signal) => {
 /**
  * The answer a sending process passes back, read from its output: first its one line (sending, or refused, and
  * why), then an HTTP/1.1 answer as the API wrote it. `finished` is the process's exit code once it has ended;
- * `stop` ends it. Rejects with RefusedBeforeSending where the process did not say it was sending, and with an error
- * of the connection where the answer's head did not come whole. A body that does not come whole errors the stream
- * the model client reads.
+ * `stop` ends it. Rejects with RefusedBeforeSending where the process refused in its own words or ended before it
+ * wrote a whole line (it writes no byte of the request before its line), and with an error of the connection
+ * where its line is anything else (what may have been sent is not known then) or the answer's head did not come
+ * whole. A body that does not come whole errors the stream the model client reads.
  */
 export async function responseFrom(output: Readable, finished: Promise<number | null>, signal: AbortSignal | undefined, stop: () => void): Promise<Response> {
   const source = output[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
@@ -176,16 +186,18 @@ export async function responseFrom(output: Readable, finished: Promise<number | 
 
   try {
     const said = await until("\n", 1_000);
+    // Ended before its line was whole: it wrote no byte of the request.
+    if (said === undefined) throw new RefusedBeforeSending(ENDED_BEFORE_SENDING);
     let line: unknown;
     try {
-      line = said === undefined ? undefined : JSON.parse(said.toString("utf8"));
+      line = JSON.parse(said.toString("utf8"));
     } catch {
       line = undefined;
     }
-    if (typeof line !== "object" || line === null || (line as { sending?: unknown }).sending !== true) {
-      const refused = (line as { refused?: unknown } | undefined)?.refused;
-      throw new RefusedBeforeSending(typeof refused === "string" && REFUSALS.includes(refused) ? refused : ENDED_BEFORE_SENDING);
-    }
+    const refused = typeof line === "object" && line !== null ? (line as { refused?: unknown }).refused : undefined;
+    if (typeof refused === "string" && REFUSALS.includes(refused)) throw new RefusedBeforeSending(refused);
+    // A line that is neither its refusal nor that it is sending is not one it writes: what was sent is not known.
+    if (typeof line !== "object" || line === null || (line as { sending?: unknown }).sending !== true || Object.keys(line).length !== 1) throw lostConnection(signal);
     for (;;) {
       const head = await until("\r\n\r\n", RESPONSE_LIMITS.headBytes);
       if (head === undefined) throw lostConnection(signal);
