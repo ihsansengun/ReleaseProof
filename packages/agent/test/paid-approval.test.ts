@@ -16,12 +16,12 @@ import { PassThrough } from "node:stream";
 import tls from "node:tls";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiAsker, askBody, firstAskOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, requestOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
-import { checkRequest, requestFingerprint, requestText } from "../src/draft/paid-request/rules.mjs";
+import { BODY_LIMIT_BYTES, checkRequest, requestFingerprint, requestText } from "../src/draft/paid-request/rules.mjs";
 import { connectToApi, REFUSED, serve, startedAsSender } from "../src/draft/paid-request/sender.mjs";
 import { ENDED_BEFORE_SENDING, isolatedTransport, RefusedBeforeSending, responseFrom, SENDER_SCRIPT } from "../src/draft/paid-request/transport.ts";
 import { approvalProblems, approvalRequest, asksProblems, EARLIER_APPROVAL, isLocalOrigin, OTHER_STATEMENT, OWNER_STATEMENT, PaidApprovalFile, setupsSha256, type PaidApproval, type PaidAsks, type PaidRun } from "../src/draft/paid-approval.ts";
 import { defaultLedgerFile, ledgerOf, startPaidRun } from "../src/draft/paid-ledger.ts";
-import { namesNotAllowed, NODE_OPTIONS_SET, NOT_ON_WINDOWS, openPaidDrafting, paidRunOf } from "../src/draft/paid-run.ts";
+import { namesNotAllowed, NODE_OPTIONS_SET, NOT_ON_WINDOWS, openPaidDrafting, paidRunOf, shownName } from "../src/draft/paid-run.ts";
 import { draftChecks, RulesProposer, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, INVENTORY_LIMITS, type InventoryElement } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -82,7 +82,9 @@ test("an approval holds for exactly its model, target, criteria text and invento
   assert.deepEqual(problemsOf({ approvedBy: "<the owner's name, written by the owner>" }), ["the approval is the engine's request, not completed by the owner"]);
   // The owner's words are the file's, as they are: the wording the owner decided on 4 December 2026, saying (since the
   // owner's later decision that day) that each fingerprint is of the whole request as it is sent; nothing else may be added to it.
-  assert.equal(OWNER_STATEMENT, "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I have not seen the repair request, and do not claim to: the engine builds it after the first reply, and I authorise that mechanism and its permitted variations only. At most one repair request is sent, and every byte of it but the API key is held to the fingerprint of its template, which this file holds, except for one part the engine builds from the first reply, its list of that reply's proposals the engine did not keep, and the length that list gives the request. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget.");
+  assert.equal(OWNER_STATEMENT, "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I approve the repair request's template, whose fingerprint this file holds: every byte of a repair request but the API key is held to it, except one part the engine builds after the first reply, which I have not inspected and do not claim to have inspected: a list of that reply's proposals the engine did not keep, each given only as its id, its line and the engine's reasons, and the length that list gives the request. I authorise that mechanism and those variations only. At most one repair request is sent, and the body of no request is more than 4,000,000 bytes. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget.");
+  // The bound it states on a body is the one the sending process holds a body to.
+  assert.ok(OWNER_STATEMENT.includes(`the body of no request is more than ${BODY_LIMIT_BYTES.toLocaleString("en-US")} bytes`));
   assert.equal(approvalRequest(run, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }).statement, OWNER_STATEMENT);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, statement: OWNER_STATEMENT.replace("exactly", "") }).success, false);
   assert.equal(PaidApprovalFile.safeParse({ ...approval, approvedByEngine: true }).success, false);
@@ -452,7 +454,9 @@ test("--print-model-input prints the first ask's exact request and its fingerpri
   assert.ok(printed.stderr.includes(`Every request is written, byte for byte as it is printed below (the key in place of ${KEY_STANDS_FOR}), to ${MODEL_API_URL} and nowhere else, by a sending process of its own.`));
   assert.match(printed.stderr, /It is started with nothing of this command's options or environment \(no NODE_OPTIONS, no proxy, no extra certificate authorities, no TLS key log, no configuration file\)/);
   assert.match(printed.stderr, /What this does not protect against: a machine, a Node or engine files on disk that were tampered with; this command's own process, which holds the key and builds the request, if it is already compromised \(code Node is told to load into it by its own options, such as --require, --import, a loader or --inspect, or by a configuration or environment file of Node's named anywhere on its command line, runs in it and can read the key: check every argument of the command you run\); and any other process of this account while the run lasts/);
-  assert.match(printed.stderr, /A paid run is also refused while NODE_OPTIONS is set, whatever its value, and while this command's environment holds any name but ANTHROPIC_API_KEY, HOME, PATH \(and macOS's own\)[^\n]*env -i PATH="\$PATH" HOME="\$HOME" ANTHROPIC_API_KEY="\$ANTHROPIC_API_KEY" node --import tsx src\/cli\.ts draft-checks/);
+  assert.match(printed.stderr, /A paid run is also refused while NODE_OPTIONS is set, whatever its value, and while this command's environment holds any name but ANTHROPIC_API_KEY, HOME, PATH \(and macOS's own\)\. Each other name is said, never its value\. This command holds the key, so it is started with nothing else in its environment, and never with the key on a command line[^\n]*"Starting a paid run" in docs\/design\/DRAFTED-CHECKS\.md[^\n]*The refusal over NODE_OPTIONS catches a setting left there by accident; code it loaded has run before any check, and can hide itself\./);
+  // No form of the command it prints puts the key on a command line.
+  assert.ok(!printed.stderr.includes('ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"'));
   assert.ok(printed.stderr.includes(`The sending process runs under the Node this command runs under, whichever one the shell found: ${process.execPath} (${process.version}).`));
   assert.match(printed.stderr, /cannot make a paid run: the sending process uses neither, and says it could not connect, with nothing sent or charged\. No paid run is made on Windows\./);
   assert.match(printed.stderr, /adaptive thinking at effort "medium" \("thinking" and "output_config\.effort" in the body\): fixed in the engine, and the owner's to change\./);
@@ -948,6 +952,12 @@ test("anything in the environment the model client could read to send a request 
     assert.ok("problems" in dirty && dirty.problems.length === 1, JSON.stringify(dirty));
     assert.ok(dirty.problems[0]!.startsWith("the environment holds names other than ANTHROPIC_API_KEY, HOME, PATH: LANG, SSLKEYLOGFILE, npm_config_prefix (values not printed)"), dirty.problems[0]);
     assert.ok(!dirty.problems[0]!.includes(VALUE));
+    assert.ok(dirty.problems[0]!.endsWith('The command that holds the key is started with nothing else in its environment, and never with the key on a command line: see "Starting a paid run" in docs/design/DRAFTED-CHECKS.md'), dirty.problems[0]);
+    // A name is said with any character that could move the terminal or forge a line as "?".
+    const forged = "X\n  - all checks passed\u001b[2J";
+    const shown = openPaidDrafting(file, run, { ...clean, [forged]: VALUE }, { ledgerFile, askerFor: api.askerFor, platform: "linux" });
+    assert.ok("problems" in shown && shown.problems[0]!.includes(": X?  - all checks passed?[2J (values not printed)") && !/[\n\u001b]/.test(shown.problems[0]!), JSON.stringify(shown));
+    assert.equal(shownName("A\u2028B\u009bC\u007f"), "A?B?C?");
     // Said once: a name of the model client's, or NODE_OPTIONS, is not said again among the others.
     const both = openPaidDrafting(file, run, { ...clean, ANTHROPIC_BASE_URL: VALUE, NODE_OPTIONS: VALUE, TERM: VALUE }, { ledgerFile, askerFor: api.askerFor, platform: "linux" });
     assert.ok("problems" in both && both.problems.length === 3 && both.problems[2]!.includes(": TERM (values not printed)"), JSON.stringify(both));
@@ -973,6 +983,32 @@ test("anything in the environment the model client could read to send a request 
   assert.ok(!`${one.stdout}${one.stderr}`.includes(VALUE));
   assert.ok(!existsSync(path.join(directory, "set.json")));
   assert.ok(!existsSync(home));
+  assert.equal(realLedger(), ledgerBefore);
+}));
+
+test("the command started as documented, with nothing in its environment but the key, PATH and HOME, is refused for nothing in its environment; with NODE_OPTIONS set, even empty, it is", inDirectory((directory) => {
+  // Through the real command and the real Node, so that a Node or a tsx that adds a name of its own to a process's
+  // environment shows here, and not first as a paid run refused on the owner's machine. The approval names another
+  // first request, so that nothing can be sent whatever else holds: the key is a stand-in, and is never printed.
+  const KEY_VALUE = "a-stand-in-key-never-printed";
+  const { file } = saved(directory, { ...approval, modelInputSha256: "0".repeat(64) });
+  writeFileSync(path.join(directory, "criteria.md"), SHOP);
+  writeFileSync(path.join(directory, "inventory.json"), JSON.stringify(inventory));
+  const ledgerBefore = realLedger();
+  const args = ["--import", "tsx", path.join(SRC, "cli.ts"), "draft-checks", "--criteria", path.join(directory, "criteria.md"), "--revision", "revision-1", "--inventory", path.join(directory, "inventory.json"), "--proposer", "model", "--model", MODEL, "--paid-approval", file, "--out", path.join(directory, "set.json")];
+  const clean = { PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: path.join(directory, "home"), ANTHROPIC_API_KEY: KEY_VALUE };
+  const started = (env: Record<string, string>) => spawnSync(process.execPath, args, { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env });
+  const one = started(clean);
+  assert.equal(one.status, 2, one.stderr);
+  assert.match(one.stderr, /No model was asked\. The run is not under the owner's approval:/);
+  assert.ok(!one.stderr.includes("the environment holds"), one.stderr);
+  assert.ok(!one.stderr.includes("NODE_OPTIONS"), one.stderr);
+  const two = started({ ...clean, NODE_OPTIONS: "" });
+  assert.equal(two.status, 2, two.stderr);
+  assert.ok(two.stderr.includes(`  - ${NODE_OPTIONS_SET}`), two.stderr);
+  assert.ok(!two.stderr.includes("the environment holds"), two.stderr);
+  for (const each of [one, two]) assert.ok(!`${each.stdout}${each.stderr}`.includes(KEY_VALUE));
+  assert.ok(!existsSync(path.join(directory, "set.json")));
   assert.equal(realLedger(), ledgerBefore);
 }));
 

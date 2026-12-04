@@ -53,16 +53,23 @@ export type PaidDraftingOptions = { ledgerFile?: string; askerFor?: (model: stri
 export const NOT_ON_WINDOWS = "no paid run is made on Windows: there the sending process cannot be started without some of this command's own environment (Node copies PATH, SYSTEMROOT and others into it), so it would refuse to send; run it on Linux or macOS (or in WSL)";
 
 /**
- * The names the environment of the command that makes a paid run may hold, and no others: the key, where to find
- * programs, and the home directory (where the ledger is kept). The owner, 4 December 2026: "Approve refusing paid
- * execution whenever NODE_OPTIONS is set. Ensure the parent process holding the API key also starts in a clean
- * environment." This command's process holds the key, so it is started with nothing else in its environment
- * (`env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node --import tsx src/cli.ts ...`).
- * On macOS the system adds one name of its own, allowed there alone, with a value of its own form (MACOS_OWN).
+ * The names the environment of the command that makes a paid run may hold, and no others: the key, and two names
+ * almost every shell sets (where programs are found, and the home directory), which nothing in a paid run needs once
+ * it has started. (The ledger is found from the account's own home directory, not from HOME: paid-ledger.ts.) The
+ * owner, 4 December 2026: "Approve refusing paid execution whenever NODE_OPTIONS is set. Ensure the parent process
+ * holding the API key also starts in a clean environment." This command's process holds the key, so it is started
+ * with nothing else in its environment, and never with the key on a command line, where other accounts and exec
+ * auditing can read it (docs/design/DRAFTED-CHECKS.md, "Starting a paid run"). On macOS the system adds one name of
+ * its own, allowed there alone, with a value of its own form (MACOS_OWN).
  * What this cannot do: code already loaded into this process when it started, or a machine that was tampered
  * with, is outside it (docs/design/DRAFTED-CHECKS.md).
  */
 export const PAID_RUN_ENVIRONMENT: readonly string[] = Object.freeze(["ANTHROPIC_API_KEY", "HOME", "PATH"]);
+
+/** A name of the environment as it is said: a character that could move the terminal or forge a line stands as "?". */
+export function shownName(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?");
+}
 
 /** The names of an environment a paid run may not be made with, sorted: any name but PAID_RUN_ENVIRONMENT's (and macOS's own). */
 export function namesNotAllowed(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string[] {
@@ -115,7 +122,7 @@ export function openPaidDrafting(approvalFile: string, run: PaidRun & PaidAsks, 
   // The command that holds the key is started in a clean environment: nothing but PAID_RUN_ENVIRONMENT's names. Each
   // other name is said (never its value); those already said above are not said again.
   const others = namesNotAllowed(environment, options.platform ?? process.platform).filter((name) => name !== "NODE_OPTIONS" && !steering.includes(name));
-  if (others.length > 0) problems.push(`the environment holds ${others.length === 1 ? "a name" : "names"} other than ${PAID_RUN_ENVIRONMENT.join(", ")}: ${others.join(", ")} (values not printed). The command that holds the key is started with nothing else: env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node --import tsx src/cli.ts draft-checks ...`);
+  if (others.length > 0) problems.push(`the environment holds ${others.length === 1 ? "a name" : "names"} other than ${PAID_RUN_ENVIRONMENT.join(", ")}: ${others.map(shownName).join(", ")} (values not printed). The command that holds the key is started with nothing else in its environment, and never with the key on a command line: see "Starting a paid run" in docs/design/DRAFTED-CHECKS.md`);
   // What Node itself reads (its options, NODE_OPTIONS, a proxy, a TLS key log, extra certificate authorities) is not
   // looked at: the request is sent by a process of its own, started with none of it (paid-request/sender.mjs). But
   // not on Windows, where that process cannot be started with none.

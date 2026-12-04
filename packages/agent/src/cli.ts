@@ -167,7 +167,11 @@ const USAGE = `Usage:
         ANTHROPIC_API_KEY and never printed. A paid run is refused while
         the environment sets anything else the model client could read to
         send a request elsewhere or otherwise (ANTHROPIC_BASE_URL,
-        ANTHROPIC_CUSTOM_HEADERS and the others --print-model-input names)
+        ANTHROPIC_CUSTOM_HEADERS and the others --print-model-input names),
+        while NODE_OPTIONS is set, and while the environment holds any name
+        but ANTHROPIC_API_KEY, HOME and PATH: the command is started in a
+        clean environment, never with the key on a command line
+        (docs/design/DRAFTED-CHECKS.md, "Starting a paid run").
         An input that drafting would refuse (the revision's form, more than
         400 lines with text, a page, an element or a setup given twice) is
         refused before anything is printed for it or a paid run is opened
@@ -761,7 +765,7 @@ async function main(): Promise<number> {
         console.error("The setups (--setups) are not sent to the model: they decide what is kept of a reply that names one, and the approval binds them by setupsSha256.");
         console.error(`A paid run is refused, before anything is written into the ledger or sent, while any of these is set in its environment, whatever its value: ${MODEL_CLIENT_ENVIRONMENT.join(", ")}. The model client could read them to change where a request goes, how it is authenticated or what it carries. The key is read from ANTHROPIC_API_KEY alone.`);
         console.error(`The sending process runs under the Node this command runs under, whichever one the shell found: ${process.execPath} (${process.version}).`);
-        console.error(`A paid run is also refused while NODE_OPTIONS is set, whatever its value, and while this command's environment holds any name but ${PAID_RUN_ENVIRONMENT.join(", ")} (and macOS's own): this command holds the key, and is started in a clean environment, so: env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node --import tsx src/cli.ts draft-checks ... Each other name is said, never its value.`);
+        console.error(`A paid run is also refused while NODE_OPTIONS is set, whatever its value, and while this command's environment holds any name but ${PAID_RUN_ENVIRONMENT.join(", ")} (and macOS's own). Each other name is said, never its value. This command holds the key, so it is started with nothing else in its environment, and never with the key on a command line (in env's arguments, say), where other accounts and exec auditing can read it: "Starting a paid run" in docs/design/DRAFTED-CHECKS.md says how, under the Node's own path (not a shim of a tool that picks the Node version, nor npx or npm, which add names of their own), from packages/agent. The refusal over NODE_OPTIONS catches a setting left there by accident; code it loaded has run before any check, and can hide itself.`);
         console.error("What this does not protect against: a machine, a Node or engine files on disk that were tampered with; this command's own process, which holds the key and builds the request, if it is already compromised (code Node is told to load into it by its own options, such as --require, --import, a loader or --inspect, or by a configuration or environment file of Node's named anywhere on its command line, runs in it and can read the key: check every argument of the command you run); and any other process of this account while the run lasts, which can read the key from this command's environment or attach a debugger to either process. A machine that reaches the API only through a proxy, or that inspects TLS with a certificate authority of its own, cannot make a paid run: the sending process uses neither, and says it could not connect, with nothing sent or charged. No paid run is made on Windows.");
       }
       // Said of an inventory read signed in: what of it the model is shown, by the stricter filter the owner decided on (D1), with the application's own test-id words, if they were given.
@@ -801,7 +805,7 @@ async function main(): Promise<number> {
       }
       const opened = openPaidDrafting(values["paid-approval"]!, run);
       if ("problems" in opened) {
-        console.error(`No model was asked. The run is not under the owner's approval:\n${opened.problems.map((problem) => `  - ${problem}`).join("\n")}`);
+        console.error(`No model was asked. The run is not under the owner's approval:\n${opened.problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
         return 2;
       }
       paidRun = opened;

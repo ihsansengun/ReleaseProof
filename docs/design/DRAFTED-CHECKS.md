@@ -304,14 +304,20 @@ other. It is asked only under an **approval file the owner wrote**
   decided on 4 December 2026: that it "explicitly cover the setup
   fingerprints and the exact model requests, including permitted repair
   attempts", and that "the approval fingerprint must correspond to the actual
-  request transmitted": "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I have not seen the repair request, and do not claim to: the engine builds it after the first reply, and I authorise that mechanism and its permitted variations only. At most one repair request is sent, and every byte of it but the API key is held to the fingerprint of its template, which this file holds, except for one part the engine builds from the first reply, its list of that reply's proposals the engine did not keep, and the length that list gives the request. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget."
-  The owner approved these words (version 3) in substance on 4 December
-  2026 (evening), and asked that they "clearly distinguish the exact initial
-  request from the bounded, dynamically constructed repair request. The
-  owner authorises the repair mechanism and its permitted variations,
-  rather than claiming to have inspected future response-dependent bytes";
-  they now do. The fingerprints, the limit on attempts and the budget are
-  enforced as before.
+  request transmitted": "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget. I approve the first request exactly: its fingerprint, which this file holds, is taken over every byte of the request as it is sent but the API key. I approve the repair request's template, whose fingerprint this file holds: every byte of a repair request but the API key is held to it, except one part the engine builds after the first reply, which I have not inspected and do not claim to have inspected: a list of that reply's proposals the engine did not keep, each given only as its id, its line and the engine's reasons, and the length that list gives the request. I authorise that mechanism and those variations only. At most one repair request is sent, and the body of no request is more than 4,000,000 bytes. Each request may be sent a second time, and billed again, after a lost connection, a rate limit, an overload or a server error, and never beyond this budget."
+  The owner approved version 3 in substance on 4 December 2026 (evening),
+  and asked that it "clearly distinguish the exact initial request from the
+  bounded, dynamically constructed repair request. The owner authorises the
+  repair mechanism and its permitted variations, rather than claiming to
+  have inspected future response-dependent bytes". These words are the
+  engine's revision of it, made to carry that out: the owner approves the
+  repair's template, whose bytes `--print-model-input` shows, and disclaims
+  only the part built from the reply, whose bounds are said (the sending
+  process's own check of the list's form, and its limit on a body). They
+  are put to the owner, exactly, with the approval request, and are the
+  owner's words only once the owner writes them into the file. The
+  fingerprints, the limit on attempts and the budget are enforced as
+  before.
   A file with other words (the earlier wording among them) is refused, and
   says to print a new request.
 - A run whose model, target, criteria text, inventory, setups or requests
@@ -319,7 +325,10 @@ other. It is asked only under an **approval file the owner wrote**
   anything is written into the ledger; so is one without
   `ANTHROPIC_API_KEY`, and one whose environment sets anything else the
   model client could read to send a request elsewhere, otherwise or with
-  more (below). The key is never printed or written.
+  more (below); so is one while `NODE_OPTIONS` is set, or while the
+  command's environment holds any name but `ANTHROPIC_API_KEY`, `HOME` and
+  `PATH` ("Starting a paid run", below). The key is never printed or
+  written.
 - An input that drafting would refuse (the revision's form, more than 400
   lines with text, a page, an element or a setup given twice) is refused by
   the command before anything is printed for it (by either of the two
@@ -507,7 +516,10 @@ What a run can send, and how much of it the approval fixes:
   elements of pages read signed in are in both asks' requests, so both
   fingerprints bind what they change of what is sent; the approval does not
   name the file otherwise. Printed and run with different words, or one with
-  them and one without, the requests differ, and the run is refused. The
+  them and one without, the requests differ where the words change what is
+  shown, and the run is refused; where they change nothing shown (an
+  inventory with no page read signed in, or words no element's test id
+  needs), the requests are the same bytes, which is what is approved. The
   file is the application's: an edit to it, committed or not, shows in the
   printed request, and an approval binds only the request it was printed for.
 - **The setups** (`--setups`) are not sent to the model. They decide what is
@@ -632,7 +644,55 @@ name and never by value: `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`,
 (it checks no webhook), the variables of its worker for hosted environments
 (not run here), and `HOME`, `XDG_CONFIG_HOME`, `APPDATA` and `USERPROFILE`,
 read only by the credential lookup that a key given in code skips. A test
-holds the list to every variable the installed client reads.
+holds the list to every variable the installed client reads. (Since the
+owner's decision of 4 December 2026, evening, every name of the command's
+environment but `ANTHROPIC_API_KEY`, `HOME` and `PATH` refuses a paid run in
+any case: "Starting a paid run", below. The list still says why these
+names are refused by name, with their own words.)
+
+**Starting a paid run.** The owner decided on 4 December 2026 (evening):
+"Approve refusing paid execution whenever NODE_OPTIONS is set. Ensure the
+parent process holding the API key also starts in a clean environment.
+Document that an already-compromised process or host remains outside this
+protection." So a paid run is refused, before anything is written into the
+ledger or sent, while `NODE_OPTIONS` is set, whatever its value (an empty
+one too), and while the command's environment holds any name but
+`ANTHROPIC_API_KEY`, `HOME` and `PATH` (and, on macOS, the one name the
+system adds itself, `__CF_USER_TEXT_ENCODING`, with a value of its own
+form). Each other name is said, with any character that could move the
+terminal shown as `?`; no value is printed. Nothing in a paid run reads
+`HOME` or `PATH` once it has started: they are allowed because almost every
+shell sets them.
+
+The key must not be put on a command line to do this. A form such as
+`env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node ...`
+puts the key's value in the arguments of `env`: on Linux every account can
+read a process's arguments (`/proc/<pid>/cmdline`), and exec auditing
+(auditd, eBPF tools, the endpoint security of a managed Mac) records them,
+often off the machine. Two forms keep it off any command line, and both
+were checked to give the command exactly the three names:
+
+- **The key stays in the shell's environment** (bash), started from
+  `packages/agent`:
+  `( for n in $(compgen -e); do case $n in PATH|HOME|ANTHROPIC_API_KEY) ;; *) unset "$n";; esac; done; exec "$NODE" --import tsx src/cli.ts draft-checks ... )`,
+  with `NODE` the path of the Node to run (`--print-model-input` prints the
+  one it ran under). The key is where it was before: in the environment,
+  which the owner's account can read and no other. `compgen` is bash's;
+  zsh, macOS's own shell, needs a form of its own, not checked here.
+- **The key in a file of Node's** (any shell):
+  `env -i PATH="$PATH" HOME="$HOME" "$NODE" --env-file=<file> --import tsx src/cli.ts draft-checks ...`,
+  with `<file>` holding the one line `ANTHROPIC_API_KEY=...`, readable by
+  the owner's account alone. The key is then also on disk, and the file is
+  one more argument the owner checks: Node applies a `NODE_OPTIONS` it
+  finds in such a file (which then refuses the run).
+
+Which form is used on the owner's machine is the owner's decision: the
+exact command is put to the owner with the request to approve spending,
+before any paid run. Ways of starting it that add names of their own are
+refused, safely: `npx`, `npm run`, the `releaseproof` command (whose first
+line runs `npx`), and a version manager's shim for `node` (a shell script
+that adds `PWD` or `SHLVL`). So the Node is named by its own path, not
+found through such a shim.
 
 **What it does not protect against.** The sending process holds the request
 to the approval against any setting of the engine's process that Node or the
@@ -662,10 +722,10 @@ hold against code running in the engine's process (below), nor against:
   a paid run is refused while `NODE_OPTIONS` is set, whatever its value, and
   while the command's environment holds any name but `ANTHROPIC_API_KEY`,
   `PATH` and `HOME` (and, on macOS, the one name the system adds, with a
-  value of its own form). Each other name is said, never its value. The
-  command is started so:
-  `env -i PATH="$PATH" HOME="$HOME" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" node --import tsx src/cli.ts draft-checks ...`.
-  Its options are not refused (`--import tsx` is one, and loads the
+  value of its own form). Each other name is said, never its value
+  ("Starting a paid run", above). The refusal over `NODE_OPTIONS` catches a
+  setting left there by accident: code it loaded has run before any check,
+  and can hide itself. Its options are not refused (`--import tsx` is one, and loads the
   engine's TypeScript), so the owner still checks the command line they
   run, every argument of it, before the script and after `--`. And none of
   this reaches a process or a machine that is already compromised: code
