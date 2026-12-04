@@ -89,12 +89,17 @@ test("the instructions forbid a value of the model's own, allow a journey only a
 test("the instructions tell the model what the engine keeps: only a value the checked line states lets a check be proposed", () => {
   // The engine's rule (propose.ts): a condition's value stands only if the quoted line states it.
   assert.deepEqual([...CONDITION_VALUES_THAT_STAND], ["quote"]);
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /\{"from":"quote","number":n\}, where n is another number the checked line itself states, as the state the page is in before the value it reads, never the number the check reads and never another answer the line expects\. Only such a check can be proposed\./);
-  // A line that states one number has no condition of its own: the model is not steered to see that number on another
-  // element (a mirror element, docs/design/PRECONDITION-SUPPORT.md), which could only turn a real failure into unverified.
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Where the checked line states no such number, propose no check for it: say so in "notProposed" with "no-condition-value"\./);
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /A value another line of the criteria text states \(\{"from":"line",[^)]*\) is that statement's expected answer, and a value of your own \(\{"from":"literal"\}\) is a guess: a check with either is not proposed, it waits for a person to state the value\./);
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Never invent a value: the only values are the numbers the checked line states\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /\{"from":"quote","number":n\}: n is another number the checked line itself states, as that starting state, never the number the check reads and never another answer the line expects\. Only such a check can be proposed\./);
+  // A line that states one number has no condition among its numbers: the model is not steered to see that number
+  // on another element (a mirror element, docs/design/PRECONDITION-SUPPORT.md), which could only turn a real failure
+  // into unverified. A starting state the line's words or the steps fix may be suggested, as a value of the
+  // proposer's own that waits for a person (D2, 4 December 2026: the AI's preconditions are unapproved suggestions).
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Where the checked line states its starting state only in words, or the steps before the "see" bring it about, give that value as \{"from":"literal","value":\.\.\.\} and say in the rationale which words or steps fix it: such a check is not proposed, it waits for a person to confirm the value and record its basis\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /A value another line of the criteria text states is that statement's expected answer, never this check's starting state\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Where nothing in the checked line or the steps fixes the starting state, propose no check for that line: say so in "notProposed" with "no-condition-value"\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Never invent a value: a check's expected value is a number the checked line states, and a condition's value is another number it states or a starting state its words or the steps fix\./);
+  // And the engine keeps such a value out of the proposals, as the instructions say.
+  assert.ok(!(CONDITION_VALUES_THAT_STAND as readonly string[]).includes("literal"));
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /where the input says "strict": true, no number is shown at all/);
 });
 
