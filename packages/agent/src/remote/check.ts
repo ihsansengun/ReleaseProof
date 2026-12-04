@@ -598,9 +598,10 @@ export type CheckOptions = {
    *   - The gate, asked in this sequence, none of it asking what the journey expected: (1) every step of the
    *     journey done; (2) the browser it left known to be at rest: the closing checks, run again under a limit of
    *     their own where the journey did not already pass them; (3) its scheduled final readings settled: the last
-   *     two found a value, the same one, and it was drawn in time; (4) `countsAtRest`, the caller's: what the
-   *     checkpoint counted came to rest and accounts for the journey; (5) no value the journey used (its fixture's
-   *     answer, what it typed) is one the read expects to read. The first that does not hold is the read's reason.
+   *     two found a value, the same one, and it was drawn in time; (4) `countsAtRest`, the caller's: what was
+   *     counted of the browser's requests came to rest and accounts for the journey; (5) no value the journey
+   *     used (its fixture's answer, what it typed) is one the read expects to read. The first that does not hold
+   *     is the read's reason.
    *   - Then the read is carried out in the journey's context, with a watch of its own made after the journey's,
    *     and is held to the journey's evidence rules too. It never closes the context: only its own pages.
    * Its record, whatever it came to, is handed to `recorded`, once, before this returns the journey's.
@@ -1217,7 +1218,7 @@ async function gateAfter(journey: JourneyLeft, read: BindingV2, countsAtRest: (j
   if (!journey.closedAtRest && !(await restAgain(left.context, left.watch))) return "journey-state-unknown";
   // 3. Its own final readings settled, whatever their value.
   if (!readingsSettled(made, binding.settling.readings)) return "journey-state-unknown";
-  // 4. What the checkpoint counted came to rest, and accounts for the journey: the caller's to ask.
+  // 4. What was counted of the browser's requests came to rest, and accounts for the journey: the caller's to ask.
   if (!(await countsAtRest(made).catch(() => false))) return "journey-state-unknown";
   // 5. No value the journey used is one the check expects to read. Values that could not all be held: not known.
   if (!left.valuesAll) return "journey-state-unknown";
