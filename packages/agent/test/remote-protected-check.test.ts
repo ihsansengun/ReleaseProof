@@ -1454,7 +1454,12 @@ describe("a check carried out after an approved journey, in the browser the jour
     assert.deepEqual(readAsked, []);
   });
 
-  test("a journey whose element is missing while a request of its page is still under way leaves its browser not known to be at rest: the check after it is not carried out", async () => {
+  // What stops the check here is that the journey's final readings did not settle (none found a value): its reason,
+  // `element-missing`, is not one that says the browser is not at rest, and by the time the closing checks are run
+  // again the request is over. The closing checks run again stand behind the record's rules and the counts: no
+  // stand-in page found makes them alone decide (the review of the second stage forced them to pass, and every test
+  // of the gate still held by another rule). The record's rules are held each by itself in remote-check.test.ts.
+  test("a journey whose element is missing at every final reading while a request of its page is under way: its final readings did not settle, and the check after it is not carried out", async () => {
     let slow = 0;
     const { journey, read, readAsked } = await pairCarried({
       balance: (held) => (held.since >= 2 ? undefined : String(held.balance)),
@@ -1633,6 +1638,58 @@ describe("a check carried out after an approved journey, in the browser the jour
     assert.equal(journey.outcome, "verified", JSON.stringify(journey));
     assert.equal(started(), processes, "a process was left running");
     assert.equal(leftBehind().length, written, "something was left behind");
+  });
+
+  // A record's reason is only the first that stopped it. Here an element missing at the first of five final readings
+  // is the journey's reason, and a page of its kept a request open across the readings after it: the check after it
+  // is not carried out, whatever the readings after that showed (review of the second stage; the record's own rules
+  // are held each by itself in remote-check.test.ts).
+  test("a journey whose page is not at rest at a later final reading, behind an element missing at an earlier one, leaves its browser not known to be at rest: the check after it is not carried out", async () => {
+    let slow = 0;
+    const { baseUrl, server } = await pairApp({
+      balance: (held) => (held.since === 2 ? undefined : String(held.balance)),
+      account: (held) => (held.since === 3 ? `<script>fetch('/${TOKEN}/slow')</script>` : ""),
+      more: (key, _request, response) => {
+        if (key !== `GET /${TOKEN}/slow`) return false;
+        slow += 1;
+        setTimeout(() => response.writeHead(200, { "content-type": "text/plain" }).end("x"), 11_000);
+        return true;
+      },
+    });
+    try {
+      const pair = pairOf({ prefix: `/${TOKEN}` });
+      const onStars = (id: string) => ({ ...pair.reading(id), path: `/${TOKEN}/stars` });
+      const journey = sealed(pair.journeyRaw((binding) => { (binding.steps as unknown[])[2] = { kind: "see", reading: onStars("stars"), expected: { from: "literal", value: "0" } }; binding.settling = { within: 1, readings: 5 }; }), pair.criteria);
+      const read = pairHere().readOf(undefined, journey);
+      const made = await carryOutProtectedCheck({ baseUrl, runId: "run-masked", binding: journey, criteria: pair.criteria, readAfter: { binding: read, timeLeftMs: () => Number.POSITIVE_INFINITY } });
+      assert.ok(slow > 0);
+      assert.equal(made.outcome, "unverified", JSON.stringify(made));
+      assert.deepEqual([made.readAfter?.outcome, made.readAfter?.reason], ["unverified", "journey-state-unknown"], JSON.stringify({ journey: [made.reason, made.finalReadings], read: made.readAfter }));
+    } finally {
+      await close(server);
+    }
+  });
+
+  // The route of the check after the journey is asked before the journey's: a write the journey lists in its
+  // background, and its route would let go with a ticket, is held when a page of the check sends it.
+  test("a write the journey lists as background is held when a page of the check after it sends it: it never reaches the application", async () => {
+    let tracked = 0;
+    const { baseUrl, server } = await pairApp({
+      stars: (held) => (held.count > 0 ? `<script>fetch('/${TOKEN}/track', { method: 'POST', body: 'x' })</script>` : ""),
+      more: (key, _request, response) => (key === `POST /${TOKEN}/track` ? ((tracked += 1), response.writeHead(204).end(), true) : false),
+    });
+    try {
+      const pair = pairOf({ prefix: `/${TOKEN}` });
+      const onStars = (id: string) => ({ ...pair.reading(id), path: `/${TOKEN}/stars` });
+      const journey = sealed(pair.journeyRaw((binding) => { (binding.steps as unknown[])[2] = { kind: "see", reading: onStars("stars"), expected: { from: "literal", value: "0" } }; binding.background = [{ method: "POST", path: `/${TOKEN}/track` }]; }), pair.criteria);
+      const read = pairHere().readOf(undefined, journey);
+      const made = await carryOutProtectedCheck({ baseUrl, runId: "run-background", binding: journey, criteria: pair.criteria, readAfter: { binding: read, timeLeftMs: () => Number.POSITIVE_INFINITY } });
+      assert.equal(tracked, 0, "a write of the check after the journey reached the application");
+      assert.deepEqual([made.readAfter?.outcome, made.readAfter?.reason], ["unverified", "uncounted-write"], JSON.stringify(made.readAfter));
+      assert.equal(made.outcome, "verified", JSON.stringify(made));
+    } finally {
+      await close(server);
+    }
   });
 
   test("what is handed as the check after the journey and is not one, or names another journey, is refused before anything of it is asked", async () => {

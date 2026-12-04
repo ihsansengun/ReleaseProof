@@ -13,7 +13,7 @@ import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
 import { afterJourneySetProblems, BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
 import { OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
-import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readStrictNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
+import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readingsSettled, readStrictNumber, recordLeftAtRest, UNVERIFIED_REASONS, type CheckRecord, type FinalReading, type UnverifiedReason } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
 import { pairOf } from "./read-after-journey-pair.ts";
@@ -1762,6 +1762,61 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
 
 // ---- the locks -----------------------------------------------------------------
 
+// ---- what a journey's record says of the browser it left (the gate before a check after it) --------------------
+
+/** A journey's record that did every step, with `reason` (none: verified) and these final readings. */
+const journeyRecord = (reason: UnverifiedReason | undefined, finalReadings: FinalReading[]): CheckRecord => ({
+  bindingId: "journey",
+  bindingSha256: "0".repeat(64),
+  outcome: reason === undefined ? "verified" : "unverified",
+  ...(reason === undefined ? {} : { reason }),
+  contradictionSeen: false,
+  finalReadings,
+  stepsDone: 6,
+  writesCounted: 1,
+  readsGivenUp: 0,
+  requestsSeen: 3,
+  durationMs: 1,
+});
+const at = (afterMs: number, value: string): FinalReading => ({ afterMs, value });
+const wrong = (afterMs: number, problem: UnverifiedReason): FinalReading => ({ afterMs, problem });
+/** The reasons that say the browser a journey left is not known to be at rest (READ-AFTER-JOURNEY.md, the table of c). */
+const NOT_AT_REST: readonly UnverifiedReason[] = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed"];
+
+test("a journey's record leaves its browser not known to be at rest by exactly these reasons, as its own reason or at any final reading", () => {
+  assert.equal(recordLeftAtRest(journeyRecord(undefined, [at(1, "0"), at(2, "100"), at(3, "100")])), true);
+  for (const reason of UNVERIFIED_REASONS) {
+    const listed = NOT_AT_REST.includes(reason);
+    // As the record's reason.
+    assert.equal(recordLeftAtRest(journeyRecord(reason, [at(1, "100"), at(2, "100"), at(3, "100")])), !listed, `${reason} as the reason`);
+    // At a later final reading, behind a reason of another kind: the record's reason is only the first reading's.
+    assert.equal(recordLeftAtRest(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, reason), at(3, "100"), at(4, "100")])), !listed, `${reason} at a later reading`);
+    // At the hold after the scheduled readings.
+    assert.equal(recordLeftAtRest(journeyRecord("final-readings-disagree", [at(1, "100"), at(2, "100"), at(3, "100"), at(4, "100"), wrong(5, reason)])), !listed, `${reason} at the hold`);
+  }
+  // The review's case: a page found not at rest at the second of five readings, behind an element missing at the first.
+  const masked = journeyRecord("element-missing", [wrong(7646, "element-missing"), wrong(8987, "page-not-at-rest"), wrong(19072, "not-drawn-in-time"), at(20687, "100"), at(22046, "100")]);
+  assert.equal(recordLeftAtRest(masked), false);
+  assert.equal(readingsSettled(masked, 5), false);
+});
+
+test("a journey's final readings settled: the last two scheduled both found a value, the same, whatever it is, and nothing was not drawn in time", () => {
+  // Whatever the value, and whatever the journey expected.
+  assert.equal(readingsSettled(journeyRecord(undefined, [at(1, "0"), at(2, "100"), at(3, "100")]), 3), true);
+  assert.equal(readingsSettled(journeyRecord(undefined, [at(1, "0"), at(2, "50"), at(3, "50")]), 3), true);
+  // The last two, not the first: an element that went is not settled.
+  assert.equal(readingsSettled(journeyRecord("element-missing", [at(1, "100"), at(2, "100"), wrong(3, "element-missing")]), 3), false);
+  assert.equal(readingsSettled(journeyRecord(undefined, [at(1, "100"), at(2, "50"), at(3, "100")]), 3), false);
+  // Fewer readings than were scheduled: not settled.
+  assert.equal(readingsSettled(journeyRecord("time-ran-out", [at(1, "100"), at(2, "100")]), 3), false);
+  // The hold after the scheduled readings is not asked: it is taken only on the way to a verdict.
+  assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "0"), at(2, "100"), at(3, "100"), at(4, "100"), at(5, "50")]), 3), true);
+  // Not drawn in time: as the record's reason, or at any reading, the hold's included.
+  assert.equal(readingsSettled(journeyRecord("not-drawn-in-time", [at(1, "0"), at(2, "100"), at(3, "100")]), 3), false);
+  assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "not-drawn-in-time"), at(3, "100"), at(4, "100")]), 4), false);
+  assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "100"), at(2, "100"), at(3, "100"), at(4, "100"), wrong(5, "not-drawn-in-time")]), 3), false);
+});
+
 test("no check leaves a browser context open", () => {
   assert.equal(browser.contexts().length, 0);
 });
@@ -1775,7 +1830,9 @@ test("the runner is called by one part of the engine and by no run directly, and
   assert.equal(exported.length, [...(await readFile(runner, "utf8")).matchAll(/^export\b/gm)].length, "every export of the runner is one this test can name");
   // (How a journey's values are compared for the inventory after it is not the runner's to hand out: it is
   // journey-values.ts, which the runner takes its test from. The values are never handed out.)
-  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "staticPathProblems", "stayedNumber"]);
+  // (`readingsSettled` and `recordLeftAtRest` are pure: each reads a record the runner made and nothing else, and
+  // starts nothing. They are handed out for their tests, which hold each by itself.)
+  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "readingsSettled", "recordLeftAtRest", "staticPathProblems", "stayedNumber"]);
   assert.doesNotMatch(await readFile(runner, "utf8"), /^export \{|^export \*|^export default/m, "the runner hands nothing out under another name");
   const refers = new RegExp(`/check(\\.[cm]?[jt]s)?["'\`]|\\b(?:${exported.join("|")})\\b`);
   // Every place code lives, not only the engine's own source: nothing anywhere calls the runner but its tests.

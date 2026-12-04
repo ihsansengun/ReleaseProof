@@ -96,9 +96,9 @@ export const BindingV2 = z.strictObject({
    * set, and `bindingV2Sha256` of that binding exactly; and the approver's own word about the association. A
    * proposal carries the first two only; the approver puts in the third. Optional and strict: every engine and
    * approval kit before it refuses a binding that has it, as a key it does not know, so that a read is never
-   * taken for a check to be carried out by itself. And this engine does not carry one out yet (check.ts refuses
-   * it, before anything is asked of the application): what it takes is the format, the text, and the rules of
-   * the read and of its set.
+   * taken for a check to be carried out by itself. This engine carries one out only after its journey, in the
+   * journey's browser context, through the gate of the design's section c (check.ts); handed to the runner by
+   * itself, it is refused before anything is asked of the application.
    */
   after: z.strictObject({ bindingId: Binding.shape.id, bindingSha256: Sha256, affirmed: z.literal(JOURNEY_ESTABLISHES_STATE) }).optional(),
 });
@@ -263,7 +263,8 @@ export const FORMAT_2: BindingFormat<BindingV2> = {
  * And no more than one read names one journey, until the owner decides whether reads after one journey may
  * share its browser: refused, so that it can be relaxed later and never has to be tightened.
  *
- * Pure. Nothing here carries a read out, or lets one be: the check runner refuses every binding with `after`.
+ * Pure. Nothing here carries a read out, or lets one be: the check runner carries one out only after its journey,
+ * through its gate, and refuses one handed to it by itself.
  */
 export function afterJourneySetProblems(bindings: readonly BindingV2[]): string[] {
   const problems: string[] = [];
@@ -426,7 +427,7 @@ const affirmationOf = (binding: BindingV2, n: string) => (binding.after === unde
  */
 const AFTER_A_JOURNEY = (journey: string, sha256: string) => [
   `This check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check ${journey} (binding ${sha256}), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.`,
-  "It is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own value is the one it expects plays no part in this check.",
+  "It is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own value is the one it expects never makes this check verified or failed; it can only leave it Unverified.",
 ];
 /** The approver's word about the association of a check with the journey it is carried out after. */
 const ASSOCIATION =

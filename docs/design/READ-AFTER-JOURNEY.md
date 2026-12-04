@@ -59,7 +59,7 @@ A proposal carries `after` with `bindingId` and `bindingSha256` only; `affirmed`
   > be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all
   > accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a
   > check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own
-  > value is the one it expects plays no part in this check.
+  > value is the one it expects never makes this check verified or failed; it can only leave it Unverified.
   > (journey-establishes-state) You affirm that once that journey has done every one of its steps, with every
   > condition it sees met, the application is in the state this requirement is about. The engine observes the
   > journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not,
@@ -193,12 +193,16 @@ these hold, asked in this order:
    (`remote/check.ts:987`), and `closeByEngine` and `settled` take no deadline. The limit is `CHECK_LIMITS.restMs`
    (10 seconds, the bound `allAccounted` already has), on a timer of their own, and the checks are given up one grace
    (`CHECK_LIMITS.graceMs`, 5 seconds) past it. The context is known to be at rest only if they all pass in that time;
-   not if one fails, if they run out of time, if the journey was given up, or if its record says `time-ran-out` or
-   `engine-error`.
+   not if one fails, if they run out of time, if the journey was given up, or if its record says one of the reasons
+   that the browser is not known to be at rest (`NOT_LEFT_AT_REST`: `time-ran-out`, `engine-error`,
+   `page-not-at-rest`, `uncounted-write`, `request-failed`, `error-answer`, `page-error`, `redirect-to-other-host`,
+   `leave-script-suppressed`), as its reason or as the problem of any of its final readings. (A record's reason is
+   only the first that stopped it; a page found not at rest at a later reading is not hidden behind an element
+   missing at an earlier one.)
 3. **The journey's own final readings settled, whatever their value.** Of the journey's scheduled final readings
    (step 4 of `carryOutCheck`: the first `settling.readings` entries of its `finalReadings`, the last not before the
    approved settling time after its last write), the last two both found a value, and the same value; and the
-   journey's record does not say `not-drawn-in-time`. If either of the last two found none, it is not settled, even
+   journey's record does not say `not-drawn-in-time`, as its reason or at any of its final readings. If either of the last two found none, it is not settled, even
    with two equal values before it: the element may have gone. The hold after the scheduled readings (at least
    three, `settling.readings`) is left out, because it is taken only on the way to a verdict
    (`remote/check.ts:919-933`), and so depends on the journey's expected value. Today's verdict rules
@@ -217,7 +221,11 @@ these hold, asked in this order:
    inventory's 256-letter limit (`journeyValueTest`) does not apply: no page text is held against these values.
 
 The journey's outcome and reason play no part beyond 1 to 3, and none of them asks what the journey expected: "not
-another check returning its expected value".
+another check returning its expected value". What the journey expected still shapes how it ends: its hold (one more
+reading kept on its page for the settling time) is taken only on the way to a verdict, so only when its readings are
+its expected value, or all one other value. The hold takes time, and can end the journey with a reason of item 2 or
+with a page given up that carries over. Each of these can only leave the read Unverified or not carried out, never
+verified or failed; and a hold that found the journey's own value still moving is not asked (item 3).
 
 | What the journey came to | Each read after it |
 | --- | --- |
@@ -548,9 +556,18 @@ one read per journey is refused from stage 1.
 - **The spending approval for the changed model input.** The instructions change (h), so `modelInputSha256` changes.
   The request is printed again, and the owner approves the exact request, approval file and command before any paid
   run; an approval of the earlier input does not stand for it.
-- **For information: the accounting.** A read's network window that is not accounted for stays on its journey too:
-  it can turn the journey's Failed, or Verified, into Unverified. It never turns an Unverified into a verdict, nor one
-  verdict into the other.
+- **D4: may a read's unaccounted requests take away the journey's verdict?** As built (stage 2), a read's network
+  window that is not accounted for stays on its journey too: it can turn the journey's Failed, or Verified, into
+  Unverified. It never turns an Unverified into a verdict, nor one verdict into the other. This is the existing rule
+  for every check (everything sent in its browser context is accounted for, or it says nothing), kept as "Preserve all
+  existing ... evidence restrictions" asks. Its consequence: a model-drafted read whose page sends a beacon as it is
+  left or unloaded (a common analytics pattern) ends `request-not-accounted`, and the owner's approved journey loses
+  its verdict with it (the review of stage 2 showed this). The alternative: charge the read's window to the read
+  alone. The gate (c, item 4) has already found the journey's counts at rest and accounted for, with no page of the
+  journey open, before the read begins; what is sent after that is the read's. Either way no false verdict can
+  follow. The choice is whether an unapproved suggestion, once approved as a read, can lower the verdict of an
+  approved journey. Recommended: charge the read alone, once the owner agrees, since the journey's own evidence was
+  complete before the read began. Until then the existing rule stays.
 - **For information: a read without its journey refuses the run.** Where a signed set holds a read and not its
   journey at the named hash, the whole statement is refused before the run is claimed (e), and no check of that
   snapshot is carried out. That differs from the literal "report the check as Unverified with the reason", which is

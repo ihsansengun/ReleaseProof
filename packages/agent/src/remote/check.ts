@@ -1165,7 +1165,7 @@ type JourneyLeft = {
 /**
  * The reasons a journey's record can give that say the browser it left is not known to be at rest, whatever the
  * closing checks find when they are run again (docs/design/READ-AFTER-JOURNEY.md, the table of c): a check after
- * such a journey is `journey-state-unknown`.
+ * such a journey is `journey-state-unknown`. Asked of the record's reason and of every final reading's problem.
  */
 const NOT_LEFT_AT_REST = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed"] as const satisfies readonly UnverifiedReason[];
 
@@ -1214,7 +1214,7 @@ async function gateAfter(journey: JourneyLeft, read: BindingV2, countsAtRest: (j
   // 2. The browser it left known to be at rest: not if it was given up, or its record says something was still
   // open, in flight or wrong (or the time ran out, or the engine erred); and the closing checks, run again where
   // they did not pass in its body, under a limit of their own.
-  if (journey.givenUp || left === undefined || (made.reason !== undefined && (NOT_LEFT_AT_REST as readonly string[]).includes(made.reason))) return "journey-state-unknown";
+  if (journey.givenUp || left === undefined || !recordLeftAtRest(made)) return "journey-state-unknown";
   if (!journey.closedAtRest && !(await restAgain(left.context, left.watch))) return "journey-state-unknown";
   // 3. Its own final readings settled, whatever their value.
   if (!readingsSettled(made, binding.settling.readings)) return "journey-state-unknown";
@@ -1251,13 +1251,26 @@ async function restAgain(context: BrowserContext, watch: Watch): Promise<boolean
 }
 
 /**
+ * Whether a journey's record says nothing that leaves the browser it left not known to be at rest: neither its
+ * reason nor the problem of any of its final readings is one of `NOT_LEFT_AT_REST`. A record's reason is only the
+ * first that stopped it (of the final readings, the first that was not clean), so each reading is asked too: a
+ * page found not at rest at a later reading is not hidden by an element missing at an earlier one. Pure: it reads
+ * the record and nothing else. Exported for its tests only.
+ */
+export function recordLeftAtRest(made: CheckRecord): boolean {
+  const notAtRest = (reason: UnverifiedReason | undefined) => reason !== undefined && (NOT_LEFT_AT_REST as readonly string[]).includes(reason);
+  return !notAtRest(made.reason) && !made.finalReadings.some((reading) => notAtRest(reading.problem));
+}
+
+/**
  * Whether a journey's own final readings settled, whatever their value: of its scheduled final readings (the first
  * `readings` of them; the hold after them is taken only on the way to a verdict, and so depends on what it
  * expected), the last two both found a value, and the same one, and its record does not say a value was not drawn
- * in time. Two equal values before a reading that found none are not settled: the element may have gone.
+ * in time, as its reason or at any reading. Two equal values before a reading that found none are not settled: the
+ * element may have gone. Pure: it reads the record and nothing else. Exported for its tests only.
  */
-function readingsSettled(made: CheckRecord, readings: number): boolean {
-  if (made.reason === "not-drawn-in-time") return false;
+export function readingsSettled(made: CheckRecord, readings: number): boolean {
+  if (made.reason === "not-drawn-in-time" || made.finalReadings.some((reading) => reading.problem === "not-drawn-in-time")) return false;
   const scheduled = made.finalReadings.slice(0, readings);
   const [before, last] = [scheduled[readings - 2], scheduled[readings - 1]];
   return readings >= 2 && scheduled.length === readings && before?.value !== undefined && last?.value !== undefined && before.value === last.value;

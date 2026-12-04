@@ -335,10 +335,15 @@ journey's, with its own lists (a read lists no background request and
 tolerates an error only for a `GET` or a `HEAD`), and the browser library
 asks the route made last first: the journey's lists decide nothing during
 the read. Any request to the target that is not a `GET` or a `HEAD` is held
-before it is sent, never reaches the application, and ends the read
-`uncounted-write` (tests hold a request by script, a form submitted by
-script, a beacon, a request that outlives its page, and a beacon as the page
-is left or unloaded). Requests to other hosts are blocked. It closes only
+before it is sent and never reaches the application (tests hold a request
+by script, a form submitted by script, a beacon, a request that outlives its
+page, and a beacon as the page is left or unloaded). The read then says
+nothing: a write sent while the page is open ends it `uncounted-write`, and
+the journey keeps its record; a beacon sent as the page is left or unloaded
+is held as the page closes, and the read ends `request-not-accounted`, which
+(by the accounting below) takes the journey's verdict too. A write the
+journey lists in its background is held the same way: the read's route is
+asked before the journey's. Requests to other hosts are blocked. It closes only
 its own pages, whether it ends or is given up; the journey closes the
 context once the read is over.
 
