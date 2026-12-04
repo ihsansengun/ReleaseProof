@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { modelInputOf } from "../src/draft/model-proposer.ts";
 import { afterJourneyNote, draftChecks, type DraftInput, type DraftSet, type Proposer } from "../src/draft/propose.ts";
-import { criteriaWords, criteriaWordsIn, SHOWN_ROLES, shownLocator, TEST_ID_WORDS, testIdWords, wordsOf } from "../src/draft/strict-view.ts";
+import { criteriaWords, criteriaWordsIn, SHOWN_ROLES, shownLocator, TEST_ID_WORD, testIdWords, wordsOf } from "../src/draft/strict-view.ts";
 import { pageText } from "../src/remote/inventory.ts";
 import { assembled, type InventoryElement, type InventoryLocator, type InventoryPage } from "../src/remote/inventory.ts";
 const shownText = (text: unknown, words: ReadonlySet<string>) => criteriaWordsIn(pageText(text, 1_000), words);
@@ -17,6 +17,11 @@ const WELCOME = "A first paid order earns a welcome bonus of 100 points.";
 const BLANKET = "An order of the Wool Throw Blanket alone earns 129 points.";
 const SHOP = `${WELCOME}\n\n${BLANKET}\n`;
 const WORDS = criteriaWords(SHOP);
+// The synthetic shop's own test-id words: the shop's file, given to drafting as --test-id-words gives it.
+const ROOT = path.join(import.meta.dirname, "..", "..", "..");
+const SHOP_WORDS_FILE = path.join(ROOT, "apps", "shop", "test-id-words.json");
+const SHOP_ID_LIST = (JSON.parse(readFileSync(SHOP_WORDS_FILE, "utf8")) as { words: string[] }).words;
+const SHOP_ID_WORDS: ReadonlySet<string> = new Set(SHOP_ID_LIST);
 const testid = (value: string): InventoryLocator => ({ by: "testid", value });
 const role = (name: string, as = "button"): InventoryLocator => ({ by: "role", role: as, name });
 const el = (locator: InventoryLocator, kind: InventoryElement["kind"], nearbyText: string, secretField = false): InventoryElement => ({ locator, kind, nearbyText, secretField });
@@ -42,7 +47,7 @@ const PAGES = [
 ];
 const signedIn = assembled("http://localhost:3101", PAGES, undefined, JOURNEY);
 const signedOut = assembled("http://localhost:3101", PAGES);
-const inputOf = (inventory: DraftInput["inventory"]): DraftInput => ({ criteria: { revisionId: "revision-1", sha256: sha256Hex(SHOP), text: SHOP }, inventory, fixtures: [], maxProposals: 10 });
+const inputOf = (inventory: DraftInput["inventory"]): DraftInput => ({ criteria: { revisionId: "revision-1", sha256: sha256Hex(SHOP), text: SHOP }, inventory, fixtures: [], maxProposals: 10, testIdWords: [...SHOP_ID_LIST] });
 
 test("the words of the criteria text are the only words shown, compared in one form and lower-cased", () => {
   assert.deepEqual([...WORDS].sort(), ["a", "alone", "an", "blanket", "bonus", "earns", "first", "of", "order", "paid", "points", "the", "throw", "welcome", "wool"]);
@@ -53,17 +58,19 @@ test("the words of the criteria text are the only words shown, compared in one f
 });
 
 test("a test id is shown only in its validated shape; a role only from the list, and named only with words of the criteria text", () => {
-  for (const value of ["purchase-points-credited", "points_total", "a", "points-wool-throw-blanket", "latest-order-quantity-wool-throw-blanket", "latestOrderLineCount"]) assert.ok(shownLocator(testid(value), WORDS), value);
+  for (const value of ["purchase-points-credited", "points_total", "a", "points-wool-throw-blanket", "latest-order-quantity-wool-throw-blanket", "latestOrderLineCount"]) assert.ok(shownLocator(testid(value), WORDS, SHOP_ID_WORDS), value);
   // Words of an interface that are not the shop's own test-id words are withheld too: the list is the shop's, no more.
-  for (const value of ["checkoutPay", "account-email", "order-row", "gift-code", "price", "user-name", "save-page-link"]) assert.ok(!shownLocator(testid(value), WORDS), value);
+  for (const value of ["checkoutPay", "account-email", "order-row", "gift-code", "price", "user-name", "save-page-link"]) assert.ok(!shownLocator(testid(value), WORDS, SHOP_ID_WORDS), value);
   // Every word of a test id must be one of the criteria text's or of the fixed list: never a name, an email, an address or a token.
   assert.deepEqual(testIdWords("latestOrder-line_count"), ["latest", "order", "line", "count"]);
-  for (const value of ["customer-jane-doe", "edNgExampleTest", "addr-london-baker-street", "abcdefghijklmnopqrstuvwxyzabcdef", "xKqPzWvRtYuMnBvCxZq", "order-ed"]) assert.ok(!shownLocator(testid(value), WORDS), value);
+  for (const value of ["customer-jane-doe", "edNgExampleTest", "addr-london-baker-street", "abcdefghijklmnopqrstuvwxyzabcdef", "xKqPzWvRtYuMnBvCxZq", "order-ed"]) assert.ok(!shownLocator(testid(value), WORDS, SHOP_ID_WORDS), value);
   // The test ids of the synthetic shop are shown (one built from a product's name, where the criteria text names it).
-  for (const value of ["cart-subtotal", "latest-order-line-count", "latest-order-purchase-points", "latest-order-welcome-points", "loyalty-balance", "order-total", "paid-orders-count", "potential-points", "purchase-points-credited", "welcome-bonus", "welcome-points-credited"]) assert.ok(shownLocator(testid(value), WORDS), value);
-  assert.ok(!shownLocator(testid("points-canvas-tote-bag"), WORDS));
-  for (const word of TEST_ID_WORDS) assert.match(word, /^[a-z]+$/);
-  for (const value of ["row-2041", "a--b", "-a", "a-", "a.b", "a b", "a-b-c-d-e-f-g-h-i", "é-points", "x".repeat(33), `${"abcdefghij-".repeat(6)}abcd`]) assert.ok(!shownLocator(testid(value), WORDS), value);
+  for (const value of ["cart-subtotal", "latest-order-line-count", "latest-order-purchase-points", "latest-order-welcome-points", "loyalty-balance", "order-total", "paid-orders-count", "potential-points", "purchase-points-credited", "welcome-bonus", "welcome-points-credited"]) assert.ok(shownLocator(testid(value), WORDS, SHOP_ID_WORDS), value);
+  assert.ok(!shownLocator(testid("points-canvas-tote-bag"), WORDS, SHOP_ID_WORDS));
+  // Without the application's list, a test id is shown only if it is made of words of the criteria text.
+  for (const value of ["purchase-points-credited", "loyalty-balance", "cart-subtotal"]) assert.ok(!shownLocator(testid(value), WORDS), value);
+  for (const value of ["points-wool-throw-blanket", "welcome-bonus"]) assert.ok(shownLocator(testid(value), WORDS), value);
+  for (const value of ["row-2041", "a--b", "-a", "a-", "a.b", "a b", "a-b-c-d-e-f-g-h-i", "é-points", "x".repeat(33), `${"abcdefghij-".repeat(6)}abcd`]) assert.ok(!shownLocator(testid(value), WORDS, SHOP_ID_WORDS), value);
   for (const [name, as] of [["Welcome bonus", "heading"], ["Wool Throw Blanket", "link"], ["Points", "button"], ["Order", "cell"]]) assert.ok(shownLocator(role(name!, as), WORDS), `${as} ${name}`);
   for (const [name, as] of [["Pay now", "button"], ["Proceed to checkout", "button"], ["Welcome bonus", "img"], ["Welcome bonus", "generic"], ["Points & bonus", "button"], ["Points  bonus", "button"], ["Ed Ng", "link"]]) assert.ok(!shownLocator(role(name!, as), WORDS), `${as} ${name}`);
   // A name is shown only as written in one form: nothing rides on how it is spelt. (Mixed case is still a spelling the page gave.)
@@ -71,24 +78,27 @@ test("a test id is shown only in its validated shape; a role only from the list,
   assert.ok(SHOWN_ROLES.includes("button") && !SHOWN_ROLES.includes("img") && !SHOWN_ROLES.includes("generic"));
 });
 
-test("the words a test id may be made of besides the criteria text's are exactly the words of the synthetic shop's own test ids, no more and no fewer", () => {
+test("the synthetic shop's list of test-id words is the one the owner approved, and exactly the words of the shop's own test ids, no more and no fewer", () => {
+  // Approved by the owner on 4 December 2026, for the controlled synthetic-shop experiment only (docs/MISSION.md).
+  // A change to the list fails here until the owner approves it.
+  assert.deepEqual(SHOP_ID_LIST, ["balance", "bonus", "cart", "count", "credited", "latest", "line", "loyalty", "order", "orders", "paid", "points", "potential", "purchase", "quantity", "subtotal", "total", "welcome"]);
+  for (const word of SHOP_ID_LIST) assert.match(word, TEST_ID_WORD);
   // Every data-testid the shop writes, as a literal or as the literal part of one built from a product's name: in
   // every file of the shop that git keeps, whatever kind of file it is (what a run leaves behind, such as its
   // database, is not the shop's source).
-  const root = path.join(import.meta.dirname, "..", "..", "..");
-  const files = execFileSync("git", ["ls-files", "-z", "--", "apps/shop"], { cwd: root, encoding: "utf8" })
+  const files = execFileSync("git", ["ls-files", "-z", "--", "apps/shop"], { cwd: ROOT, encoding: "utf8" })
     .split("\0")
     .filter((name) => name !== "")
-    .map((name) => readFileSync(path.join(root, name), "utf8"));
+    .map((name) => readFileSync(path.join(ROOT, name), "utf8"));
   const ids = files.flatMap((text) => [...text.matchAll(/data-testid=(?:"([^"]+)"|\{`([^`$]+)-\$\{slug\([a-z.]+\)\}`\})/g)].map((found) => found[1] ?? found[2]!));
   assert.ok(ids.length >= 13, ids.join(" "));
   // Each mention of "testid" in the shop, in any case, is one the pattern above reads: a test id written any other
   // way with that word in it (spaces around "=", a spread, another helper) fails this until it is read. (An attribute
-  // name built from parts, or escaped, is not seen here; such a test id adds no word to TEST_ID_WORDS, which must be
+  // name built from parts, or escaped, is not seen here; such a test id adds no word to the list, which must be
   // exactly the words read, so at runtime it is withheld.)
   const mentioned = files.reduce((count, text) => count + (text.match(/data-testid|testid/gi) ?? []).length, 0);
   assert.equal(ids.length, mentioned);
-  assert.deepEqual([...TEST_ID_WORDS].sort(), [...new Set(ids.flatMap(testIdWords))].sort());
+  assert.deepEqual([...SHOP_ID_WORDS].sort(), [...new Set(ids.flatMap(testIdWords))].sort());
 });
 
 test("of an inventory read signed in, the model is shown test ids, roles named in criteria words, and criteria words only; the rest is neither described nor counted", () => {

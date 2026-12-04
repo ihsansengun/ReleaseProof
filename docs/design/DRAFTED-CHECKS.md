@@ -350,19 +350,24 @@ is shown (`src/draft/strict-view.ts`), page by page, only:
 - elements found by a test id of a validated shape (ASCII letters in one to
   eight parts joined by `-` or `_`, each part at most 32 letters, at most 64
   characters in all) whose every word
-  (split at `-`, `_` and camel case) is a word of the criteria text or of a
-  fixed list (`TEST_ID_WORDS`, proposed on 4 December 2026 and awaiting the
-  owner's approval), which is exactly the words of the approved
-  synthetic shop's own test ids, no more (a test holds the two to be the
-  same set): balance, bonus, cart, count, credited, latest, line, loyalty,
-  order, orders, paid, points, potential, purchase, quantity, subtotal,
-  total, welcome; or by a role
+  (split at `-`, `_` and camel case) is a word of the criteria text or of
+  the application's own list of test-id words, given with
+  `--test-id-words <file>` from a file the application keeps. For the
+  synthetic shop that is `apps/shop/test-id-words.json`, approved by the
+  owner on 4 December 2026 for the controlled synthetic-shop experiment:
+  balance, bonus, cart, count, credited, latest, line, loyalty, order,
+  orders, paid, points, potential, purchase, quantity, subtotal, total,
+  welcome. A test holds that file to be exactly the words of the shop's own
+  test ids, no more and no fewer, and to be the list the owner approved.
+  The engine's source holds no application's words (`test/agnostic.test.ts`);
+  without a list, only test ids made of words of the criteria text are
+  shown; or by a role
   from a fixed list (controls, and places a value is shown) whose accessible
   name is made only of words of the criteria text, written in one form
   (NFKC); never a field of a secret kind;
 - each such element's kind, which the engine decides;
 - of the words near it and of the page's title, only words of the criteria
-  text, lower-cased, in their order.
+  text, lower-cased, in sequence.
 
 Every other element is left out, and every other word is left out; neither
 is counted, since a count of a signed-in page's elements is itself a number
@@ -392,10 +397,14 @@ not decided here. This holds whichever proposer drafted it.
 
 What it does not do: a test id an application builds of such words alone is
 shown whatever it was built from (`points-wool-throw-blanket`, of a
-product's name the criteria text names). `TEST_ID_WORDS` decides what is
-shown besides the criteria text's own words, so the list, and any change
-to it, is the owner's to approve (the list awaits that approval), and another application's test ids are withheld unless their
-words are the criteria text's or the owner adds them. It also leaves the model fewer words: on the synthetic shop's checkout, a
+product's name the criteria text names). An application's list of test-id
+words decides what is shown besides the criteria text's own words, so the
+list, and any change to it, is the owner's to approve. The owner approved
+the synthetic shop's list for the controlled synthetic-shop experiment, and
+no more: "Keep the vocabulary narrow and validated. Do not generalise this
+filter into a guarantee of safe data extraction from arbitrary customer
+websites." Another application's test ids are withheld unless their words
+are the criteria text's, or the owner approves a list of its own. It also leaves the model fewer words: on the synthetic shop's checkout, a
 button named "Pay now" or "Proceed to checkout" is withheld, since the
 criteria text does not use those words.
 

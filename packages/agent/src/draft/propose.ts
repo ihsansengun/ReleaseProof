@@ -36,7 +36,7 @@ import { sha256Hex } from "../remote/request.ts";
 import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
 import { approvalProblems, PaidApprovalFile, setupsSha256, type PaidApproval } from "./paid-approval.ts";
-import { criteriaWords, shownElement } from "./strict-view.ts";
+import { criteriaWords, shownElement, TEST_ID_WORD, TEST_ID_WORDS_MOST } from "./strict-view.ts";
 
 // ---- limits ----------------------------------------------------------------------
 
@@ -182,6 +182,13 @@ const DraftInputShape = z.strictObject({
   inventory: DraftInventory,
   fixtures: z.array(DraftFixture).max(DRAFT_LIMITS.fixtures),
   maxProposals: z.number().int().min(1),
+  // The application's own test-id words, from a file it keeps (strict-view.ts): only for what a model is shown of
+  // pages read signed in. Each once, in no particular sequence.
+  testIdWords: z
+    .array(z.string().regex(TEST_ID_WORD))
+    .max(TEST_ID_WORDS_MOST)
+    .refine((words) => new Set(words).size === words.length, { message: "a test-id word is given twice" })
+    .optional(),
 });
 export type DraftInput = z.infer<typeof DraftInputShape>;
 
@@ -805,6 +812,8 @@ export function draftInputSha256(input: DraftInput): string {
       input.maxProposals,
       // What an inventory taken after an approved journey was taken after. Of any other inventory, nothing: its input is hashed as it always was.
       ...(input.inventory.afterJourney === undefined ? [] : [[input.inventory.afterJourney.runId, input.inventory.afterJourney.bindingId, input.inventory.afterJourney.bindingSha256]]),
+      // The application's test-id words, sorted, where they were given. Without them, nothing: hashed as it always was.
+      ...(input.testIdWords === undefined ? [] : [["test-id-words", [...input.testIdWords].sort()]]),
     ]),
   );
 }
@@ -913,7 +922,8 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
 
   // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (D1).
   const words = criteriaWords(read.input.criteria.text);
-  const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownElement(element, words);
+  const idWords: ReadonlySet<string> = new Set(read.input.testIdWords ?? []);
+  const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownElement(element, words, idWords);
   const context: Context = {
     input: frozen(read.input),
     lines: read.lines,

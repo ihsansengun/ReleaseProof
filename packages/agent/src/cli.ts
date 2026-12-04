@@ -125,6 +125,7 @@ const USAGE = `Usage:
         taken say why in it); 2 when it was refused or could not be written
   releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
         --proposer fixture|rules|model [--fixture <file>] [--setups <file>]
+        [--test-id-words <file>]
         [--model <id> (--paid-approval <file> | --print-approval-request
         --max-usd <usd> --max-runs <n> --max-usd-total <usd>
         | --print-model-input)]
@@ -176,6 +177,12 @@ const USAGE = `Usage:
         --setups <file> lists the setups the application offers
         ([{ "name", "method", "path", "body", "fields" }]); without it a
         suggestion can only start from a new browser
+        --test-id-words <file> gives the application's own test-id words
+        ({ "words": [...] }: lower-case letters, each once, at most 64), from
+        a file the application keeps: of pages read signed in, a model is
+        shown a test id only if each word of it is one of these or of the
+        criteria text. The owner approves an application's list for that
+        application; it is no guarantee for any other
         The file must not exist yet: nothing is written over
         Exit status: 0 when a set was written (it may hold no suggestion),
         or a request or what the model would be sent was printed; 2 when it
@@ -333,6 +340,7 @@ async function main(): Promise<number> {
       proposer: { type: "string" },
       fixture: { type: "string" },
       setups: { type: "string" },
+      "test-id-words": { type: "string" },
       "max-proposals": { type: "string" },
       "inventory-after": { type: "string" },
       "inventory-paths": { type: "string" },
@@ -708,7 +716,21 @@ async function main(): Promise<number> {
         return 2;
       }
     }
-    const input: DraftInput = { criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as DraftFixture[], maxProposals: most };
+    // The application's own test-id words, from a file it keeps ({"words": [...]}): what a model may be shown of pages
+    // read signed in besides the criteria text's words (strict-view.ts). Held as drafting holds them, below.
+    let testIdWords: string[] | undefined;
+    if (values["test-id-words"] !== undefined) {
+      const text = await read("list of test-id words", values["test-id-words"]);
+      const listed = text === undefined ? undefined : json("list of test-id words", text);
+      if (listed === undefined) return 2;
+      const value = listed.value;
+      if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).length !== 1 || !Array.isArray((value as { words?: unknown }).words)) {
+        console.error('The list of test-id words is not { "words": [...] }.');
+        return 2;
+      }
+      testIdWords = (value as { words: string[] }).words;
+    }
+    const input: DraftInput = { criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as DraftFixture[], maxProposals: most, ...(testIdWords === undefined ? {} : { testIdWords }) };
     // Admitted as drafting would admit it, before anything is printed for it or a paid run is opened for it: an input
     // that would never be drafted is given no request, nothing to approve and no entry in the ledger.
     const inputProblems = draftInputProblems(input);
@@ -739,8 +761,11 @@ async function main(): Promise<number> {
         console.error(`A paid run is refused, before anything is written into the ledger or sent, while any of these is set in its environment, whatever its value: ${MODEL_CLIENT_ENVIRONMENT.join(", ")}. The model client could read them to change where a request goes, how it is authenticated or what it carries. The key is read from ANTHROPIC_API_KEY alone.`);
         console.error(`It is refused likewise while ${NODE_NETWORK_ENVIRONMENT.join(" or ")} is set, or ${NODE_NETWORK_OPTIONS.join(" or ")} is among Node's options (in NODE_OPTIONS or as Node was started), however spelt, or either configuration-file option or an environment file (--env-file) is anywhere among the command's arguments: with them Node could send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file. And a request is not sent while Node's fetch is set to send it through anything but its plain agent. Which certificate authorities this machine trusts (NODE_EXTRA_CA_CERTS among them), and code Node is told to load first, are the machine's own, and are not checked: run exactly the command shown, with nothing added before or after it.`);
       }
-      // Said of an inventory read signed in: what of it the model is shown, by the stricter filter the owner decided on (D1), with the proposed list of test-id words, which awaits the owner's approval.
-      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the signed-in context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can. On 4 December 2026 the owner decided (D1) that such an inventory of synthetic pages may be sent to the model, subject to the final approval of the spending, through the stricter filter only: of its pages, the model is shown elements found by a test id made only of words of the criteria text and of the synthetic shop's own test-id words (a list proposed on 4 December 2026, which awaits the owner's approval; a test id an application builds of such words alone is shown, whatever it was built from), or by a role named only with words of the criteria text; and of the words near them and the pages' titles, only words of the criteria text. Every other element and word is left out. What is sent is printed by --print-model-input. The approval would bind the inventory's SHA-256, which covers the journey.");
+      // Said of an inventory read signed in: what of it the model is shown, by the stricter filter the owner decided on (D1), with the application's own test-id words, if they were given.
+      if (inventory.data.afterJourney !== undefined) {
+        console.error("This inventory was taken after an approved check's journey, in the signed-in context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can. On 4 December 2026 the owner decided (D1) that such an inventory of synthetic pages may be sent to the model, subject to the final approval of the spending, through the stricter filter only: of its pages, the model is shown elements found by a test id made only of words of the criteria text and of the application's own test-id words given with --test-id-words (a test id an application builds of such words alone is shown, whatever it was built from), or by a role named only with words of the criteria text; and of the words near them and the pages' titles, only words of the criteria text. Every other element and word is left out. What is sent is printed by --print-model-input. The approval would bind the inventory's SHA-256, which covers the journey.");
+        console.error(testIdWords === undefined ? "No test-id words were given (--test-id-words): only test ids made of words of the criteria text are shown." : `The test-id words given (--test-id-words ${values["test-id-words"]}): ${[...testIdWords].sort().join(", ")}. The owner approves an application's list for that application, outside the engine; the filter is no guarantee that what it shows of any other application is safe to send.`);
+      }
       if (requestOnly) console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
       else {
         // Each body on a line of its own, exactly as it would be sent; each hash is of that line's bytes, without its end.

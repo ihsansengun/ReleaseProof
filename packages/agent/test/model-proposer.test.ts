@@ -78,7 +78,7 @@ test("the page keys of a reply are put back as the paths they stand for; anythin
 
 test("the instructions forbid a value of the model's own, allow a journey only as an unapproved suggestion, and name the reply's reasons", () => {
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Never invent a value/);
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /You may propose the journey a customer would take before the check reads, across pages/);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /You may propose the journey a user would take before the check reads, across pages/);
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not\. A text you type is your suggestion, never an expected value\./);
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /never a password, a key or another secret/);
   for (const reason of ["no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value"]) assert.ok(MODEL_PROPOSER_INSTRUCTIONS.includes(`"${reason}"`), reason);

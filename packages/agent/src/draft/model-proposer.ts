@@ -44,10 +44,10 @@ export const MODEL_PROPOSER_INSTRUCTIONS = `You draft checks for a release-verif
 For each line that states a number a page should show, propose one check:
 - "line": the line's number. "number": which number of that line is the expected value, counted from 1 (leave it out where the line states one).
 - "observation": the page's key as "path", and the locator of the ONE listed element that shows that value, exactly as the inventory lists it.
-- "steps": what is done and seen first, on the way, in order. A check must see at least one stated value before it reads: a "see" step (with the page's key as "path") reads another listed element of the same page, and its "value" says where the value it must show comes from: {"from":"line","line":<another line>,"number":<which number of it>} when another line of the criteria text states it, or {"from":"quote","number":n} when the checked line itself states it. Do not give a value of your own ({"from":"literal"}) unless no line states one: such a check is not proposed, it waits for a person to state the value.
+- "steps": what is done and seen first, on the way, in sequence. A check must see at least one stated value before it reads: a "see" step (with the page's key as "path") reads another listed element of the same page, and its "value" says where the value it must show comes from: {"from":"line","line":<another line>,"number":<which number of it>} when another line of the criteria text states it, or {"from":"quote","number":n} when the checked line itself states it. Do not give a value of your own ({"from":"literal"}) unless no line states one: such a check is not proposed, it waits for a person to state the value.
 - "setup": {"kind":"fresh-browser"}. "id": a short name of letters, digits, "-" and "_". "rationale": one or two sentences on why that element, in plain words, with no number in them.
 
-You may propose the journey a customer would take before the check reads, across pages, as steps before the "see" steps: "open" a page (its key); "fill" a listed field with {"from":"literal","text":...} (never a password, a key or another secret); "act" on a listed button or link, with "expects" your suggestion of what pressing it sends: {"write":"none"}, or {"write":"one","method":...,"path":<the key of the page it is sent to>}. Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not. A text you type is your suggestion, never an expected value.
+You may propose the journey a user would take before the check reads, across pages, as steps before the "see" steps: "open" a page (its key); "fill" a listed field with {"from":"literal","text":...} (never a password, a key or another secret); "act" on a listed button or link, with "expects" your suggestion of what pressing it sends: {"write":"none"}, or {"write":"one","method":...,"path":<the key of the page it is sent to>}. Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not. A text you type is your suggestion, never an expected value.
 Never invent a value: the only values are the numbers the criteria lines state. Never choose an element the inventory does not list.
 Where the input says "strict": true, its pages were read signed in, and only what the owner allows is shown of them: elements found by a test id, or by a role named only with words of the criteria text; and of the words near an element and of a page's title, only words of the criteria text. Every other element is left out, and every other word is left out. Do not guess at what is left out.
 For a line you cannot propose a check for, say so in "notProposed", with "reason" one of: "no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value", and a short "note".
@@ -356,6 +356,7 @@ export function modelInputOf(input: DraftInput): { text: string; paths: Map<stri
   // Pages read signed in, after an approved journey, are shown by the stricter filter (strict-view.ts, D1).
   const strict = input.inventory.afterJourney !== undefined;
   const words = criteriaWords(input.criteria.text);
+  const idWords: ReadonlySet<string> = new Set(input.testIdWords ?? []);
   const pages = input.inventory.pages
     .filter((page) => page.notTaken === undefined)
     .map((page, index) => {
@@ -365,9 +366,9 @@ export function modelInputOf(input: DraftInput): { text: string; paths: Map<stri
         const elements = page.elements.filter((element) => !element.secretField && listable(element.locator)).map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: pageText(nearbyText, 1_000) }));
         return { path: key, title: pageText(page.title, 1_000), elements };
       }
-      const shown = page.elements.filter((element) => listable(element.locator) && shownElement(element, words));
+      const shown = page.elements.filter((element) => listable(element.locator) && shownElement(element, words, idWords));
       const elements = shown.map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: criteriaWordsIn(pageText(nearbyText, 1_000), words) }));
-      // How many were left out is not said: a count of a signed-in page's elements is a number of the page (orders, lines).
+      // How many were left out is not said: a count of a signed-in page's elements is a number of the page (of records, of lines).
       return { path: key, title: criteriaWordsIn(pageText(page.title, 1_000), words), elements };
     });
   return { text: JSON.stringify(strict ? { criteriaLines: lines, strict: true, pages } : { criteriaLines: lines, pages }), paths };

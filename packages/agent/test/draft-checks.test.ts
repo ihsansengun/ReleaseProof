@@ -857,7 +857,7 @@ test("drafting imports the engine's rules and nothing that opens a browser, sign
     'import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";',
     'import { quotedNumbers } from "../validate.ts";',
     'import { approvalProblems, PaidApprovalFile, setupsSha256, type PaidApproval } from "./paid-approval.ts";',
-    'import { criteriaWords, shownElement } from "./strict-view.ts";',
+    'import { criteriaWords, shownElement, TEST_ID_WORD, TEST_ID_WORDS_MOST } from "./strict-view.ts";',
   ]);
   assert.doesNotMatch(code, /\bimport\(|\brequire\(/);
   // Everything those bring with them, followed to the end: files of the engine's rules, and of the machine only what hashes and reads a file.
@@ -989,6 +989,13 @@ test("the command writes a set of suggestions from files, prints counts and hash
       [["--criteria", criteria, "--revision", "revision-1", "--inventory", file("no.json", "{"), "--proposer", "rules", "--out", third], /The inventory is not JSON/],
       [[...common, "--proposer", "rules", "--setups", file("setups.json", JSON.stringify([{ name: "x", method: "GET", path: "/", body: "{{key}}", fields: [] }])), "--out", third], /The list of setups is not a list/],
       [["--criteria", criteria, "--revision", "a b", "--inventory", inventory, "--proposer", "rules", "--out", third], /Nothing was drafted:\n\s+- criteria\.revisionId/],
+      // An application's test-id words: { "words": [...] }, lower-case letters, each once, at most 64.
+      [[...common, "--proposer", "rules", "--test-id-words", file("words-list.json", JSON.stringify(["points"])), "--out", third], /The list of test-id words is not \{ "words": \[\.\.\.\] \}/],
+      [[...common, "--proposer", "rules", "--test-id-words", file("words-more.json", JSON.stringify({ words: ["points"], note: "x" })), "--out", third], /The list of test-id words is not \{ "words": \[\.\.\.\] \}/],
+      [[...common, "--proposer", "rules", "--test-id-words", file("words-case.json", JSON.stringify({ words: ["Points"] })), "--out", third], /Nothing was drafted:\n\s+- testIdWords/],
+      [[...common, "--proposer", "rules", "--test-id-words", file("words-twice.json", JSON.stringify({ words: ["points", "points"] })), "--out", third], /Nothing was drafted:\n\s+- testIdWords: not what is asked for there/],
+      [[...common, "--proposer", "rules", "--test-id-words", file("words-many.json", JSON.stringify({ words: Array.from({ length: 65 }, (_, at) => `w${"abcdefghijklmnopqrstuvwxyz"[at % 26]}${"abcdefghijklmnopqrstuvwxyz"[Math.floor(at / 26)]}`.replace("w", "x")) })), "--out", third], /Nothing was drafted:\n\s+- testIdWords/],
+      [[...common, "--proposer", "rules", "--test-id-words", file("words-not.json", "{"), "--out", third], /The list of test-id words is not JSON/],
     ];
     for (const [args, said] of refused) {
       const run = cli(...args);

@@ -1,20 +1,23 @@
 // WHAT A MODEL MAY BE SHOWN OF PAGES READ SIGNED IN: the stricter filter the owner decided on (D1, 4 December 2026,
 // docs/MISSION.md): "Permit only validated, non-sensitive test IDs, element roles and permitted words from the
-// approved criteria. Do not expose credentials, session tokens, customer details or arbitrary page contents."
+// approved criteria." (The decision goes on to name what must never be exposed: see docs/MISSION.md.)
 //
 // An inventory taken after an approved check's journey (`afterJourney`) was read in that journey's signed-in
 // browser. Of such an inventory a model is shown, page by page, only:
 //   - elements whose locator is a test id of a validated shape (letters, in at most eight parts joined by "-" or
-//     "_"), or a role from a fixed list whose accessible name is made only of words of the criteria text;
+//     "_") made only of words of the criteria text and of the application's own test-id words, given with the
+//     inventory (`--test-id-words`), or a role from a fixed list whose accessible name is made only of words of
+//     the criteria text;
 //   - the element's kind, which the engine decides (number, amount, text, field, button, link);
-//   - of its nearby words and of the page's title, only words of the criteria text, lower-cased, in their order.
+//   - of its nearby words and of the page's title, only words of the criteria text, lower-cased, in sequence.
 // Every other element is left out, and every other word is left out; neither is counted.
 // Fields of a secret kind are left out whatever they are named. A number is never shown: the criteria text's own
 // numbers reach the model in its lines, not from a page.
 //
 // What it does not do: a test id an application builds of such words alone is shown whatever it was built from
-// (`points-wool-throw-blanket`, of a product's name the criteria text names). Synthetic data only is approved
-// (docs/design/DRAFTED-CHECKS.md).
+// (`amount-blue-lamp`, of an item's name the criteria text names). It is no guarantee that what it shows of any
+// application is safe to send: the owner approved one application's list of test-id words, for one controlled
+// experiment on synthetic data (docs/design/DRAFTED-CHECKS.md), and nothing more.
 //
 // It imports nothing: drafting (propose.ts) holds a model's reply to it, and drafting reaches no file that reads
 // pages. The model proposer composes it with the inventory's own rules (`listable`, `pageText`).
@@ -55,18 +58,17 @@ export const SHOWN_ROLES: readonly string[] = Object.freeze([
 const TEST_ID = /^(?=.{1,64}$)[A-Za-z]{1,32}(?:[-_][A-Za-z]{1,32}){0,7}$/;
 
 /**
- * The words a test id may be made of besides the criteria text's own: exactly the words of the approved synthetic
- * shop's own test ids (apps/shop), and nothing else. A test proves the two are the same set, so the list can neither
- * grow nor drift without its being seen. A test id is shown only if every word of it (split at "-", "_" and where a
- * lower-case letter meets a capital) is one of these or a word of the criteria text, so a test id built from a name,
- * an email, an address or a token is withheld. The list is proposed, and awaits the owner's approval (asked for on
- * 4 December 2026: "Prefer a narrowly defined, validated vocabulary"); another application's words need the owner's
- * approval first.
+ * A word an application may give as one of its own test-id words: lower-case ASCII letters, at most 32. Such words
+ * are the application's knowledge, not the engine's: they come with the inventory, from a file the application keeps
+ * (`--test-id-words`), and are held to its own test ids by a test of that application. A test id is shown only if
+ * every word of it (split at "-", "_" and where a lower-case letter meets a capital) is one of these or a word of the
+ * criteria text, so a test id built from a name, an email, an address or a token is withheld. Without such a list,
+ * only the criteria text's words make a test id that is shown.
  */
-export const TEST_ID_WORDS: ReadonlySet<string> = new Set([
-  "balance", "bonus", "cart", "count", "credited", "latest", "line", "loyalty", "order", "orders", "paid", "points",
-  "potential", "purchase", "quantity", "subtotal", "total", "welcome",
-]);
+export const TEST_ID_WORD = /^[a-z]{1,32}$/;
+/** At most this many test-id words an application may give. */
+export const TEST_ID_WORDS_MOST = 64;
+const NO_WORDS: ReadonlySet<string> = new Set();
 
 /** The words of a test id, lower-cased: split at "-", "_" and where a lower-case letter meets a capital. */
 export function testIdWords(value: string): string[] {
@@ -89,21 +91,21 @@ export function criteriaWords(criteriaText: string): ReadonlySet<string> {
 
 /**
  * Whether a locator of a page read signed in may be shown: a test id of the validated shape made only of words of
- * the criteria text and of TEST_ID_WORDS, or a role of the list named only with words of the criteria text, written
+ * the criteria text and of the application's test-id words, or a role of the list named only with words of the criteria text, written
  * as they are in one form (NFKC), so that nothing rides on how a name is spelt. (The inventory's own rule,
  * `listable`, holds as well where it is shown.)
  */
-export function shownLocator(locator: Locator, words: ReadonlySet<string>): boolean {
-  if (locator.by === "testid") return TEST_ID.test(locator.value) && testIdWords(locator.value).every((word) => words.has(word) || TEST_ID_WORDS.has(word));
+export function shownLocator(locator: Locator, words: ReadonlySet<string>, idWords: ReadonlySet<string> = NO_WORDS): boolean {
+  if (locator.by === "testid") return TEST_ID.test(locator.value) && testIdWords(locator.value).every((word) => words.has(word) || idWords.has(word));
   return SHOWN_ROLES.includes(locator.role) && locator.name.length <= NAME_LENGTH && locator.name === locator.name.normalize("NFKC") && NAME_OF_WORDS.test(locator.name) && wordsOf(locator.name).every((word) => words.has(word));
 }
 
 /** Whether an element of a page read signed in may be shown: never a field of a secret kind, and only by a locator that may be. */
-export function shownElement(element: { locator: Locator; secretField: boolean }, words: ReadonlySet<string>): boolean {
-  return !element.secretField && shownLocator(element.locator, words);
+export function shownElement(element: { locator: Locator; secretField: boolean }, words: ReadonlySet<string>, idWords: ReadonlySet<string> = NO_WORDS): boolean {
+  return !element.secretField && shownLocator(element.locator, words, idWords);
 }
 
-/** A text as it may be shown of a page read signed in: its words that are words of the criteria text, lower-cased, in their order; nothing else. */
+/** A text as it may be shown of a page read signed in: its words that are words of the criteria text, lower-cased, in sequence; nothing else. */
 export function criteriaWordsIn(text: string, words: ReadonlySet<string>): string {
   return wordsOf(text)
     .filter((word) => words.has(word))
