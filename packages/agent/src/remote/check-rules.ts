@@ -185,6 +185,7 @@ const PAIR_WORDS = {
   typed: "a step of the journey types a value that it expects to read",
   seesJourneyPlace: "it sees the place of the journey's observation",
   seesJourneyValue: "it sees a value that is the journey's expected value",
+  readsJourneyPlace: "it reads the place of the journey's observation: it would compare what the journey compares",
 } as const;
 
 /**
@@ -210,8 +211,14 @@ const PAIR_WORDS = {
  *      known only once it is called, and is not asked here.
  *   5. Not the journey's comparison. No `see` of the read reads the place of the journey's observation, and none
  *      expects the journey's expected value, as the same value in whatever unit.
- * Rules 2, 3 and 5 keep the two from resting on each other: the read's value is never a condition of the
- * journey, and the read never rests on the journey's comparison, only on its steps and conditions.
+ *   6. Not the journey's check again. The read's observation does not read the place of the journey's
+ *      observation: with the same value it would be the journey's comparison made again (and counted twice), and
+ *      with another it could never verify alongside the journey.
+ * Rules 2, 3, 5 and 6 keep the two from resting on each other: the read's value is never a condition of the
+ * journey, and the read never rests on, or repeats, the journey's comparison, only on its steps and conditions.
+ * A place is its path and locator as written: the same element written another way (a path with a trailing "/",
+ * a role in place of a test id) is not seen as the same place, here as in `checkProblems`. Rule 3, which compares
+ * values, still holds then.
  */
 export function pairProblems(read: BindingV2, journey: BindingV2): string[] {
   const problems: string[] = [];
@@ -244,6 +251,8 @@ export function pairProblems(read: BindingV2, journey: BindingV2): string[] {
   const readSees = read.steps.flatMap((step) => (step.kind === "see" ? [step] : []));
   if (readSees.some((step) => placeKey(step.reading) === placeKey(journey.observation))) problems.push(PAIR_WORDS.seesJourneyPlace);
   if (readSees.some((step) => sameValue(step.expected.value, step.reading.unit, journey.expected.value, journey.observation.unit))) problems.push(PAIR_WORDS.seesJourneyValue);
+  // 6. The journey's own observation, read again.
+  if (placeKey(read.observation) === placeKey(journey.observation)) problems.push(PAIR_WORDS.readsJourneyPlace);
   return problems;
 }
 

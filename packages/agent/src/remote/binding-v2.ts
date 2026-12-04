@@ -39,6 +39,10 @@ export const BINDING_FORMAT_VERSION_2 = 2;
 // wording. A new number would end every stored approval, the journeys a check after a journey must name among
 // them, for no text that changed. What this rests on is held by the vectors: every text they hold is rendered to
 // the byte (test/vectors/interpretation-v1.txt, approval-t1-s1.json), and a test pins each file's bytes.
+// The words rendered only for a binding with `after` may still change without a new number until an approval of
+// such a binding can be stored: no control plane takes one until it carries a kit that knows `after` (the
+// dashboard's stage of the design, docs/design/READ-AFTER-JOURNEY.md). From the first one stored, a change of
+// those words is a new number too.
 export const TEMPLATE_VERSION = 1;
 /** The questions an approver can be asked about a quote. Part of the format version. */
 export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "whole-statement"] as const;
@@ -408,9 +412,9 @@ const AFFIRMATION = (n: string) =>
  * so what makes a condition true is the journey's steps with its own. Rendered only for a binding with `after`.
  */
 const AFFIRMATION_AFTER = (n: string) =>
-  `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that neither the steps of the journey above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
+  `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that neither the steps of the journey named above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
 /** The question about a marked condition, of a check carried out after a journey: the journey's steps make it true. */
-const CONDITION_ESTABLISHED_AFTER = "The steps of the journey above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.";
+const CONDITION_ESTABLISHED_AFTER = "The steps of the journey named above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.";
 /** The words of a question as the approver of this binding is asked it. */
 const questionOf = (binding: BindingV2, code: ConfirmationCode, n: string) =>
   binding.after !== undefined && code === "condition-established" ? CONDITION_ESTABLISHED_AFTER : QUESTIONS[code](n);
@@ -423,13 +427,13 @@ const affirmationOf = (binding: BindingV2, n: string) => (binding.after === unde
  */
 const AFTER_A_JOURNEY = (journey: string, sha256: string) => [
   `This check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check ${journey} (binding ${sha256}), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.`,
-  "It is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own value is the one it expects plays no part in this check.",
+  "It is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own value is the one it expects plays no part in this check.",
 ];
 /** The approver's word about the association of a check with the journey it is carried out after. */
 const ASSOCIATION =
   "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.";
 /** The setup of a check carried out after a journey, in place of a new browser's: it has none of its own. */
-const AFTER_A_JOURNEY_SETUP = "None of its own: the browser the journey above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.";
+const AFTER_A_JOURNEY_SETUP = "None of its own: the browser the journey named above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.";
 
 /**
  * What stands around a quote and is shown with it, by position and not by what the lines say:

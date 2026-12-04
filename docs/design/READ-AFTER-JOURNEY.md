@@ -56,23 +56,25 @@ A proposal carries `after` with `bindingId` and `bindingSha256` only; `affirmed`
   > after the journey of the approved check `<id>` (binding `<sha256>`, in full), in the browser that journey ran in,
   > in the same run. It is never carried out by itself or in a new browser. It is Unverified, with the reason, and
   > never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to
-  > be at rest, or the journey's own final readings did not settle; if what the journey or this check sent is not all
-  > accounted for; or for any reason a check of its own would be. If the run's time does not reach it, it is not
-  > carried out. Whether the journey's own value is the one it expects plays no part in this check.
+  > be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all
+  > accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a
+  > check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own
+  > value is the one it expects plays no part in this check.
   > (journey-establishes-state) You affirm that once that journey has done every one of its steps, with every
   > condition it sees met, the application is in the state this requirement is about. The engine observes the
   > journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not,
   > a correct page can be reported as failed, or a wrong one as verified.
 
-  The SETUP section of a read says "None of its own: the browser the journey above ran in, as the journey left it"
+  The SETUP section of a read (rendered after AFTER A JOURNEY) says "None of its own: the browser the journey named
+  above ran in, as the journey left it"
   in place of "A new browser with nothing stored". The test that changes each hashed field and requires the text to
   change covers the three new ones.
 - **The affirmation and the question about a marked condition, in a read's words.** A read's own steps only open
   pages and read; what makes its requirement's condition true is the journey's steps with its own. So for a binding
   with `after` (and only for one), WHAT YOU AFFIRMED says "only under a condition that neither the steps of the
-  journey above nor this check's own make true", and the question `condition-established` says "The steps of the
-  journey above, with this check's own (shown), make the marked condition true." `wordsAsked` hands out the same
-  words. Every other binding's text is as it was.
+  journey named above nor this check's own make true", and the question `condition-established` says "The steps of
+  the journey named above, with this check's own (shown), make the marked condition true." `wordsAsked` hands out
+  the same words. Every other binding's text is as it was.
 - **`TEMPLATE_VERSION` stays 1.** The rule exists so that an approval stands only for the text its approver was shown,
   and so that "made under an older wording" can be told from "rendered wrongly". No text that any engine could render
   before changes, and no binding with `after` can have been rendered under an earlier wording, since earlier engines
@@ -80,7 +82,10 @@ A proposal carries `after` with `bindingId` and `bindingSha256` only; `affirmed`
   for no text that changed. The comment at `TEMPLATE_VERSION` ("no version 2 approval has ever been stored... From the
   first one stored, any change of a word is a new number") is out of date and is rewritten: a change to the text
   rendered for any binding an earlier engine took is a new number; a section rendered only for a field earlier
-  engines refuse is not. The vector test is what this rests on, and a reviewer should hold it.
+  engines refuse is not. The words rendered only for a binding with `after` may still change without a new number
+  until an approval of such a binding can be stored, which is not before the dashboard carries a kit that knows
+  `after` (stage 4); from the first one stored, a change of them is a new number too. The vector test is what this
+  rests on, and a reviewer should hold it.
 - **Why not format version 3.** A statement names one format for its whole set, and a run takes one statement per
   snapshot (`authoriseBindingSets` refuses "more than one statement for its snapshot"). The journey and its read are
   for one snapshot, so a version 3 read would force its journey to version 3: a new approval of every journey, a new
@@ -131,15 +136,25 @@ the first write that comes after its first `see`: the one `checkProblems` calls 
    at run time (c, item 5).
 5. **The read does not see the journey's observation or value.** No `see` of the read's own has the `placeKey` of the
    journey's observation, and none expects a value that is the journey's expected value by `sameValue`.
+6. **The read does not read the journey's observation.** The read's observation does not have the `placeKey` of the
+   journey's observation, whatever its kind or unit. With the journey's value it would be the journey's comparison
+   made again and counted twice; with another value it could never be verified alongside the journey. Either way it
+   is "another check returning its expected value" in the owner's words, not a check of its own.
 
-Rules 2, 3 and 5 together keep the pair free of reciprocity: the read's value is never one of the journey's
-conditions (2, 3), and the journey's observed value is never one of the read's (5). Without rule 5, a line such as "A
+Rules 2, 3, 5 and 6 together keep the pair free of reciprocity: the read's value is never one of the journey's
+conditions (2, 3), and the journey's observed value is never one of the read's, nor its place the read's (5, 6). Without rule 5, a line such as "A
 first paid order of the Wool Throw Blanket alone earns a welcome bonus of 100 points and 129 purchase points." would
 let a read see `welcome-points-credited` 100 (its own line's value) before reading `purchase-points-credited` 129,
 after a journey that observes `welcome-points-credited`: on a shop with a wrong bonus and 130 points, the read would be
 Unverified instead of failed, its outcome resting on the journey's comparison. With rules 2, 3 and 5, and the gate of
 c (which asks nothing of the journey's expected value), the read rests on the journey's steps and conditions, never
 on its comparison.
+
+A place is its path and locator as written (`placeKey`), here as in `checkProblems`. The same element written another
+way (a path with a trailing "/", a role and name in place of a test id) is not seen as the same place, so rules 2, 5
+and 6 can be met by a pair that in fact sees or reads the same element; rule 3, which compares values, still holds
+then. The worst that follows is a read that is Unverified when it need not be, or one that repeats the journey's
+comparison (Limits).
 
 **The before-sighting is kept.** "Preserve all existing ... evidence restrictions" keeps rule 1 as it is for any
 check. Its consequence: the owner's journey pre-selects which elements a read can target. Only an element the journey
@@ -276,22 +291,23 @@ is claimed:
 1. `after.bindingId` names a binding of the same set, and `bindingV2Sha256` of it is `after.bindingSha256`.
 2. That binding has no `after`: a journey is never a read, so no read is anyone's journey and nothing chains.
 3. That binding has a fixture setup, at least one write after its first `see`, and the read's locale and time zone.
-4. The pair passes rules 1 to 5 of b.
+4. The pair passes rules 1 to 6 of b.
 5. No two reads name one journey. This fails closed whatever D3 says; D3 can only relax it later.
 
 A journey may have one read; a read has one journey. **Refused, and not Unverified,** where the journey is not in the
 set at that hash: the association is part of what was signed, and a control plane that signs a read without its
 journey has signed a set the owner could not have approved. Reporting it as one check's Unverified would hide that,
 and running the read without the journey is what Option F forbids. This refuses the whole run, not the one check,
-which differs from the literal "report the check as Unverified"; the owner section says so. `heldSets` asks rule 1
-again before the run starts, and the runner asks the pair rules again before it carries a read out.
+which differs from the literal "report the check as Unverified"; the owner section says so. `heldSets` asks every
+rule of this section again before the run starts, and the runner asks the pair rules again before it carries a read
+out.
 
-No reciprocal precondition can arise, by rules 2, 3 and 5 of b together with the gate of c. The journey's binding
+No reciprocal precondition can arise, by rules 2, 3, 5 and 6 of b together with the gate of c. The journey's binding
 does not name its read, and nothing of the read is asked when the journey is carried out or judged: its steps,
 readings, outcome and reason are the same with or without the read. The journey may neither see the read's place
 after its write nor see the read's value anywhere (rules 2 and 3), so the read's value is never a condition of the
-journey; the read may neither see the journey's observation nor expect the journey's value in a `see` (rule 5), so
-the journey's value is never a condition of the read; and the gate asks nothing of the journey's expected value (c,
+journey; the read may neither see the journey's observation nor expect the journey's value in a `see` (rule 5), nor
+read the journey's observation (rule 6), so the journey's value is never a condition of the read; and the gate asks nothing of the journey's expected value (c,
 item 3). The read rests on the journey's steps and conditions, never on its comparison. A `see` of a read's own
 stands in drafting only with its own line's value; another line's figure waits for a person, and the dashboard's
 refusals of the rejected shop and dogfooding checks (`borrowed.ts`) stay.
@@ -385,7 +401,7 @@ and its contents", `docs/MISSION.md`):
 Its own rules hold: the payment is witnessed by `paid-orders-count` 0 then 1, and its observation is seen before
 paying with 0. For a read of `purchase-points-credited`, 129, with no `see` of its own (which needs D1 answered
 yes), the pair rules hold: the last sight of it before the payment is 0; no `see` after the payment is of that place;
-no `see` expects 129; the card number holds no 129; the read has no `see` to meet rule 5; and the fixture's values are
+no `see` expects 129; the card number holds no 129; the read has no `see` to meet rule 5, and reads another place than the journey's (rule 6); and the fixture's values are
 tested at run time. `loyalty-balance` could be seen 0 too, but no line states its value after the order (229), so no
 read could target it: it is left out.
 
@@ -447,8 +463,9 @@ one read per journey is refused from stage 1.
 1. **Engine: format, text and statement rules.** `src/remote/binding-v2.ts` (`after`, `encodedV2`, the section and
    SETUP words, the read's rules; `TEMPLATE_VERSION` comment), `src/remote/binding.ts` (the `setProblems` hook,
    called once a set's hash matches, with rules 1 to 5 of e), `src/remote/check-rules.ts` (`pairProblems`, pure,
-   rules 1 to 5 of b), `src/remote/check.ts` (the refusal of any binding with `after`), `src/remote/approval-kit.ts`
-   (carrying `pairProblems` and the set rules for the dashboard) and the issuer kit (rebuilt, new pinned hashes),
+   rules 1 to 6 of b), `src/remote/check.ts` (the refusal of any binding with `after`), the approval kit (rebuilt,
+   unchanged in source: the set rules reach it through `FORMAT_2.setProblems`) and the issuer kit (rebuilt, new
+   pinned hashes),
    vectors. Tests: every existing vector byte for byte; each new field changes hash and text; a refusal for each rule
    of b and e, the shop example of rule 5 among them; today's kit refuses a binding with `after`; **a set with a
    journey and its read is authorised, the journey is carried out as today, and the read is recorded
@@ -553,4 +570,9 @@ one read per journey is refused from stage 1.
 - The test of the journey's fixture values against the read's (c, item 5) inherits the lenient "made" rule of
   `holdsValue`: only a number standing by itself counts, so a value such as "129pts" is not flagged. The journey's
   literals are held to the stricter "written" rule (b, rule 4).
+- A place is compared as written (b). A pair that names one element two ways (a path with and without a trailing
+  "/", a role and name and a test id) is not seen to share it: a read could then repeat the journey's comparison, or
+  the journey see the read's place after its write. The first counts one comparison twice; the second can only make
+  the read Unverified, never verified or failed on its own account. Neither is trusted; the dashboard is to show both
+  readings' places side by side when it asks for the association (stage 4).
 - A read sees nothing of the journey's comparison, and the journey nothing of the read's. Nothing here is trusted.

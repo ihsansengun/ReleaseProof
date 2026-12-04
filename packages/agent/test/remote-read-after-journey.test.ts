@@ -126,7 +126,7 @@ test("the text of a read says what it is: the journey by its id and its binding'
   assert.match(section, /It is never carried out by itself or in a new browser\./);
   assert.match(section, /and never failed, if the journey does not do every one of its steps/);
   assert.match(section, /\n\(journey-establishes-state\)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about\./);
-  assert.match(text, /\nSETUP\nNone of its own: the browser the journey above ran in, as the journey left it\. Nothing is sent to the application for this check before its steps\.\n/);
+  assert.match(text, /\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it\. Nothing is sent to the application for this check before its steps\.\n/);
   assert.doesNotMatch(text, /A new browser with nothing stored/);
   // The words of the association are asked by themselves too, as the text says them.
   const asked = wordsAsked(read);
@@ -135,9 +135,9 @@ test("the text of a read says what it is: the journey by its id and its binding'
   // Its own steps only open and read, so the affirmation and the question about a marked condition name the
   // journey's steps with its own; everything else it is asked is what the same check without `after` is asked.
   const alone = wordsAsked(BindingV2.parse({ ...read, after: undefined }));
-  assert.match(asked.affirmed.words, /only under a condition that neither the steps of the journey above nor this check's own make true\./);
+  assert.match(asked.affirmed.words, /only under a condition that neither the steps of the journey named above nor this check's own make true\./);
   assert.match(alone.affirmed.words, /only under a condition that the steps do not make true\./);
-  assert.equal(asked.questions["condition-established"], "The steps of the journey above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.");
+  assert.equal(asked.questions["condition-established"], "The steps of the journey named above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.");
   assert.ok(text.includes(`\nWHAT YOU AFFIRMED\n(${asked.affirmed.code})\n${asked.affirmed.words}\n`), text);
   assert.doesNotMatch(text, /only under a condition that the steps do not make true/);
   const { association: _association, affirmed: _affirmed, questions, ...rest } = asked;
@@ -179,14 +179,15 @@ test("a read by itself: no setup of its own, steps that only open and see, nothi
 
 // ---- a read and its journey (check-rules.ts) ------------------------------------------
 
-/** The rule of the two, in its words, by its number. */
+/** The rule of the two, in its words, by its number (rule 5 has two halves, "5a" and "5b"). */
 const RULE = {
   1: "its observation's reading is not seen by the journey, with another value than its expected one, at the journey's last sight of it before the journey's write",
   2: "the journey sees the place of its observation after the journey's write",
   3: "the journey sees a value that is its expected value",
   4: "a step of the journey types a value that it expects to read",
-  5: "it sees the place of the journey's observation",
-  6: "it sees a value that is the journey's expected value",
+  "5a": "it sees the place of the journey's observation",
+  "5b": "it sees a value that is the journey's expected value",
+  6: "it reads the place of the journey's observation: it would compare what the journey compares",
 } as const;
 const BUY_AT = 3;
 /** A sight of an amount of money, in units or in hundredths. */
@@ -240,12 +241,17 @@ test("a read and its journey break no rule of the two as they are made, and each
     // (What the journey's fixture answers is known only once it is called: not asked here.)
     ["a value of the fixture typed", undefined, (binding) => steps(binding).splice(BUY_AT + 1, 0, { kind: "fill", path: "/buy", locator: { by: "testid", value: "note" }, value: { from: "fixture", field: "code" } }), []],
     // 5. The read does not rest on the journey's comparison: not its place, not its value.
-    ["the journey's place seen by the read", (binding) => steps(binding).push(pair.see("balance", "100")), undefined, [RULE[5], RULE[6]]],
-    ["the journey's place seen by the read with another value", (binding) => steps(binding).push(pair.see("balance", "5")), undefined, [RULE[5]]],
-    ["the journey's place seen by the read as an amount", (binding) => steps(binding).push({ ...pair.see("balance", "5"), reading: { ...pair.reading("balance"), valueKind: "amount", unit: "currency-units" } }), undefined, [RULE[5]]],
-    ["the journey's value seen by the read elsewhere", (binding) => steps(binding).push(pair.see("level", "100")), undefined, [RULE[6]]],
-    ["the journey's amount seen by the read in hundredths", (binding) => steps(binding).push(amount("level", "10000", "currency-hundredths")), (binding) => (binding.observation = { ...pair.reading("balance"), valueKind: "amount", unit: "currency-units" }), [RULE[6]]],
+    ["the journey's place seen by the read", (binding) => steps(binding).push(pair.see("balance", "100")), undefined, [RULE["5a"], RULE["5b"]]],
+    ["the journey's place seen by the read with another value", (binding) => steps(binding).push(pair.see("balance", "5")), undefined, [RULE["5a"]]],
+    ["the journey's place seen by the read as an amount", (binding) => steps(binding).push({ ...pair.see("balance", "5"), reading: { ...pair.reading("balance"), valueKind: "amount", unit: "currency-units" } }), undefined, [RULE["5a"]]],
+    ["the journey's value seen by the read elsewhere", (binding) => steps(binding).push(pair.see("level", "100")), undefined, [RULE["5b"]]],
+    ["the journey's amount seen by the read in hundredths", (binding) => steps(binding).push(amount("level", "10000", "currency-hundredths")), (binding) => (binding.observation = { ...pair.reading("balance"), valueKind: "amount", unit: "currency-units" }), [RULE["5b"]]],
     ["another amount seen by the read", (binding) => steps(binding).push(amount("level", "1000", "currency-hundredths")), (binding) => (binding.observation = { ...pair.reading("balance"), valueKind: "amount", unit: "currency-units" }), []],
+    // 6. The read is not the journey's comparison made again: not with its value, not with another, not as another kind
+    // (which the journey also never saw before its write: rule 1).
+    ["the journey's place read by the read", (binding) => (binding.observation = pair.reading("balance")), undefined, [RULE[6]]],
+    ["the journey's place read by the read with the journey's value", (binding) => ((binding.observation = pair.reading("balance")), ((binding.expected as Raw).value = "100")), undefined, [RULE[6]]],
+    ["the journey's place read by the read as an amount", (binding) => (binding.observation = { ...pair.reading("balance"), valueKind: "amount", unit: "currency-units" }), undefined, [RULE[1], RULE[6]]],
   ];
   for (const [what, readChange, journeyChange, expected] of cases) assert.deepEqual(broken(readChange, journeyChange), expected, what);
 });

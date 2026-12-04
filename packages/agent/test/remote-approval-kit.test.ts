@@ -116,8 +116,11 @@ test("the built kit works out what supports each precondition as the engine does
 // ---- a check carried out after a journey ---------------------------------------------------
 
 /**
- * The kit as it was built before a check could be carried out after a journey, kept as its exact bytes: the file
- * a control plane carried until this one. (Kept as text, so that nothing takes it for the engine's code.)
+ * The kit as the engine built it just before a check could be carried out after a journey, kept as its exact bytes.
+ * It is not the build a control plane carries today (the dashboard pins an older one, 4beac14f..., which predates
+ * `after` too and is refused the same way, its binding schema having no `after`); it is the last kit without
+ * `after`, the nearest a control plane could be to this one and still refuse it. (Kept as text, so that nothing
+ * takes it for the engine's code.)
  */
 const WITHOUT_AFTER = { file: new URL("./vectors/kits-without-after/approval-kit-v1.mjs.txt", import.meta.url), sha256: "031b2b9790d84f59d4711a952202c86f541267e968a746c8a614f74fc671da95" };
 
