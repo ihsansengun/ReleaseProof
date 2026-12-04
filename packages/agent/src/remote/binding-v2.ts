@@ -39,10 +39,9 @@ export const BINDING_FORMAT_VERSION_2 = 2;
 // wording. A new number would end every stored approval, the journeys a check after a journey must name among
 // them, for no text that changed. What this rests on is held by the vectors: every text they hold is rendered to
 // the byte (test/vectors/interpretation-v1.txt, approval-t1-s1.json), and a test pins each file's bytes.
-// The words rendered only for a binding with `after` may still change without a new number until an approval of
-// such a binding can be stored: no control plane takes one until it carries a kit that knows `after` (the
-// dashboard's stage of the design, docs/design/READ-AFTER-JOURNEY.md). From the first one stored, a change of
-// those words is a new number too.
+// The words rendered only for a binding with `after` may still change without a new number until a control plane
+// carries a kit that knows `after` (the dashboard's stage of the design, docs/design/READ-AFTER-JOURNEY.md): none
+// can approve such a binding before then. From then on, a change of those words is a new number too.
 export const TEMPLATE_VERSION = 1;
 /** The questions an approver can be asked about a quote. Part of the format version. */
 export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "whole-statement"] as const;

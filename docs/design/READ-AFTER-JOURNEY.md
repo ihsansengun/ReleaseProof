@@ -1,7 +1,7 @@
 # Design: a read after an approved journey (Option F)
 
-Status: **design, revised after two independent reviews. Stage 1 (j) is built with this document; stages 2 to 4 are
-not.** Trusted verdicts stay disabled: every result says
+Status: **design, revised after two independent reviews. Stage 1 (j) is built with this document, and stage 2 (the
+runner) after it; stages 3 and 4 are not.** Trusted verdicts stay disabled: every result says
 `verdictsTrusted: false`, and nothing here changes that. Each stage below is its own pull request, reviewed
 independently. The points that are the owner's are in the last section but one; the stages that do not depend on
 them can go ahead.
@@ -83,8 +83,8 @@ A proposal carries `after` with `bindingId` and `bindingSha256` only; `affirmed`
   first one stored, any change of a word is a new number") is out of date and is rewritten: a change to the text
   rendered for any binding an earlier engine took is a new number; a section rendered only for a field earlier
   engines refuse is not. The words rendered only for a binding with `after` may still change without a new number
-  until an approval of such a binding can be stored, which is not before the dashboard carries a kit that knows
-  `after` (stage 4); from the first one stored, a change of them is a new number too. The vector test is what this
+  until a control plane carries a kit that knows `after` (the dashboard, stage 4), since no approval of such a
+  binding can be made before then; from then on, a change of them is a new number too. The vector test is what this
   rests on, and a reviewer should hold it.
 - **Why not format version 3.** A statement names one format for its whole set, and a run takes one statement per
   snapshot (`authoriseBindingSets` refuses "more than one statement for its snapshot"). The journey and its read are
@@ -365,8 +365,8 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
 - Still waiting for a person, with `afterJourneyNote` reworded to say why: a draft with a `fill`, an `act` or a setup
   (`needsJourneyApproval`: Option J); one with a `see` value from another line or the proposer
   (`needsConditionValue`). A draft that breaks a pair rule (its observation not seen before the journey's write, or
-  seen after it; its value one the journey sees; a `see` of its own on the journey's observation or expecting the
-  journey's value) is `rejected`, in fixed words. Without `--journey`, every draft of such an inventory waits, as
+  seen after it; its value one the journey sees, or types; a `see` of its own on the journey's observation or
+  expecting the journey's value; its observation the journey's observation) is `rejected`, in fixed words. Without `--journey`, every draft of such an inventory waits, as
   today.
 - **The model's instructions change.** They say today "A check must see at least one stated value before it reads",
   and point at another line's value, which no longer stands. Added for `"strict": true` inputs: such pages were read
@@ -447,9 +447,8 @@ and the one repair may choose again):
 | `points-rounding` | verified, 100 | **failed, observed 130** |
 | `payment-not-settled` | unverified, `condition-not-met` | unverified, `journey-not-completed` |
 
-A read of `welcome-points-credited`, 100, that the model may also draft would repeat the journey's own check: it is
-not in the table, the owner need not approve it, and with one read per journey in a set it could not run beside
-the 129 read. Each result says of itself that it is not trusted, and the run's
+A read of `welcome-points-credited`, 100, that the model may also draft would repeat the journey's own check: pair
+rule 6 refuses it (b), so it is not in the table and never reaches the owner for approval as a read. Each result says of itself that it is not trusted, and the run's
 standing is never an unqualified Passed.
 
 ## j. Stages

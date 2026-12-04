@@ -218,7 +218,9 @@ const PAIR_WORDS = {
  * journey, and the read never rests on, or repeats, the journey's comparison, only on its steps and conditions.
  * A place is its path and locator as written: the same element written another way (a path with a trailing "/",
  * a role in place of a test id) is not seen as the same place, here as in `checkProblems`. Rule 3, which compares
- * values, still holds then.
+ * values, still holds then; it is no stand-in for rule 6, nor for rule 2 where the journey sees the place with
+ * another value. What follows is in the design's Limits: a read that repeats the journey's comparison, or one that
+ * is Unverified when it need not be.
  */
 export function pairProblems(read: BindingV2, journey: BindingV2): string[] {
   const problems: string[] = [];
