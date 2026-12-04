@@ -36,6 +36,7 @@ import { sha256Hex } from "../remote/request.ts";
 import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";
 import { quotedNumbers } from "../validate.ts";
 import { approvalProblems, PaidApprovalFile, setupsSha256, type PaidApproval } from "./paid-approval.ts";
+import { criteriaWords, shownLocator } from "./strict-view.ts";
 
 // ---- limits ----------------------------------------------------------------------
 
@@ -896,11 +897,14 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DRAFT_LIMITS.mostAnswerMs)) return { refused: "input-not-accepted", problems: [`the time a proposer is waited for must be a whole number of milliseconds, from 1 to ${DRAFT_LIMITS.mostAnswerMs}`] };
   const waited = (timeoutMs as number | undefined) ?? DRAFT_LIMITS.answerMs;
 
+  // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (D1).
+  const words = criteriaWords(read.input.criteria.text);
+  const shownTo = (element: { locator: ListedLocator }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownLocator(element.locator, words);
   const context: Context = {
     input: frozen(read.input),
     lines: read.lines,
     byLine: new Map(read.lines.map((line) => [line.line, line])),
-    pages: new Map(read.input.inventory.pages.filter((page) => page.notTaken === undefined).map((page) => [page.path, new Map(page.elements.map((element) => [locatorKey(element.locator), element]))])),
+    pages: new Map(read.input.inventory.pages.filter((page) => page.notTaken === undefined).map((page) => [page.path, new Map(page.elements.filter(shownTo).map((element) => [locatorKey(element.locator), element]))])),
   };
   const nothing = (problem: string): Round => ({ kept: [], rejected: [], said: new Map(), problems: [problem] });
   // Waited for, and no longer than the time given: a proposer that never answers has said nothing. (What it was

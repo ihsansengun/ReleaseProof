@@ -337,6 +337,55 @@ other. It is asked only under an **approval file the owner wrote**
 
 A set drafted so says `proposer.paid: true`. It is still only suggestions.
 
+**What a model is shown of pages read signed in (the owner's decision D1,
+4 December 2026).** An inventory taken after an approved check's journey
+(`afterJourney`) was read in that journey's signed-in browser. The owner
+approved sending such an inventory of synthetic pages to the model, subject
+to the final approval of the spending, through a stricter filter only:
+"Permit only validated, non-sensitive test IDs, element roles and permitted
+words from the approved criteria. Do not expose credentials, session tokens,
+customer details or arbitrary page contents." Of such an inventory the model
+is shown (`src/draft/strict-view.ts`), page by page, only:
+
+- elements found by a test id of a validated shape (ASCII letters in one to
+  eight parts joined by `-` or `_`, at most 64 characters), or by a role from
+  a fixed list (controls, and places a value is shown) whose accessible name
+  is made only of words of the criteria text; never a field of a secret kind;
+- each such element's kind, which the engine decides;
+- of the words near it and of the page's title, only words of the criteria
+  text, lower-cased, in their order.
+
+Every other element is left out, and counted (`withheld`); every other word
+is left out. The user text says `"strict": true`, and the system text says
+what that means. A model's reply is held to the same view: of such an
+inventory, a step or an observation that names an element the filter does
+not show is not kept, whether or not the page has it. The best-effort filter
+of the journey's own values (`docs/check-runner.md`) still runs when the
+inventory is taken; this one decides what reaches the model. An inventory
+read signed out is shown as before.
+
+What it does not do: a test id is the application's own name for an
+element, and its shape cannot tell whether the application built it from a
+customer's details (`order-jane`). Test ids are kept because the
+application's authors write them, and only synthetic data is approved. It
+also leaves the model fewer words: on the synthetic shop's checkout, a
+button named "Pay now" or "Proceed to checkout" is withheld, since the
+criteria text does not use those words.
+
+**What a model may propose: whole journeys, as suggestions (the owner's
+decision D2, 4 December 2026).** The system text lets the model propose the
+journey a customer would take, across pages, before the check reads: `open`,
+`fill` (a listed field, with a text of its own, never a secret) and `act`
+(a listed button or link, with the write it expects pressing it sends,
+`none` or one, the page it goes to named by its key). Nothing about how
+such a draft is kept changed: a draft with any such step is a journey, and
+goes to `needsJourneyApproval`, never to `proposals`; every step is marked
+"a step of a journey the proposer suggests: nobody has approved it", every
+text it types "unverified suggestion of the proposer, not from the
+criteria", and its expected writes are a suggestion for a person to approve,
+never an approval of a write. The model is still told never to invent a
+value: the only expected values are the numbers the criteria lines state.
+
 **What the model is sent, exactly (`--print-model-input`).** With
 `--proposer model`, the same `--criteria`, `--revision`, `--inventory`,
 `--model` (and `--setups`, which change nothing of it), the command prints

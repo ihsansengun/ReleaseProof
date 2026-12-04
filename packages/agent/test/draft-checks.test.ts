@@ -846,6 +846,7 @@ test("drafting imports the engine's rules and nothing that opens a browser, sign
     'import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";',
     'import { quotedNumbers } from "../validate.ts";',
     'import { approvalProblems, PaidApprovalFile, setupsSha256, type PaidApproval } from "./paid-approval.ts";',
+    'import { criteriaWords, shownLocator } from "./strict-view.ts";',
   ]);
   assert.doesNotMatch(code, /\bimport\(|\brequire\(/);
   // Everything those bring with them, followed to the end: files of the engine's rules, and of the machine only what hashes and reads a file.

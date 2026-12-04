@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
-import { draftChecks, FixtureProposer, PROPOSER_REPLY_SHAPE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
+import { draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
 import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 
@@ -76,10 +76,55 @@ test("the page keys of a reply are put back as the paths they stand for; an unkn
   assert.deepEqual(back.proposals.map((one) => [one.observation.path, one.steps[0]!.path]), [["/rewards", "/rewards"], ["/rewards", "/rewards"], ["page-9", "/rewards"]]);
 });
 
-test("the instructions forbid a value of the model's own and anything that types or presses, and name the reply's reasons", () => {
+test("the instructions forbid a value of the model's own, allow a journey only as an unapproved suggestion, and name the reply's reasons", () => {
   assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Never invent a value/);
-  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Do not propose anything that types, presses or opens anything/);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /You may propose the journey a customer would take before the check reads, across pages/);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not\. A text you type is your suggestion, never an expected value\./);
+  assert.match(MODEL_PROPOSER_INSTRUCTIONS, /never a password, a key or another secret/);
   for (const reason of ["no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value"]) assert.ok(MODEL_PROPOSER_INSTRUCTIONS.includes(`"${reason}"`), reason);
+});
+
+test("a journey a model proposes across pages is put before a person as an unapproved suggestion, never as a proposal: its page keys put back, what it types its own suggestion", async () => {
+  const shop = assembled("http://localhost:3101", [
+    page([el("cart-points", "number", "Points for this order"), el("cart-subtotal", "amount", "Subtotal")], "/cart", "Cart"),
+    page([el("quantity", "field", "Quantity"), el("add-to-cart", "button", "Add to cart")], "/products/wool-throw-blanket", "Wool Throw Blanket"),
+  ]);
+  const of: DraftInput = { ...input, inventory: shop };
+  const see = (value: string, literal: unknown) => ({ kind: "see", path: "page-1", locator: { by: "testid", value }, value: literal });
+  const journey = {
+    proposals: [
+      {
+        line: 3,
+        id: "blanket-cart-points",
+        setup: { kind: "fresh-browser" },
+        steps: [
+          { kind: "open", path: "page-1" },
+          see("cart-points", { from: "literal", value: "0" }),
+          see("cart-subtotal", { from: "literal", value: "0.00" }),
+          { kind: "open", path: "page-2" },
+          { kind: "fill", path: "page-2", locator: { by: "testid", value: "quantity" }, value: { from: "literal", text: "3" } },
+          { kind: "act", path: "page-2", locator: { by: "testid", value: "add-to-cart" }, expects: { write: "one", method: "POST", path: "page-1" } },
+          { kind: "open", path: "page-1" },
+          see("cart-subtotal", { from: "line", line: 1, number: 1 }),
+        ],
+        observation: { path: "page-1", locator: { by: "testid", value: "cart-points" } },
+        rationale: "The points the cart shows for the blanket alone.",
+      },
+    ],
+    notProposed: [],
+  };
+  const back = withPaths(journey, modelInputOf(of)!.paths);
+  const set = (await draftChecks(of, { kind: "model", label: "a model stand-in", paid: false, propose: () => Promise.resolve(back) })) as DraftSet;
+  assert.deepEqual(set.proposals, []);
+  assert.equal(set.needsJourneyApproval.length, 1, JSON.stringify(set.rejected));
+  const [waiting] = set.needsJourneyApproval;
+  assert.equal(waiting!.kind, "needs-journey-approval-not-a-proposal");
+  assert.deepEqual(waiting!.journey.map((step) => [step.kind, step.path, step.standing]), [["fill", "/products/wool-throw-blanket", JOURNEY_NOT_APPROVED], ["act", "/products/wool-throw-blanket", JOURNEY_NOT_APPROVED]]);
+  assert.deepEqual(waiting!.journey[0]!.kind === "fill" && waiting!.journey[0]!.value, { from: "literal", suggestedText: "3", standing: PROPOSERS_OWN_VALUE });
+  // The page the write is expected to go to is put back from its key.
+  assert.deepEqual(waiting!.journey[1]!.kind === "act" && waiting!.journey[1]!.expects, { write: "one", method: "POST", path: "/cart" });
+  // The values the model gave of its own wait for a person, as conditions of the journey.
+  assert.ok(waiting!.conditions.length >= 2);
 });
 
 // ---- nothing asks it ----------------------------------------------------------------

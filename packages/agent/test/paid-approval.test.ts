@@ -297,7 +297,7 @@ test("the command prints the request for the owner to decide on, asks nothing an
   assert.match(away.stderr, /not on this machine/);
 }));
 
-test("of an inventory taken after an approved journey, the request binds the hash, which covers the journey; whether it may be sent at all is said to be the owner's open decision, and is not made here", inDirectory((directory) => {
+test("of an inventory taken after an approved journey, the request binds the hash, which covers the journey, and says the model is shown it through the stricter filter the owner decided on (D1)", inDirectory((directory) => {
   home = path.join(directory, "home");
   const ledgerBefore = realLedger();
   const journey = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
@@ -313,7 +313,7 @@ test("of an inventory taken after an approved journey, the request binds the has
   assert.equal(printed.status, 0, printed.stderr);
   assert.deepEqual(JSON.parse(printed.stdout), approvalRequest(paidRunOf(run.model, { ...input, inventory: after })!, { maxUsdPerRun: 0.5, maxRuns: 2, maxUsdTotal: 1 }));
   assert.match(printed.stderr, /Nothing was asked and nothing was written/);
-  assert.match(printed.stderr, /Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can: .* other words of the synthetic fixture account's own details .* What the file may be used for beyond this machine, sending it to a paid model among them, is an open decision of the owner's \(D1\)\./);
+  assert.match(printed.stderr, /Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can\. On 4 December 2026 the owner decided \(D1\) that such an inventory of synthetic pages may be sent to the model, subject to the final approval of the spending, through the stricter filter only: .* Every other element and word is left out\./);
   // Of any other inventory, nothing is said of it.
   const plain = printedFor(inventory);
   assert.equal(plain.status, 0, plain.stderr);
@@ -321,8 +321,11 @@ test("of an inventory taken after an approved journey, the request binds the has
   assert.deepEqual(readdirSync(directory).sort(), ["criteria.md", "inventory.json"]);
   assert.ok(!existsSync(home));
   assert.equal(realLedger(), ledgerBefore);
-  // And what a model would be handed is the same for both: neither the run nor the check is in it.
-  assert.equal(modelInputOf({ ...input, inventory: after })!.text, modelInputOf(input)!.text);
+  // What a model would be handed of it is the stricter view (D1), and neither the run nor the check is in it.
+  const strict = modelInputOf({ ...input, inventory: after })!.text;
+  assert.notEqual(strict, modelInputOf(input)!.text);
+  assert.equal((JSON.parse(strict) as { strict?: unknown }).strict, true);
+  for (const of of [journey.runId, journey.bindingId, journey.bindingSha256]) assert.ok(!strict.includes(of), of);
 }));
 
 test("the command refuses a paid run without a key, before any ledger is written or anything is asked", inDirectory((directory) => {

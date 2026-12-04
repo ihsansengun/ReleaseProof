@@ -89,8 +89,9 @@ const USAGE = `Usage:
         in. What holds a value of the check's fixture or a text it typed
         is left out (counted instead) as far as a filter of known values
         can: docs/check-runner.md says what it misses. Other words a
-        signed-in page shows are listed. What the file may be used for
-        beyond this machine is the owner's open decision (D1). The check
+        signed-in page shows are listed. Of such a file, a model drafting
+        checks is shown only what the stricter filter of the owner's
+        decision D1 allows (docs/design/DRAFTED-CHECKS.md). The check
         can lose its verdict for what a page sends that the page does not
         account for, and never gain one; where
         every page accounts for itself, the check, its record and the
@@ -739,7 +740,7 @@ async function main(): Promise<number> {
         console.error(`It is refused likewise while ${NODE_NETWORK_ENVIRONMENT.join(" or ")} is set, or ${NODE_NETWORK_OPTIONS.join(" or ")} is among Node's options (in NODE_OPTIONS or as Node was started), however spelt, or either configuration-file option or an environment file (--env-file) is anywhere among the command's arguments: with them Node could send a request through a proxy, to a server whose certificate it did not verify, or with the keys of its connection written to a file. And a request is not sent while Node's fetch is set to send it through anything but its plain agent. Which certificate authorities this machine trusts (NODE_EXTRA_CA_CERTS among them), and code Node is told to load first, are the machine's own, and are not checked: run exactly the command shown, with nothing added before or after it.`);
       }
       // Said, and decided by nobody here: whether such an inventory may be sent to a paid model is the owner's open decision.
-      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can: a value split inside a word across elements, glued to other letters, spread over more than 512 characters where a text is cut, or shown in another encoding or spelling can remain; and other words of the synthetic fixture account's own details that a page behind a sign-in shows (a name the application keeps, for one) can be in it as words near an element. What the file may be used for beyond this machine, sending it to a paid model among them, is an open decision of the owner's (D1). The approval would bind the inventory's SHA-256, which covers the journey.");
+      if (inventory.data.afterJourney !== undefined) console.error("This inventory was taken after an approved check's journey, in the signed-in context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can. On 4 December 2026 the owner decided (D1) that such an inventory of synthetic pages may be sent to the model, subject to the final approval of the spending, through the stricter filter only: of its pages, the model is shown elements found by a test id of a validated shape or by a role named only with words of the criteria text, and of the words near them and the pages' titles only words of the criteria text. Every other element and word is left out. What is sent is printed by --print-model-input. The approval would bind the inventory's SHA-256, which covers the journey.");
       if (requestOnly) console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
       else {
         // Each body on a line of its own, exactly as it would be sent; each hash is of that line's bytes, without its end.

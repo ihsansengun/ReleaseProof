@@ -19,6 +19,7 @@ import { describeApiError } from "../drivers/driver.ts";
 import { listable, pageInventorySha256, pageText } from "../remote/inventory.ts";
 import { sha256Hex } from "../remote/request.ts";
 import { criteriaLines, DRAFT_LIMITS, PROPOSER_REPLY_SHAPE, type DraftInput, type Proposer, type Rejected } from "./propose.ts";
+import { criteriaWords, criteriaWordsIn, shownLocator } from "./strict-view.ts";
 
 /** At most this much output for one call: a reply for a few lines is far shorter. */
 export const MODEL_PROPOSER_MAX_OUTPUT_TOKENS = 8_000;
@@ -43,11 +44,12 @@ export const MODEL_PROPOSER_INSTRUCTIONS = `You draft checks for a release-verif
 For each line that states a number a page should show, propose one check:
 - "line": the line's number. "number": which number of that line is the expected value, counted from 1 (leave it out where the line states one).
 - "observation": the page's key as "path", and the locator of the ONE listed element that shows that value, exactly as the inventory lists it.
-- "steps": what must be seen first, on the way. A check must see at least one stated value before it reads: a "see" step (with the page's key as "path") reads another listed element of the same page, and its "value" says where the value it must show comes from: {"from":"line","line":<another line>,"number":<which number of it>} when another line of the criteria text states it, or {"from":"quote","number":n} when the checked line itself states it. Do not give a value of your own ({"from":"literal"}) unless no line states one: such a check is not proposed, it waits for a person to state the value.
+- "steps": what is done and seen first, on the way, in order. A check must see at least one stated value before it reads: a "see" step (with the page's key as "path") reads another listed element of the same page, and its "value" says where the value it must show comes from: {"from":"line","line":<another line>,"number":<which number of it>} when another line of the criteria text states it, or {"from":"quote","number":n} when the checked line itself states it. Do not give a value of your own ({"from":"literal"}) unless no line states one: such a check is not proposed, it waits for a person to state the value.
 - "setup": {"kind":"fresh-browser"}. "id": a short name of letters, digits, "-" and "_". "rationale": one or two sentences on why that element, in plain words, with no number in them.
 
-Do not propose anything that types, presses or opens anything ("fill", "act", "open" steps): those need a person's approval of a journey.
+You may propose the journey a customer would take before the check reads, across pages, as steps before the "see" steps: "open" a page (its key); "fill" a listed field with {"from":"literal","text":...} (never a password, a key or another secret); "act" on a listed button or link, with "expects" your suggestion of what pressing it sends: {"write":"none"}, or {"write":"one","method":...,"path":<the key of the page it is sent to>}. Such a check is never run as you propose it: a person is shown it as an unapproved suggestion, and approves its journey, each text it types and each write it expects, or does not. A text you type is your suggestion, never an expected value.
 Never invent a value: the only values are the numbers the criteria lines state. Never choose an element the inventory does not list.
+Where the input says "strict": true, its pages were read signed in, and only what the owner allows is shown of them: elements found by a test id, or by a role named only with words of the criteria text; and of the words near an element and of a page's title, only words of the criteria text. Every other element is left out ("withheld" counts them on each page) and every other word is left out. Do not guess at what is left out.
 For a line you cannot propose a check for, say so in "notProposed", with "reason" one of: "no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value", and a short "note".
 Answer with the JSON object only.`;
 
@@ -351,15 +353,23 @@ export function modelInputOf(input: DraftInput): { text: string; paths: Map<stri
   if (pageInventorySha256(input.inventory as Parameters<typeof pageInventorySha256>[0]) !== input.inventory.sha256) return undefined;
   const lines = criteriaLines(input.criteria).map((line) => ({ line: line.line, text: line.text }));
   const paths = new Map<string, string>();
+  // Pages read signed in, after an approved journey, are shown by the stricter filter (strict-view.ts, D1).
+  const strict = input.inventory.afterJourney !== undefined;
+  const words = criteriaWords(input.criteria.text);
   const pages = input.inventory.pages
     .filter((page) => page.notTaken === undefined)
     .map((page, index) => {
       const key = `page-${index + 1}`;
       paths.set(key, page.path);
-      const elements = page.elements.filter((element) => !element.secretField && listable(element.locator)).map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: pageText(nearbyText, 1_000) }));
-      return { path: key, title: pageText(page.title, 1_000), elements };
+      if (!strict) {
+        const elements = page.elements.filter((element) => !element.secretField && listable(element.locator)).map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: pageText(nearbyText, 1_000) }));
+        return { path: key, title: pageText(page.title, 1_000), elements };
+      }
+      const shown = page.elements.filter((element) => !element.secretField && listable(element.locator) && shownLocator(element.locator, words));
+      const elements = shown.map(({ locator, kind, nearbyText }) => ({ locator, kind, nearbyText: criteriaWordsIn(pageText(nearbyText, 1_000), words) }));
+      return { path: key, title: criteriaWordsIn(pageText(page.title, 1_000), words), elements, withheld: page.elements.length - shown.length };
     });
-  return { text: JSON.stringify({ criteriaLines: lines, pages }), paths };
+  return { text: JSON.stringify(strict ? { criteriaLines: lines, strict: true, pages } : { criteriaLines: lines, pages }), paths };
 }
 
 /** A reply with each page key put back as the path it stands for. A key that stands for nothing is left as it is: no page has it. */
@@ -376,7 +386,12 @@ export function withPaths(reply: unknown, paths: ReadonlyMap<string, string>): u
     if (typeof proposal !== "object" || proposal === null) continue;
     put((proposal as { observation?: unknown }).observation);
     const steps = (proposal as { steps?: unknown }).steps;
-    if (Array.isArray(steps)) steps.forEach(put);
+    if (Array.isArray(steps))
+      for (const step of steps) {
+        put(step);
+        // The page an act's expected write is sent to, named by its key too.
+        if (typeof step === "object" && step !== null) put((step as { expects?: unknown }).expects);
+      }
   }
   return copy;
 }
