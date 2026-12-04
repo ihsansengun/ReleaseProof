@@ -1,0 +1,1435 @@
+// src/remote/issuer-kit.ts
+import { z as z6 } from "zod";
+
+// src/remote/authority.ts
+import { createPublicKey, verify } from "node:crypto";
+import { z as z2 } from "zod";
+
+// src/remote/request.ts
+import { createHash } from "node:crypto";
+import { z } from "zod";
+var REMOTE_REQUEST_VERSION = 1;
+var Host = z.string().regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?$/, "must be a lowercase host name, with an optional port").refine((host) => /[a-z]/.test(host.replace(/:[0-9]+$/, "").split(".").at(-1) ?? ""), "must be a host name, not an IP address").refine((host) => {
+  const labels = host.replace(/:[0-9]+$/, "").split(".");
+  return !labels.includes("localhost") && labels.at(-1) !== "localdomain";
+}, "must not be a name for this machine");
+var LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+var wellFormed = (text) => !LONE_SURROGATE.test(text);
+var CriteriaSnapshot = z.strictObject({
+  /** Identifies the snapshot in the result. Unique within a request. */
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+  /** The approved text, exactly as it was approved. */
+  content: z.string().min(1).max(2e5).refine(wellFormed, "must be well-formed Unicode"),
+  /** SHA-256 of `content` as UTF-8, in lowercase hexadecimal. */
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  /** Who approved it. Required: an unapproved text is not a requirement. */
+  approvedBy: z.string().trim().min(1).max(200).regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]+$/, "must not contain control characters").refine(wellFormed, "must be well-formed Unicode"),
+  approvedAt: z.iso.datetime({ offset: true })
+});
+var LocalHost = z.string().regex(/^localhost(:[0-9]{1,5})?$/);
+var requestWith = (host) => z.strictObject({
+  requestVersion: z.literal(REMOTE_REQUEST_VERSION),
+  /** The run this request is for. It is written into the result unchanged. */
+  runId: z.uuid(),
+  /** The workspace and project the run belongs to. Approval evidence is bound to both. */
+  workspaceId: z.uuid(),
+  projectId: z.uuid(),
+  target: z.strictObject({
+    baseUrl: z.url({ protocol: /^https?$/ }),
+    /** Hosts the run may navigate and write to. The target's own host must be among them. */
+    allowedHosts: z.array(host).min(1).max(20)
+  }),
+  criteria: z.array(CriteriaSnapshot).min(1).max(20),
+  limits: z.strictObject({
+    maxUsd: z.number().min(0).max(100),
+    maxScenarios: z.number().int().min(1).max(50),
+    maxMinutes: z.number().int().min(1).max(120)
+  })
+});
+var RemoteRunRequest = requestWith(Host);
+var RemoteRunRequestOnThisMachine = requestWith(z.union([Host, LocalHost]));
+var RemoteRequestRefused = class extends Error {
+  reasons;
+  constructor(reasons) {
+    const printable2 = reasons.map((reason) => reason.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?"));
+    super(`The remote run request was refused:
+${printable2.map((reason) => `  - ${reason}`).join("\n")}`);
+    this.name = "RemoteRequestRefused";
+    this.reasons = printable2;
+  }
+};
+function readableTime(now) {
+  let time;
+  try {
+    time = Date.prototype.getTime.call(now);
+  } catch {
+    return void 0;
+  }
+  return typeof time === "number" && Number.isFinite(time) ? time : void 0;
+}
+function sha256Hex(text) {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+function admitRemoteRun(raw, now = /* @__PURE__ */ new Date(), options = {}) {
+  const nowMs = readableTime(now);
+  if (nowMs === void 0) throw new RemoteRequestRefused(["the time now cannot be read, so the request cannot be admitted"]);
+  const parsed = (options.allowLocalTarget === true ? RemoteRunRequestOnThisMachine : RemoteRunRequest).safeParse(raw);
+  if (!parsed.success) {
+    throw new RemoteRequestRefused(
+      parsed.error.issues.map((issue) => `${issue.path.join(".") || "request"}: ${issue.message}`)
+    );
+  }
+  const request = parsed.data;
+  const reasons = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const snapshot of request.criteria) {
+    if (seen.has(snapshot.id)) reasons.push(`criteria snapshot "${snapshot.id}" appears more than once`);
+    seen.add(snapshot.id);
+    const actual = sha256Hex(snapshot.content);
+    if (actual !== snapshot.sha256) {
+      reasons.push(
+        `criteria snapshot "${snapshot.id}" does not match its hash: the text has SHA-256 ${actual}, the request says ${snapshot.sha256}`
+      );
+    }
+    if (Date.parse(snapshot.approvedAt) > nowMs + 5 * 6e4) {
+      reasons.push(`criteria snapshot "${snapshot.id}" claims an approval in the future (${snapshot.approvedAt})`);
+    }
+  }
+  const base = new URL(request.target.baseUrl);
+  if (!/^[\x21-\x7e]+$/.test(request.target.baseUrl) || request.target.baseUrl.includes("\\")) {
+    reasons.push("target.baseUrl must be plain ASCII with no backslash or space");
+  }
+  if (base.username !== "" || base.password !== "") {
+    reasons.push("target.baseUrl must not carry credentials");
+  }
+  const targetHost = base.host.toLowerCase();
+  const allowed = new Set(request.target.allowedHosts);
+  if (allowed.size !== request.target.allowedHosts.length) {
+    reasons.push("target.allowedHosts lists a host more than once");
+  }
+  if (!allowed.has(targetHost) && !allowed.has(base.hostname.toLowerCase())) {
+    reasons.push(`target.allowedHosts does not include the target's own host (${targetHost})`);
+  }
+  if (reasons.length > 0) throw new RemoteRequestRefused(reasons);
+  return {
+    request,
+    snapshots: request.criteria.map((snapshot) => ({
+      ...snapshot,
+      integrity: "hash-matched",
+      approverVerified: false
+    }))
+  };
+}
+function unsupported(admitted) {
+  const { target } = admitted.request;
+  const base = new URL(target.baseUrl);
+  const own = /* @__PURE__ */ new Set([base.host.toLowerCase(), base.hostname.toLowerCase()]);
+  const others = target.allowedHosts.filter((host) => !own.has(host.toLowerCase()));
+  return others.length === 0 ? [] : [`target.allowedHosts names hosts besides the target's own (${others.join(", ")}). A run can reach only its target's origin for now.`];
+}
+
+// src/remote/authority.ts
+var APPROVAL_VERSION = 1;
+var DOMAIN = "releaseproof-criteria-approval-v1";
+var LONE_SURROGATE2 = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+var Line = z2.string().min(1).max(500).regex(/^[^\r\n]+$/, "must be a single line").refine((text) => !LONE_SURROGATE2.test(text), "must be well-formed Unicode");
+var KeyId = z2.string().regex(/^[A-Za-z0-9._-]{1,100}$/, "must be letters, digits, dot, underscore or hyphen");
+var MAX_APPROVALS = 40;
+function scopeSha256(request) {
+  return sha256Hex(
+    JSON.stringify([
+      "releaseproof-run-scope-v2",
+      new URL(request.target.baseUrl).href,
+      [...request.target.allowedHosts].sort(),
+      request.limits.maxUsd,
+      request.limits.maxScenarios,
+      request.limits.maxMinutes,
+      request.criteria.map((snapshot) => [snapshot.id, snapshot.sha256]).sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)
+    ])
+  );
+}
+var Approval = z2.strictObject({
+  approvalVersion: z2.literal(APPROVAL_VERSION),
+  /** Which of the control plane's keys signed this. */
+  keyId: KeyId,
+  workspaceId: z2.uuid(),
+  projectId: z2.uuid(),
+  runId: z2.uuid(),
+  /** The scheme and host the run is allowed to target, as an origin and in exactly that spelling. */
+  targetOrigin: z2.string().refine((value) => {
+    try {
+      const address = new URL(value);
+      return /^https?:$/.test(address.protocol) && address.origin === value;
+    } catch {
+      return false;
+    }
+  }, "must be an origin: scheme and host, nothing else"),
+  /** `scopeSha256` of the request this approval is for: its address, allowed hosts, limits and set of criteria. */
+  scopeSha256: z2.string().regex(/^[0-9a-f]{64}$/),
+  snapshotId: Line.max(64),
+  snapshotSha256: z2.string().regex(/^[0-9a-f]{64}$/),
+  /** Who approved the text, as the control plane authenticated them. */
+  approvedBy: Line.max(200),
+  approvedAt: z2.iso.datetime({ offset: true }),
+  /** When the control plane signed, and until when the approval may be used. */
+  issuedAt: z2.iso.datetime({ offset: true }),
+  expiresAt: z2.iso.datetime({ offset: true }),
+  /** Ed25519 signature over `signedStatement`, base64url. */
+  signature: z2.string().regex(/^[A-Za-z0-9_-]{86}$/, "must be an Ed25519 signature in base64url")
+});
+function signedStatement(approval) {
+  return [
+    DOMAIN,
+    String(approval.approvalVersion),
+    approval.keyId,
+    approval.workspaceId,
+    approval.projectId,
+    approval.runId,
+    new URL(approval.targetOrigin).origin,
+    approval.scopeSha256,
+    approval.snapshotId,
+    approval.snapshotSha256,
+    approval.approvedBy,
+    approval.approvedAt,
+    approval.issuedAt,
+    approval.expiresAt
+  ].join("\n");
+}
+var TrustedKeysFile = z2.strictObject({
+  keys: z2.array(z2.strictObject({ keyId: KeyId, publicKeyPem: z2.string().min(1) })).min(1).max(10)
+});
+function trustedKeysOf(content) {
+  const parsed = TrustedKeysFile.parse(content);
+  const keys = /* @__PURE__ */ new Map();
+  for (const { keyId, publicKeyPem } of parsed.keys) {
+    if (!publicKeyPem.trimStart().startsWith("-----BEGIN PUBLIC KEY-----")) {
+      throw new Error(`Trusted key "${keyId}" is not a public key in PEM form.`);
+    }
+    let key;
+    try {
+      key = createPublicKey({ key: publicKeyPem, format: "pem", type: "spki" });
+    } catch {
+      throw new Error(`Trusted key "${keyId}" could not be read as a public key.`);
+    }
+    if (key.type !== "public" || key.asymmetricKeyType !== "ed25519") {
+      throw new Error(`Trusted key "${keyId}" is not an Ed25519 public key.`);
+    }
+    if (keys.has(keyId)) throw new Error(`Trusted key "${keyId}" is listed more than once.`);
+    keys.set(keyId, key);
+  }
+  return keys;
+}
+function authoriseRemoteRun(admitted, evidence, trusted, now = /* @__PURE__ */ new Date()) {
+  const reasons = [];
+  const nowMs = readableTime(now);
+  if (nowMs === void 0) throw new RemoteRequestRefused(["the time now cannot be read, so no approval can be checked"]);
+  if (trusted.size === 0) {
+    throw new RemoteRequestRefused(["no trusted approval key was given, so no approval can be checked"]);
+  }
+  for (const [keyId, key] of trusted) {
+    if (key.type !== "public" || key.asymmetricKeyType !== "ed25519") {
+      throw new RemoteRequestRefused([`trusted key "${keyId.replace(/[^A-Za-z0-9._-]/g, "?")}" is not an Ed25519 public key, so no approval can be checked`]);
+    }
+  }
+  const list = z2.array(z2.unknown()).safeParse(evidence);
+  if (!list.success) {
+    throw new RemoteRequestRefused(["the approval evidence is missing or is not a list"]);
+  }
+  if (list.data.length > MAX_APPROVALS) {
+    throw new RemoteRequestRefused([`the approval evidence lists more than ${MAX_APPROVALS} approvals`]);
+  }
+  const genuine = [];
+  list.data.forEach((entry, index) => {
+    const parsed = Approval.safeParse(entry);
+    if (!parsed.success) {
+      reasons.push(`approval ${index + 1} is malformed: ${parsed.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`);
+      return;
+    }
+    const approval = parsed.data;
+    const key = trusted.get(approval.keyId);
+    if (!key) {
+      reasons.push(`approval ${index + 1} names a key that is not trusted ("${approval.keyId}")`);
+      return;
+    }
+    const { signature, ...statement } = approval;
+    if (Buffer.from(signature, "base64url").toString("base64url") !== signature) {
+      reasons.push(`approval ${index + 1} has a signature that is not in canonical base64url`);
+      return;
+    }
+    if (!verify(null, Buffer.from(signedStatement(statement), "utf8"), key, Buffer.from(signature, "base64url"))) {
+      reasons.push(`approval ${index + 1} has a signature that does not verify`);
+      return;
+    }
+    genuine.push(approval);
+  });
+  const { request } = admitted;
+  const carried = request.criteria.map((snapshot) => `${snapshot.id}
+${snapshot.sha256}`);
+  const admittedOnes = admitted.snapshots.map((snapshot) => `${snapshot.id}
+${snapshot.sha256}`);
+  if (request.criteria.some((snapshot) => sha256Hex(snapshot.content) !== snapshot.sha256)) {
+    throw new RemoteRequestRefused(["a criteria snapshot in the request does not match its hash"]);
+  }
+  if (carried.length === 0 || new Set(request.criteria.map((snapshot) => snapshot.id)).size !== carried.length || admittedOnes.length !== carried.length || admittedOnes.some((entry, index) => entry !== carried[index])) {
+    throw new RemoteRequestRefused(["the admitted snapshots are not exactly the criteria the request carries"]);
+  }
+  const targetOrigin = new URL(request.target.baseUrl).origin;
+  const scope = scopeSha256(request);
+  const snapshots = [];
+  for (const snapshot of admitted.snapshots) {
+    if (sha256Hex(snapshot.content) !== snapshot.sha256) {
+      reasons.push(`criteria snapshot "${snapshot.id}" does not match its hash`);
+      continue;
+    }
+    const mine = genuine.filter((approval) => approval.snapshotId === snapshot.id);
+    if (mine.length === 0) {
+      reasons.push(`criteria snapshot "${snapshot.id}" has no valid approval`);
+      continue;
+    }
+    const mismatches = (approval) => {
+      const found = [];
+      if (approval.snapshotSha256 !== snapshot.sha256) found.push("it approves different text (another hash)");
+      if (approval.runId !== request.runId) found.push("it is for another run");
+      if (approval.workspaceId !== request.workspaceId) found.push("it is for another workspace");
+      if (approval.projectId !== request.projectId) found.push("it is for another project");
+      if (new URL(approval.targetOrigin).origin !== targetOrigin) found.push("it is for another target");
+      if (approval.scopeSha256 !== scope) found.push("it is for a different target address, set of allowed hosts, limits or set of criteria");
+      if (approval.approvedBy !== snapshot.approvedBy) found.push("it names a different approver than the snapshot does");
+      if (Date.parse(approval.approvedAt) !== Date.parse(snapshot.approvedAt)) found.push("it gives a different approval time than the snapshot does");
+      const approvedAt = Date.parse(approval.approvedAt);
+      const issuedAt = Date.parse(approval.issuedAt);
+      const expiresAt = Date.parse(approval.expiresAt);
+      if (![approvedAt, issuedAt, expiresAt].every(Number.isFinite)) {
+        found.push("one of its times cannot be read");
+        return found;
+      }
+      if (expiresAt <= nowMs) found.push("it has expired");
+      if (issuedAt > nowMs + 5 * 6e4) found.push("it is dated in the future");
+      if (expiresAt <= issuedAt) found.push("it expires before it was issued");
+      if (approvedAt > issuedAt) found.push("it was issued before the approval it states");
+      if (expiresAt - issuedAt > 24 * 36e5) found.push("it is valid for more than 24 hours");
+      return found;
+    };
+    const fitting = mine.find((approval) => mismatches(approval).length === 0);
+    if (!fitting) {
+      reasons.push(`criteria snapshot "${snapshot.id}": no approval fits. The closest one is refused because ${mismatches(mine[0]).join(", and ")}`);
+      continue;
+    }
+    snapshots.push({
+      ...snapshot,
+      approverVerified: true,
+      authority: {
+        keyId: fitting.keyId,
+        approvedBy: fitting.approvedBy,
+        approvedAt: fitting.approvedAt,
+        issuedAt: fitting.issuedAt,
+        expiresAt: fitting.expiresAt
+      }
+    });
+  }
+  if (reasons.length > 0) throw new RemoteRequestRefused(reasons);
+  return { request, snapshots };
+}
+function unexpected(admitted, expected) {
+  const { request } = admitted;
+  const reasons = [];
+  if (request.runId !== expected.runId) reasons.push("the request is for a run this engine was not asked to do");
+  if (request.workspaceId !== expected.workspaceId) reasons.push("the request is for another workspace than the caller named");
+  if (request.projectId !== expected.projectId) reasons.push("the request is for another project than the caller named");
+  return reasons;
+}
+
+// src/remote/binding-v2.ts
+import { z as z5 } from "zod";
+
+// src/remote/binding.ts
+import { verify as verify2 } from "node:crypto";
+import { z as z4 } from "zod";
+
+// src/units.ts
+import { z as z3 } from "zod";
+var Unit = z3.enum([
+  /** A count, an identifier, a status code: no unit. */
+  "plain",
+  /** Money as people write it: 21.60. */
+  "currency-units",
+  /** Money in hundredths of the unit: 2160. */
+  "currency-hundredths"
+]);
+
+// src/remote/binding.ts
+var BINDING_APPROVAL_VERSION = 1;
+var BINDING_FORMAT_VERSION = 1;
+var STATEMENT_DOMAIN = "releaseproof-binding-approval-v1";
+var SET_DOMAIN = "releaseproof-bindings-v1";
+var MAX_STATEMENTS = 40;
+var MAX_BINDINGS = 200;
+var MAX_STEPS = 60;
+var LONE_SURROGATE3 = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+var plain = (text) => !LONE_SURROGATE3.test(text) && !/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/.test(text);
+var Line2 = z4.string().min(1).max(500).refine(plain, "must be one line of well-formed text without control or unseen characters");
+var Name = z4.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/, "must be a plain name of at most 64 letters, digits, hyphens or underscores");
+var KeyId2 = z4.string().regex(/^[A-Za-z0-9._-]{1,100}$/, "must be letters, digits, dot, underscore or hyphen");
+var Sha256 = z4.string().regex(/^[0-9a-f]{64}$/);
+var StaticPath = z4.string().max(500).regex(/^\/[\x21-\x7e]*$/, "must be a path of plain ASCII characters that begins with a slash").regex(/^[^?#\\%]*$/, "must have no query, fragment, backslash or percent sign").refine(plain, "must be well-formed text without control or unseen characters").refine((path) => !path.includes("//") && !path.split("/").some((part) => part === "." || part === ".."), "must not hold an empty segment, or a segment that is one or two dots");
+var Decimal = z4.string().max(40).regex(/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/, "must be a number in plain decimal form");
+var Offset = z4.number().int().min(0).max(2e5);
+var Span = z4.strictObject({ start: Offset, end: Offset }).refine((span) => span.end > span.start, "must end after it starts");
+var WriteMethod = z4.enum(["POST", "PUT", "PATCH", "DELETE"]);
+var AnyMethod = z4.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+var Locator = z4.discriminatedUnion("by", [
+  z4.strictObject({ by: z4.literal("testid"), value: Line2.max(200) }),
+  z4.strictObject({ by: z4.literal("role"), role: Name, name: Line2.max(200) })
+]);
+var Reading = z4.strictObject({
+  path: StaticPath,
+  locator: Locator,
+  valueKind: z4.enum(["number", "amount"]),
+  unit: Unit
+});
+var SeenValue = z4.discriminatedUnion("from", [
+  z4.strictObject({ from: z4.literal("quote"), start: Offset, end: Offset, value: Decimal }),
+  z4.strictObject({ from: z4.literal("literal"), value: Decimal })
+]);
+var Step = z4.discriminatedUnion("kind", [
+  z4.strictObject({ kind: z4.literal("open"), path: StaticPath }),
+  z4.strictObject({
+    kind: z4.literal("fill"),
+    path: StaticPath,
+    locator: Locator,
+    value: z4.discriminatedUnion("from", [
+      z4.strictObject({ from: z4.literal("literal"), text: Line2.max(500) }),
+      z4.strictObject({ from: z4.literal("fixture"), field: Name })
+    ])
+  }),
+  z4.strictObject({
+    kind: z4.literal("act"),
+    path: StaticPath,
+    locator: Locator,
+    expects: z4.discriminatedUnion("write", [
+      z4.strictObject({ write: z4.literal("one"), method: WriteMethod, path: StaticPath }),
+      z4.strictObject({ write: z4.literal("none") })
+    ])
+  }),
+  z4.strictObject({ kind: z4.literal("see"), reading: Reading, expected: SeenValue })
+]);
+var Setup = z4.discriminatedUnion("kind", [
+  z4.strictObject({ kind: z4.literal("fresh-browser") }),
+  // The body is sent as written, with the engine's key put where the placeholder stands.
+  z4.strictObject({ kind: z4.literal("fixture"), method: WriteMethod, path: StaticPath, body: z4.string().min(1).max(4e3) })
+]);
+var FIXTURE_KEY_PLACEHOLDER = "{{key}}";
+var Binding = z4.strictObject({
+  formatVersion: z4.literal(BINDING_FORMAT_VERSION),
+  id: Name,
+  snapshotId: z4.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+  snapshotSha256: Sha256,
+  /** The approved text this check is for, by position in the snapshot's text, in UTF-16 code units. */
+  quote: Span,
+  locale: z4.string().regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/, "must be a language tag"),
+  timezone: z4.string().max(64).regex(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/, "must be a time zone name"),
+  /** Requests the application sends by itself, which are not counted as writes. */
+  background: z4.array(z4.strictObject({ method: AnyMethod, path: StaticPath })).max(20),
+  /** Answers of 400 or above that the approver accepts as normal for this application. */
+  tolerated: z4.array(z4.strictObject({ method: AnyMethod, path: StaticPath, status: z4.number().int().min(400).max(599) })).max(20),
+  /** How long the application may take to show a write, and how many final readings are made. */
+  settling: z4.strictObject({ within: z4.number().int().min(1).max(120), readings: z4.number().int().min(3).max(10) }),
+  setup: Setup,
+  steps: z4.array(Step).min(1).max(MAX_STEPS),
+  observation: Reading,
+  /** The value compared with the observation: always from the quote, by position within it. */
+  expected: z4.strictObject({ start: Offset, end: Offset, value: Decimal })
+});
+function bindingProblems(binding) {
+  const problems = [];
+  const texts = [];
+  JSON.stringify(binding, (_key, value) => {
+    if (typeof value === "string") texts.push(value);
+    return value;
+  });
+  if (texts.some((text) => LONE_SURROGATE3.test(text))) problems.push("it holds text that is not well-formed Unicode");
+  else if (texts.some((text) => text !== text.normalize("NFC"))) problems.push("it holds text that is not in Unicode NFC");
+  if (!binding.steps.some((step) => step.kind === "see")) problems.push("it has no condition: no step sees a value before the final observation");
+  if (binding.setup.kind === "fixture" && !binding.setup.body.includes(FIXTURE_KEY_PLACEHOLDER)) {
+    problems.push(`its fixture body has no ${FIXTURE_KEY_PLACEHOLDER}, so two runs would share what the fixture makes`);
+  }
+  const same = (a, b) => a.method === b.method && a.path === b.path;
+  for (const step of binding.steps) {
+    if (step.kind === "act" && step.expects.write === "one" && binding.background.some((entry) => same(entry, step.expects))) {
+      problems.push("a step expects a write that is also listed as background");
+    }
+    if (step.kind === "fill" && step.value.from === "fixture" && binding.setup.kind !== "fixture") {
+      problems.push("a step fills in a value from a fixture, and the check has no fixture");
+    }
+    if (step.kind === "see" && step.expected.from === "quote" && step.expected.end <= step.expected.start) {
+      problems.push("a condition's expected value has a position that ends before it starts");
+    }
+  }
+  if (binding.expected.end <= binding.expected.start) problems.push("its expected value has a position that ends before it starts");
+  const length = binding.quote.end - binding.quote.start;
+  if (length > 600) problems.push("its quote is longer than 600 code units");
+  const within = (span) => span.end <= length;
+  if (!within(binding.expected)) problems.push("its expected value lies outside its quote");
+  if (binding.steps.some((step) => step.kind === "see" && step.expected.from === "quote" && !within(step.expected))) problems.push("a condition's expected value lies outside the quote");
+  return problems;
+}
+var locatorOf = (locator) => locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name];
+var readingOf = (reading) => [reading.path, locatorOf(reading.locator), reading.valueKind, reading.unit];
+function encoded(binding) {
+  return [binding.formatVersion, ...encodedFields(binding)];
+}
+function encodedFields(binding) {
+  return [
+    binding.id,
+    binding.snapshotId,
+    binding.snapshotSha256,
+    [binding.quote.start, binding.quote.end],
+    binding.locale,
+    binding.timezone,
+    binding.background.map((entry) => [entry.method, entry.path]),
+    binding.tolerated.map((entry) => [entry.method, entry.path, entry.status]),
+    [binding.settling.within, binding.settling.readings],
+    binding.setup.kind === "fixture" ? ["fixture", binding.setup.method, binding.setup.path, binding.setup.body] : ["fresh-browser"],
+    binding.steps.map((step) => {
+      switch (step.kind) {
+        case "open":
+          return ["open", step.path];
+        case "fill":
+          return ["fill", step.path, locatorOf(step.locator), step.value.from === "literal" ? ["literal", step.value.text] : ["fixture", step.value.field]];
+        case "act":
+          return ["act", step.path, locatorOf(step.locator), step.expects.write === "one" ? ["one", step.expects.method, step.expects.path] : ["none"]];
+        case "see":
+          return ["see", readingOf(step.reading), step.expected.from === "quote" ? ["quote", step.expected.start, step.expected.end, step.expected.value] : ["literal", step.expected.value]];
+      }
+    }),
+    readingOf(binding.observation),
+    [binding.expected.start, binding.expected.end, binding.expected.value]
+  ];
+}
+var byCodeUnit = (x, y) => x < y ? -1 : x > y ? 1 : 0;
+function bindingsSha256(bindings) {
+  const sorted = [...bindings].sort((x, y) => byCodeUnit(x.id, y.id));
+  if (sorted.some((binding, index) => index > 0 && sorted[index - 1].id === binding.id)) throw new Error("two bindings of one set have the same id");
+  return sha256Hex(JSON.stringify([SET_DOMAIN, sorted.map(encoded)]));
+}
+var SignedLine = z4.string().min(1).max(500).refine(plain, "must be one line of well-formed text without control or unseen characters");
+var BindingApproval = z4.strictObject({
+  bindingApprovalVersion: z4.literal(BINDING_APPROVAL_VERSION),
+  keyId: KeyId2,
+  workspaceId: z4.uuid(),
+  projectId: z4.uuid(),
+  runId: z4.uuid(),
+  targetOrigin: z4.url({ protocol: /^https?$/ }).refine((value) => new URL(value).origin === value, "must be an origin: scheme and host, nothing else"),
+  /** `scopeSha256` of the request, as in a criteria approval. */
+  scopeSha256: Sha256,
+  snapshotId: SignedLine.max(64),
+  snapshotSha256: Sha256,
+  /** Which layout the bindings of the set have. Whether it is one this engine takes is asked when the statement is checked. */
+  bindingFormatVersion: z4.number().int().min(1).max(1e3),
+  /** How many bindings the set holds. */
+  bindingCount: z4.number().int().min(1).max(MAX_BINDINGS),
+  /** `bindingsSha256` of the set. */
+  bindingsSha256: Sha256,
+  approvedBy: SignedLine.max(200),
+  approvedAt: z4.iso.datetime({ offset: true }),
+  issuedAt: z4.iso.datetime({ offset: true }),
+  expiresAt: z4.iso.datetime({ offset: true }),
+  signature: z4.string().regex(/^[A-Za-z0-9_-]{86}$/, "must be an Ed25519 signature in base64url")
+});
+function signedBindingStatement(approval) {
+  return [
+    STATEMENT_DOMAIN,
+    String(approval.bindingApprovalVersion),
+    approval.keyId,
+    approval.workspaceId,
+    approval.projectId,
+    approval.runId,
+    new URL(approval.targetOrigin).origin,
+    approval.scopeSha256,
+    approval.snapshotId,
+    approval.snapshotSha256,
+    String(approval.bindingFormatVersion),
+    String(approval.bindingCount),
+    approval.bindingsSha256,
+    approval.approvedBy,
+    approval.approvedAt,
+    approval.issuedAt,
+    approval.expiresAt
+  ].join("\n");
+}
+var BindingEvidence = z4.strictObject({
+  statements: z4.array(z4.unknown()).max(MAX_STATEMENTS),
+  bindings: z4.array(z4.unknown()).max(MAX_BINDINGS)
+});
+var said = (error) => error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ");
+var named = (text) => String(text).replace(/[^A-Za-z0-9._-]/g, "?").slice(0, 40);
+var saidPlainly = (error) => error.issues.slice(0, 5).map((issue) => `${issue.path.map(named).join(".")} ${issue.code === "unrecognized_keys" ? `holds a key that is not known (${issue.keys.slice(0, 3).map(named).join(", ")})` : issue.message}`).join("; ");
+var printable = (problem) => {
+  const at = problem.search(/Unrecognized keys?\b/);
+  const kept = (at < 0 ? problem : `${problem.slice(0, at)}holds a key that is not known`).replace(/[^A-Za-z0-9 .,;:()_-]/g, "?");
+  return kept.length > 300 ? `${kept.slice(0, 300)} (and more)` : kept;
+};
+var FORMAT_1 = {
+  version: BINDING_FORMAT_VERSION,
+  parse: (entry) => {
+    const parsed = Binding.safeParse(entry);
+    return parsed.success ? { ok: true, binding: parsed.data } : { ok: false, problem: said(parsed.error) };
+  },
+  problems: (binding) => bindingProblems(binding),
+  setSha256: (bindings) => bindingsSha256(bindings)
+};
+function authoriseBindingSets(authorised, evidence, trusted, now, formats) {
+  if (evidence === void 0) return [];
+  if (formats.length === 0 || new Set(formats.map((format) => format.version)).size !== formats.length) throw new RemoteRequestRefused(["no binding format, or one twice, was given, so no binding approval can be checked"]);
+  const formatOf = (version) => formats.find((format) => format.version === version);
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new RemoteRequestRefused(["the time now cannot be read, so no binding approval can be checked"]);
+  if (trusted.size === 0) throw new RemoteRequestRefused(["no trusted approval key was given, so no binding approval can be checked"]);
+  for (const [keyId, key] of trusted) {
+    if (key.type !== "public" || key.asymmetricKeyType !== "ed25519") {
+      throw new RemoteRequestRefused([`trusted key "${keyId.replace(/[^A-Za-z0-9._-]/g, "?")}" is not an Ed25519 public key, so no binding approval can be checked`]);
+    }
+  }
+  const lists = BindingEvidence.safeParse(evidence);
+  if (!lists.success) throw new RemoteRequestRefused(["the binding evidence is not a list of statements and a list of bindings, within their limits"]);
+  if (lists.data.statements.length === 0) throw new RemoteRequestRefused(["the binding evidence holds no statement"]);
+  const reasons = [];
+  const { request } = authorised;
+  const targetOrigin = new URL(request.target.baseUrl).origin;
+  const scope = scopeSha256(request);
+  const statements = /* @__PURE__ */ new Map();
+  lists.data.statements.forEach((entry, index) => {
+    const label = `binding statement ${index + 1}`;
+    const parsed = BindingApproval.safeParse(entry);
+    if (!parsed.success) {
+      reasons.push(`${label} is malformed: ${saidPlainly(parsed.error)}`);
+      return;
+    }
+    const approval = parsed.data;
+    if (!formatOf(approval.bindingFormatVersion)) {
+      reasons.push(`${label} is malformed: bindingFormatVersion is not a binding format version this engine takes`);
+      return;
+    }
+    const key = trusted.get(approval.keyId);
+    if (!key) {
+      reasons.push(`${label} names a key that is not trusted ("${approval.keyId}")`);
+      return;
+    }
+    const { signature, ...statement } = approval;
+    if (Buffer.from(signature, "base64url").toString("base64url") !== signature) {
+      reasons.push(`${label} has a signature that is not in canonical base64url`);
+      return;
+    }
+    if (!verify2(null, Buffer.from(signedBindingStatement(statement), "utf8"), key, Buffer.from(signature, "base64url"))) {
+      reasons.push(`${label} has a signature that does not verify`);
+      return;
+    }
+    const found = [];
+    if (approval.runId !== request.runId) found.push("it is for another run");
+    if (approval.workspaceId !== request.workspaceId) found.push("it is for another workspace");
+    if (approval.projectId !== request.projectId) found.push("it is for another project");
+    if (new URL(approval.targetOrigin).origin !== targetOrigin) found.push("it is for another target");
+    if (approval.scopeSha256 !== scope) found.push("it is for a different target address, set of allowed hosts, limits or set of criteria");
+    const snapshot = authorised.snapshots.find((candidate) => candidate.id === approval.snapshotId);
+    const carried = request.criteria.filter((candidate) => candidate.id === approval.snapshotId);
+    if (!snapshot || carried.length !== 1 || carried[0].sha256 !== snapshot.sha256) found.push("it is for a criteria snapshot this run does not carry");
+    else if (sha256Hex(snapshot.content) !== snapshot.sha256 || snapshot.sha256 !== approval.snapshotSha256) found.push("it is for another revision of the criteria text");
+    else if (snapshot.approverVerified !== true) found.push("the snapshot it is for has no verified approval of its own");
+    const approvedAt = Date.parse(approval.approvedAt);
+    const issuedAt = Date.parse(approval.issuedAt);
+    const expiresAt = Date.parse(approval.expiresAt);
+    if (![approvedAt, issuedAt, expiresAt].every(Number.isFinite)) found.push("one of its times cannot be read");
+    else {
+      if (expiresAt <= now.getTime()) found.push("it has expired");
+      if (issuedAt > now.getTime() + 5 * 6e4) found.push("it is dated in the future");
+      if (expiresAt <= issuedAt) found.push("it expires before it was issued");
+      if (approvedAt > issuedAt) found.push("it was issued before the approval it states");
+      if (expiresAt - issuedAt > 24 * 36e5) found.push("it is valid for more than 24 hours");
+    }
+    if (statements.has(approval.snapshotId)) found.push("there is more than one statement for its snapshot");
+    if (found.length > 0) {
+      reasons.push(`${label} is refused because ${found.join(", and ")}`);
+      return;
+    }
+    statements.set(approval.snapshotId, approval);
+  });
+  const bindings = [];
+  lists.data.bindings.forEach((entry, index) => {
+    const label = `binding ${index + 1}`;
+    const version = typeof entry === "object" && entry !== null ? entry.formatVersion : void 0;
+    const format = formatOf(version) ?? formats[0];
+    const parsed = format.parse(entry);
+    if (!parsed.ok) {
+      reasons.push(`${label} is malformed: ${printable(parsed.problem)}`);
+      return;
+    }
+    const carried = authorised.snapshots.find((candidate) => candidate.id === parsed.binding.snapshotId);
+    const problems = format.problems(parsed.binding, carried && typeof carried.content === "string" && sha256Hex(carried.content) === carried.sha256 ? carried.content : void 0);
+    if (problems.length > 0) {
+      reasons.push(`${label} is refused because ${problems.join(", and ")}`);
+      return;
+    }
+    bindings.push(parsed.binding);
+  });
+  const ids = bindings.map((binding) => binding.id);
+  if (new Set(ids).size !== ids.length) reasons.push("two bindings have the same id");
+  if (reasons.length > 0) throw new RemoteRequestRefused(reasons);
+  const sets = [];
+  for (const binding of bindings) {
+    const statement = statements.get(binding.snapshotId);
+    if (!statement) reasons.push(`binding "${binding.id}" is for a snapshot that no statement covers`);
+    else if (binding.formatVersion !== statement.bindingFormatVersion) reasons.push(`binding "${binding.id}" has another format version than its statement names`);
+    else if (binding.snapshotSha256 !== statement.snapshotSha256) reasons.push(`binding "${binding.id}" is for another revision of the criteria text than its statement`);
+  }
+  for (const [snapshotId, statement] of statements) {
+    const mine = bindings.filter((binding) => binding.snapshotId === snapshotId).sort((x, y) => byCodeUnit(x.id, y.id));
+    if (mine.length !== statement.bindingCount) {
+      reasons.push(`the statement for "${snapshotId}" covers ${statement.bindingCount} ${statement.bindingCount === 1 ? "binding" : "bindings"}, and ${mine.length} ${mine.length === 1 ? "was" : "were"} presented`);
+      continue;
+    }
+    if (reasons.length > 0) continue;
+    if (formatOf(statement.bindingFormatVersion).setSha256(mine) !== statement.bindingsSha256) {
+      reasons.push(`the bindings presented for "${snapshotId}" are not the set its statement covers`);
+      continue;
+    }
+    sets.push({
+      formatVersion: statement.bindingFormatVersion,
+      snapshotId,
+      snapshotSha256: statement.snapshotSha256,
+      bindingsSha256: statement.bindingsSha256,
+      bindings: mine,
+      authority: { keyId: statement.keyId, approvedBy: statement.approvedBy, approvedAt: statement.approvedAt, issuedAt: statement.issuedAt, expiresAt: statement.expiresAt }
+    });
+  }
+  if (reasons.length > 0) throw new RemoteRequestRefused(reasons);
+  const forRun = runKeyOf(request);
+  for (const set of sets) {
+    frozen(set);
+    authorisedSets.set(set, { forRun, keyId: set.authority.keyId, key: trusted.get(set.authority.keyId) });
+  }
+  return sets.sort((x, y) => byCodeUnit(x.snapshotId, y.snapshotId));
+}
+var runKeyOf = (request) => [request.runId, request.workspaceId, request.projectId, scopeSha256(request)].join("\n");
+var authorisedSets = /* @__PURE__ */ new WeakMap();
+function frozen(value) {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const inner of Object.values(value)) frozen(inner);
+}
+
+// src/validate.ts
+var WORDING = {
+  atLeast: /\b(at least|or more|minimum|no less than|not less than|or greater|or above)\b/,
+  atMost: /\b(at most|or less|maximum|no more than|not more than|up to|or fewer|or below)\b/,
+  negation: /\b(not|no|never|without|hidden|removed|absent|cannot|can't|isn't|doesn't)\b/
+};
+var QUOTED_NUMBER = /(?<![\p{L}\p{N}_.,#/:]|[\p{L}\p{N}]-)-?\d+(?:,\d{3})*(?:\.\d+)?(?![\p{L}\p{N}_/:]|[.,]\d|-\d)/gu;
+function quotedNumbers(quote) {
+  const still = quote.replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D\u00AD\u2043\u058A~\u2026\u2192]/g, "-").replace(/[\u00A0\u2007\u202F]/g, " ").replace(/^[ \t]*\d+[.)][ \t]+(?=\S)/gm, (marker) => " ".repeat(marker.length));
+  return [...still.matchAll(QUOTED_NUMBER)].map((match) => ({ start: match.index, end: match.index + match[0].length, text: match[0] }));
+}
+
+// src/remote/safeguard.ts
+var SAFEGUARD_VERSION = 1;
+var WORDING_KINDS = ["bound", "negation", "change", "hedge", "rate", "otherwise", "if"];
+var word = (alternatives) => String.raw`(?<![a-z])(?:${alternatives})(?![a-z])`;
+var WORDINGS = {
+  // A bound, a comparison, a range, an approximation, a symbol.
+  bound: [
+    WORDING.atLeast.source,
+    WORDING.atMost.source,
+    String.raw`(?<![a-z])[a-z]+er than(?![a-z])`,
+    word("more|less|fewer|higher|lower|greater|smaller|larger"),
+    String.raw`(?<![a-z])at the (?:very )?(?:most|least|latest|earliest)(?![a-z])`,
+    word("as much as|as many as|and up|or so|give or take|tops out|tops"),
+    word("under|over|below|above|beyond|within|between|exceed(?:s|ed|ing)?|limit(?:s|ed)?|unlimited|cap(?:s|ped)?|range|until|upwards|starting|threshold|ceiling|floor|bound|tolerance|latest|earliest|atleast|atmost|upto|at-least|at-most|up-to"),
+    word("min|max|minimal|maximal|minimum|maximum"),
+    word("approximately|approx|about|around|roughly|nearly|almost|circa|ca|some|thereabouts|either"),
+    String.raw`(?<![a-z])from(?![a-z]).*(?<![a-z])(?:to|until|through)(?![a-z])`,
+    String.raw`[0-9] ?(?:to|or|-) ?[0-9]`,
+    String.raw`[<>≤≥≠±≈~∼≃≲≳⩽⩾≦≧]`,
+    String.raw`[0-9]\+`,
+    String.raw`\+\/-`
+  ],
+  // A negation, or a sign written as a word.
+  negation: [
+    WORDING.negation.source,
+    word("[a-z]+n't|isnt|arent|wasnt|werent|doesnt|dont|didnt|cant|wont|shouldnt|wouldnt|couldnt|mustnt|hasnt|havent|hadnt"),
+    word("neither|nor|none|nothing|nobody|nowhere|non|nonzero|unless|except|excluding|excludes?|exclusive|instead|anything but|lacks?|ceases?|stops?|hardly|barely|rarely|seldom|zero"),
+    word("fails?|failed|refused?|rejects?|rejected|denied|prevents?|blocked|disabled|unable|missing|empty|unavailable"),
+    word("minus|negative|debit|credit|owed|owes|overdrawn|deficit")
+  ],
+  // A verb of change, or a share.
+  change: [word("adds?|added|doubles?|doubled|half|twice|increases?|increased|decreases?|decreased|reduces?|reduced|raises?|raised|drops?|dropped|grows?|gains?|loses?"), String.raw`[0-9] ?%`],
+  // Something that holds only sometimes.
+  hedge: [word("may|might|could|usually|typically|sometimes|optionally|default")],
+  // A word that can make a number an amount for each of something, or one added to something.
+  rate: [word("by|plus|per|each|every|extra|additional|another|times")],
+  // A condition that is in another sentence.
+  otherwise: [word("otherwise")],
+  if: [word("if")]
+};
+var anyOf = (kinds) => new RegExp(kinds.flatMap((kind) => WORDINGS[kind]).join("|"));
+var NOT_EQUALITY = {
+  bound: anyOf(["bound"]),
+  negation: anyOf(["negation"]),
+  change: anyOf(["change", "hedge", "rate", "otherwise", "if"])
+};
+var APOSTROPHES = /[‘’ʼʹ`´′＇]/g;
+var DASHES = /[-‐-―−﹘﹣－­⁃֊…→]/g;
+var asRead = (text) => text.normalize("NFC").toLowerCase().replace(APOSTROPHES, "'").replace(DASHES, "-").replace(/[_*]/g, "").replace(/\s+/gu, " ");
+function readWithPlaces(text) {
+  const parts = [];
+  let afterSpace = false;
+  const from = [];
+  const to = [];
+  for (const piece of text.matchAll(new RegExp("\\s+|[^\\s]\\p{M}*", "gsu"))) {
+    const start = piece.index;
+    const end = start + piece[0].length;
+    const as = /^\s/u.test(piece[0]) ? " " : piece[0].normalize("NFC").toLowerCase().replace(APOSTROPHES, "'").replace(DASHES, "-").replace(/[_*]/g, "");
+    if (as === " " && afterSpace) {
+      to[to.length - 1] = end;
+      continue;
+    }
+    for (let at = 0; at < as.length; at++) {
+      from.push(start);
+      to.push(end);
+    }
+    parts.push(as);
+    if (as !== "") afterSpace = as === " ";
+  }
+  const read = parts.join("");
+  return read === asRead(text) ? { read, from, to } : void 0;
+}
+function wordingHits(text) {
+  const placed = readWithPlaces(text);
+  if (!placed) return void 0;
+  const { read, from, to } = placed;
+  const hits = [];
+  for (const kind of WORDING_KINDS) {
+    const alternatives = WORDINGS[kind].map((source) => new RegExp(source, "y"));
+    for (let at = 0; at < read.length; ) {
+      let longest = 0;
+      for (const alternative of alternatives) {
+        alternative.lastIndex = at;
+        const match = alternative.exec(read);
+        if (match && match[0].length > longest) longest = match[0].length;
+      }
+      if (longest === 0) {
+        at++;
+        continue;
+      }
+      hits.push({ kind, start: from[at], end: to[at + longest - 1] });
+      at += longest;
+    }
+  }
+  const rank = (kind) => WORDING_KINDS.indexOf(kind);
+  return hits.sort((a, b) => a.start - b.start || a.end - b.end || rank(a.kind) - rank(b.kind));
+}
+
+// src/remote/binding-v2.ts
+var BINDING_FORMAT_VERSION_2 = 2;
+var TEMPLATE_VERSION = 1;
+var CONFIRMATION_CODES = ["not-a-rate", "condition-established", "whole-statement"];
+var AFFIRMED = "equals-not-bound-not-change";
+var NOTHING_ELSE_GOVERNS = "nothing-else-governs";
+var MAX_GOVERNING = 10;
+var MAX_CONFIRMATIONS = 40;
+var MAX_AROUND = 600;
+var Confirmation = z5.strictObject({ code: z5.enum(CONFIRMATION_CODES), start: Offset, end: Offset });
+var BindingV2 = z5.strictObject({
+  ...Binding.shape,
+  formatVersion: z5.literal(BINDING_FORMAT_VERSION_2),
+  /** What is asserted of the observation. Any operator but this one is malformed. */
+  comparison: z5.strictObject({ operator: z5.literal("equals") }),
+  affirmed: z5.literal(AFFIRMED),
+  /**
+   * What says something about the value besides the block the quote stands in, as the approver marked it: whole
+   * lines of the snapshot's text, by place, in their sequence and apart from one another. And the approver's word
+   * that nothing else in the text does. The engine does not look for such text by itself: it judges what is
+   * marked, and the block the quote stands in.
+   */
+  governing: z5.strictObject({ spans: z5.array(z5.strictObject({ start: Offset, end: Offset })).max(MAX_GOVERNING), nothingElse: z5.literal(NOTHING_ELSE_GOVERNS) }),
+  /** What the approver was asked and confirmed, by place in the snapshot's text. Sorted by start, end, code. */
+  confirmations: z5.array(Confirmation).max(MAX_CONFIRMATIONS),
+  /** Which list of wordings the questions came from. */
+  safeguardVersion: z5.number().int().min(1).max(1e6),
+  /** How long a page may take, after it has loaded, to show the value it is going to show. Whole seconds. */
+  drawing: z5.strictObject({ within: z5.number().int().min(1).max(60) }),
+  templateVersion: z5.number().int().min(1).max(1e6),
+  /** The hash of the exact text shown to the approver. */
+  interpretationSha256: Sha256
+});
+var byCodeUnit2 = (x, y) => x < y ? -1 : x > y ? 1 : 0;
+function bindingV2Problems(binding) {
+  const problems = bindingProblems(binding);
+  const marked = binding.governing.spans;
+  if (marked.some((span) => span.end <= span.start)) problems.push("a text marked as governing has a place that ends before it starts");
+  else if (marked.some((span, index) => index > 0 && span.start < marked[index - 1].end)) problems.push("the texts marked as governing are not in their sequence, or run into one another");
+  const list = binding.confirmations;
+  if (list.some((entry) => entry.end <= entry.start)) problems.push("a confirmation has a place that ends before it starts");
+  const apart = (a, b) => a.start - b.start || a.end - b.end || byCodeUnit2(a.code, b.code);
+  if (list.some((entry, index) => index > 0 && apart(list[index - 1], entry) === 0)) problems.push("a confirmation is there twice");
+  else if (list.some((entry, index) => index > 0 && apart(list[index - 1], entry) > 0)) problems.push("its confirmations are not sorted by start, end and code");
+  return problems;
+}
+function encodedV2(binding) {
+  return [
+    binding.formatVersion,
+    ...encodedFields(binding),
+    [binding.comparison.operator],
+    binding.affirmed,
+    [binding.governing.spans.map((span) => [span.start, span.end]), binding.governing.nothingElse],
+    binding.confirmations.map((entry) => [entry.start, entry.end, entry.code]),
+    binding.safeguardVersion,
+    [binding.drawing.within],
+    binding.templateVersion,
+    binding.interpretationSha256
+  ];
+}
+var SET_DOMAIN_2 = "releaseproof-bindings-v2";
+function bindingsV2Sha256(bindings) {
+  const sorted = [...bindings].sort((x, y) => byCodeUnit2(x.id, y.id));
+  if (sorted.some((binding, index) => index > 0 && sorted[index - 1].id === binding.id)) throw new Error("two bindings of one set have the same id");
+  return sha256Hex(JSON.stringify([SET_DOMAIN_2, sorted.map(encodedV2)]));
+}
+var V2_REFUSALS = {
+  template: "it was made under another wording of the interpretation than this engine's, and its approval must be renewed",
+  safeguard: "it was made under another list of wordings than this engine's: its approver was not asked what this engine would ask",
+  noCriteria: "the criteria text it is for is not carried by this run, so the text its approver was shown cannot be rendered",
+  notRendered: "the text its approver was shown cannot be rendered",
+  otherText: "the text its approver was shown is not the text this engine renders for it"
+};
+var FORMAT_2 = {
+  version: BINDING_FORMAT_VERSION_2,
+  parse: (entry) => {
+    const parsed = BindingV2.safeParse(entry);
+    return parsed.success ? { ok: true, binding: parsed.data } : { ok: false, problem: parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ") };
+  },
+  problems: (binding, criteria) => {
+    const problems = bindingV2Problems(binding);
+    if (binding.templateVersion !== TEMPLATE_VERSION) problems.push(V2_REFUSALS.template);
+    if (binding.safeguardVersion !== SAFEGUARD_VERSION) problems.push(V2_REFUSALS.safeguard);
+    if (problems.length > 0) return problems;
+    if (criteria === void 0) return [V2_REFUSALS.noCriteria];
+    const rendered = interpretationOf(binding, criteria);
+    if (!rendered.ok) return [`${V2_REFUSALS.notRendered}: ${rendered.refusal}`];
+    if (rendered.sha256 !== binding.interpretationSha256) return [V2_REFUSALS.otherText];
+    return confirmationProblems(binding, criteria);
+  },
+  setSha256: (bindings) => bindingsV2Sha256(bindings)
+};
+function authoriseBindingsOfEitherVersion(authorised, evidence, trusted, now = /* @__PURE__ */ new Date()) {
+  return authoriseBindingSets(authorised, evidence, trusted, now, [FORMAT_1, FORMAT_2]);
+}
+var Refused = class extends Error {
+  constructor(refusal) {
+    super(refusal);
+    this.refusal = refusal;
+  }
+  refusal;
+};
+var LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+var UNSEEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\u034f\u115f\u1160\u2800\u3164]/u;
+var escaped = (text) => {
+  let out = "";
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at];
+    if (char === '"' || char === "\\") out += `\\${char}`;
+    else if (/^[\x20-\x7e]$/.test(char)) out += char;
+    else out += `\\u${text.charCodeAt(at).toString(16).padStart(4, "0")}`;
+  }
+  return `"${out}"`;
+};
+var plainlyShown = (text) => /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(text);
+var shown = (text) => plainlyShown(text) ? [`> ${text}`] : [`> ${text.replace(/\t/g, " ")}`, `  in escaped form: ${escaped(text)}`];
+var shownEscaped = (text) => [`  in escaped form: ${escaped(text)}`];
+var blocks = (lines) => lines.length === 0 ? ["(none)"] : lines.flatMap(shown);
+function spelledIn(value, unit) {
+  if (/^-[0.]*$/.test(value)) return void 0;
+  if (unit !== "currency-units") return /^-?[0-9]+$/.test(value) ? value : void 0;
+  const match = /^(-?[0-9]+)(?:\.([0-9]{1,2}))?$/.exec(value);
+  if (!match) return void 0;
+  const spelled = `${match[1]}.${(match[2] ?? "").padEnd(2, "0")}`;
+  return /^-[0.]*$/.test(spelled) ? void 0 : spelled;
+}
+var inWords = (value) => value.startsWith("-") ? `minus ${value.slice(1)}` : value;
+var UNIT_WORDS = {
+  plain: "a plain number with no unit, written without decimals",
+  "currency-units": "an amount in whole currency units, written with two decimals",
+  "currency-hundredths": "an amount in hundredths of the currency unit, written without decimals"
+};
+var KIND_WORDS = {
+  number: "No currency sign or code may stand beside it.",
+  amount: "One currency sign or code may stand beside it; which currency is shown is not checked."
+};
+function valueWords(value, reading) {
+  const spelled = spelledIn(value, reading.unit);
+  if (spelled === void 0) throw new Refused("a value cannot be written in the unit of its reading");
+  return `exactly ${inWords(value)} (${UNIT_WORDS[reading.unit]}; on the page it reads ${inWords(spelled)}, where its whole part may be grouped in threes with commas). ${KIND_WORDS[reading.valueKind]}`;
+}
+var locatorWords = (locator) => locator.by === "testid" ? ["the element with this test id:", ...shown(locator.value)] : [`the element with the role ${locator.role} and this name:`, ...shown(locator.name)];
+var readingWords = (reading) => [`the page at ${reading.path}, in`, ...locatorWords(reading.locator)];
+var QUESTIONS = {
+  "not-a-rate": (n) => `The marked word does not make ${n} an amount per something or added to something: ${n} is the value that is shown. If this is wrong, a correct page can be reported as failed.`,
+  "condition-established": () => "The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.",
+  "whole-statement": (n) => `The marked lines are the whole statement about ${n}; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed.`
+};
+var NOTHING_ELSE = (n) => `Nothing else in the criteria text says anything about what ${n} must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.`;
+var AFFIRMATION = (n) => `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
+function surroundings(criteria, start, end) {
+  const lines = criteria.split("\n").map((line) => line.replace(/\r$/, ""));
+  const first = criteria.slice(0, start).split("\n").length - 1;
+  const last = criteria.slice(0, end).split("\n").length - 1;
+  const empty = (at) => /^[ \t]*$/.test(lines[at]);
+  const fenced = lines.map(() => false);
+  const unclosed = { "`": Infinity, "~": Infinity };
+  for (let at = 0; at < lines.length; at++) {
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[at]);
+    if (!open || open[1].startsWith("`") && open[2].includes("`")) continue;
+    const sign = open[1][0];
+    if (open[1].length >= unclosed[sign]) continue;
+    let close = at + 1;
+    while (close < lines.length) {
+      const found = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[close]);
+      if (found && found[1][0] === sign && found[1].length >= open[1].length) break;
+      close++;
+    }
+    if (close >= lines.length) {
+      unclosed[sign] = open[1].length;
+      continue;
+    }
+    for (let line = at; line <= close; line++) fenced[line] = true;
+    at = close;
+  }
+  const marked = (at) => fenced[at] ? null : /^ {0,3}(#{1,6})\s+(?=\S)(?!#+\s*$)/.exec(lines[at]);
+  const underline = (at) => fenced[at] ? null : /^ {0,3}(=+|-+)\s*$/.exec(lines[at]);
+  const notProse = (at) => /^(?: {4}|\t|\s*(?:[-*+>|]|\d+[.)]))/.test(lines[at]);
+  const heading = (at) => {
+    const sign = marked(at);
+    if (sign) return { level: sign[1].length, from: at, to: at };
+    if (empty(at) || fenced[at] || underline(at) || at + 1 >= first) return void 0;
+    const under = underline(at + 1);
+    if (!under) return void 0;
+    let from = at;
+    while (from > 0 && !empty(from - 1) && !fenced[from - 1] && !marked(from - 1) && !underline(from - 1)) from--;
+    for (let line = from; line <= at; line++) if (notProse(line)) return void 0;
+    return { level: under[1].startsWith("=") ? 1 : 2, from, to: at + 1 };
+  };
+  const headings = [];
+  const headingLines = [];
+  let above = 7;
+  for (let at = first - 1; at >= 0 && above > 1; at--) {
+    const found = heading(at);
+    if (found && found.level < above) {
+      headings.unshift(...lines.slice(found.from, found.to + 1));
+      for (let line = found.to; line >= found.from; line--) headingLines.unshift(line);
+      above = found.level;
+    }
+  }
+  let top = first;
+  while (top > 0 && !empty(top - 1)) top--;
+  let bottom = last;
+  while (bottom < lines.length - 1 && !empty(bottom + 1)) bottom++;
+  const before = lines.slice(top, first);
+  const after = lines.slice(last + 1, bottom + 1);
+  let aboveEnd = top - 1;
+  while (aboveEnd >= 0 && empty(aboveEnd)) aboveEnd--;
+  let aboveStart = aboveEnd;
+  while (aboveStart > 0 && !empty(aboveStart - 1)) aboveStart--;
+  const blockAbove = aboveEnd >= 0 ? lines.slice(aboveStart, aboveEnd + 1) : [];
+  let belowStart = bottom + 1;
+  while (belowStart < lines.length && empty(belowStart)) belowStart++;
+  let belowEnd = belowStart;
+  while (belowEnd < lines.length - 1 && !empty(belowEnd + 1)) belowEnd++;
+  const blockBelow = belowStart < lines.length ? lines.slice(belowStart, belowEnd + 1) : [];
+  if ([headings, before, after, blockAbove, blockBelow].some((list) => list.join("\n").length > MAX_AROUND)) throw new Refused("more text stands around the quote than can be shown");
+  return { headings, headingLines, before, after, blockAbove, blockBelow, topLine: top, aboveLines: aboveEnd >= 0 ? [aboveStart, aboveEnd] : void 0 };
+}
+function interpretationOf(binding, criteria) {
+  try {
+    const text = render(binding, criteria);
+    return { ok: true, text, sha256: sha256Hex(text) };
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal };
+    throw error;
+  }
+}
+function render(binding, criteria) {
+  if (typeof criteria !== "string" || LONE_HALF.test(criteria)) throw new Refused("the criteria text is not well-formed text");
+  if (sha256Hex(criteria) !== binding.snapshotSha256) throw new Refused("the criteria text is not the revision the binding is for");
+  if (binding.templateVersion !== TEMPLATE_VERSION) throw new Refused("the binding was made under another wording of the interpretation");
+  const { start, end } = binding.quote;
+  if (end <= start || end > criteria.length) throw new Refused("the quote lies outside the criteria text");
+  const quote = criteria.slice(start, end);
+  const endsLine = end === criteria.length || criteria[end] === "\n" || criteria[end] === "\r" && criteria[end + 1] === "\n";
+  if (start > 0 && criteria[start - 1] !== "\n" || !endsLine || /[\r\n]$/.test(quote)) throw new Refused("the quote is not whole lines of the criteria text");
+  const quoteLines = quote.split("\n").map((line) => line.replace(/\r$/, ""));
+  const around = surroundings(criteria, start, end);
+  const unseen = (line) => UNSEEN.test(line.replace(/\t/g, ""));
+  if ([...quoteLines, ...around.headings, ...around.before, ...around.after, ...around.blockAbove, ...around.blockBelow].some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
+  const place = (span) => {
+    const taken = quote.slice(span.start, span.end);
+    if (span.end <= span.start || span.end > quote.length || /[\r\n]/.test(taken)) throw new Refused("a value's place is not on one line inside the quote");
+    const lineStart = quote.lastIndexOf("\n", span.start - 1) + 1;
+    const lineEnd = quote.indexOf("\n", span.end) === -1 ? quote.length : quote.indexOf("\n", span.end);
+    return [
+      `It is taken from the requirement at characters ${span.start} to ${span.end} of the quoted text. On its line, what stands before it:`,
+      ...shown(quote.slice(lineStart, span.start)),
+      "the number itself:",
+      ...shown(taken),
+      "and what stands after it:",
+      ...shown(quote.slice(span.end, lineEnd).replace(/\r$/, ""))
+    ];
+  };
+  const n = inWords(binding.expected.value);
+  const out = [];
+  const section = (title, lines) => out.push("", title, ...lines);
+  out.push(`ReleaseProof: what this check does and asserts. Wording version ${binding.templateVersion}.`);
+  out.push(`Check ${binding.id}, binding format version ${binding.formatVersion}.`);
+  out.push(`Criteria ${binding.snapshotId}, revision ${binding.snapshotSha256}.`);
+  section("REQUIREMENT", [
+    `The quoted text, characters ${start} to ${end} of the criteria text:`,
+    ...blocks(quoteLines),
+    "The headings it stands under, as far as the engine tells a heading, the outermost first:",
+    ...blocks(around.headings),
+    "The lines directly above it, up to the nearest line with nothing on it:",
+    ...blocks(around.before),
+    "The lines directly below it, up to the nearest line with nothing on it:",
+    ...blocks(around.after),
+    "The nearest lines with text above those, as far as they run together:",
+    ...blocks(around.blockAbove),
+    "The nearest lines with text below those, as far as they run together:",
+    ...blocks(around.blockBelow)
+  ]);
+  const governs = ["Text you marked as saying something about this value, besides the lines the quoted text stands among:"];
+  if (binding.governing.spans.length === 0) governs.push("(none)");
+  binding.governing.spans.forEach((span, index) => {
+    if (span.end <= span.start || span.end > criteria.length) throw new Refused("a text marked as governing lies outside the criteria text");
+    const lines = criteria.slice(span.start, span.end).split("\n").map((line) => line.replace(/\r$/, ""));
+    if (lines.some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
+    governs.push(`Marked text ${index + 1} of ${binding.governing.spans.length}, characters ${span.start} to ${span.end} of the criteria text:`, ...blocks(lines));
+  });
+  governs.push(`(${binding.governing.nothingElse})`, NOTHING_ELSE(n));
+  section("WHAT GOVERNS THIS REQUIREMENT", governs);
+  section("WHAT IS CHECKED", [
+    `Comparison: ${binding.comparison.operator}.`,
+    "After the steps below,",
+    ...readingWords(binding.observation),
+    `must show ${valueWords(binding.expected.value, binding.observation)}`,
+    ...place(binding.expected),
+    "Any other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units."
+  ]);
+  const steps = [];
+  binding.steps.forEach((step, index) => {
+    const label = `Step ${index + 1} of ${binding.steps.length}:`;
+    switch (step.kind) {
+      case "open":
+        steps.push(`${label} open the page at ${step.path}.`);
+        break;
+      case "fill":
+        steps.push(`${label} on the page at ${step.path}, type into`, ...locatorWords(step.locator));
+        if (step.value.from === "literal") steps.push("this text, which is not from the criteria text:", ...shown(step.value.text));
+        else steps.push(`the value the setup gave back in its field ${step.value.field}, which is not from the criteria text.`);
+        break;
+      case "act":
+        steps.push(`${label} on the page at ${step.path}, press`, ...locatorWords(step.locator));
+        steps.push(step.expects.write === "one" ? `It must send exactly one write: ${step.expects.method} ${step.expects.path}.` : "It must send no write.");
+        break;
+      case "see":
+        steps.push(`${label} before the check goes on,`, ...readingWords(step.reading), `must show ${valueWords(step.expected.value, step.reading)}`);
+        if (step.expected.from === "quote") steps.push(...place(step.expected));
+        else steps.push("This value is not from the criteria text.");
+        steps.push("If it does not, the check says nothing about the requirement: that is never a failure.");
+        break;
+    }
+  });
+  section("STEPS", steps);
+  section(
+    "SETUP",
+    binding.setup.kind === "fresh-browser" ? ["A new browser with nothing stored. Nothing is sent to the application before the steps."] : [
+      `A new browser with nothing stored. Before the steps, the engine sends ${binding.setup.method} ${binding.setup.path} with this body, with a key of its own for the run where {{key}} stands:`,
+      ...shownEscaped(binding.setup.body)
+    ]
+  );
+  section("WHAT IS NOT COUNTED OR IS TOLERATED", [
+    "Requests the application sends by itself, which are not counted as writes:",
+    ...binding.background.length === 0 ? ["(none)"] : binding.background.map((entry) => `- ${entry.method} ${entry.path}`),
+    "Answers of 400 or above that are accepted as normal:",
+    ...binding.tolerated.length === 0 ? ["(none)"] : binding.tolerated.map((entry) => `- ${entry.method} ${entry.path} answering ${entry.status}`)
+  ]);
+  section("HOW THE BROWSER IS SET", [`Language: ${binding.locale}. Time zone: ${binding.timezone}.`]);
+  const seconds = (count) => `${count} ${count === 1 ? "second" : "seconds"}`;
+  section("TIMES", [
+    `A page may take up to ${seconds(binding.drawing.within)} after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.`,
+    `The application may take up to ${seconds(binding.settling.within)} to show a write.`,
+    `The value is read ${binding.settling.readings} times on pages opened anew, and once more on one page that is kept open.`
+  ]);
+  section("WHAT YOU AFFIRMED", [`(${binding.affirmed})`, AFFIRMATION(n)]);
+  const confirmed = [`Wording list version ${binding.safeguardVersion}.`];
+  if (binding.confirmations.length === 0) confirmed.push("Nothing was asked about the wording of this requirement.");
+  binding.confirmations.forEach((entry, index) => {
+    if (entry.end <= entry.start || entry.end > criteria.length) throw new Refused("a confirmation's place lies outside the criteria text");
+    const raised = criteria.slice(entry.start, entry.end).split("\n").map((line) => line.replace(/\r$/, ""));
+    if (raised.some(unseen)) throw new Refused("the quote or a line shown with it holds characters that are not seen");
+    confirmed.push(`Question ${index + 1} of ${binding.confirmations.length} (${entry.code}): ${QUESTIONS[entry.code](n)}`, `The marked text, characters ${entry.start} to ${entry.end} of the criteria text:`, ...blocks(raised));
+  });
+  section("WHAT YOU CONFIRMED", confirmed);
+  const text = `${out.join("\n")}
+`;
+  if (LONE_HALF.test(text)) throw new Refused("a text or a place holds half a character");
+  return text;
+}
+var WORDING_PLACES = {
+  quote: "its quote, or a line of the block it stands in,",
+  governing: "a text marked as governing its quote"
+};
+var WORDING_SAYS = {
+  bound: "words a bound, a comparison, a range or an approximation",
+  negation: "words a negation, or a sign as a word",
+  change: "words a change or a share",
+  hedge: "words something that holds only sometimes",
+  rate: "puts a word that makes a number a rate or an addition directly beside a value taken from it",
+  otherwise: "names a condition that is in another sentence"
+};
+var QUESTION_REFUSALS = {
+  notPlaced: "the wording of its text cannot be placed, so it cannot be asked about",
+  notPlain: "its quote, a line of the block it stands in, or a text marked as governing it is not plain text: it holds something that is written one way and drawn another, or a character outside the plain ones",
+  tooMuchAround: "more text stands around its quote, or is marked as governing it, than the approver can be shown",
+  notWholeLines: "its quote is not whole lines of the criteria text",
+  markupBlocks: "its criteria text holds markup, a comment or front matter (or a mark or a line end that can hide one), which can change how a requirement far from it is drawn; such a text is not judged until that is supported",
+  governingNotLines: "a text marked as governing it is not whole lines of the criteria text with a line with nothing on it (or an end of the text) on either side, or is nothing but empty lines",
+  besideValue: "a value taken from its quote does not stand between words: something other than a letter (a digit, a bracket, a hyphen, a sign of a share) or a word that multiplies it stands beside it in its block, so that it is not plainly that number",
+  twoNumbers: "its quote, a line of the block it stands in, or a text marked as governing it joins two numbers as a range or a choice",
+  governingInBlock: "a text marked as governing it lies in the block its quote stands in, which is judged already",
+  valueNotNumber: "a value is not at one whole number of its quote, as the engine reads numbers",
+  missing: "a question this engine asks of its text was not confirmed",
+  unasked: "it carries a confirmation of a question this engine does not ask of its text",
+  tooManyQuestions: "its text raises more questions than a binding can carry confirmations of"
+};
+function plainLine(line) {
+  const parts = /^( {0,3})(#{1,6} +|[-*+] +)?([A-Za-z0-9 .,;:!?'"()%$£€-]*)$/.exec(line);
+  if (!parts || /^ {4}/.test(line)) return false;
+  const sign = parts[2];
+  const body = parts[3] ?? "";
+  if (sign !== void 0 && body.trim() === "") return false;
+  if (sign !== void 0 && !sign.startsWith("#") && /^(?:[-*+]|\d+[.)])(?: |$)/.test(body)) return false;
+  if (sign === void 0 && body.includes("-") && /^[- ]*$/.test(body)) return false;
+  if (sign === void 0 && /^\d+[.)](?: |$)/.test(body)) return false;
+  if (/--|\.\./.test(body) || /[A-Za-z]-$/.test(body.trimEnd())) return false;
+  if (/[0-9]-/.test(body) || /(?<!^)(?<! )-[0-9]/.test(body)) return false;
+  return true;
+}
+function plainLines(text) {
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+  if (!lines.every(plainLine)) return false;
+  const item = /^ {0,3}[-*+] /;
+  const withText = lines.filter((line) => line.trim() !== "");
+  return !withText.some((line) => item.test(line)) || withText.every((line) => item.test(line));
+}
+function holdsMarkupBlocks(criteria) {
+  if (criteria.startsWith("\uFEFF") || /\r(?!\n)/.test(criteria)) return true;
+  if (/<[A-Za-z\/!?]/.test(criteria)) return true;
+  const first = criteria.split("\n").map((line) => line.replace(/\r$/, "")).find((line) => line.trim() !== "");
+  return first !== void 0 && /^[ \t]*(?:---|\+\+\+|\{)/.test(first);
+}
+function questionsOf(binding, criteria) {
+  const { start, end } = binding.quote;
+  const quote = criteria.slice(start, end);
+  const wholeLines = (from, to) => {
+    const endsLine = to === criteria.length || criteria[to] === "\n" || criteria[to] === "\r" && criteria[to + 1] === "\n";
+    return to > from && to <= criteria.length && (from === 0 || criteria[from - 1] === "\n") && endsLine && !/[\r\n]$/.test(criteria.slice(from, to));
+  };
+  if (!wholeLines(start, end)) return { ok: false, refusals: [QUESTION_REFUSALS.notWholeLines] };
+  if (holdsMarkupBlocks(criteria)) return { ok: false, refusals: [QUESTION_REFUSALS.markupBlocks] };
+  const lines = [];
+  let offset = 0;
+  for (const line of criteria.split("\n")) {
+    lines.push({ text: line.replace(/\r$/, ""), at: offset });
+    offset += line.length + 1;
+  }
+  const first = criteria.slice(0, start).split("\n").length - 1;
+  const last = criteria.slice(0, end).split("\n").length - 1;
+  const lineEnd = (index) => lines[index].at + lines[index].text.length;
+  const blank = (index) => /^[ \t]*$/.test(lines[index].text);
+  const refusals = /* @__PURE__ */ new Set();
+  const done = () => ({ ok: false, refusals: [...refusals].sort(byCodeUnit2) });
+  const questions = /* @__PURE__ */ new Map();
+  const ask = (code, from, to) => questions.set(`${from} ${to} ${code}`, { code, start: from, end: to });
+  if (quote.length > MAX_AROUND) return { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] };
+  let top = first;
+  while (top > 0 && !blank(top - 1)) top--;
+  let bottom = last;
+  while (bottom < lines.length - 1 && !blank(bottom + 1)) bottom++;
+  const block = { from: lines[top].at, to: lineEnd(bottom) };
+  if (block.to - block.from > 3 * MAX_AROUND) return { ok: false, refusals: [QUESTION_REFUSALS.tooMuchAround] };
+  if (top < first) ask("whole-statement", block.from, lineEnd(first - 1));
+  if (bottom > last) ask("whole-statement", lines[last + 1].at, block.to);
+  for (const span of binding.governing.spans) {
+    const firstLine = criteria.slice(0, span.start).split("\n").length - 1;
+    const lastLine = criteria.slice(0, Math.max(span.start, span.end - 1)).split("\n").length - 1;
+    const wholeBlock = wholeLines(span.start, span.end) && (firstLine === 0 || blank(firstLine - 1)) && (lastLine >= lines.length - 1 || blank(lastLine + 1)) && !blank(firstLine) && !blank(lastLine);
+    if (span.start < block.to && span.end > block.from && span.end <= criteria.length) refusals.add(QUESTION_REFUSALS.governingInBlock);
+    else if (!wholeBlock) refusals.add(QUESTION_REFUSALS.governingNotLines);
+    else if (span.end - span.start > MAX_AROUND) refusals.add(QUESTION_REFUSALS.tooMuchAround);
+  }
+  if (refusals.size > 0) return done();
+  const numbers = quotedNumbers(quote);
+  const values = [];
+  for (const value of [binding.expected, ...binding.steps.flatMap((step) => step.kind === "see" && step.expected.from === "quote" ? [step.expected] : [])]) {
+    if (!numbers.some((number) => number.start === value.start && number.end === value.end)) {
+      refusals.add(QUESTION_REFUSALS.valueNotNumber);
+      continue;
+    }
+    values.push({ from: start + value.start, to: start + value.end });
+  }
+  const unsigned = (text) => text.replace(/^( {0,3})(#{1,6}|[-*+])(?= )/gm, (_whole, space, sign) => space + " ".repeat(sign.length));
+  const blockSaid = unsigned(criteria.slice(block.from, block.to));
+  const blockPlain = plainLines(criteria.slice(block.from, block.to));
+  for (const value of blockPlain ? values : []) {
+    const before = blockSaid.slice(0, value.from - block.from).replace(/[\s"'$\u00a3\u20ac.,;:!?]+$/, "");
+    const after = blockSaid.slice(value.to - block.from).replace(/^[\s"'$\u00a3\u20ac.,;:!?]+/, "");
+    const beside = (text) => text === "" || /^[A-Za-z]$/.test(text);
+    if (!beside(before.slice(-1)) || !beside(after.slice(0, 1)) || /^(?:thousands?|millions?|billions?|trillions?|hundreds?|dozens?|score|lakhs?|crores?|grand|gross)\b/i.test(after)) refusals.add(QUESTION_REFUSALS.besideValue);
+  }
+  const onlyMoney = (text) => /^[\s$\u00a3\u20ac\-()"']*$/.test(text);
+  const look = (place, from, to) => {
+    const text = criteria.slice(from, to);
+    if (!plainLines(text)) return void refusals.add(QUESTION_REFUSALS.notPlain);
+    const said2 = unsigned(text);
+    const between = `[\\s.,;:!?()"'$\\u00a3\\u20ac]`;
+    const near = `${between}*(?:[A-Za-z]+(?:-[A-Za-z]+)*${between}+){0,3}`;
+    if (new RegExp(`[0-9]${near}(?:\\bto\\b|\\bor\\b|(?<![A-Za-z])-(?![A-Za-z]))${near}[0-9]`, "i").test(said2)) refusals.add(QUESTION_REFUSALS.twoNumbers);
+    const hits = wordingHits(said2);
+    if (!hits) return void refusals.add(QUESTION_REFUSALS.notPlaced);
+    const refuse = (kind) => void refusals.add(`${WORDING_PLACES[place]} ${WORDING_SAYS[kind]}`);
+    for (const hit of hits) {
+      const [hitFrom, hitTo] = [from + hit.start, from + hit.end];
+      switch (hit.kind) {
+        case "bound":
+        case "negation":
+        case "change":
+        case "hedge":
+        case "otherwise":
+          refuse(hit.kind);
+          break;
+        case "rate": {
+          const said3 = asRead(criteria.slice(hitFrom, hitTo));
+          const before = ["by", "plus", "another", "extra", "additional"].includes(said3) && values.some((value) => value.from >= hitTo && onlyMoney(criteria.slice(hitTo, value.from)));
+          const after = said3 === "plus" && values.some((value) => value.to <= hitFrom && onlyMoney(criteria.slice(value.to, hitFrom)));
+          if (place === "quote" && (before || after)) refuse("rate");
+          else ask("not-a-rate", hitFrom, hitTo);
+          break;
+        }
+        case "if":
+          ask("condition-established", hitFrom, hitTo);
+          break;
+      }
+    }
+  };
+  look("quote", block.from, block.to);
+  for (const span of binding.governing.spans) look("governing", span.start, span.end);
+  if (refusals.size > 0) return done();
+  if (questions.size > MAX_CONFIRMATIONS) return { ok: false, refusals: [QUESTION_REFUSALS.tooManyQuestions] };
+  return { ok: true, questions: [...questions.values()].sort((a, b) => a.start - b.start || a.end - b.end || byCodeUnit2(a.code, b.code)) };
+}
+function confirmationProblems(binding, criteria) {
+  const asked = questionsOf(binding, criteria);
+  if (!asked.ok) return asked.refusals;
+  const key = (entry) => `${entry.start} ${entry.end} ${entry.code}`;
+  const mine = new Set(asked.questions.map(key));
+  const theirs = new Set(binding.confirmations.map(key));
+  const problems = [];
+  if ([...mine].some((entry) => !theirs.has(entry))) problems.push(QUESTION_REFUSALS.missing);
+  if ([...theirs].some((entry) => !mine.has(entry))) problems.push(QUESTION_REFUSALS.unasked);
+  return problems;
+}
+
+// src/remote/issuer-kit.ts
+var ISSUER_REFUSALS = {
+  input: "what was handed in is not a request, its approvals, its approved checks, a key, a time and a yes or no to a target on this machine",
+  key: "the key is not one entry of a keys file: a key id and a public key in PEM form",
+  now: "the time now cannot be read, so nothing can be checked",
+  noChecks: "no approved checks were handed in: this check is of a run that is handed them",
+  written: "the request, its approvals or its approved checks cannot be written as JSON, so they are not what a worker would be handed",
+  expected: "the run that is expected is not named by three ids",
+  unknown: "the check could not be completed, and nothing is taken as accepted"
+};
+var Expected = z6.strictObject({ runId: z6.uuid(), workspaceId: z6.uuid(), projectId: z6.uuid() });
+function asWritten(value) {
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === "string" ? { read: JSON.parse(text) } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function checkIssued(input) {
+  try {
+    if (typeof input !== "object" || input === null) return { ok: false, reasons: [ISSUER_REFUSALS.input] };
+    const { request, approvals, approvedChecks, keyId, publicKeyPem, now, allowLocalTarget, expected } = input;
+    if (typeof allowLocalTarget !== "boolean") return { ok: false, reasons: [ISSUER_REFUSALS.input] };
+    let trusted;
+    try {
+      trusted = trustedKeysOf({ keys: [{ keyId, publicKeyPem }] });
+    } catch (error) {
+      let said2;
+      try {
+        if (error instanceof Error && !(error instanceof z6.ZodError) && typeof error.message === "string" && /^Trusted key "[A-Za-z0-9._-]{1,100}" [A-Za-z0-9 ]{1,80}\.$/.test(error.message)) said2 = error.message;
+      } catch {
+        said2 = void 0;
+      }
+      return { ok: false, reasons: [said2 ?? ISSUER_REFUSALS.key] };
+    }
+    let named2;
+    if (expected !== void 0) {
+      const parsed = Expected.safeParse(expected);
+      if (!parsed.success) return { ok: false, reasons: [ISSUER_REFUSALS.expected] };
+      named2 = parsed.data;
+    }
+    const time = now instanceof Date ? readableTime(now) : void 0;
+    if (time === void 0) return { ok: false, reasons: [ISSUER_REFUSALS.now] };
+    const at = new Date(time);
+    if (approvedChecks === void 0) return { ok: false, reasons: [ISSUER_REFUSALS.noChecks] };
+    const written = [asWritten(request), asWritten(approvals), asWritten(approvedChecks)];
+    if (written.some((one) => one === void 0)) return { ok: false, reasons: [ISSUER_REFUSALS.written] };
+    const [requestRead, approvalsRead, checksRead] = written.map((one) => one.read);
+    const admitted = admitRemoteRun(requestRead, at, { allowLocalTarget });
+    const cannot = unsupported(admitted);
+    if (cannot.length > 0) throw new RemoteRequestRefused(cannot);
+    const authorised = authoriseRemoteRun(admitted, approvalsRead, trusted, at);
+    authoriseBindingsOfEitherVersion(authorised, checksRead, trusted, at);
+    if (named2 !== void 0) {
+      const mismatch = unexpected(admitted, named2);
+      if (mismatch.length > 0) throw new RemoteRequestRefused(mismatch);
+    }
+    return { ok: true };
+  } catch (error) {
+    let reasons;
+    try {
+      if (error instanceof RemoteRequestRefused) {
+        const given = error.reasons;
+        if (Array.isArray(given) && given.length > 0 && given.every((reason) => typeof reason === "string")) reasons = [...given];
+      }
+    } catch {
+      reasons = void 0;
+    }
+    return { ok: false, reasons: reasons ?? [ISSUER_REFUSALS.unknown] };
+  }
+}
+export {
+  APPROVAL_VERSION,
+  Approval,
+  BINDING_APPROVAL_VERSION,
+  BINDING_FORMAT_VERSION_2,
+  BindingApproval,
+  BindingV2,
+  ISSUER_REFUSALS,
+  REMOTE_REQUEST_VERSION,
+  RemoteRunRequest,
+  bindingsV2Sha256,
+  checkIssued,
+  scopeSha256,
+  sha256Hex,
+  signedBindingStatement,
+  signedStatement
+};

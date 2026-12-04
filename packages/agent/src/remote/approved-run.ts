@@ -22,6 +22,14 @@
  *     not the run's ends the carrying out, as a check that throws does). A list the counting
  *     would refuse (one set twice, two sets for one snapshot) is refused
  *     before the run starts too, so that nothing is carried out twice.
+ *   - A set that holds a check carried out after an approved journey is
+ *     asked again, before the run starts, whether that check names a
+ *     binding of its own set at the hash it names, and stands with it by the
+ *     rules of such a set (binding-v2.ts, `afterJourneySetProblems`): the
+ *     check of the signed statements has asked that already, and a list that
+ *     does not stand is refused. Such a check is carried out by nothing yet:
+ *     the check runner refuses it before anything is asked of the
+ *     application, and it is counted with that record.
  *   - A check is carried out against the criteria text its set is for: the
  *     run's own snapshot of that id and hash. A set whose snapshot the run
  *     does not hold is not carried out.
@@ -63,7 +71,7 @@
  */
 import { approvedChecksForResult, approvedChecksOf, type ApprovedChecks } from "./approved-verdict.ts";
 import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";
-import { bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";
+import { afterJourneySetProblems, bindingV2Sha256, type BindingV2 } from "./binding-v2.ts";
 import { defaultLimitMs, type CheckRecord } from "./check.ts";
 import { carryOutProtectedCheck, type ProtectedCheckOptions } from "./protected-check.ts";
 
@@ -110,13 +118,16 @@ type OwnRun = Parameters<typeof isSignedSetFor>[1];
  * with each place read once, so that nothing the caller still holds (the list, a place in it that answers
  * differently the second time) can change what is carried out. Or the reasons it is refused, found before the
  * run starts: it is not a list, it cannot be read, a set in it did not come out of the check of the signed
- * statements for this run, or the sets cannot be counted together (one set twice, two for one snapshot).
+ * statements for this run, a check after a journey in it does not stand with that journey in its set, or the sets
+ * cannot be counted together (one set twice, two for one snapshot).
  */
 export function heldSets(given: unknown, run: OwnRun): { readonly sets: ApprovedSets } | { readonly refused: string[] } {
   try {
     if (!Array.isArray(given)) return { refused: ["what was handed to the run as its signed sets of approved checks is not a list"] };
     const sets: ApprovedSets = Object.freeze(Array.from(given as ApprovedSets));
     if (!sets.every((set) => isSignedSetFor(set, run))) return { refused: ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"] };
+    // A check after a journey names a binding of its own set at the hash it names, and stands with it: asked again here.
+    if (sets.some((set) => set.formatVersion === 2 && afterJourneySetProblems(set.bindings as readonly BindingV2[]).length > 0)) return { refused: ["a set of approved checks handed to the run holds a check after a journey that does not stand with that journey in its set"] };
     // Held to what a result can carry, too: of a list a run accepts, something can always be reported.
     if (countable(sets, []) === undefined) return { refused: ["the sets of approved checks handed to the run cannot be read or counted together"] };
     return { sets };

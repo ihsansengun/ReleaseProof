@@ -29,6 +29,16 @@ that the number was displayed without interruption between them. A reading
 that is not clean is `not-drawn-in-time`, or, where its last sample found no
 number, what that sample found.
 
+A binding of version 2 with `after` (a check carried out only after an
+approved journey, in the browser that journey ran in) is not carried out by
+this runner: it is `unverified`, reason `binding-refused`, with the problem
+"it is carried out only after its journey, in its browser", whatever else is
+wrong with it. That record is made before the browser is asked for, so no
+fixture is called, no context is made and nothing is sent to the
+application. The journey it names, in the same set, is carried out as any
+check is. ([design/BINDING-FORMAT-V2.md](design/BINDING-FORMAT-V2.md), "What
+changes in a binding".)
+
 ## What it does
 
 Given a browser, the target's address, a run id, a binding and the text of

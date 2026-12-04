@@ -27,6 +27,7 @@ import { afterJourneyMs, carryOutProtectedCheck, notAccounted, type NetworkCount
 import { afterJourneyInventory, type InventoryPage } from "../src/remote/inventory.ts";
 import { comparedForm, JOURNEY_VALUE_LONGEST, journeyValueTest } from "../src/remote/journey-values.ts";
 import { sha256Hex } from "../src/remote/request.ts";
+import { pairOf } from "./read-after-journey-pair.ts";
 
 const can = namespaceCommand() !== undefined;
 const required = process.env.RELEASEPROOF_REQUIRE_ISOLATION === "1";
@@ -332,6 +333,25 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       assert.equal(record.reason, "version-1-not-carried-out");
       // The proof that no browser was started: a record carries no network counts only where nothing was opened
       // for one. (The count of processes before and after would miss one that came and went.)
+      assert.equal(record.network, undefined);
+      assert.deepEqual(ledger.requests, []);
+      assert.equal(started(), processes, "a process was started");
+      assert.equal(leftBehind().length, written, "something was written");
+    } finally {
+      await close(server);
+    }
+  });
+
+  test("a check carried out after a journey is not carried out here either: it is refused before its browser is started, and nothing is asked", async () => {
+    const { baseUrl, server, ledger } = await app();
+    const [processes, written] = [started(), leftBehind().length];
+    try {
+      const { read, criteria } = pairOf({ prefix: `/${TOKEN}` });
+      const record = await carryOutProtectedCheck({ baseUrl, runId: "run-after-a-journey", binding: read, criteria });
+      assert.equal(record.outcome, "unverified");
+      assert.equal(record.reason, "binding-refused");
+      assert.deepEqual(record.refused, ["it is carried out only after its journey, in its browser"]);
+      // No browser was started and no checkpoint opened for it: its record carries no network counts.
       assert.equal(record.network, undefined);
       assert.deepEqual(ledger.requests, []);
       assert.equal(started(), processes, "a process was started");

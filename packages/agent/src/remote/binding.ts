@@ -352,13 +352,18 @@ export type SignedBindingSet = SignedSetOf<Binding>;
 /**
  * One layout of a binding, as the check of a statement needs it: how an entry
  * is read, what is wrong with a binding that was read (given the criteria text
- * of its snapshot, if the run carries it), and how a set is hashed.
+ * of its snapshot, if the run carries it), how a set is hashed, and what is
+ * wrong with a set as a whole (`setProblems`, where a layout has rules of a
+ * set: asked once the set's hash is found to be the one its statement signed,
+ * and a set that breaks one is refused with its statement, before the run is
+ * claimed). A layout with no rules of a set leaves it out.
  */
 export type BindingFormat<B extends BindingBody = BindingBody> = {
   readonly version: number;
   parse(entry: unknown): { ok: true; binding: B } | { ok: false; problem: string };
   problems(binding: B, criteria: string | undefined): string[];
   setSha256(bindings: readonly B[]): string;
+  setProblems?(bindings: readonly B[]): string[];
 };
 
 const said = (error: z.ZodError) => error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ");
@@ -544,6 +549,13 @@ export function authoriseBindingSets(authorised: AuthorisedRun, evidence: unknow
     if (reasons.length > 0) continue;
     if (formatOf(statement.bindingFormatVersion)!.setSha256(mine) !== statement.bindingsSha256) {
       reasons.push(`the bindings presented for "${snapshotId}" are not the set its statement covers`);
+      continue;
+    }
+    // The set is the one that was signed. What its layout holds a set to as a whole is asked of it now: a set that
+    // breaks a rule of its own is refused with its statement, whatever each of its bindings came to alone.
+    const ofTheSet = formatOf(statement.bindingFormatVersion)!.setProblems?.(mine) ?? [];
+    if (ofTheSet.length > 0) {
+      reasons.push(`the set for "${snapshotId}" is refused because ${ofTheSet.join(", and ")}`);
       continue;
     }
     sets.push({

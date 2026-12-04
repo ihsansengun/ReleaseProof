@@ -6,19 +6,20 @@
 // The keys made here are thrown away with the test. Every id, address and name is made up.
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { authoriseForExecution, authoriseRemoteRun, memoryLedger, trustedKeysOf, type Approval } from "../src/remote/authority.ts";
 import type { BindingApproval } from "../src/remote/binding.ts";
-import { authoriseBindingsOfEitherVersion, interpretationOf, questionsOf } from "../src/remote/binding-v2.ts";
+import { AFTER_REFUSALS, authoriseBindingsOfEitherVersion, interpretationOf, questionsOf } from "../src/remote/binding-v2.ts";
 import { checkIssued, ISSUER_REFUSALS } from "../src/remote/issuer-kit.ts";
 import { admitRemoteRun, RemoteRequestRefused, unsupported as unsupportedOfRequest } from "../src/remote/request.ts";
 import { unsupported } from "../src/remote/run.ts";
 import { buildIssuerKit } from "../scripts/build-issuer-kit.mts";
 import { ISSUER_VECTORS_VERSION, issuerVectors, issuerVectorsFile, issuerVectorsText, type IssuerVector } from "./vectors/issuer-cases.ts";
+import { pairOf } from "./read-after-journey-pair.ts";
 
 // Built beside this package's own modules, so that the schema library it leaves outside is found as it is here.
 const dir = mkdtempSync(path.join(path.dirname(fileURLToPath(import.meta.url)), ".kit-"));
@@ -172,20 +173,21 @@ const pemOf = (key: KeyObject) => String(key.export({ format: "pem", type: "spki
 
 type Kit = typeof import("../src/remote/issuer-kit.ts");
 /** A whole run's worth, as a control plane would make it: every text and hash from the kit, every signature from `signer`. */
-function issue(kit: Kit, signer: (text: string) => string, over: { keyId?: string; baseUrl?: string; host?: string; hosts?: string[]; issuedAt?: string; expiresAt?: string; statementRunId?: string } = {}) {
+function issue(kit: Kit, signer: (text: string) => string, over: { keyId?: string; baseUrl?: string; host?: string; hosts?: string[]; issuedAt?: string; expiresAt?: string; statementRunId?: string; checks?: { criteria: string; bindings: unknown[] } } = {}) {
   const keyId = over.keyId ?? "throwaway-1";
+  const criteria = over.checks?.criteria ?? CRITERIA;
   const request = {
     requestVersion: kit.REMOTE_REQUEST_VERSION,
     ...RUN,
     target: { baseUrl: over.baseUrl ?? "https://target.example.test/", allowedHosts: over.hosts ?? [over.host ?? "target.example.test"] },
-    criteria: [{ id: SNAPSHOT, content: CRITERIA, sha256: kit.sha256Hex(CRITERIA), approvedBy: "user:2f4a6c8e-0b1d-4f3a-9c5e-7a9c1e3a5c7e", approvedAt: "2026-12-01T08:00:00.000Z" }],
+    criteria: [{ id: SNAPSHOT, content: criteria, sha256: kit.sha256Hex(criteria), approvedBy: "user:2f4a6c8e-0b1d-4f3a-9c5e-7a9c1e3a5c7e", approvedAt: "2026-12-01T08:00:00.000Z" }],
     limits: { maxUsd: 0, maxScenarios: 1, maxMinutes: 10 },
   };
   const snapshot = request.criteria[0]!;
   const common = { keyId, workspaceId: RUN.workspaceId, projectId: RUN.projectId, runId: over.statementRunId ?? RUN.runId, targetOrigin: new URL(request.target.baseUrl).origin, scopeSha256: kit.scopeSha256(request), snapshotId: snapshot.id, snapshotSha256: snapshot.sha256 };
   const times = { approvedBy: snapshot.approvedBy, approvedAt: snapshot.approvedAt, issuedAt: over.issuedAt ?? "2026-12-01T11:59:30.000Z", expiresAt: over.expiresAt ?? "2026-12-01T12:30:00.000Z" };
   const approval: Omit<Approval, "signature"> = { approvalVersion: kit.APPROVAL_VERSION, ...common, ...times };
-  const bindings = [
+  const bindings = over.checks?.bindings.map((binding) => kit.BindingV2.parse(binding)) ?? [
     { id: "items-listed", quoted: "The number of items listed is 4.", value: "4", testid: "items-listed", seen: ["items-closed", "3"] },
     { id: "items-closed", quoted: "The number of items shown as closed is 3.", value: "3", testid: "items-closed", seen: ["items-listed", "4"] },
   ].map((given) => {
@@ -347,3 +349,41 @@ test("checkIssued refuses, with reasons and without throwing: a wrong key, an un
   // And after all of that, what was good is good still.
   assert.deepEqual(kit.checkIssued(good), { ok: true });
 });
+
+// ---- a check carried out after a journey ---------------------------------------------------
+
+/** The kit as it was built before a check could be carried out after a journey, kept as its exact bytes. (Kept as text, so that nothing takes it for the engine's code.) */
+const WITHOUT_AFTER = { file: new URL("./vectors/kits-without-after/issuer-kit-v1.mjs.txt", import.meta.url), sha256: "d483f7f392767c27cf05a52e0cbf9b09d459239b0e20bd5bbc9b028dc855ec2b" };
+
+test("a signed set of a journey and the check after it passes the built kit as it passes the engine; the kit a control plane carried before refuses it as malformed, and takes the journey alone", async () => {
+  await buildIssuerKit(file);
+  const kit = (await import(pathToFileURL(file).href)) as Kit;
+  const older = path.join(dir, "issuer-kit-without-after.mjs");
+  copyFileSync(WITHOUT_AFTER.file, older);
+  assert.equal(createHash("sha256").update(readFileSync(older, "utf8"), "utf8").digest("hex"), WITHOUT_AFTER.sha256, "the kit kept is not the bytes that were pinned before");
+  const before = (await import(pathToFileURL(older).href)) as Kit;
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const { journey, read, criteria } = pairOf({ snapshotId: SNAPSHOT });
+  const asked = (bindings: unknown[]) => ({ ...issue(kit, signedWith(privateKey), { checks: { criteria, bindings } }), publicKeyPem: pemOf(publicKey), now: NOW, allowLocalTarget: false });
+  const both = asked([journey, read]);
+  assert.deepEqual(kit.checkIssued(both), { ok: true });
+  assert.deepEqual(checkIssued(both), { ok: true });
+  // As the engine finds it when the run is claimed: one set, of the journey and the check after it.
+  const trusted = trustedKeysOf({ keys: [{ keyId: both.keyId, publicKeyPem: pemOf(publicKey) }] });
+  const sets = authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitRemoteRun(both.request, NOW), both.approvals, trusted, NOW), both.approvedChecks, trusted, NOW);
+  assert.deepEqual(sets.map((set) => set.bindings.map((binding) => binding.id)), [["pair-journey", "pair-read"]]);
+  // The kit before it: the check after the journey is no binding to it. Nothing is taken for a check to be carried out by itself.
+  const refused = before.checkIssued(both);
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused, { ok: false, reasons: ["binding 2 is malformed:  holds a key that is not known"] });
+  // The journey alone it takes, as the kit built now does: nothing else of it changed.
+  const alone = asked([journey]);
+  assert.deepEqual(before.checkIssued(alone), { ok: true });
+  assert.deepEqual(kit.checkIssued(alone), { ok: true });
+  // A set that breaks a rule of such a set is refused by the built kit in the engine's words, though every statement is signed.
+  const lonely = asked([read]);
+  const finding = { ok: false, reasons: [`the set for "${SNAPSHOT}" is refused because ${AFTER_REFUSALS.notInSet("pair-read")}`] };
+  assert.deepEqual(kit.checkIssued(lonely), finding);
+  assert.deepEqual(checkIssued(lonely), finding);
+});
+

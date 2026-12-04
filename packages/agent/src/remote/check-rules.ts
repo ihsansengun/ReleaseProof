@@ -175,6 +175,86 @@ export function checkProblems(binding: Binding | BindingV2): string[] {
   return problems;
 }
 
+// ---- a check after a journey, with its journey -------------------------------------
+
+/** Why a check carried out after a journey and that journey are refused together. Fixed words; "it" is the check. */
+const PAIR_WORDS = {
+  notSeenBefore: "its observation's reading is not seen by the journey, with another value than its expected one, at the journey's last sight of it before the journey's write",
+  seenAfter: "the journey sees the place of its observation after the journey's write",
+  journeySeesValue: "the journey sees a value that is its expected value",
+  typed: "a step of the journey types a value that it expects to read",
+  seesJourneyPlace: "it sees the place of the journey's observation",
+  seesJourneyValue: "it sees a value that is the journey's expected value",
+  readsJourneyPlace: "it reads the place of the journey's observation: it would compare what the journey compares",
+} as const;
+
+/**
+ * What is wrong with a check carried out after an approved journey (a "read": a binding of format version 2 that
+ * names the journey in its field `after`) taken together with that journey. Pure: the two bindings and nothing
+ * else. Refused, never repaired. Asked as a rule of their set, once the set is the one that was signed.
+ *
+ * "The journey's write" is the first write that comes after its first `see`: the one `checkProblems` calls the
+ * journey's first. What comes before its first `see` (signing in, and making ready what the journey acts on) is
+ * preparation.
+ *   1. Seen before it, with another value. Among the journey's `see` steps before its write, those of the same
+ *      reading as the read's observation (path, locator, kind of value and unit): there is one, and the LAST of
+ *      them expects another value than the read's expected value, as written in its unit. Otherwise the read
+ *      could verify a value that was on the page before the journey did anything. A journey with no such write
+ *      has no "before", and breaks this rule.
+ *   2. Not seen after it. No `see` of the journey after its write reads the place of the read's observation (its
+ *      path and locator, however it is read there).
+ *   3. Not the journey's condition. No `see` of the journey, anywhere in its steps, expects the read's expected
+ *      value, as the same value in whatever unit (`sameValue`: 129.00 in whole units is 12900 in hundredths).
+ *   4. Not typed. Nothing the journey types holds a value the read expects to read (its expected value, or the
+ *      value of a `see` of its own): each typed text by itself, and the texts typed so far joined together, as
+ *      `checkProblems` asks of a check's own; a digit inside a word counts. What the journey's fixture answers is
+ *      known only once it is called, and is not asked here.
+ *   5. Not the journey's comparison. No `see` of the read reads the place of the journey's observation, and none
+ *      expects the journey's expected value, as the same value in whatever unit.
+ *   6. Not the journey's check again. The read's observation does not read the place of the journey's
+ *      observation: with the same value it would be the journey's comparison made again (and counted twice), and
+ *      with another it could never verify alongside the journey.
+ * Rules 2, 3, 5 and 6 keep the two from resting on each other: the read's value is never a condition of the
+ * journey, and the read never rests on, or repeats, the journey's comparison, only on its steps and conditions.
+ * A place is its path and locator as written: the same element written another way (a path with a trailing "/",
+ * a role in place of a test id) is not seen as the same place, here as in `checkProblems`. Rule 3, which compares
+ * values, still holds then.
+ */
+export function pairProblems(read: BindingV2, journey: BindingV2): string[] {
+  const problems: string[] = [];
+  const { steps } = journey;
+  const firstSee = steps.findIndex((step) => step.kind === "see");
+  const write = firstSee === -1 ? -1 : steps.findIndex((step, index) => index > firstSee && step.kind === "act" && step.expects.write === "one");
+  const expected = expectedInUnit(read.expected.value, read.observation.unit);
+
+  // 1. The last sight of the read's reading before the journey's write, in that reading's own spelling.
+  const observed = readingKey(read.observation);
+  const sights = (write === -1 ? [] : steps.slice(0, write)).flatMap((step) => (step.kind === "see" && readingKey(step.reading) === observed ? [expectedInUnit(step.expected.value, step.reading.unit)] : [])).filter((value) => value !== undefined);
+  if (expected === undefined || sights.length === 0 || sights[sights.length - 1] === expected) problems.push(PAIR_WORDS.notSeenBefore);
+  // 2. Its place, after the write.
+  const place = placeKey(read.observation);
+  if (write !== -1 && steps.some((step, index) => index > write && step.kind === "see" && placeKey(step.reading) === place)) problems.push(PAIR_WORDS.seenAfter);
+  // 3. Its value, anywhere in the journey.
+  if (steps.some((step) => step.kind === "see" && sameValue(step.expected.value, step.reading.unit, read.expected.value, read.observation.unit))) problems.push(PAIR_WORDS.journeySeesValue);
+  // 4. What the journey types, against every value the read expects to read.
+  const readValues: [string, string | undefined][] = [[read.expected.value, expected], ...read.steps.flatMap((step): [string, string | undefined][] => (step.kind === "see" ? [[step.expected.value, expectedInUnit(step.expected.value, step.reading.unit)]] : []))];
+  let typedSoFar = "";
+  let typed = false;
+  for (const step of steps) {
+    if (step.kind !== "fill" || step.value.from !== "literal") continue;
+    const text = step.value.text;
+    typedSoFar += text;
+    if (readValues.some(([value, spelled]) => holdsValue(text, value, spelled, "written") || holdsValue(typedSoFar, value, spelled, "written"))) typed = true;
+  }
+  if (typed) problems.push(PAIR_WORDS.typed);
+  // 5. The journey's own observation and value, in the read's conditions.
+  const readSees = read.steps.flatMap((step) => (step.kind === "see" ? [step] : []));
+  if (readSees.some((step) => placeKey(step.reading) === placeKey(journey.observation))) problems.push(PAIR_WORDS.seesJourneyPlace);
+  if (readSees.some((step) => sameValue(step.expected.value, step.reading.unit, journey.expected.value, journey.observation.unit))) problems.push(PAIR_WORDS.seesJourneyValue);
+  // 6. The journey's own observation, read again.
+  if (placeKey(read.observation) === placeKey(journey.observation)) problems.push(PAIR_WORDS.readsJourneyPlace);
+  return problems;
+}
 
 // ---- figures a text states ------------------------------------------------------
 

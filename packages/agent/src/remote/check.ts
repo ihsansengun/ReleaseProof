@@ -591,6 +591,8 @@ export const fixtureKey = (runId: string, binding: Binding | BindingV2) => `rp-$
 const second = (binding: Binding | BindingV2): binding is BindingV2 => (binding as { formatVersion?: unknown }).formatVersion === 2;
 /** A binding's hash, by its own version's rule: every field of a version 2 binding is in it. */
 const hashOf = (binding: Binding | BindingV2): string => (second(binding) ? bindingV2Sha256(binding) : bindingSha256(binding));
+/** Why a check carried out after an approved journey is refused by this runner, whatever else it is. Fixed words. */
+const CARRIED_OUT_ONLY_AFTER_ITS_JOURNEY = "it is carried out only after its journey, in its browser";
 
 /** How long a check may take if the caller sets no limit: its steps and readings at the engine's limits, and the approved settling time. */
 export function defaultLimitMs(binding: Binding | BindingV2): number {
@@ -681,6 +683,11 @@ export async function carryOutCheck(options: CheckOptions): Promise<CheckRecord>
     // Version 2: its own rules, and that the text shown to the approver is the text this engine renders for the
     // binding and the criteria. Nothing of version 2 is carried out on less.
     for (const problem of FORMAT_2.problems(given, typeof options.criteria === "string" ? options.criteria : undefined)) if (!refused.includes(problem)) refused.push(problem);
+    // A check that is carried out only after an approved journey, in the browser that journey ran in (its field
+    // `after`), is never carried out by itself or in a new browser, and this runner carries none out with its
+    // journey: it is refused here, whatever else it is, before the browser is asked for. So nothing of it reaches
+    // the application: no fixture is called, no context is made, no request is sent.
+    if (given.after !== undefined) refused.push(CARRIED_OUT_ONLY_AFTER_ITS_JOURNEY);
   }
   if (refused.length > 0) return record({ outcome: "unverified", reason: "binding-refused", refused, ...nothing });
   /** Version 2: how long a page is given, after its load, to show its value. Version 1 has none. */

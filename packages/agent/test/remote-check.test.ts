@@ -11,11 +11,12 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
-import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
+import { afterJourneySetProblems, BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
 import { OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
 import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readStrictNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
+import { pairOf } from "./read-after-journey-pair.ts";
 
 // ---- a stand-in application ----------------------------------------------------
 
@@ -1688,6 +1689,75 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  test("a check carried out after a journey is refused before the browser is asked for: no fixture, no context, no request; the journey of its set is carried out as it is without it", async () => {
+    // A journey and the check after it, as a set an approver could sign: they stand together.
+    const { journey, read, criteria } = pairOf();
+    assert.deepEqual(afterJourneySetProblems([journey, read]), []);
+    // The journey makes 129 stars with its purchase: what the check after it would read, once one is carried out.
+    let stars = 0;
+    const routes: Routes = {
+      "POST /fixture": (ledger) => {
+        ledger.calls += 1;
+        return json({ ready: "yes" });
+      },
+      "GET /account": (ledger) => account(ledger, `<p data-testid="stars">${stars}</p>`),
+      "POST /purchase": (ledger) => {
+        ledger.balance += 100;
+        ledger.count += 1;
+        stars = 129;
+        return json({ ok: true });
+      },
+    };
+    const { baseUrl, server, ledger } = await app(routes);
+    // What carries a check out is asked for the browser, and the browser for a context, only through these: each counted.
+    let asked = 0;
+    let contexts = 0;
+    const counted = new Proxy(browser, {
+      get(target, name) {
+        if (name === "newContext") return (...given: Parameters<Browser["newContext"]>) => ((contexts += 1), target.newContext(...given));
+        const value = Reflect.get(target, name) as unknown;
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const browserAsked = async () => ((asked += 1), counted);
+    const runId = "77777777-7777-4777-8777-777777777777";
+    try {
+      // The journey: carried out as any check is, with its fixture, in a context of its own.
+      const done = await inTurn(() => carryOutCheck({ browser: browserAsked, baseUrl, runId, binding: journey, criteria }));
+      assert.equal(done.outcome, "verified", JSON.stringify(done));
+      assert.equal(done.observedValue, "100");
+      assert.equal(done.bindingSha256, bindingV2Sha256(journey));
+      assert.deepEqual([asked, contexts, ledger.calls], [1, 1, 1]);
+      assert.equal(ledger.requests.filter((request) => request === "POST /purchase").length, 1);
+      const before = [...ledger.requests];
+
+      // The check after it, in the same run: refused as a binding, before the browser is asked for.
+      const refused = await carryOutCheck({ browser: browserAsked, baseUrl, runId, binding: read, criteria });
+      unverified(refused, "binding-refused");
+      assert.deepEqual(refused.refused, ["it is carried out only after its journey, in its browser"]);
+      assert.equal(refused.bindingId, "pair-read");
+      assert.equal(refused.bindingSha256, bindingV2Sha256(read));
+      assert.deepEqual([refused.stepsDone, refused.writesCounted, refused.requestsSeen, refused.finalReadings.length, refused.contradictionSeen], [0, 0, 0, 0, false]);
+      assert.equal("expected" in refused, false);
+      // Nothing of it reached the application or the browser: no fixture call, no request, no context, no browser asked for.
+      assert.deepEqual([asked, contexts, ledger.calls], [1, 1, 1]);
+      assert.deepEqual(ledger.requests, before);
+      // So too with a browser handed as it is, and with another run's id: the browser is never touched.
+      assert.deepEqual((await carryOutCheck({ browser: counted, baseUrl, runId: "88888888-8888-4888-8888-888888888888", binding: read, criteria })).refused, ["it is carried out only after its journey, in its browser"]);
+      assert.deepEqual([asked, contexts, ledger.calls], [1, 1, 1]);
+      assert.deepEqual(ledger.requests, before);
+      // A check after a journey that is unsound besides is refused for that too, and still for this.
+      const alone = await carryOutCheck({ browser: browserAsked, baseUrl, runId, binding: read, criteria: `${criteria} ` });
+      unverified(alone, "binding-refused");
+      assert.ok(alone.refused!.length > 1 && alone.refused!.at(-1) === "it is carried out only after its journey, in its browser", JSON.stringify(alone.refused));
+      assert.deepEqual([asked, contexts, ledger.calls], [1, 1, 1]);
+      assert.deepEqual(ledger.requests, before);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });
 
 // ---- the locks -----------------------------------------------------------------
@@ -1743,8 +1813,10 @@ test("the runner is called by one part of the engine and by no run directly, and
   assert.deepEqual(kitText.match(/^.*check-rules.*$/gm), ['export { checkProblems, PRECONDITION_BASES, preconditionBases } from "./check-rules.ts";']);
   // That function is the rules' own, takes no runner name, and the runner does not hand it on: it is not one of the runner's exports.
   assert.ok(!exported.includes("preconditionBases") && !exported.includes("PRECONDITION_BASES") && !exported.includes("statedFigures"));
-  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "preconditionBases", "readStrictNumber", "statedFigures"]);
-  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 15, "every export of the rules' file is one this test names");
+  // (And, since the first stage of a check after a journey, the rules of such a check with its journey: `pairProblems`,
+  // pure, which binding-v2.ts asks of a set. It names nothing of the runner's: held above.)
+  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "pairProblems", "preconditionBases", "readStrictNumber", "statedFigures"]);
+  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 16, "every export of the rules' file is one this test names");
   assert.doesNotMatch(kitText, /\/check(\.[cm]?[jt]s)?["'`]/);
   const kitTest = await readFile(path.join(root, "packages", "agent", "test", "remote-approval-kit.test.ts"), "utf8");
   assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitTest)), ["checkProblems"]);

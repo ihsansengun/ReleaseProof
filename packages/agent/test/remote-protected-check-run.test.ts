@@ -24,6 +24,7 @@ import { namespaceCommand } from "../src/remote/isolated.ts";
 import { admitRemoteRun, sha256Hex } from "../src/remote/request.ts";
 import type { RemoteResult } from "../src/remote/result.ts";
 import { RemoteRecording, runRemote, type InventoryNotTaken } from "../src/remote/run.ts";
+import { pairOf } from "./read-after-journey-pair.ts";
 
 const can = namespaceCommand() !== undefined;
 const required = process.env.RELEASEPROOF_REQUIRE_ISOLATION === "1";
@@ -50,9 +51,12 @@ const snapshotOf = (of: { id: string; content: string }) => ({ ...of, sha256: sh
  * A stand-in application. One page shows a loyalty balance, for the run's scenario. Under /journey there is a
  * balance and a count that start at nothing, a page to buy on, and a purchase that adds 100 and counts one: so
  * the first check that makes the journey finds it as approved, and a second finds that a purchase was made before it.
+ * Under /pair there is the same, with stars that the purchase makes 129, and a fixture: for a journey and a check
+ * carried out after it (test/read-after-journey-pair.ts).
  */
 async function app(): Promise<{ baseUrl: string; server: Server; requests: string[] }> {
   const held = { balance: 0, count: 0 };
+  const pair = { balance: 0, count: 0, stars: 0 };
   const requests: string[] = [];
   const server = createServer((request, response) => {
     request.resume();
@@ -66,6 +70,15 @@ async function app(): Promise<{ baseUrl: string; server: Server; requests: strin
       if (key === "POST /journey/purchase") {
         held.balance += 100;
         held.count += 1;
+        return void response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+      }
+      if (key === "POST /pair/fixture") return void response.writeHead(200, { "content-type": "application/json" }).end('{"ready":"yes"}');
+      if (key === "GET /pair/account") return void html(`<p data-testid="balance">${pair.balance}</p><p data-testid="count">${pair.count}</p><p data-testid="stars">${pair.stars}</p>`);
+      if (key === "GET /pair/buy") return void html(`<button onclick="fetch('/pair/purchase', { method: 'POST' })">Buy</button>`);
+      if (key === "POST /pair/purchase") {
+        pair.balance += 100;
+        pair.count += 1;
+        pair.stars = 129;
         return void response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
       }
       response.writeHead(404, { "content-type": "text/plain" }).end("Not found");
@@ -328,6 +341,68 @@ test("an inventory after an approved check's journey is taken in that journey's 
     assert.deepEqual(handed, [{ notTaken: can ? "journey-not-completed" : "browser-not-had" }]);
     assert.equal(timeless(secondOut, again.baseUrl), timeless(plainOut, plain.baseUrl));
     assert.equal(again.requests.filter((request) => request === "GET /journey/account").length, plain.requests.filter((request) => request === "GET /journey/account").length);
+  } finally {
+    for (const server of servers) (server.closeAllConnections(), server.close());
+  }
+});
+
+// ---- a check carried out after an approved journey (stage 1: refused) ----------------------
+
+/** A run of the journey alone, or of the journey and the check after it, against `baseUrl`, signed here. */
+function pairRun(baseUrl: string, now: Date, withRead: boolean) {
+  const made = pairOf({ prefix: "/pair" });
+  const snapshot = snapshotOf({ id: made.snapshotId, content: made.criteria });
+  const raw = { requestVersion: 1, runId: RUN, workspaceId: WORKSPACE, projectId: PROJECT, target: { baseUrl: `${baseUrl}/`, allowedHosts: [new URL(baseUrl).host] }, criteria: [snapshotOf(RULES), snapshot], limits: { maxUsd: 0, maxScenarios: 5, maxMinutes: 10 } };
+  const common = (of: { id: string; sha256: string }) => ({ keyId: KEY_ID, workspaceId: WORKSPACE, projectId: PROJECT, runId: RUN, targetOrigin: new URL(baseUrl).origin, scopeSha256: scopeSha256(raw as never), snapshotId: of.id, snapshotSha256: of.sha256, issuedAt: new Date(now.getTime() - 60_000).toISOString(), expiresAt: new Date(now.getTime() + 3_600_000).toISOString() });
+  const approvals = raw.criteria.map((of) => {
+    const statement = { approvalVersion: 1 as const, ...common(of), approvedBy: of.approvedBy, approvedAt: of.approvedAt };
+    return { ...statement, signature: signed(signedStatement(statement)) };
+  });
+  const bindings = withRead ? [made.journey, made.read] : [made.journey];
+  const statement = { bindingApprovalVersion: 1 as const, ...common(snapshot), bindingFormatVersion: 2, bindingCount: bindings.length, bindingsSha256: bindingsV2Sha256(bindings), approvedBy: "owner-a@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z" };
+  const run = authoriseForExecution(admitRemoteRun(raw, now, { allowLocalTarget: true }), approvals, trusted, { expected: { runId: RUN, workspaceId: WORKSPACE, projectId: PROJECT }, ledger: memoryLedger(), now });
+  const approvedSets = authoriseBindingsOfEitherVersion(run, { statements: [{ ...statement, signature: signed(signedBindingStatement(statement)) }], bindings }, trusted, now);
+  return { run, approvedSets, made };
+}
+
+test("a run handed a signed set of a journey and the check after it carries the journey out as it does alone, and records the check after it refused, with nothing of it asked of the application", { timeout: 480_000 }, async () => {
+  const servers: Server[] = [];
+  try {
+    const outcomes = async (withRead: boolean) => {
+      const stand = await app();
+      servers.push(stand.server);
+      const now = new Date();
+      const { run, approvedSets, made } = pairRun(stand.baseUrl, now, withRead);
+      // The set is the signed set: the check after the journey stands with it.
+      assert.deepEqual(approvedSets.map((set) => set.bindings.map((binding) => binding.id)), [withRead ? ["pair-journey", "pair-read"] : ["pair-journey"]]);
+      const dir = mkdtempSync(path.join(ownTemporary, withRead ? "pair-" : "journey-"));
+      // As the command calls it: the run's own function carries each check out, and nothing stands in for it.
+      await runRemote({ run, recording, outDir: dir, approvedSets });
+      const result = JSON.parse(readFileSync(path.join(dir, "result.json"), "utf8")) as RemoteResult;
+      assert.equal(result.verdictsTrusted, false);
+      assert.equal(result.approvedChecks!.trusted, false);
+      const checks = result.approvedChecks!.checks.map((check) => [check.bindingId, check.bindingSha256, check.outcome, check.reason, check.observedValue]);
+      return { checks, counts: result.approvedChecks!.counts, standing: result.approvedChecks!.standing, requests: stand.requests.filter((request) => request.startsWith("GET /pair/") || request.startsWith("POST /pair/")), made, text: readFileSync(path.join(dir, "result.json"), "utf8") + readFileSync(path.join(dir, "remote-run.json"), "utf8") };
+    };
+    const alone = await outcomes(false);
+    const both = await outcomes(true);
+    const journeyHash = bindingV2Sha256(alone.made.journey);
+    assert.equal(bindingV2Sha256(both.made.journey), journeyHash);
+    // The journey: what it comes to alone, it comes to with the check after it in its set.
+    const journey = can ? ["pair-journey", journeyHash, "verified", undefined, "100"] : ["pair-journey", journeyHash, "unverified", "browser-not-had", undefined];
+    assert.deepEqual(alone.checks, [journey]);
+    // The check after it: refused as a binding, whether or not the browser could be had, for it is never asked for.
+    assert.deepEqual(both.checks, [journey, ["pair-read", bindingV2Sha256(both.made.read), "unverified", "binding-refused", undefined]]);
+    assert.deepEqual(both.counts, can ? { total: 2, verified: 1, failed: 0, unverified: 1 } : { total: 2, verified: 0, failed: 0, unverified: 2 });
+    assert.equal(both.standing, "unverified");
+    // What the application was asked is the journey's alone, request for request: its fixture once, its purchase
+    // once, its pages as often; nothing for the check after it.
+    assert.deepEqual(both.requests, alone.requests);
+    if (can) {
+      assert.equal(both.requests.filter((request) => request === "POST /pair/fixture").length, 1);
+      assert.equal(both.requests.filter((request) => request === "POST /pair/purchase").length, 1);
+    } else assert.deepEqual(both.requests, []);
+    assert.doesNotMatch(both.text, /"(trusted|verdictsTrusted)":\s*true/);
   } finally {
     for (const server of servers) (server.closeAllConnections(), server.close());
   }
