@@ -497,8 +497,9 @@ export const CHECK_LIMITS = {
   /** After a page is left with its script on, how long what it sent on being left is given to be told of. */
   leftMs: 250,
   /**
-   * Before the engine closes a page: how long the page is given to finish loading, and how long it is then left
-   * once it has (see `settled`). A page that has not finished loading in the first is closed as it is.
+   * Before the engine closes a page behind tickets: how long the page is given to finish loading, and how long it
+   * is then left once it has, whenever in the first that was (see `settled`). A page that has not finished loading
+   * in the first is closed as it is.
    */
   loadingMs: 2_000,
   loadedMs: 250,
@@ -1568,25 +1569,27 @@ async function closeByEngine(watch: Watch, page: Page): Promise<void> {
     return true;
   })().catch(() => false);
   if (!(await Promise.race([off, sleep(CHECK_LIMITS.leaveMs).then(() => false)])) && !page.isClosed()) watch.wrong ??= "page-not-at-rest";
-  // With its script off: not while it is still loading, nor just after (see `settled`).
-  await settled(watch, page);
   await page.close().catch(() => {});
 }
 
 /**
- * Before the engine closes a page: waits until the page has finished loading, no longer than `loadingMs`, and
- * until `loadedMs` have passed since it did. A request that sets out as a page is closed can be let go by the
- * browser without the engine's mark (see `Watch.held`): what the page's document still asks for while it loads,
- * and what the browser asks for by itself once a page has loaded, its icon, which the browser library shows to
- * nobody. Refused where the engine's mark is read, such a request costs the check its verdict for something nobody
- * meant to send. A page that does not finish loading in that time is closed as it is; and what is let go all the
- * same is still refused and counted.
+ * Before the engine closes a page behind tickets: waits until the page has finished loading, no longer than
+ * `loadingMs`, and then until `loadedMs` have passed since it did (so no longer than the two together). A request
+ * that sets out as a page is being closed can get out without the engine's mark, and is then refused where the mark
+ * is read: the check loses its verdict for something nobody meant to send. Two such requests are known.
+ * - One the page's document or script asks for, which the browser library passes over once it has been told to
+ *   close the page, and which the browser then lets go unmarked (see `Watch.held`). While a page loads, its
+ *   document still asks for things.
+ * - The page's icon, which the browser asks for by itself just after a page has loaded. The browser library stops
+ *   it itself while the page is open, and shows it to nobody. One that sets out as the page is being closed gets
+ *   out.
+ * A page that does not finish loading in that time is closed as it is; and what gets out all the same is still
+ * refused and counted.
  */
 async function settled(watch: Watch, page: Page): Promise<void> {
-  const until = now() + CHECK_LIMITS.loadingMs;
   if (!(await page.waitForLoadState("load", { timeout: CHECK_LIMITS.loadingMs }).then(() => true, () => false))) return;
   // (Told of as loaded before the engine heard of it: taken to have loaded now.)
-  const left = Math.min((watch.loaded.get(page) ?? now()) + CHECK_LIMITS.loadedMs, until) - now();
+  const left = (watch.loaded.get(page) ?? now()) + CHECK_LIMITS.loadedMs - now();
   if (left > 0) await sleep(left);
 }
 
