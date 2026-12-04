@@ -28,8 +28,10 @@ import { sha256Hex } from "../remote/request.ts";
 export const PAID_DRAFTING_CEILINGS = Object.freeze({ maxUsdPerRun: 1, maxUsdTotal: 2, maxRuns: 2 });
 
 /**
- * The words the owner writes into the file, as they are: that it is their decision. The wording was decided by the
- * owner on 4 December 2026 (recorded in docs/MISSION.md and RPAI-32). It must not be changed without the owner.
+ * The words the owner writes into the file, as they are: that it is their decision. On 4 December 2026 the owner
+ * decided that the statement "explicitly cover the setup fingerprints and the exact model requests, including
+ * permitted repair attempts" (docs/MISSION.md's decision record; RPAI-32); these words carry that out, and are shown
+ * to the owner in the pull request that sets them. They must not be changed without the owner.
  */
 export const OWNER_STATEMENT = "I, the owner, approve paid model calls to draft checks, for exactly this model, target, criteria text, inventory, setups and budget, and for exactly the model requests whose fingerprints this file holds: the first request, and the one permitted repair request after it.";
 
