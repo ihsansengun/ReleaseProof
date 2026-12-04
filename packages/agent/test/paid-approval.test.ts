@@ -749,6 +749,21 @@ test("the sending process is started with nothing but its own script, no environ
   assert.match(transport, /child\.stdin\.end\(JSON\.stringify\(request\)\)/);
 });
 
+test("the sending process is started the same whatever options the engine's own Node was started with: a key log, a proxy, a configuration file of Node's", inDirectory((directory) => {
+  const first = firstAskOf(MODEL, input)!;
+  // A request it will not send even when started right: so nothing here can reach the API.
+  const unapproved = { key: "test-key-not-real", body: `${first.body} `, heldTo: { firstAskSha256: first.sha256 } };
+  const keys = path.join(directory, "keys.log");
+  const config = path.join(directory, "node.config.json");
+  writeFileSync(config, JSON.stringify({ nodeOptions: { "tls-keylog": path.join(directory, "keys-from-config.log") } }));
+  const script = `import { isolatedTransport } from ${JSON.stringify(path.join(SRC, "draft", "paid-request", "transport.ts"))};
+isolatedTransport(${JSON.stringify(unapproved)}).then(() => console.log("sent"), (error) => console.log(JSON.stringify(error.message)));`;
+  const { NODE_OPTIONS: _left, ...environment } = process.env;
+  const engine = spawnSync(process.execPath, [`--tls-keylog=${keys}`, "--use-env-proxy", "--use-openssl-ca", `--experimental-config-file=${config}`, "--import", "tsx", "--input-type=module", "-e", script], { encoding: "utf8", cwd: path.join(here, ".."), timeout: 60_000, env: { ...environment, HTTPS_PROXY: "http://127.0.0.1:9", SSLKEYLOGFILE: keys } });
+  // The sending process found itself started as it should be, and refused the request for its body alone.
+  assert.equal(engine.stdout.trim(), JSON.stringify(NOT_SENT.body), engine.stderr);
+}));
+
 test("the sending process writes exactly the bytes held to the fingerprint, only once it is connected and has said it is sending; and passes the answer back as it came", async () => {
   const first = firstAskOf(MODEL, input)!;
   const request = { key: "test-key-not-real", body: first.body, heldTo: { firstAskSha256: first.sha256 } };
