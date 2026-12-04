@@ -1,6 +1,8 @@
 // The stricter filter of pages read signed in (the owner's decision D1, 4 December 2026): what a model is shown of
 // them, and that a model's proposal can name nothing else.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { modelInputOf } from "../src/draft/model-proposer.ts";
 import { afterJourneyNote, draftChecks, type DraftInput, type DraftSet, type Proposer } from "../src/draft/propose.ts";
@@ -50,7 +52,9 @@ test("the words of the criteria text are the only words shown, compared in one f
 });
 
 test("a test id is shown only in its validated shape; a role only from the list, and named only with words of the criteria text", () => {
-  for (const value of ["purchase-points-credited", "checkoutPay", "points_total", "a", "points-wool-throw-blanket", "latest-order-quantity-wool-throw-blanket"]) assert.ok(shownLocator(testid(value), WORDS), value);
+  for (const value of ["purchase-points-credited", "points_total", "a", "points-wool-throw-blanket", "latest-order-quantity-wool-throw-blanket", "latestOrderLineCount"]) assert.ok(shownLocator(testid(value), WORDS), value);
+  // Words of an interface that are not the shop's own test-id words are withheld too: the list is the shop's, no more.
+  for (const value of ["checkoutPay", "account-email", "order-row", "gift-code", "price", "user-name", "save-page-link"]) assert.ok(!shownLocator(testid(value), WORDS), value);
   // Every word of a test id must be one of the criteria text's or of the fixed list: never a name, an email, an address or a token.
   assert.deepEqual(testIdWords("latestOrder-line_count"), ["latest", "order", "line", "count"]);
   for (const value of ["customer-jane-doe", "edNgExampleTest", "addr-london-baker-street", "abcdefghijklmnopqrstuvwxyzabcdef", "xKqPzWvRtYuMnBvCxZq", "order-ed"]) assert.ok(!shownLocator(testid(value), WORDS), value);
@@ -64,6 +68,18 @@ test("a test id is shown only in its validated shape; a role only from the list,
   // A name is shown only as written in one form: nothing rides on how it is spelt. (Mixed case is still a spelling the page gave.)
   for (const name of ["\u{1D416}\u{1D428}\u{1D428}\u{1D425} Throw", "\uFF37\uFF4F\uFF4F\uFF4C Throw", "Wo\u043El Throw", "Woo\u0301l Throw", "Wool\u200B Throw"]) assert.ok(!shownLocator(role(name, "link"), WORDS), name);
   assert.ok(SHOWN_ROLES.includes("button") && !SHOWN_ROLES.includes("img") && !SHOWN_ROLES.includes("generic"));
+});
+
+test("the words a test id may be made of besides the criteria text's are exactly the words of the synthetic shop's own test ids, no more and no fewer", () => {
+  // Every data-testid the shop's pages write, as a literal or as the literal part of one built from a product's name.
+  const app = path.join(import.meta.dirname, "..", "..", "..", "apps", "shop", "app");
+  const pages = readdirSync(app, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".tsx"));
+  const ids = pages.flatMap((name) => [...readFileSync(path.join(app, name), "utf8").matchAll(/data-testid=(?:"([^"]+)"|\{`([^`$]+)-\$\{slug\([a-z.]+\)\}`\})/g)].map((found) => found[1] ?? found[2]!));
+  assert.ok(ids.length >= 13, ids.join(" "));
+  // Each test id the shop writes is accounted for by the pattern above: none is written otherwise.
+  const written = pages.reduce((count, name) => count + (readFileSync(path.join(app, name), "utf8").match(/data-testid=/g) ?? []).length, 0);
+  assert.equal(ids.length, written);
+  assert.deepEqual([...TEST_ID_WORDS].sort(), [...new Set(ids.flatMap(testIdWords))].sort());
 });
 
 test("of an inventory read signed in, the model is shown test ids, roles named in criteria words, and criteria words only; the rest is neither described nor counted", () => {
@@ -80,15 +96,14 @@ test("of an inventory read signed in, the model is shown test ids, roles named i
         title: "points",
         elements: [
           { locator: role("Wool Throw Blanket", "link"), kind: "link", nearbyText: "wool throw blanket order" },
-          { locator: testid("account-email"), kind: "text", nearbyText: "" },
           { locator: testid("purchase-points-credited"), kind: "number", nearbyText: "points order" },
         ],
       },
-      { path: "page-2", title: "", elements: [{ locator: testid("checkoutPay"), kind: "button", nearbyText: "order" }] },
+      { path: "page-2", title: "", elements: [] },
     ],
   });
   // Nothing of the customer, the session or the page's other words is in it.
-  for (const shown of ["Ed", "Ng", "ed.ng", "example", "Signed", "Pay now", "Proceed", "Password", "credited for", "account and", "Complete"]) assert.ok(!sent.text.includes(shown), shown);
+  for (const shown of ["Ed", "Ng", "ed.ng", "example", "Signed", "Pay now", "Proceed", "Password", "credited for", "account and", "Complete", "email", "checkoutPay"]) assert.ok(!sent.text.includes(shown), shown);
   assert.ok(!sent.text.includes("localhost") && !sent.text.includes(JOURNEY.runId) && !sent.text.includes(JOURNEY.bindingId));
   // An inventory read signed out is shown as before: not by this filter.
   const before = JSON.parse(modelInputOf(inputOf(signedOut))!.text) as Record<string, unknown>;

@@ -55,25 +55,16 @@ export const SHOWN_ROLES: readonly string[] = Object.freeze([
 const TEST_ID = /^(?=.{1,64}$)[A-Za-z]{1,32}(?:[-_][A-Za-z]{1,32}){0,7}$/;
 
 /**
- * Words of an application's interface that a test id may be made of besides the criteria text's own: generic words
- * of controls, of a shop and of an account, and never a word a customer's details would be made of. A test id is
- * shown only if every word of it (split at "-", "_" and where a lower-case letter meets a capital) is one of these or
- * a word of the criteria text. The list only narrows what is shown: a test id built from a name, an email, an address
- * or a token is withheld. Changing it widens or narrows what a model is shown, so it is the owner's to review.
+ * The words a test id may be made of besides the criteria text's own: exactly the words of the approved synthetic
+ * shop's own test ids (apps/shop), and nothing else. A test proves the two are the same set, so the list can neither
+ * grow nor drift without its being seen. A test id is shown only if every word of it (split at "-", "_" and where a
+ * lower-case letter meets a capital) is one of these or a word of the criteria text, so a test id built from a name,
+ * an email, an address or a token is withheld. The list is the owner's to approve (4 December 2026: "Prefer a
+ * narrowly defined, validated vocabulary"); another application's words need the owner's approval first.
  */
 export const TEST_ID_WORDS: ReadonlySet<string> = new Set([
-  // Controls and pages.
-  "add", "apply", "back", "button", "cancel", "close", "confirm", "continue", "delete", "done", "edit", "field", "form",
-  "header", "footer", "link", "list", "menu", "message", "next", "open", "page", "previous", "remove", "row", "save",
-  "search", "section", "submit", "summary", "title", "update", "view",
-  // An account.
-  "account", "email", "login", "logout", "name", "password", "profile", "sign", "signin", "signout", "status", "user",
-  // A shop.
-  "amount", "balance", "basket", "bonus", "buy", "cart", "checkout", "code", "count", "coupon", "credit", "credited",
-  "currency", "date", "delivery", "discount", "earned", "gift", "history", "item", "items", "last", "latest", "line",
-  "lines", "loyalty", "new", "number", "order", "orders", "paid", "pay", "payment", "place", "points", "potential",
-  "price", "product", "products", "promo", "purchase", "quantity", "receipt", "reward", "rewards", "shipping",
-  "subtotal", "tax", "tier", "total", "value", "welcome",
+  "balance", "bonus", "cart", "count", "credited", "latest", "line", "loyalty", "order", "orders", "paid", "points",
+  "potential", "purchase", "quantity", "subtotal", "total", "welcome",
 ]);
 
 /** The words of a test id, lower-cased: split at "-", "_" and where a lower-case letter meets a capital. */
