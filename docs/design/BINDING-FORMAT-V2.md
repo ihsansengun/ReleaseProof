@@ -104,10 +104,55 @@ Binding (version 2): every field of version 1, and
                          after it has loaded, in whole seconds, 1 to 60
   templateVersion        which wording of the interpretation was rendered
   interpretationSha256   the hash of the exact text shown to the approver
+  after                  OPTIONAL, only on a check carried out after an
+                         approved journey: bindingId, bindingSha256 (the
+                         journey's binding, of the same set) and affirmed:
+                         "journey-establishes-state"
 ```
 
-Nothing is optional and nothing has a default. A version 2 binding without
-one of these fields is malformed.
+Nothing has a default, and nothing is optional but `after`. A version 2
+binding without one of the other fields is malformed.
+
+**`after` (since 4 December 2026; the design of a read after an approved
+journey, Option F, stage 1).** A binding with `after` is a check carried out
+only after the named journey, in the browser that journey ran in. The field
+is strict: those three members and nothing else. It is hashed as one member
+more, the last, `["after", bindingId, bindingSha256, affirmed]`, so that a
+binding without it is encoded and hashed exactly as before the field
+existed, and no binding without it is encoded as one with it. Its text gains
+a section, AFTER A JOURNEY (between STEPS and SETUP), that names the journey
+by its id and its binding's full hash and carries the approver's word about
+the association; its SETUP says it has none of its own. The words of that
+affirmation are handed out by `wordsAsked` as `association`, only for such a
+binding.
+
+`TEMPLATE_VERSION` stays 1: the new words are rendered only for a binding
+with `after`, which every earlier engine and approval kit refuses by its
+shape, so no text an earlier engine could render changes. A test pins every
+file of vectors to its bytes (test/remote-read-after-journey.test.ts).
+
+The rules, each refused and never repaired:
+
+- *Of the check by itself* (`bindingV2Problems`): a fresh-browser setup
+  only; steps that open and see, nothing that types or presses; no
+  background request; an error answer tolerated only for `GET` or `HEAD`;
+  it does not name itself. The rule that every binding sees a value before
+  its observation holds for it too, until the owner decides otherwise.
+- *Of the set* (`afterJourneySetProblems`, asked by the check of the signed
+  statements once a set's hash is found to be the one signed, and again where
+  a run holds its sets): the journey is a binding of the same set at the hash
+  named; it is no check after a journey itself; it has a fixture, a write
+  after its first `see`, and the check's language and time zone; the two pass
+  `pairProblems` (check-rules.ts: the check's reading is seen by the journey
+  with another value at its last sight before the journey's write, and not
+  after it; neither's value is a condition of the other, in any unit; the
+  journey types none of the values the check reads; the check does not see the
+  place of the journey's observation); and no more than one check names one
+  journey. A set that breaks one is refused with its statement.
+- *At run time*: the check runner carries none out yet. It refuses every
+  binding with `after`, `unverified` `binding-refused`, before the browser is
+  asked for, so nothing of it is asked of the application. Its journey is
+  carried out as any check is.
 
 ### Comparison
 
@@ -715,6 +760,11 @@ questions to the customer in groups. For bindings that means:
     approval: every new field is approved afresh.
 - **The request format and the criteria approval are not touched.** A run
   with no binding statement runs as today.
+- **`after`** is refused by every engine and approval kit built before it, as
+  a key it does not know: a check carried out after a journey is never taken
+  for one to be carried out by itself. The kits built before it are kept as
+  their exact bytes in test/vectors/kits-without-after/, and a test holds that
+  each refuses one.
 - **The result format** gains the new reasons below only with the result
   format version that stage 6 of RPAI-33 introduces. Until then no result
   of a run carries them. (The runner's own record of a check does. Since
