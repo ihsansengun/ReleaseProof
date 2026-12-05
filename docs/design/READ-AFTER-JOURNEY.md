@@ -836,7 +836,7 @@ that refusal.
   the journey see the read's place after its write. The first counts one comparison twice; the second can only make
   the read Unverified, never verified or failed on its own account. Neither is trusted; the dashboard shows both
   readings' places side by side when it asks for the association (stage 4, dashboard #63:
-  `src/lib/bindings/after-journey.ts`).
+  `src/lib/bindings/after-journey.ts`, shown by the approval form).
 - A draft that breaks a rule of a read and its journey is not handed back (h), so a model that chose wrongly is not
   told: the read it might have drafted instead is not drafted in that run. The draft and the reasons are in the set
   file; the command's output gives only a count of what was not kept, and the dashboard does not read `rejected`, so
