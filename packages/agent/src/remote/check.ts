@@ -1281,10 +1281,11 @@ export function recordLeftAtRest(made: CheckRecord): boolean {
  * settled: the element may have gone; nor is a value the hold found moving. A hold that was started (`holdStarted`)
  * and has not both its readings in the record stopped before it read twice, and is not settled either: a hold that
  * stops records only its reason. Asking the hold only where it was taken can only keep a check after the journey
- * from being carried out, never let one through. Pure: it reads the record, and whether a hold was started, and
- * nothing else. Exported for its tests only.
+ * from being carried out, never let one through. `holdStarted` has no default, so that no caller can leave the
+ * hold out by forgetting it. Pure: it reads the record, and whether a hold was started, and nothing else. Exported
+ * for its tests only.
  */
-export function readingsSettled(made: CheckRecord, readings: number, holdStarted = false): boolean {
+export function readingsSettled(made: CheckRecord, readings: number, holdStarted: boolean): boolean {
   if (made.reason === "not-drawn-in-time" || made.finalReadings.some((reading) => reading.problem === "not-drawn-in-time")) return false;
   const scheduled = made.finalReadings.slice(0, readings);
   const [before, last] = [scheduled[readings - 2], scheduled[readings - 1]];

@@ -154,8 +154,15 @@ export type BindingBody = Omit<Binding, "formatVersion"> & { formatVersion: numb
  * What is wrong with a binding beyond its shape, as far as that can be told
  * without the criteria text and without a browser. A binding with any of these
  * is refused, never repaired.
+ *
+ * `afterJourney` says that the binding is carried out only after an approved journey, in the browser that journey
+ * ran in (a binding of format version 2 with `after`: binding-v2.ts says what holds it to that journey). Such a
+ * binding is not asked for a `see` of its own: its condition is that journey's, every condition of which is
+ * observed to hold in the run before it starts (the owner's decision D1, 5 December 2026,
+ * docs/design/READ-AFTER-JOURNEY.md). A `see` of its own, where it has one, is held to every rule here. Every other
+ * binding is asked for one, as it always was.
  */
-export function bindingProblems(binding: BindingBody): string[] {
+export function bindingProblems(binding: BindingBody, options: { afterJourney?: boolean } = {}): string[] {
   const problems: string[] = [];
   // Text is taken as written. A text in another Unicode form than NFC could be made to look like one that is approved.
   const texts: string[] = [];
@@ -165,8 +172,9 @@ export function bindingProblems(binding: BindingBody): string[] {
   });
   if (texts.some((text) => LONE_SURROGATE.test(text))) problems.push("it holds text that is not well-formed Unicode");
   else if (texts.some((text) => text !== text.normalize("NFC"))) problems.push("it holds text that is not in Unicode NFC");
-  // Condition binding is mandatory: besides the final observation, something must be seen on the way.
-  if (!binding.steps.some((step) => step.kind === "see")) problems.push("it has no condition: no step sees a value before the final observation");
+  // Condition binding is mandatory: besides the final observation, something must be seen on the way. Of a check
+  // carried out after an approved journey, the journey's conditions are that (D1): it need see nothing of its own.
+  if (options.afterJourney !== true && !binding.steps.some((step) => step.kind === "see")) problems.push("it has no condition: no step sees a value before the final observation");
   if (binding.setup.kind === "fixture" && !binding.setup.body.includes(FIXTURE_KEY_PLACEHOLDER)) {
     problems.push(`its fixture body has no ${FIXTURE_KEY_PLACEHOLDER}, so two runs would share what the fixture makes`);
   }

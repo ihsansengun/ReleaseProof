@@ -1,0 +1,932 @@
+{
+  "templateVersion": 1,
+  "safeguardVersion": 1,
+  "criteria": "100 is the value shown when the journey is done.\n\n129 is the value read after the journey.\n\n129 is the value read if the journey is done.\n",
+  "vectors": [
+    {
+      "name": "the journey: a fixture, conditions seen, a write, and its own observation",
+      "binding": {
+        "formatVersion": 2,
+        "id": "pair-journey",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 0,
+          "end": 48
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fixture",
+          "method": "POST",
+          "path": "/fixture",
+          "body": "{\"key\":\"{{key}}\"}"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "balance"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "stars"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "0"
+            }
+          },
+          {
+            "kind": "open",
+            "path": "/buy"
+          },
+          {
+            "kind": "act",
+            "path": "/buy",
+            "locator": {
+              "by": "role",
+              "role": "button",
+              "name": "Buy"
+            },
+            "expects": {
+              "write": "one",
+              "method": "POST",
+              "path": "/purchase"
+            }
+          },
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "100"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "fa8c2fa8e5a2d331a9e8c73ebbbfe534b0a862e646e0a55733e12147dc20cc31"
+      },
+      "bindingSha256": "84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7",
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck pair-journey, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 0 to 48 of the criteria text:\n> 100 is the value shown when the journey is done.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n(none)\nThe nearest lines with text below those, as far as they run together:\n> 129 is the value read after the journey.\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 100 (a plain number with no unit, written without decimals; on the page it reads 100, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 100\nand what stands after it:\n>  is the value shown when the journey is done.\n  in escaped form: \" is the value shown when the journey is done.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 6: before the check goes on,\nthe page at /account, in\nthe element with this test id:\n> count\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\nStep 2 of 6: before the check goes on,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\nStep 3 of 6: before the check goes on,\nthe page at /account, in\nthe element with this test id:\n> stars\nmust show exactly 0 (a plain number with no unit, written without decimals; on the page it reads 0, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\nStep 4 of 6: open the page at /buy.\nStep 5 of 6: on the page at /buy, press\nthe element with the role button and this name:\n> Buy\nIt must send exactly one write: POST /purchase.\nStep 6 of 6: before the check goes on,\nthe page at /account, in\nthe element with this test id:\n> count\nmust show exactly 1 (a plain number with no unit, written without decimals; on the page it reads 1, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nSETUP\nA new browser with nothing stored. Before the steps, the engine sends POST /fixture with this body, with a key of its own for the run where {{key}} stands:\n  in escaped form: \"{\\\"key\\\":\\\"{{key}}\\\"}\"\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "fa8c2fa8e5a2d331a9e8c73ebbbfe534b0a862e646e0a55733e12147dc20cc31"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 100. It does not say at least 100, at most 100, about 100, or that something changes by 100, or that it is 100 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 100 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 100 an amount per something or added to something: 100 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 100; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        }
+      },
+      "problems": {
+        "binding": [],
+        "format": [],
+        "check": []
+      }
+    },
+    {
+      "name": "a read with a see of its own",
+      "binding": {
+        "formatVersion": 2,
+        "id": "pair-read",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 50,
+          "end": 90
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "stars"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "129"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "8cedad0aca8b3f049258c6ce80abbb18852b02bd8d3fd614e61d37437f8db485",
+        "after": {
+          "bindingId": "pair-journey",
+          "bindingSha256": "84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7",
+          "affirmed": "journey-establishes-state"
+        }
+      },
+      "bindingSha256": "e71d4519d818e1ad10debec8ed9d04869905eefc3e434fe02e38c86847d178a5",
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck pair-read, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 50 to 90 of the criteria text:\n> 129 is the value read after the journey.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> 100 is the value shown when the journey is done.\nThe nearest lines with text below those, as far as they run together:\n> 129 is the value read if the journey is done.\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> stars\nmust show exactly 129 (a plain number with no unit, written without decimals; on the page it reads 129, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 129\nand what stands after it:\n>  is the value read after the journey.\n  in escaped form: \" is the value read after the journey.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /account, in\nthe element with this test id:\n> count\nmust show exactly 1 (a plain number with no unit, written without decimals; on the page it reads 1, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nAFTER A JOURNEY\nThis check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check pair-journey (binding 84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.\nIt is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.\n(journey-establishes-state)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.\n\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that neither the steps of the journey named above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "8cedad0aca8b3f049258c6ce80abbb18852b02bd8d3fd614e61d37437f8db485"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that neither the steps of the journey named above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 129 an amount per something or added to something: 129 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of the journey named above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 129; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        },
+        "association": {
+          "code": "journey-establishes-state",
+          "words": "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified."
+        }
+      },
+      "problems": {
+        "binding": [],
+        "format": [],
+        "check": []
+      },
+      "withJourney": {
+        "pair": [],
+        "set": []
+      }
+    },
+    {
+      "name": "a read that sees nothing of its own (D1)",
+      "binding": {
+        "formatVersion": 2,
+        "id": "pair-read",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 50,
+          "end": 90
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/account"
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "stars"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "129"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "7b629b5e5cb316cc05dbaf5374823c417c431a8253e13b3f9b50399e2e21d851",
+        "after": {
+          "bindingId": "pair-journey",
+          "bindingSha256": "84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7",
+          "affirmed": "journey-establishes-state"
+        }
+      },
+      "bindingSha256": "b49cbbb2e2ba7a7a2e7f20b7fc571b7ef132ccd96bc04308a59a198b72dec3b1",
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck pair-read, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 50 to 90 of the criteria text:\n> 129 is the value read after the journey.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> 100 is the value shown when the journey is done.\nThe nearest lines with text below those, as far as they run together:\n> 129 is the value read if the journey is done.\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> stars\nmust show exactly 129 (a plain number with no unit, written without decimals; on the page it reads 129, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 129\nand what stands after it:\n>  is the value read after the journey.\n  in escaped form: \" is the value read after the journey.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: open the page at /account.\n\nAFTER A JOURNEY\nThis check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check pair-journey (binding 84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.\nThis check sees no value of its own before it reads: the conditions it rests on are the journey's, each seen to hold in this run before this check starts.\nIt is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.\n(journey-establishes-state)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.\n\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "7b629b5e5cb316cc05dbaf5374823c417c431a8253e13b3f9b50399e2e21d851"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 129 an amount per something or added to something: 129 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of the journey named above make the marked condition true: this check's own steps (shown) only open pages. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 129; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        },
+        "association": {
+          "code": "journey-establishes-state",
+          "words": "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified."
+        }
+      },
+      "problems": {
+        "binding": [],
+        "format": [],
+        "check": []
+      },
+      "withJourney": {
+        "pair": [],
+        "set": []
+      }
+    },
+    {
+      "name": "a read that sees nothing of its own, of a quote that names a condition",
+      "binding": {
+        "formatVersion": 2,
+        "id": "pair-read",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 92,
+          "end": 137
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/account"
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "stars"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "129"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [
+          {
+            "code": "condition-established",
+            "start": 114,
+            "end": 116
+          }
+        ],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "883fd69882972dee1473462ad4a9b17f44103f492d386aac659936157f29a8d7",
+        "after": {
+          "bindingId": "pair-journey",
+          "bindingSha256": "84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7",
+          "affirmed": "journey-establishes-state"
+        }
+      },
+      "bindingSha256": "c975c1aab5e34f3bb66db903e0306f76e849434429269b3e3dbe0b1c998aab85",
+      "questions": {
+        "ok": true,
+        "questions": [
+          {
+            "code": "condition-established",
+            "start": 114,
+            "end": 116
+          }
+        ]
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck pair-read, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 92 to 137 of the criteria text:\n> 129 is the value read if the journey is done.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> 129 is the value read after the journey.\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> stars\nmust show exactly 129 (a plain number with no unit, written without decimals; on the page it reads 129, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 129\nand what stands after it:\n>  is the value read if the journey is done.\n  in escaped form: \" is the value read if the journey is done.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: open the page at /account.\n\nAFTER A JOURNEY\nThis check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check pair-journey (binding 84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.\nThis check sees no value of its own before it reads: the conditions it rests on are the journey's, each seen to hold in this run before this check starts.\nIt is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.\n(journey-establishes-state)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.\n\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nQuestion 1 of 1 (condition-established): The steps of the journey named above make the marked condition true: this check's own steps (shown) only open pages. If they do not, a correct page can be reported as failed.\nThe marked text, characters 114 to 116 of the criteria text:\n> if\n",
+        "sha256": "883fd69882972dee1473462ad4a9b17f44103f492d386aac659936157f29a8d7"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 129 an amount per something or added to something: 129 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of the journey named above make the marked condition true: this check's own steps (shown) only open pages. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 129; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        },
+        "association": {
+          "code": "journey-establishes-state",
+          "words": "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified."
+        }
+      },
+      "problems": {
+        "binding": [],
+        "format": [],
+        "check": []
+      },
+      "withJourney": {
+        "pair": [],
+        "set": []
+      }
+    },
+    {
+      "name": "a read with a see of its own, of a quote that names a condition",
+      "binding": {
+        "formatVersion": 2,
+        "id": "pair-read",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 92,
+          "end": 137
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "see",
+            "reading": {
+              "path": "/account",
+              "locator": {
+                "by": "testid",
+                "value": "count"
+              },
+              "valueKind": "number",
+              "unit": "plain"
+            },
+            "expected": {
+              "from": "literal",
+              "value": "1"
+            }
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "stars"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "129"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [
+          {
+            "code": "condition-established",
+            "start": 114,
+            "end": 116
+          }
+        ],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "b0e05b6a7d65240123d6a6433e746210d0c5a88896fc864626d317df40473dd6",
+        "after": {
+          "bindingId": "pair-journey",
+          "bindingSha256": "84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7",
+          "affirmed": "journey-establishes-state"
+        }
+      },
+      "bindingSha256": "c581328b0d47b24f575c5e463f711ad35d8128d9487f8049106d8a7c757813a7",
+      "questions": {
+        "ok": true,
+        "questions": [
+          {
+            "code": "condition-established",
+            "start": 114,
+            "end": 116
+          }
+        ]
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck pair-read, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 92 to 137 of the criteria text:\n> 129 is the value read if the journey is done.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> 129 is the value read after the journey.\nThe nearest lines with text below those, as far as they run together:\n(none)\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> stars\nmust show exactly 129 (a plain number with no unit, written without decimals; on the page it reads 129, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 129\nand what stands after it:\n>  is the value read if the journey is done.\n  in escaped form: \" is the value read if the journey is done.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: before the check goes on,\nthe page at /account, in\nthe element with this test id:\n> count\nmust show exactly 1 (a plain number with no unit, written without decimals; on the page it reads 1, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nThis value is not from the criteria text.\nIf it does not, the check says nothing about the requirement: that is never a failure.\n\nAFTER A JOURNEY\nThis check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check pair-journey (binding 84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.\nIt is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.\n(journey-establishes-state)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.\n\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that neither the steps of the journey named above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nQuestion 1 of 1 (condition-established): The steps of the journey named above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.\nThe marked text, characters 114 to 116 of the criteria text:\n> if\n",
+        "sha256": "b0e05b6a7d65240123d6a6433e746210d0c5a88896fc864626d317df40473dd6"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that neither the steps of the journey named above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 129 an amount per something or added to something: 129 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of the journey named above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 129; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        },
+        "association": {
+          "code": "journey-establishes-state",
+          "words": "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified."
+        }
+      },
+      "problems": {
+        "binding": [],
+        "format": [],
+        "check": []
+      },
+      "withJourney": {
+        "pair": [],
+        "set": []
+      }
+    },
+    {
+      "name": "refused: a check not carried out after a journey that sees nothing",
+      "binding": {
+        "formatVersion": 2,
+        "id": "plain-read",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 50,
+          "end": 90
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/account"
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "stars"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "129"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "fb54044f115d535cba08e40b6532582407c4f9ea152248a7e79dc3592f045347"
+      },
+      "bindingSha256": "d281ef7fe4361f21aec95417b76546b820fb5f847367df0d6ec8551576795d7d",
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck plain-read, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 50 to 90 of the criteria text:\n> 129 is the value read after the journey.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> 100 is the value shown when the journey is done.\nThe nearest lines with text below those, as far as they run together:\n> 129 is the value read if the journey is done.\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> stars\nmust show exactly 129 (a plain number with no unit, written without decimals; on the page it reads 129, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 129\nand what stands after it:\n>  is the value read after the journey.\n  in escaped form: \" is the value read after the journey.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: open the page at /account.\n\nSETUP\nA new browser with nothing stored. Nothing is sent to the application before the steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "fb54044f115d535cba08e40b6532582407c4f9ea152248a7e79dc3592f045347"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps do not make true. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 129 an amount per something or added to something: 129 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of this check (shown) make the marked condition true. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 129; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        }
+      },
+      "problems": {
+        "binding": [
+          "it has no condition: no step sees a value before the final observation"
+        ],
+        "format": [
+          "it has no condition: no step sees a value before the final observation"
+        ],
+        "check": [
+          "it has no condition: no step sees a value before the final observation"
+        ]
+      }
+    },
+    {
+      "name": "refused with its journey: a read that sees nothing, of the journey's own place",
+      "binding": {
+        "formatVersion": 2,
+        "id": "pair-read",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 50,
+          "end": 90
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/account"
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "balance"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "129"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "f2b50d0ba52c8a2e7666a762283a2d2c171f595fa83938cb422d11b249c3312f",
+        "after": {
+          "bindingId": "pair-journey",
+          "bindingSha256": "84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7",
+          "affirmed": "journey-establishes-state"
+        }
+      },
+      "bindingSha256": "3e57898e358f08d7d9deba3817dbc462ef073cc5ff7a35cb20e46f23789bc3db",
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck pair-read, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 50 to 90 of the criteria text:\n> 129 is the value read after the journey.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> 100 is the value shown when the journey is done.\nThe nearest lines with text below those, as far as they run together:\n> 129 is the value read if the journey is done.\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> balance\nmust show exactly 129 (a plain number with no unit, written without decimals; on the page it reads 129, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 129\nand what stands after it:\n>  is the value read after the journey.\n  in escaped form: \" is the value read after the journey.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: open the page at /account.\n\nAFTER A JOURNEY\nThis check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check pair-journey (binding 84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.\nThis check sees no value of its own before it reads: the conditions it rests on are the journey's, each seen to hold in this run before this check starts.\nIt is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.\n(journey-establishes-state)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.\n\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "f2b50d0ba52c8a2e7666a762283a2d2c171f595fa83938cb422d11b249c3312f"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 129 an amount per something or added to something: 129 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of the journey named above make the marked condition true: this check's own steps (shown) only open pages. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 129; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        },
+        "association": {
+          "code": "journey-establishes-state",
+          "words": "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified."
+        }
+      },
+      "problems": {
+        "binding": [],
+        "format": [],
+        "check": []
+      },
+      "withJourney": {
+        "pair": [
+          "it reads the place of the journey's observation: it would compare what the journey compares"
+        ],
+        "set": [
+          "binding \"pair-read\" and the journey it is carried out after break a rule of the two: it reads the place of the journey's observation: it would compare what the journey compares"
+        ]
+      }
+    },
+    {
+      "name": "refused with its journey: a read that sees nothing, of a place the journey did not see before its write",
+      "binding": {
+        "formatVersion": 2,
+        "id": "pair-read",
+        "snapshotId": "read-r1",
+        "snapshotSha256": "407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5",
+        "quote": {
+          "start": 50,
+          "end": 90
+        },
+        "locale": "en-GB",
+        "timezone": "Europe/London",
+        "background": [],
+        "tolerated": [],
+        "settling": {
+          "within": 1,
+          "readings": 3
+        },
+        "setup": {
+          "kind": "fresh-browser"
+        },
+        "steps": [
+          {
+            "kind": "open",
+            "path": "/account"
+          }
+        ],
+        "observation": {
+          "path": "/account",
+          "locator": {
+            "by": "testid",
+            "value": "level"
+          },
+          "valueKind": "number",
+          "unit": "plain"
+        },
+        "expected": {
+          "start": 0,
+          "end": 3,
+          "value": "129"
+        },
+        "comparison": {
+          "operator": "equals"
+        },
+        "affirmed": "equals-not-bound-not-change",
+        "governing": {
+          "spans": [],
+          "nothingElse": "nothing-else-governs"
+        },
+        "confirmations": [],
+        "safeguardVersion": 1,
+        "drawing": {
+          "within": 1
+        },
+        "templateVersion": 1,
+        "interpretationSha256": "371eaab317b420f146c3de20abe41f88f64feb4269ace68b8c2d2cb952c9daca",
+        "after": {
+          "bindingId": "pair-journey",
+          "bindingSha256": "84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7",
+          "affirmed": "journey-establishes-state"
+        }
+      },
+      "bindingSha256": "2f9f59724bb07527267a7e2c5df6bbd5e92591ee8e1875ca374a093401ebaa9b",
+      "questions": {
+        "ok": true,
+        "questions": []
+      },
+      "interpretation": {
+        "text": "ReleaseProof: what this check does and asserts. Wording version 1.\nCheck pair-read, binding format version 2.\nCriteria read-r1, revision 407247484b8abf688508577b519b2ebdda49b6b9d7e4873afcd7b08d03943ca5.\n\nREQUIREMENT\nThe quoted text, characters 50 to 90 of the criteria text:\n> 129 is the value read after the journey.\nThe headings it stands under, as far as the engine tells a heading, the outermost first:\n(none)\nThe lines directly above it, up to the nearest line with nothing on it:\n(none)\nThe lines directly below it, up to the nearest line with nothing on it:\n(none)\nThe nearest lines with text above those, as far as they run together:\n> 100 is the value shown when the journey is done.\nThe nearest lines with text below those, as far as they run together:\n> 129 is the value read if the journey is done.\n\nWHAT GOVERNS THIS REQUIREMENT\nText you marked as saying something about this value, besides the lines the quoted text stands among:\n(none)\n(nothing-else-governs)\nNothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not.\n\nWHAT IS CHECKED\nComparison: equals.\nAfter the steps below,\nthe page at /account, in\nthe element with this test id:\n> level\nmust show exactly 129 (a plain number with no unit, written without decimals; on the page it reads 129, where its whole part may be grouped in threes with commas). No currency sign or code may stand beside it.\nIt is taken from the requirement at characters 0 to 3 of the quoted text. On its line, what stands before it:\n> \n  in escaped form: \"\"\nthe number itself:\n> 129\nand what stands after it:\n>  is the value read after the journey.\n  in escaped form: \" is the value read after the journey.\"\nAny other number shown there on every reading can be reported as a failure of this requirement. No rounding, no tolerance, no conversion between units.\n\nSTEPS\nStep 1 of 1: open the page at /account.\n\nAFTER A JOURNEY\nThis check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check pair-journey (binding 84cbdfd872a74950e2865aa62c4fe5f11cb770c66c9a1aa72461880dbb7754f7), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.\nThis check sees no value of its own before it reads: the conditions it rests on are the journey's, each seen to hold in this run before this check starts.\nIt is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.\n(journey-establishes-state)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.\n\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it. Nothing is sent to the application for this check before its steps.\n\nWHAT IS NOT COUNTED OR IS TOLERATED\nRequests the application sends by itself, which are not counted as writes:\n(none)\nAnswers of 400 or above that are accepted as normal:\n(none)\n\nHOW THE BROWSER IS SET\nLanguage: en-GB. Time zone: Europe/London.\n\nTIMES\nA page may take up to 1 second after loading to show its value. A number still shown then is taken as the page's value: a page that shows a number first and corrects it later than that can be reported as failed.\nThe application may take up to 1 second to show a write.\nThe value is read 3 times on pages opened anew, and once more on one page that is kept open.\n\nWHAT YOU AFFIRMED\n(equals-not-bound-not-change)\nThe requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed.\n\nWHAT YOU CONFIRMED\nWording list version 1.\nNothing was asked about the wording of this requirement.\n",
+        "sha256": "371eaab317b420f146c3de20abe41f88f64feb4269ace68b8c2d2cb952c9daca"
+      },
+      "wordsAsked": {
+        "affirmed": {
+          "code": "equals-not-bound-not-change",
+          "words": "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed."
+        },
+        "nothingElse": {
+          "code": "nothing-else-governs",
+          "words": "Nothing else in the criteria text says anything about what 129 must be: no heading, no line that introduces it, no note elsewhere. What says something about it is the quoted text, the lines it stands among, and what is marked above. If something else does, a correct page can be reported as failed, or this check can stand where it should not."
+        },
+        "questions": {
+          "not-a-rate": "The marked word does not make 129 an amount per something or added to something: 129 is the value that is shown. If this is wrong, a correct page can be reported as failed.",
+          "condition-established": "The steps of the journey named above make the marked condition true: this check's own steps (shown) only open pages. If they do not, a correct page can be reported as failed.",
+          "whole-statement": "The marked lines are the whole statement about 129; the lines shown around them do not change what it says. If they do, a correct page can be reported as failed."
+        },
+        "association": {
+          "code": "journey-establishes-state",
+          "words": "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified."
+        }
+      },
+      "problems": {
+        "binding": [],
+        "format": [],
+        "check": []
+      },
+      "withJourney": {
+        "pair": [
+          "its observation's reading is not seen by the journey, with another value than its expected one, at the journey's last sight of it before the journey's write"
+        ],
+        "set": [
+          "binding \"pair-read\" and the journey it is carried out after break a rule of the two: its observation's reading is not seen by the journey, with another value than its expected one, at the journey's last sight of it before the journey's write"
+        ]
+      }
+    }
+  ]
+}

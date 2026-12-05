@@ -19,7 +19,7 @@ import { admitRemoteRun, RemoteRequestRefused, unsupported as unsupportedOfReque
 import { unsupported } from "../src/remote/run.ts";
 import { buildIssuerKit } from "../scripts/build-issuer-kit.mts";
 import { ISSUER_VECTORS_VERSION, issuerVectors, issuerVectorsFile, issuerVectorsText, type IssuerVector } from "./vectors/issuer-cases.ts";
-import { pairOf } from "./read-after-journey-pair.ts";
+import { pairOf, sealed } from "./read-after-journey-pair.ts";
 
 // Built beside this package's own modules, so that the schema library it leaves outside is found as it is here.
 const dir = mkdtempSync(path.join(path.dirname(fileURLToPath(import.meta.url)), ".kit-"));
@@ -387,3 +387,26 @@ test("a signed set of a journey and the check after it passes the built kit as i
   assert.deepEqual(checkIssued(lonely), finding);
 });
 
+
+test("a signed set of a journey and a check after it that sees nothing of its own (D1, 5 December 2026) passes the built kit as it passes the engine; a check that sees nothing and is not carried out after a journey is refused by both, in the engine's words", async () => {
+  await buildIssuerKit(file);
+  const kit = (await import(pathToFileURL(file).href)) as Kit;
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const pair = pairOf({ snapshotId: SNAPSHOT });
+  const { journey, criteria } = pair;
+  const open = [{ kind: "open", path: "/account" }];
+  const seesNothing = sealed(pair.readRaw((binding) => (binding.steps = open)), criteria);
+  const alone = sealed(pair.readRaw((binding) => (delete binding.after, (binding.steps = open))), criteria);
+  const asked = (bindings: unknown[]) => ({ ...issue(kit, signedWith(privateKey), { checks: { criteria, bindings } }), publicKeyPem: pemOf(publicKey), now: NOW, allowLocalTarget: false });
+  const both = asked([journey, seesNothing]);
+  assert.deepEqual(kit.checkIssued(both), { ok: true });
+  assert.deepEqual(checkIssued(both), { ok: true });
+  const trusted = trustedKeysOf({ keys: [{ keyId: both.keyId, publicKeyPem: pemOf(publicKey) }] });
+  const sets = authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitRemoteRun(both.request, NOW), both.approvals, trusted, NOW), both.approvedChecks, trusted, NOW);
+  assert.deepEqual(sets.map((set) => set.bindings.map((binding) => [binding.id, binding.steps.length])), [[["pair-journey", journey.steps.length], ["pair-read", 1]]]);
+  const refusedAlone = asked([journey, alone]);
+  const finding = kit.checkIssued(refusedAlone);
+  assert.equal(finding.ok, false);
+  assert.deepEqual(finding, checkIssued(refusedAlone));
+  assert.match(JSON.stringify(finding), /binding 2 is refused because it has no condition: no step sees a value before the final observation/);
+});

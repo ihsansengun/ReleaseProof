@@ -11,6 +11,7 @@ import { sha256Hex } from "../src/remote/request.ts";
 import { buildApprovalKit } from "../scripts/build-approval-kit.mts";
 import { pairOf } from "./read-after-journey-pair.ts";
 import type { ApprovalVector } from "./vectors/approval-cases.ts";
+import type { ReadVector } from "./vectors/read-after-journey-cases.ts";
 
 // Built beside this package's own modules, so that the schema library it leaves outside is found as it is here.
 const dir = mkdtempSync(path.join(path.dirname(fileURLToPath(import.meta.url)), ".kit-"));
@@ -167,3 +168,28 @@ test("the built kit takes a check carried out after a journey as the engine does
   }
 });
 
+
+test("the built kit gives the engine's answers for every vector of a check carried out after a journey: one that sees nothing of its own (D1, 5 December 2026) is taken, and one that is not carried out after a journey is refused for it", async () => {
+  await buildApprovalKit(file);
+  const kit = await import(pathToFileURL(file).href);
+  const { checkProblems } = await import("../src/remote/check-rules.ts");
+  const read = JSON.parse(readFileSync(new URL("./vectors/read-after-journey-t1-s1.json", import.meta.url), "utf8")) as { templateVersion: number; safeguardVersion: number; criteria: string; vectors: ReadVector[] };
+  assert.equal(kit.TEMPLATE_VERSION, read.templateVersion);
+  assert.equal(kit.SAFEGUARD_VERSION, read.safeguardVersion);
+  const journey = kit.BindingV2.parse(read.vectors[0]!.binding);
+  assert.equal(journey.after, undefined);
+  let seesNothing = 0;
+  for (const vector of read.vectors) {
+    const binding = kit.BindingV2.parse(vector.binding);
+    assert.deepEqual(binding, BindingV2.parse(vector.binding), vector.name);
+    assert.equal(kit.bindingV2Sha256(binding), vector.bindingSha256, vector.name);
+    assert.deepEqual(kit.questionsOf(binding, read.criteria), vector.questions, vector.name);
+    assert.deepEqual(kit.interpretationOf(binding, read.criteria), { ok: true, ...vector.interpretation }, vector.name);
+    assert.deepEqual(kit.wordsAsked(binding), vector.wordsAsked, vector.name);
+    assert.deepEqual({ binding: kit.bindingV2Problems(binding), format: kit.FORMAT_2.problems(binding, read.criteria), check: kit.checkProblems(binding) }, vector.problems, vector.name);
+    assert.deepEqual(checkProblems(binding), vector.problems.check, vector.name);
+    if (vector.withJourney !== undefined) assert.deepEqual(kit.FORMAT_2.setProblems([journey, binding]), vector.withJourney.set, vector.name);
+    if (!binding.steps.some((step: { kind: string }) => step.kind === "see")) seesNothing += 1;
+  }
+  assert.equal(seesNothing, 5);
+});

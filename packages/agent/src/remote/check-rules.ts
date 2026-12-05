@@ -94,10 +94,11 @@ const locatorText = (locator: BoundLocator) => (locator.by === "testid" ? locato
  * What is wrong with a binding as a check to carry out, as far as that can be
  * told without the criteria text and without a browser: the rules of
  * `bindingProblems`, and the rules about the journey. A binding with any of
- * these is refused, never repaired.
+ * these is refused, never repaired. A check carried out after an approved journey (format version 2, `after`) is
+ * not asked for a `see` of its own, as `bindingProblems` says.
  */
 export function checkProblems(binding: Binding | BindingV2): string[] {
-  const problems = bindingProblems(binding);
+  const problems = bindingProblems(binding, { afterJourney: binding.formatVersion === 2 && binding.after !== undefined });
   const { steps } = binding;
 
   // Values that the unit of their reading can spell.
@@ -177,8 +178,12 @@ export function checkProblems(binding: Binding | BindingV2): string[] {
 
 // ---- a check after a journey, with its journey -------------------------------------
 
-/** Why a check carried out after a journey and that journey are refused together. Fixed words; "it" is the check. */
-const PAIR_WORDS = {
+/**
+ * Why a check carried out after a journey and that journey are refused together. Fixed words; "it" is the check. One
+ * for each rule of `pairProblems` (rule 5 has two: a place, and a value). Drafting (propose.ts) gives them as its
+ * reasons for not keeping a draft that would be such a check.
+ */
+export const PAIR_WORDS = Object.freeze({
   notSeenBefore: "its observation's reading is not seen by the journey, with another value than its expected one, at the journey's last sight of it before the journey's write",
   seenAfter: "the journey sees the place of its observation after the journey's write",
   journeySeesValue: "the journey sees a value that is its expected value",
@@ -186,7 +191,7 @@ const PAIR_WORDS = {
   seesJourneyPlace: "it sees the place of the journey's observation",
   seesJourneyValue: "it sees a value that is the journey's expected value",
   readsJourneyPlace: "it reads the place of the journey's observation: it would compare what the journey compares",
-} as const;
+} as const);
 
 /**
  * What is wrong with a check carried out after an approved journey (a "read": a binding of format version 2 that

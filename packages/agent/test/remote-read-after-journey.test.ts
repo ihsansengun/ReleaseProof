@@ -8,11 +8,12 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { authoriseRemoteRun, scopeSha256, signedStatement, type Approval, type AuthorisedRun, type TrustedKeys } from "../src/remote/authority.ts";
-import { signedBindingStatement, type BindingApproval } from "../src/remote/binding.ts";
+import { bindingProblems, signedBindingStatement, type BindingApproval } from "../src/remote/binding.ts";
 import { AFTER_REFUSALS, afterJourneySetProblems, authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, bindingV2Problems, bindingV2Sha256, encodedV2, FORMAT_2, interpretationOf, JOURNEY_ESTABLISHES_STATE, TEMPLATE_VERSION, wordsAsked } from "../src/remote/binding-v2.ts";
-import { pairProblems } from "../src/remote/check-rules.ts";
+import { checkProblems, pairProblems } from "../src/remote/check-rules.ts";
 import { admitRemoteRun, RemoteRequestRefused, sha256Hex } from "../src/remote/request.ts";
 import { afterOf, PAIR_CRITERIA, pairOf, sealed, type Raw } from "./read-after-journey-pair.ts";
+import { READ_VECTORS_FILE, readVectorsText } from "./vectors/read-after-journey-cases.ts";
 
 const pair = pairOf();
 const { journey, read, criteria } = pair;
@@ -37,6 +38,9 @@ const VECTOR_FILES: Record<string, string> = {
   "precondition-bases-v1.json": "ce7cbef5d51e89df13f82841bcf577e936d05e1e677c3d4bc5625bb59ab137ed",
   "interpretation-v1.txt": "2906fac2c26908b0daab04210e6717d0af734c43664a19ba630a5f1923538454",
 };
+
+/** The file of the vectors of a read (test/vectors/read-after-journey-cases.ts), first written with the owner's decision D1 (5 December 2026): the hash of its bytes. */
+const READ_VECTORS_SHA256 = "76e78e82d3f1412334bf994a36fbe77ec8d16dff0fff626921b2cac751103cdc";
 
 test("every file of vectors is the bytes it was before a check could be carried out after a journey, and the wording keeps its version", () => {
   for (const [name, sha256] of Object.entries(VECTOR_FILES)) assert.equal(createHash("sha256").update(readFileSync(new URL(`./vectors/${name}`, import.meta.url))).digest("hex"), sha256, name);
@@ -172,8 +176,10 @@ test("a read by itself: no setup of its own, steps that only open and see, nothi
   // An error answer to a GET or a HEAD may be accepted, and a page may be opened before it is seen.
   assert.deepEqual(bindingV2Problems(readWith((binding) => (binding.tolerated = [{ method: "GET", path: "/favicon.ico", status: 404 }, { method: "HEAD", path: "/x", status: 410 }]))), []);
   assert.deepEqual(bindingV2Problems(readWith((binding) => steps(binding).unshift({ kind: "open", path: "/account" }))), []);
-  // The rule of every binding that it sees a value before its observation holds for a read too (the owner's open decision).
-  assert.ok(bindingV2Problems(readWith((binding) => (binding.steps = [{ kind: "open", path: "/account" }]))).some((problem) => problem.startsWith("it has no condition")));
+  // A read need see nothing of its own: the journey's conditions are its conditions (the owner's decision D1, 5
+  // December 2026). Until then this line held that it was refused; the rule of every other binding is unchanged.
+  assert.deepEqual(bindingV2Problems(readWith((binding) => (binding.steps = [{ kind: "open", path: "/account" }]))), []);
+  assert.ok(bindingV2Problems(readWith((binding) => (delete binding.after, (binding.steps = [{ kind: "open", path: "/account" }])))).some((problem) => problem.startsWith("it has no condition")));
   // None of these is a rule of a binding without `after`: the journey has a fixture, steps that type and press.
   assert.deepEqual(bindingV2Problems(journey), []);
 });
@@ -371,4 +377,106 @@ test("a signed set of a journey and its read is the signed set; one that breaks 
   // A read that breaks a rule of its own is refused as a binding, before its set is asked anything.
   assert.match(refused([journey, readWith((binding) => (binding.background = [{ method: "GET", path: "/ping" }]))]), new RegExp(`binding 2 is refused because ${AFTER_REFUSALS.background}`));
   assert.match(refused([journey, readWith((binding) => ((binding.after as Raw).bindingId = "pair-read"))]), new RegExp(AFTER_REFUSALS.itself));
+});
+
+// ---- a read that sees nothing of its own (the owner's decision D1, 5 December 2026) ------
+
+// "An approved journey can serve as a condition for a subsequent read, provided it independently establishes the
+// required application state. The read must not depend on another check producing its expected value. Preserve the
+// previous ruling against reciprocal preconditions." (docs/design/READ-AFTER-JOURNEY.md)
+const OPEN_ONLY = [{ kind: "open", path: "/account" }];
+const NO_CONDITION = "it has no condition: no step sees a value before the final observation";
+/** The read with no `see` of its own: it opens its page and reads. */
+const seesNothing = readWith((binding) => (binding.steps = OPEN_ONLY));
+/** The same check, not carried out after a journey. */
+const alone = sealed(pair.readRaw((binding) => (delete binding.after, (binding.steps = OPEN_ONLY))), criteria);
+
+test("a read that sees nothing of its own is taken by every rule of the engine, by itself, with its journey, and signed in a set; a check that is not carried out after a journey is still refused for it", () => {
+  assert.equal(seesNothing.steps.some((step) => step.kind === "see"), false);
+  // The rule of version 1 is asked of a check carried out after a journey with the journey's conditions as its own, and of every other binding as before.
+  assert.deepEqual(bindingProblems(seesNothing, { afterJourney: true }), []);
+  assert.deepEqual(bindingProblems(seesNothing), [NO_CONDITION]);
+  assert.deepEqual(bindingProblems(alone, { afterJourney: false }), [NO_CONDITION]);
+  // By itself: the rules of format 2, with the criteria text, and the runner's.
+  assert.deepEqual(bindingV2Problems(seesNothing), []);
+  assert.deepEqual(FORMAT_2.problems(seesNothing, criteria), []);
+  assert.deepEqual(checkProblems(seesNothing), []);
+  // With its journey, and as a set: the rules of the two, and of the set, hold as they are.
+  assert.deepEqual(pairProblems(seesNothing, journey), []);
+  assert.deepEqual(afterJourneySetProblems([journey, seesNothing]), []);
+  assert.deepEqual(FORMAT_2.setProblems!([seesNothing, journey]), []);
+  const sets = signedSets([journey, seesNothing]);
+  assert.deepEqual((sets[0]!.bindings as BindingV2[]).map((binding) => [binding.id, binding.after?.bindingId, binding.steps.length]), [["pair-journey", undefined, journey.steps.length], ["pair-read", "pair-journey", 1]]);
+  // A binding without `after` that sees nothing is refused by every one of them, in the words of the rule.
+  assert.deepEqual(bindingV2Problems(alone), [NO_CONDITION]);
+  assert.deepEqual(FORMAT_2.problems(alone, criteria), [NO_CONDITION]);
+  assert.deepEqual(checkProblems(alone), [NO_CONDITION]);
+  assert.match(refused([journey, alone]), new RegExp(`binding 2 is refused because ${NO_CONDITION}`));
+  // So is the journey, were it to see nothing: what it does is a journey's, and it has no `after`.
+  const blind = journeyWith((binding) => (binding.steps = steps(binding).filter((step) => step.kind !== "see")));
+  assert.ok(bindingV2Problems(blind).includes(NO_CONDITION));
+  // Every other rule of a read holds for one that sees nothing: no setup of its own, nothing that types or presses, not itself.
+  assert.ok(bindingV2Problems(readWith((binding) => ((binding.steps = OPEN_ONLY), (binding.setup = { kind: "fixture", method: "POST", path: "/fixture", body: '{"key":"{{key}}"}' })))).includes(AFTER_REFUSALS.setup));
+  assert.ok(bindingV2Problems(readWith((binding) => (binding.steps = [{ kind: "open", path: "/find" }, { kind: "act", path: "/find", locator: { by: "role", role: "button", name: "Show" }, expects: { write: "none" } }, ...OPEN_ONLY]))).includes(AFTER_REFUSALS.steps));
+  assert.ok(bindingV2Problems(readWith((binding) => ((binding.steps = OPEN_ONLY), ((binding.after as Raw).bindingId = binding.id)))).includes(AFTER_REFUSALS.itself));
+});
+
+test("a read that sees nothing of its own breaks the rules of the two as one with a see of its own does: it cannot rest on the journey's comparison, nor repeat it", () => {
+  const broken = (readChange: (binding: Raw) => void, journeyChange?: (binding: Raw) => void) => {
+    const theJourney = journeyChange === undefined ? journey : BindingV2.parse(pair.journeyRaw(journeyChange));
+    return pairProblems(BindingV2.parse(pair.readRaw((binding) => ((binding.steps = OPEN_ONLY), readChange(binding)), theJourney)), theJourney);
+  };
+  const none = () => {};
+  const cases: [string, (binding: Raw) => void, ((binding: Raw) => void) | undefined, string[]][] = [
+    ["as it is", none, undefined, []],
+    ["its place not seen by the journey before its write", none, (binding) => steps(binding).splice(2, 1), [RULE[1]]],
+    ["its place seen after the journey's write", none, (binding) => steps(binding).push(pair.see("stars", "0")), [RULE[2]]],
+    ["its value a condition of the journey", none, (binding) => steps(binding).push(pair.see("level", "129")), [RULE[3]]],
+    ["its value typed by the journey", none, (binding) => steps(binding).splice(BUY_AT + 1, 0, { kind: "fill", path: "/buy", locator: { by: "testid", value: "note" }, value: { from: "literal", text: "129" } }), [RULE[4]]],
+    // A read of the journey's own place is the journey's comparison made again: with the journey's value or another.
+    ["the journey's place, with the journey's value", (binding) => ((binding.observation = pair.reading("balance")), ((binding.expected as Raw).value = "100")), undefined, [RULE[6]]],
+    ["the journey's place, with another value", (binding) => (binding.observation = pair.reading("balance")), undefined, [RULE[6]]],
+  ];
+  for (const [what, readChange, journeyChange, expected] of cases) assert.deepEqual(broken(readChange, journeyChange), expected, what);
+  // Rule 5 is of a read's own sights: one that has none cannot break it, and one that has one is held to it, as before.
+  assert.deepEqual(pairProblems(readWith((binding) => (binding.steps = [...OPEN_ONLY, pair.see("balance", "5")])), journey), [RULE["5a"]]);
+});
+
+test("the text of a read that sees nothing of its own says no more than is true: what it rests on is the journey's, its own steps only open pages, and no condition of its own is named", () => {
+  const text = textOf(seesNothing);
+  const asked = wordsAsked(seesNothing);
+  const section = text.slice(text.indexOf("\nAFTER A JOURNEY\n"), text.indexOf("\nSETUP\n"));
+  // One sentence more in its section, after what it is: the conditions it rests on are the journey's.
+  assert.match(section, /in the same run\. It is never carried out by itself or in a new browser\.\nThis check sees no value of its own before it reads: the conditions it rests on are the journey's, each seen to hold in this run before this check starts\.\nIt is Unverified, with the reason,/);
+  // Its affirmation and the question about a marked condition name the journey's steps, and say what its own do.
+  assert.equal(asked.affirmed.words, "The requirement says the value is exactly 129. It does not say at least 129, at most 129, about 129, or that something changes by 129, or that it is 129 only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed.");
+  assert.equal(asked.questions["condition-established"], "The steps of the journey named above make the marked condition true: this check's own steps (shown) only open pages. If they do not, a correct page can be reported as failed.");
+  assert.ok(text.includes(`\nWHAT YOU AFFIRMED\n(${asked.affirmed.code})\n${asked.affirmed.words}\n`));
+  // Its setup is said as any read's.
+  assert.match(text, /\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it\. Nothing is sent to the application for this check before its steps\.\n/);
+  // Nothing in it speaks of a condition, or steps that make one true, of its own.
+  for (const words of ["nor this check's own make true", "with this check's own (shown)", "the steps do not make true", "The steps of this check (shown)"]) assert.ok(!text.includes(words) && !JSON.stringify(asked).includes(words), words);
+  // The association is asked as of any read; the rest it is asked is what the same read with a see of its own is asked.
+  assert.deepEqual(asked.association, wordsAsked(read).association);
+  assert.deepEqual(asked.nothingElse, wordsAsked(read).nothingElse);
+  assert.deepEqual({ ...asked.questions, "condition-established": "" }, { ...wordsAsked(read).questions, "condition-established": "" });
+  // A read with a see of its own is said as it was (the test of its text above holds every word), and the journey's text does not change.
+  assert.doesNotMatch(textOf(read), /This check sees no value of its own/);
+  assert.equal(textOf(journey), textOf(pairOf().journey));
+  // A read that sees nothing is another binding and another text than the one that sees: the hash holds the steps.
+  assert.notEqual(bindingV2Sha256(seesNothing), bindingV2Sha256(read));
+  assert.notEqual(seesNothing.interpretationSha256, read.interpretationSha256);
+});
+
+test("the vectors of a read are what the engine renders and judges, to the byte, and the file is the one that was pinned", () => {
+  const bytes = readFileSync(new URL(`./vectors/${READ_VECTORS_FILE}`, import.meta.url));
+  assert.equal(READ_VECTORS_FILE, "read-after-journey-t1-s1.json");
+  assert.equal(bytes.toString("utf8"), readVectorsText());
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), READ_VECTORS_SHA256);
+  const { vectors } = JSON.parse(bytes.toString("utf8")) as { vectors: { name: string; problems: { binding: string[] }; withJourney?: { set: string[] } }[] };
+  // It holds a read that sees nothing and stands, one that sees nothing and is refused with its journey, and a check that sees nothing and is refused by itself.
+  const named = (prefix: string) => vectors.filter((vector) => vector.name.startsWith(prefix));
+  assert.ok(named("a read that sees nothing").every((vector) => vector.problems.binding.length === 0 && vector.withJourney!.set.length === 0) && named("a read that sees nothing").length === 2);
+  assert.ok(named("refused with its journey").every((vector) => vector.withJourney!.set.length === 1) && named("refused with its journey").length === 2);
+  assert.deepEqual(named("refused: a check not carried out after a journey").map((vector) => vector.problems.binding), [[NO_CONDITION]]);
 });

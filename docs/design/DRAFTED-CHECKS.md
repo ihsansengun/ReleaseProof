@@ -54,7 +54,8 @@ may be a language model that has read the words of a hostile page.
 | The quote | code: that line, whole, taken from the criteria text by its place |
 | The expected value and its place | code: a number the engine's own reader of quoted numbers (`quotedNumbers`) finds in that line. The proposer says which one by its count, and need not where the line states one |
 | The criteria's id and hash, format, wording and safeguard versions | code |
-| Language, time zone, settling time, readings, drawing time | code: fixed (`DRAFT_DEFAULTS`: `en-US`, `UTC`, 2 seconds and 3 readings, 2 seconds), the values of the checks written by hand so far |
+| Language, time zone, settling time, readings, drawing time | code: fixed (`DRAFT_DEFAULTS`: `en-US`, `UTC`, 2 seconds and 3 readings, 2 seconds), the values of the checks written by hand so far; for a check carried out after an approved journey, the language and time zone are the journey's |
+| What a check is carried out after (`after`) | code, from the inventory's record, and only with that journey given (`--journey`): its id and hash. A proposer writes none of it, and the approver's affirmation of it (`affirmed`) is never written |
 | Requests passed over, error answers tolerated | code: none. A proposer cannot ask for any |
 | Path, steps, elements | the proposer, **only from the inventory**: every path is a page the inventory took, and every locator is one it lists for that page, letter for letter |
 | What kind of value an element shows | code, from the inventory's listing: a `number` is read as a plain number, an `amount` as an amount (in whole units unless the proposer says hundredths). An element listed as anything else cannot be read |
@@ -69,7 +70,10 @@ A proposal is **kept** only if all of this holds:
 - the line it names is one the engine's rules take: see below;
 - everything it names is in the inventory, as above;
 - at least one step sees a value in an element of the inventory before the
-  final observation (the format has no check without a condition);
+  final observation (the format has no check without a condition), unless it
+  is a check carried out after an approved journey given with `--journey`,
+  whose conditions are the journey's (below), and is held to the rules of the
+  two together;
 - the binding code built from it passes what an approval screen asks of the
   engine before a person is shown a check: it has the shape of `BindingV2`;
   `questionsOf` refuses nothing about the wording; `interpretationOf` can
@@ -136,7 +140,9 @@ about where a condition's value came from (`notes`).
 
 This is the limit that matters most.
 
-Format 2 has no check without a condition: at least one `see` step. A `see`
+Format 2 has no check without a condition: at least one `see` step (but for
+a check carried out after an approved journey, whose conditions are the
+journey's: below, "With the journey"). A `see`
 names an element **and the number that must be shown there**
 (`binding.ts`, `SeenValue`). That number is either one the quoted line
 states, by its place, or a literal, which the text to approve marks with
@@ -396,13 +402,29 @@ inventory, a step or an observation that names an element the filter does
 not show is not kept, whether or not the page has it. The best-effort filter
 of the journey's own values (`docs/check-runner.md`) still runs when the
 inventory is taken; this one decides what reaches the model. An inventory
-read signed out is shown as before.
+read signed out is shown as before. Since stage 3 of
+`docs/design/READ-AFTER-JOURNEY.md` (the owner's decision of 5 December 2026
+below), the system text of a strict input is instructions of its own
+(`MODEL_PROPOSER_STRICT_INSTRUCTIONS`, and its repair): such pages were read
+after an approved journey, in its browser; a check that only opens pages and
+reads is carried out after that journey, and needs no `see` of its own; if
+it has one, its value is one its own line states, and it is not of the
+element the journey's check reads; a check that types or presses is a
+journey of its own and waits for a person; the journey's own check is not to
+be repeated. The model is not shown the journey and chooses none. The
+sentences of the other instructions that ask every check to see a value
+first, or invite a journey before the read, are not in them. The
+instructions for every other input are unchanged, byte for byte. So the
+`modelInputSha256` of a strict input, and its repair template's
+fingerprint, changed with them: an approval of the earlier request does not
+stand for it, and `--print-model-input` prints the new one.
 
 A path in the reply that is not a page key stands for no page, so a guessed
 path is never confirmed by the reasons the repair hands back.
 
-**No draft of such an inventory is a proposal.** Its pages were read in the
-journey's browser, signed in, and a draft does not do that journey itself:
+**Without the journey, no draft of such an inventory is a proposal.** Its
+pages were read in the journey's browser, signed in, and a draft does not do
+that journey itself:
 run as it stands, it would read those pages in a new browser, without it.
 A check must never assume silently that its starting state holds, so every
 draft of an inventory taken after a journey is listed apart: what would be
@@ -410,9 +432,51 @@ a proposal goes to `needsJourneyApproval` (with no steps of its own, if it
 has none), and every draft listed, there or in `needsConditionValue`, ends
 its notes with the same fixed words (`afterJourneyNote`), naming the
 approved check whose journey its pages were read after. A person decides
-what it is run after. How such a draft is to be run after that journey
-(for one, that journey's approved steps put before it, as fixed steps) is
-not decided here. This holds whichever proposer drafted it.
+what it is run after. This holds whichever proposer drafted it, and a draft
+with no `see` of its own is not kept (it has no condition), as before.
+
+**With the journey: checks carried out after it (stage 3 of
+`docs/design/READ-AFTER-JOURNEY.md`).** The owner decided on 5 December 2026
+(D1 of that design): "An approved journey can serve as a condition for a subsequent read, provided it independently establishes the required application state. The read must not depend on another check producing its expected value. Preserve the previous ruling against reciprocal preconditions." `draft-checks --journey <file>` takes the approved
+check (its binding of format 2, as approved) whose journey the inventory was
+taken after. Nothing is drafted unless its id and `bindingV2Sha256` are the
+ones the inventory records (`afterJourney`), it is of the criteria revision
+drafted for, and a check can be carried out after it (it has no `after` of
+its own, a fixture of its own and a write after its first `see`, and the
+engine's rules take it with that criteria text). It is never handed to a
+proposer or sent to a model, and a paid approval does not name it: the
+inventory's hash, which an approval binds, covers its id and hash. It is in
+the input's hash (`inputSha256`), and the set says it was given
+(`journeyGiven`).
+
+With it, a draft that has no setup and only `open` and `see` steps is a
+**check carried out after that journey** (a read). Code writes what it is
+carried out after (`after`: the journey's id and hash, from the inventory's
+record) and the journey's language and time zone; a reply that names
+`after`, `affirmed`, a language or a time zone is not kept. It needs no `see`
+of its own: the journey's conditions, each seen to hold in the run before the
+read starts, are its conditions. A `see` of its own stands only with a value
+its own line states, as for any draft; one with another line's figure or a
+value of the proposer's own waits in `needsConditionValue`, its note saying
+why. The read is held to the engine's rules of a read and of a read and its
+journey together (`pairProblems`; READ-AFTER-JOURNEY.md, b): one that breaks
+a rule of the two is not kept, with one fixed reason for each rule broken
+("with the journey it would be carried out after, it breaks a rule of the
+two: " and the engine's words), so a draft that repeats the journey's own
+check (reads its element, or sees the value it expects) is never a
+proposal. Drafting never writes `affirmed`, of the association or of the
+comparison: whoever approves the read affirms that the journey establishes
+the state its requirement is about (`journey-establishes-state`). Each such
+proposal's notes end with fixed words naming the journey and its hash
+(`readAfterJourneyNote`). A draft with a setup, a `fill` or an `act` is a
+journey of its own, never a check carried out after that one: it waits in
+`needsJourneyApproval`, its note saying why. A draft that is no read and sees
+nothing of its own is not kept, as before. Drafting may suggest more than one
+read of one journey; a signed set holds at most one (the owner kept that
+refusal on 5 December 2026), so an approver chooses one at most. The `rules`
+proposer is unchanged. Until stage 4 of that design is built, the
+dashboard's import refuses a set that holds a proposal and was drafted after
+a journey.
 
 What it does not do: a test id an application builds of such words alone is
 shown whatever it was built from (`points-wool-throw-blanket`, of a
@@ -791,8 +855,9 @@ decision to ask for.
   taken the ordinary way opens each page with nothing stored and no setup.
   Elements that are only there for a signed-in session, or after a step,
   are not in it, and a proposal that names one is not kept. One taken after
-  an approved check's journey has them, through the stricter filter, and no
-  draft of it is a proposal (above). Elements whose locator holds a digit
+  an approved check's journey has them, through the stricter filter, and a
+  draft of it is a proposal only as a check carried out after that journey,
+  with the journey given (above). Elements whose locator holds a digit
   are not listed either.
 - **A write a step expects must be to a path of a page the inventory took.**
   An application that takes its writes at other paths cannot be drafted for.

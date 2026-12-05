@@ -1289,7 +1289,8 @@ test("only the engine's tests stand in for what carries a check out: every call 
   // The command reads the statements of approved checks from a file of their own and has them checked twice:
   // before the run is claimed, and for the run as it starts. It builds no set itself.
   assert.deepEqual(lines(path.join(src, "cli.ts"), /authoriseBindingsOfEitherVersion|approvedSets/), [
-    'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
+    // (`BindingV2` since stage 3 of READ-AFTER-JOURNEY.md: only to read the shape of the journey `draft-checks --journey` is given. No set is built of it.)
+    'import { authoriseBindingsOfEitherVersion, BindingV2 } from "./remote/binding-v2.ts";',
     // (Kept since E1, to ask of them, before the run is claimed, whether the check an inventory is to be taken after is one of them.)
     "const checkedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
     "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",

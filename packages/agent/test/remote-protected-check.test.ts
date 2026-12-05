@@ -1693,12 +1693,15 @@ describe("a check carried out after an approved journey, in the browser the jour
     assert.deepEqual(readAsked, []);
   });
 
-  // Two windows the journey's last step opens, which the engine never reads (a page it is reading is left to read:
-  // windows opened from it as it is read can keep it from being read on a slow machine, as CI showed in the review
-  // of the second stage). The first, as it is closed, tells the second, which is then still open.
+  // Two windows the journey opens as it presses to buy, which the engine never reads. They are opened from no page
+  // the engine reads: a window opened from a page as it is read can keep that page from being read on a slow
+  // machine. CI showed it in the review of the second stage, with windows that kept opening, and again on
+  // ReleaseProof#131, with one window opened from the page of the journey's last step: that step's one reading, made
+  // within the second its settling allows after the write, found its element not displayed, and the journey ended
+  // there. The first, as it is closed, tells the second, which is then still open.
   const windowsWaiting = (start: string) => ({
-    account: (held: PairLedger) => (held.since === 1 ? `<script>window.open('/${TOKEN}/w1')</script>` : ""),
     waiting: (key: string, html: (body: string) => void): boolean => {
+      if (key === `GET /${TOKEN}/buy`) return html(`<button onclick="window.open('/${TOKEN}/w1'); fetch('/${TOKEN}/purchase', { method: 'POST' })">Buy</button>`), true;
       if (key === `GET /${TOKEN}/w1`) return html(`<p>w1</p><script>window.open('/${TOKEN}/w2'); addEventListener('pagehide', () => localStorage.setItem('go', String(Date.now())))</script>`), true;
       if (key === `GET /${TOKEN}/w2`) return html(`<p>w2</p><script>addEventListener('storage', (e) => { if (e.key === 'go') { ${start} } })</script>`), true;
       return false;
@@ -1712,7 +1715,6 @@ describe("a check carried out after an approved journey, in the browser the jour
     const at: Record<string, number> = {};
     const waiting = windowsWaiting(`for (let k = 0; k < 6; k++) window.open('/${TOKEN}/pop?k=' + k)`);
     const { journey, read } = await pairCarried({
-      account: waiting.account,
       more: (key, request, response) => {
         const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(`<html><body>${body}</body></html>`);
         if (waiting.waiting(key, html)) return true;
@@ -1752,7 +1754,6 @@ describe("a check carried out after an approved journey, in the browser the jour
     const waiting = windowsWaiting(`setTimeout(() => window.open('/${TOKEN}/chain'), 100)`);
     const began = Date.now();
     const { journey, read, readAsked } = await pairCarried({
-      account: waiting.account,
       more: (key, _request, response) => {
         const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(`<html><body>${body}</body></html>`);
         // The chain starts once the first waiting window is closed, while the journey's pages are being closed.
@@ -1827,6 +1828,46 @@ describe("a check carried out after an approved journey, in the browser the jour
       assert.match(record!.refused!.join("\n"), said);
       assert.deepEqual(readAsked, []);
     }
+  });
+});
+
+// ---- a check after the journey that sees nothing of its own (stage 3, the owner's decision D1) --------------------
+
+/**
+ * The pair's check after the journey with no `see` of its own: it opens the stars page and reads the stars, and
+ * nothing else. Its conditions are the journey's (the owner's decision D1, 5 December 2026), so the runner is to
+ * carry it out on the gate alone, as it carries out one that sees something of its own.
+ */
+const seesNothingAfter = () => pairHere().readOf((binding) => void (binding.steps = [{ kind: "open", path: `/${TOKEN}/stars` }]));
+
+describe("a check carried out after an approved journey that sees nothing of its own (D1)", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
+  test("a check after the journey that sees nothing of its own, on the correct application: the journey is verified, and the check after it is verified with its value, read in the journey's browser", async () => {
+    const read = seesNothingAfter();
+    assert.deepEqual(read.steps, [{ kind: "open", path: `/${TOKEN}/stars` }]);
+    const { journey, read: record, readAsked, ledger } = await pairCarried({}, { read });
+    assert.deepEqual([journey.outcome, journey.observedValue], ["verified", "100"], JSON.stringify(journey));
+    assert.deepEqual([record?.outcome, record?.reason, record?.observedValue, record?.bindingId], ["verified", undefined, "129", "pair-read"], JSON.stringify(record));
+    // It read the stars after the purchase, in the journey's browser (one without its cookie is asked to sign in),
+    // called no fixture and wrote nothing: one fixture call and one purchase, the journey's.
+    assert.ok(readAsked.length >= 1);
+    assert.deepEqual([ledger.keys.length, ledger.requests.filter((request) => request.startsWith("POST ")).length], [1, 2]);
+    assert.ok(record!.network);
+    assert.deepEqual(butOrdinary(record!.network), NONE);
+  });
+
+  test("a check after the journey that sees nothing of its own, where the application shows another value for its element after the journey: it is failed, with the value observed", async () => {
+    const { journey, read: record } = await pairCarried({ purchase: (held) => void ((held.balance += 100), (held.count += 1), (held.stars = 130)) }, { read: seesNothingAfter() });
+    assert.deepEqual([journey.outcome, journey.observedValue], ["verified", "100"], JSON.stringify(journey));
+    assert.deepEqual([record?.outcome, record?.reason, record?.observedValue], ["failed", undefined, "130"], JSON.stringify(record));
+  });
+
+  test("a check after the journey that sees nothing of its own, after a journey that did not do every step: it is not carried out, and nothing of it is asked", async () => {
+    // The purchase does not count: the journey's last step does not see what it is to see.
+    const { journey, read: record, readAsked } = await pairCarried({ purchase: (held) => void ((held.balance += 100), (held.stars = 129)) }, { read: seesNothingAfter() });
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "condition-not-met"], JSON.stringify(journey));
+    assert.ok(journey.stepsDone < pairHere().journey.steps.length);
+    assert.deepEqual([record?.outcome, record?.reason, record?.requestsSeen], ["unverified", "journey-not-completed", 0], JSON.stringify(record));
+    assert.deepEqual(readAsked, []);
   });
 });
 
