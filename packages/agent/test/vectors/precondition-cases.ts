@@ -13,7 +13,7 @@
 // text, a binding and the bases a person recorded for its preconditions, as a control plane stores them with the
 // approval, whether every precondition is settled, as `preconditionsSettled` works it out, with each step's outcome
 // ("code", "recorded", "witnessed" or "not settled") and its problems, by the names of RECORDED_BASIS_PROBLEMS.
-import { AFFIRMED, BindingV2, NOTHING_ELSE_GOVERNS } from "../../src/remote/binding-v2.ts";
+import { AFFIRMED, BindingV2, bindingV2Sha256, JOURNEY_ESTABLISHES_STATE, NOTHING_ELSE_GOVERNS } from "../../src/remote/binding-v2.ts";
 import { preconditionBases, preconditionsSettled, RECORDED_BASIS_PROBLEMS, type PreconditionOfStep, type PreconditionsSettled } from "../../src/remote/check-rules.ts";
 import { sha256Hex } from "../../src/remote/request.ts";
 
@@ -109,6 +109,33 @@ const RECIPROCAL: Journey = { ...WELCOME, id: "welcome-witnessing-purchase-point
 const headed = (heading: string) => `${heading}\n\n${SHOP_WELCOME}\n`;
 // A statement that is its value alone, on a line of its own under a heading that states no figure.
 const VALUE_ALONE = "The welcome bonus, in points, for a first paid order:\n100\n";
+// Statements whose value stands first, or last: words on one side of it only.
+const VALUE_FIRST = "100 points are the welcome bonus of a first paid order.";
+const VALUE_LAST = "A first paid order earns a welcome bonus in points of 100.";
+/** A quote with a letter outside the basic plane (one character, two code units), and one with a letter and its combining mark. */
+const ASTRAL = "A first paid order from \u{20BB7} earns a welcome bonus of 100 points.";
+const MARKED = "A first paid order at Cafe\u0301 Lune earns a welcome bonus of 100 points.";
+/** A quote with no word but its figures. */
+const SUM = "100 + 29 = 129";
+/**
+ * A check carried out after the checkout journey (a read, design Option F): it opens the account page in the
+ * journey's browser once the journey is done, sees the paid orders there, and reads the purchase points.
+ */
+function readAfterCheckout(): BindingV2 {
+  const journeyBinding = journey(SHOP, CHECKOUT);
+  return BindingV2.parse({
+    ...bound(SHOP, SHOP_BLANKET, "129", { id: "purchase-points-after-checkout", setup: { kind: "fresh-browser" }, steps: [{ kind: "open", path: "/account" }, see("paid-orders-count", "1")], observation: reading("purchase-points-credited") }),
+    after: { bindingId: journeyBinding.id, bindingSha256: bindingV2Sha256(journeyBinding), affirmed: JOURNEY_ESTABLISHES_STATE },
+  });
+}
+/** A check whose only act declares no write (a notice dismissed), in a new browser: it has no write at all. */
+const noticeOnly = (criteria: string) =>
+  bound(criteria, SHOP_WELCOME, "100", {
+    id: "welcome-after-a-notice-dismissed",
+    setup: { kind: "fresh-browser" },
+    steps: [{ kind: "open", path: "/account" }, { kind: "act", path: "/account", locator: role("Dismiss the notice", "button"), expects: { write: "none" } }, see("paid-orders-count", "0")],
+    observation: reading("welcome-points-credited"),
+  });
 
 // ---- the read-only checks of the dogfooding statements ----------------------------------------------------------
 
@@ -397,6 +424,36 @@ export function preconditionCases(): PreconditionCase[] {
       binding: journey(SHOP, { ...WELCOME, id: "welcome-in-a-new-browser", setup: { kind: "fresh-browser" }, withoutSignIn: true }),
       expected: ["step 2 = 0 (start): [] [] person", "step 3 = 0 (start): [] [] person", "step 7 = 1 (after journey): [witnessed(write 6, before 2)] [] waits-on:2"],
     },
+    {
+      name: "a check carried out after a journey (a read) that sees a value of its own: it is seen in the journey's browser once the journey is done, a result of the journey, not a starting state; nothing is worked out in code, and approved setup state is not offered",
+      criteria: SHOP,
+      binding: readAfterCheckout(),
+      expected: ["step 2 = 1 (after journey): [] [] person"],
+    },
+    {
+      name: "a sight after an act that declares no write, and no write at all: nothing the check does fixes a value, so follows-from-steps is not offered",
+      criteria: SHOP,
+      binding: noticeOnly(SHOP),
+      expected: ["step 3 = 0 (start): [] [] person"],
+    },
+    {
+      name: "a quote whose value stands first: its words after the value can state a starting condition, so own-quote-condition is offered",
+      criteria: `${VALUE_FIRST}\n`,
+      binding: journey(`${VALUE_FIRST}\n`, { ...WELCOME, id: "welcome-value-first", statement: VALUE_FIRST }),
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
+    },
+    {
+      name: "a quote whose value stands last: its words before the value can state a starting condition, so own-quote-condition is offered",
+      criteria: `${VALUE_LAST}\n`,
+      binding: journey(`${VALUE_LAST}\n`, { ...WELCOME, id: "welcome-value-last", statement: VALUE_LAST }),
+      expected: ["step 7 = 0 (after setup): [] [] person", "step 8 = 0 (after setup): [] [] person", "step 12 = 1 (after journey): [witnessed(write 11, before 7)] [] waits-on:7"],
+    },
+    {
+      name: "a quote with no word but its figures: nothing in it can state a starting condition, so own-quote-condition is not offered, and nothing else is",
+      criteria: `${SUM}\n`,
+      binding: bound(`${SUM}\n`, SUM, "129", { id: "points-as-a-sum", setup: { kind: "fresh-browser" }, steps: [{ kind: "open", path: "/account" }, see("paid-orders-count", "0")], observation: reading("purchase-points-credited") }),
+      expected: ["step 2 = 0 (start): [] [] person"],
+    },
     // The flag alone, where everything else is settled: a witnessed value that is another line's figure, or the
     // check's own expected value, stays with a person while the value before it is settled in code.
     {
@@ -468,6 +525,13 @@ export function recordedCases(): RecordedCase[] {
   const welcome = journey(SHOP, WELCOME);
   const blanket = journey(SHOP, BLANKET);
   const starts = [setupState(7, "0"), setupState(8, "0")];
+  const mirror = journey(SHOP, { ...WELCOME, id: "welcome-with-balance-mirror", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["loyalty-balance", "0"]], after: [["paid-orders-count", "1"], ["loyalty-balance", "100"]] });
+  const welcomeAfterSetup = journey(SHOP, { ...BLANKET, id: "blanket-with-welcome-points-after-setup", before: [["paid-orders-count", "0"], ["purchase-points-credited", "0"], ["welcome-points-credited", "100"]] });
+  const dogfood = (statement: string, expected: string, path: string, observed: string, seen: string, value: string, id: string) =>
+    bound(DOGFOOD, statement, expected, { id, setup: { kind: "fresh-browser" }, steps: [{ kind: "see", reading: at(path, seen), expected: { from: "literal", value } }], observation: at(path, observed) });
+  // Another text at the same places: line 1's figure 100 written as 101, so nothing flags the welcome points seen 100.
+  const shopOtherRevision = SHOP.replace("bonus of 100", "bonus of 101");
+  const read = readAfterCheckout();
 
   return [
     // The shop's three journeys, as the dashboard writes them (scripts/dogfood/journeys.ts), with the bases the design names.
@@ -574,7 +638,7 @@ export function recordedCases(): RecordedCase[] {
     {
       name: "another statement's answer as setup state: the blanket check sees the welcome points 100 after the setup actions, the figure line 1 states, and approved-setup-state does not settle it",
       criteria: SHOP,
-      binding: journey(SHOP, { ...BLANKET, id: "blanket-with-welcome-points-after-setup", before: [["paid-orders-count", "0"], ["purchase-points-credited", "0"], ["welcome-points-credited", "100"]] }),
+      binding: welcomeAfterSetup,
       recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "100"), follows(14, [6, 12]), follows(15, [6, 12])],
       expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: not settled (approved-setup-state) [flagged]", "step 13: witnessed", "step 14: recorded (follows-from-steps)", "step 15: recorded (follows-from-steps)", "not settled"],
     },
@@ -593,26 +657,109 @@ export function recordedCases(): RecordedCase[] {
       expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: not settled (approved-setup-state) [flagged]", "step 13: witnessed", "not settled"],
     },
     {
-      name: "the witnessed reciprocal pair, one side, stays refused: approved setup state settles its starting values, and cannot settle the 129 seen after paying",
+      name: "the witnessed reciprocal pair, one side: approved setup state settles its starting values, and does not settle the 129 seen after paying (no setup state, and flagged)",
       criteria: SHOP,
       binding: journey(SHOP, RECIPROCAL),
       recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), setupState(14, "129")],
       expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: not settled (approved-setup-state) [notAfterSetup, flagged]", "not settled"],
     },
     {
-      name: "the mirror element stays refused: approved setup state settles its starting values, and cannot settle the balance of 100 seen after paying",
+      name: "the mirror element: approved setup state settles its starting values, and does not settle the balance of 100 seen after paying (no setup state, and flagged)",
       criteria: SHOP,
-      binding: journey(SHOP, { ...WELCOME, id: "welcome-with-balance-mirror", before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["loyalty-balance", "0"]], after: [["paid-orders-count", "1"], ["loyalty-balance", "100"]] }),
+      binding: mirror,
       recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), setupState(14, "100")],
       expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: not settled (approved-setup-state) [notAfterSetup, flagged]", "not settled"],
     },
+    // A flagged value under the owner's decision of 5 December 2026 (option (a)): neither approved-setup-state nor
+    // follows-from-steps settles one, under any label; own-quote-condition still does, on the approver's word that the
+    // requirement's own words state the starting condition. Code cannot judge that: each check below that the
+    // reviewer found settled is pinned both ways, refused under follows-from-steps and still settled by the quote's
+    // words, so that the reliance on the approver's word is explicit. The control plane's own refusals of these checks
+    // (the dashboard's borrowed.ts) stay.
+    {
+      name: "refused: one side of the witnessed reciprocal pair, the 129 seen after paying recorded as following from the adding and the paying",
+      criteria: SHOP,
+      binding: journey(SHOP, RECIPROCAL),
+      recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), follows(14, [6, 12])],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: not settled (follows-from-steps) [followsFlagged]", "not settled"],
+    },
+    {
+      name: "still settled on the approver's word: one side of the witnessed reciprocal pair, the 129 seen after paying recorded as the welcome quote's own condition, 'A first paid order'",
+      criteria: SHOP,
+      binding: journey(SHOP, RECIPROCAL),
+      recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), quoted(14, SHOP_WELCOME, "A first paid order")],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: recorded (own-quote-condition)", "settled"],
+    },
+    {
+      name: "refused: the other side of the witnessed reciprocal pair, the welcome points 100 seen after paying recorded as following from the adding and the paying",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...BLANKET, id: "blanket-witnessing-welcome-points", before: [["paid-orders-count", "0"], ["purchase-points-credited", "0"], ["welcome-points-credited", "0"]], after: [["paid-orders-count", "1"], ["welcome-points-credited", "100"]] }),
+      recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), follows(14, [6, 12])],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: not settled (follows-from-steps) [followsFlagged]", "not settled"],
+    },
+    {
+      name: "still settled on the approver's word: the other side of the witnessed reciprocal pair, the welcome points 100 seen after paying recorded as the blanket quote's own condition with the words 'An order'",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...BLANKET, id: "blanket-witnessing-welcome-points", before: [["paid-orders-count", "0"], ["purchase-points-credited", "0"], ["welcome-points-credited", "0"]], after: [["paid-orders-count", "1"], ["welcome-points-credited", "100"]] }),
+      recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), quoted(14, SHOP_BLANKET, "An order")],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: recorded (own-quote-condition)", "settled"],
+    },
+    {
+      name: "refused: the mirror element, the balance of 100 seen after paying recorded as following from the paying",
+      criteria: SHOP,
+      binding: mirror,
+      recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), follows(14, [12])],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: not settled (follows-from-steps) [followsFlagged]", "not settled"],
+    },
+    {
+      name: "still settled on the approver's word: the mirror element, the balance of 100 seen after paying recorded as the quote's own condition, 'A first paid order'",
+      criteria: SHOP,
+      binding: mirror,
+      recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "0"), quoted(14, SHOP_WELCOME, "A first paid order")],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (approved-setup-state)", "step 13: witnessed", "step 14: recorded (own-quote-condition)", "settled"],
+    },
+    {
+      name: "refused: another statement's answer seen after the setup actions, recorded as following from the sign-in and the adding",
+      criteria: SHOP,
+      binding: welcomeAfterSetup,
+      recorded: [setupState(7, "0"), setupState(8, "0"), follows(9, [4, 6]), follows(14, [6, 12]), follows(15, [6, 12])],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: not settled (follows-from-steps) [followsFlagged]", "step 13: witnessed", "step 14: recorded (follows-from-steps)", "step 15: recorded (follows-from-steps)", "not settled"],
+    },
+    {
+      name: "still settled on the approver's word: another statement's answer seen after the setup actions, recorded as the blanket quote's own condition, 'An order of the Wool Throw Blanket alone'",
+      criteria: SHOP,
+      binding: welcomeAfterSetup,
+      recorded: [setupState(7, "0"), setupState(8, "0"), quoted(9, SHOP_BLANKET, "An order of the Wool Throw Blanket alone"), follows(14, [6, 12]), follows(15, [6, 12])],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: recorded (own-quote-condition)", "step 13: witnessed", "step 14: recorded (follows-from-steps)", "step 15: recorded (follows-from-steps)", "settled"],
+    },
+    {
+      name: "still settled on the approver's word: dogfooding statement 1, whose condition is statement 2's answer, seen before any write (no step fixes it), recorded as the quote's own condition with the word 'The'",
+      criteria: DOGFOOD,
+      binding: dogfood(D1, "2", RESULTS, "count-verified", "count-not-verified", "1", "dogfood-statement-1"),
+      recorded: [quoted(1, D1, "The")],
+      expected: ["step 1: recorded (own-quote-condition)", "settled"],
+    },
+    {
+      name: "still settled on the approver's word: dogfooding statement 8, whose condition 6 no line states (nothing flags it), recorded as the quote's own condition with the word 'The'",
+      criteria: DOGFOOD,
+      binding: dogfood(D8, "8", "/overview", "total-verified", "total-not-verified", "6", "dogfood-statement-8"),
+      recorded: [quoted(1, D8, "The")],
+      expected: ["step 1: recorded (own-quote-condition)", "settled"],
+    },
+    {
+      name: "a flagged starting value seen after the setup actions: neither approved-setup-state nor follows-from-steps settles it",
+      criteria: headedZero,
+      binding: journey(headedZero, WELCOME),
+      recorded: [follows(7, [4, 6]), setupState(8, "0")],
+      expected: ["step 7: not settled (follows-from-steps) [followsFlagged]", "step 8: not settled (approved-setup-state) [flagged]", "step 12: not settled [witnessUnsettled]", "not settled"],
+    },
     // The other bases a person records, held to their rules.
     {
-      name: "follows-from-steps names steps before the value, none a sight, at least one an act",
+      name: "follows-from-steps names steps before the value, none a sight, at least one a write",
       criteria: SHOP,
       binding: blanket,
       recorded: [...starts, follows(13, [7, 11, 14]), follows(14, [5, 9, 10])],
-      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 12: witnessed", "step 13: not settled (follows-from-steps) [namesSee, notBefore]", "step 14: not settled (follows-from-steps) [noAct]", "not settled"],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 12: witnessed", "step 13: not settled (follows-from-steps) [namesSee, notBefore]", "step 14: not settled (follows-from-steps) [noWrite]", "not settled"],
     },
     {
       name: "follows-from-steps names steps of the check: a step beyond its last is none, though an act of it is named beside it",
@@ -629,6 +776,152 @@ export function recordedCases(): RecordedCase[] {
       expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 12: witnessed", "step 13: not settled (own-quote-condition) [wordsNotInQuote]", "step 14: not settled (own-quote-condition) [wordsAnswer]", "not settled"],
     },
     {
+      name: "follows-from-steps naming an act that declares no write, and no write: a notice dismissed fixes no value",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-with-a-notice-dismissed", preparation: withNotice }),
+      recorded: [follows(8, [5, 6]), setupState(9, "0", [4, 7])],
+      expected: ["step 8: not settled (follows-from-steps) [noWrite]", "step 9: recorded (approved-setup-state)", "step 13: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "follows-from-steps: a write named after the value is no write before it (the payment named beside the notice dismissed)",
+      criteria: SHOP,
+      binding: journey(SHOP, { ...WELCOME, id: "welcome-with-a-notice-dismissed", preparation: withNotice }),
+      recorded: [follows(8, [6, 12]), setupState(9, "0", [4, 7])],
+      expected: ["step 8: not settled (follows-from-steps) [notBefore, noWrite]", "step 9: recorded (approved-setup-state)", "step 13: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "own-quote-condition: whole words up to the word before the value, or from the word after it, do not take it in",
+      criteria: SHOP,
+      binding: welcome,
+      recorded: [quoted(7, SHOP_WELCOME, "A first paid order earns a welcome bonus of"), quoted(8, SHOP_WELCOME, "points")],
+      expected: ["step 7: recorded (own-quote-condition)", "step 8: recorded (own-quote-condition)", "step 12: witnessed", "settled"],
+    },
+    {
+      name: "own-quote-condition: words that end with a space up to the value, or start with one after it, are not whole words",
+      criteria: SHOP,
+      binding: welcome,
+      recorded: [quoted(7, SHOP_WELCOME, "A first paid order earns a welcome bonus of "), quoted(8, SHOP_WELCOME, " points.")],
+      expected: ["step 7: not settled (own-quote-condition) [wordsNotWhole]", "step 8: not settled (own-quote-condition) [wordsNotWhole]", "step 12: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "own-quote-condition: words that begin or end inside a word are not whole words",
+      criteria: SHOP,
+      binding: welcome,
+      recorded: [quoted(7, SHOP_WELCOME, "irst paid order"), quoted(8, SHOP_WELCOME, "A first pai")],
+      expected: ["step 7: not settled (own-quote-condition) [wordsNotWhole]", "step 8: not settled (own-quote-condition) [wordsNotWhole]", "step 12: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "own-quote-condition: words that end with the quote's full stop are not whole words, though nothing follows it",
+      criteria: `${VALUE_FIRST}\n`,
+      binding: journey(`${VALUE_FIRST}\n`, { ...WELCOME, id: "welcome-value-first", statement: VALUE_FIRST }),
+      recorded: [quoted(7, VALUE_FIRST, "a first paid order."), setupState(8, "0")],
+      expected: ["step 7: not settled (own-quote-condition) [wordsNotWhole]", "step 8: recorded (approved-setup-state)", "step 12: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "own-quote-condition: words that begin with a sign are not whole words, though a space comes before it (the $ of $24.99)",
+      criteria: `${PRICED}\n`,
+      binding: journey(`${PRICED}\n`, { ...WELCOME, id: "welcome-with-own-price-after-setup", statement: PRICED, before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["cart-total", "2499", "currency-hundredths"]] }),
+      recorded: [setupState(7, "0"), setupState(8, "0"), quoted(9, PRICED, "$24.99 earns a welcome bonus of")],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: not settled (own-quote-condition) [wordsNotWhole]", "step 13: witnessed", "not settled"],
+    },
+    {
+      name: "own-quote-condition: a letter and its combining mark are one word, and words that stop between them are not whole",
+      criteria: `${MARKED}\n`,
+      binding: journey(`${MARKED}\n`, { ...WELCOME, id: "welcome-at-a-marked-name", statement: MARKED }),
+      recorded: [quoted(7, MARKED, "A first paid order at Cafe\u0301"), quoted(8, MARKED, "A first paid order at Cafe")],
+      expected: ["step 7: recorded (own-quote-condition)", "step 8: not settled (own-quote-condition) [wordsNotWhole]", "step 12: witnessed", "not settled"],
+    },
+    {
+      name: "own-quote-condition: a letter outside the basic plane is one character, and a word of it ends or begins with it whole",
+      criteria: `${ASTRAL}\n`,
+      binding: journey(`${ASTRAL}\n`, { ...WELCOME, id: "welcome-from-an-astral-name", statement: ASTRAL }),
+      recorded: [quoted(7, ASTRAL, "A first paid order from \u{20BB7}"), quoted(8, ASTRAL, "\u{20BB7} earns")],
+      expected: ["step 7: recorded (own-quote-condition)", "step 8: recorded (own-quote-condition)", "step 12: witnessed", "settled"],
+    },
+    {
+      name: "own-quote-condition: words that end or begin between the two halves of one character are not whole words",
+      criteria: `${ASTRAL}\n`,
+      binding: journey(`${ASTRAL}\n`, { ...WELCOME, id: "welcome-from-an-astral-name", statement: ASTRAL }),
+      recorded: [
+        { step: 7, basis: "own-quote-condition", words: { start: 0, end: ASTRAL.indexOf("\u{20BB7}") + 1, text: ASTRAL.slice(0, ASTRAL.indexOf("\u{20BB7}") + 1) } },
+        { step: 8, basis: "own-quote-condition", words: { start: ASTRAL.indexOf("\u{20BB7}") + 1, end: ASTRAL.indexOf(" a welcome"), text: ASTRAL.slice(ASTRAL.indexOf("\u{20BB7}") + 1, ASTRAL.indexOf(" a welcome")) } },
+      ],
+      expected: ["step 7: not settled (own-quote-condition) [wordsNotWhole]", "step 8: not settled (own-quote-condition) [wordsNotWhole]", "step 12: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "own-quote-condition: a figure of the quote alone states no condition, though it is a whole word apart from the value expected (the quote's own $24.99 for 2499 hundredths in the cart)",
+      criteria: `${PRICED}\n`,
+      binding: journey(`${PRICED}\n`, { ...WELCOME, id: "welcome-with-own-price-after-setup", statement: PRICED, before: [["paid-orders-count", "0"], ["welcome-points-credited", "0"], ["cart-total", "2499", "currency-hundredths"]] }),
+      recorded: [setupState(7, "0"), setupState(8, "0"), quoted(9, PRICED, "24.99")],
+      expected: ["step 7: recorded (approved-setup-state)", "step 8: recorded (approved-setup-state)", "step 9: not settled (own-quote-condition) [wordsBlank]", "step 13: witnessed", "not settled"],
+    },
+    {
+      name: "own-quote-condition: words given past the end of the quote, and no words at all, are not the quote at the place given",
+      criteria: SHOP,
+      binding: welcome,
+      recorded: [
+        { step: 7, basis: "own-quote-condition", words: { start: SHOP_WELCOME.indexOf(" points."), end: SHOP_WELCOME.length + 3, text: " points." } },
+        { step: 8, basis: "own-quote-condition", words: { start: 3, end: 3, text: "" } },
+      ],
+      expected: ["step 7: not settled (own-quote-condition) [wordsNotInQuote]", "step 8: not settled (own-quote-condition) [wordsNotInQuote]", "step 12: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "own-quote-condition of a quote whose value stands first: its words after the value",
+      criteria: `${VALUE_FIRST}\n`,
+      binding: journey(`${VALUE_FIRST}\n`, { ...WELCOME, id: "welcome-value-first", statement: VALUE_FIRST }),
+      recorded: [quoted(7, VALUE_FIRST, "a first paid order"), setupState(8, "0")],
+      expected: ["step 7: recorded (own-quote-condition)", "step 8: recorded (approved-setup-state)", "step 12: witnessed", "settled"],
+    },
+    {
+      name: "a check carried out after a journey (a read): its sight is the journey's result, so approved setup state does not settle it, and the quote's own condition does",
+      criteria: SHOP,
+      binding: read,
+      recorded: [setupState(2, "1", [1])],
+      expected: ["step 2: not settled (approved-setup-state) [notAfterSetup, notAWrite]", "not settled"],
+    },
+    {
+      name: "a check carried out after a journey (a read), with the quote's own condition recorded",
+      criteria: SHOP,
+      binding: read,
+      recorded: [quoted(2, SHOP_BLANKET, "An order of the Wool Throw Blanket alone")],
+      expected: ["step 2: recorded (own-quote-condition)", "settled"],
+    },
+    {
+      name: "the criteria text is not the revision the check is for: another text at the same places, where the figure that flags the welcome points is gone, is not worked from",
+      criteria: shopOtherRevision,
+      binding: welcomeAfterSetup,
+      recorded: [setupState(7, "0"), setupState(8, "0"), setupState(9, "100"), follows(14, [6, 12]), follows(15, [6, 12])],
+      expected: ["problem: otherText", "not settled"],
+    },
+    {
+      name: "as many bases as may be read (100): each is read, here every one for one step",
+      criteria: SHOP,
+      binding: welcome,
+      recorded: Array.from({ length: 100 }, () => setupState(7, "0")),
+      expected: ["step 7: not settled [twice]", "step 8: not settled [missing]", "step 12: not settled [witnessUnsettled]", "not settled"],
+    },
+    {
+      name: "more bases than may be read (101): none of them is read",
+      criteria: SHOP,
+      binding: welcome,
+      recorded: [...starts, ...Array.from({ length: 99 }, () => setupState(7, "0"))],
+      expected: ["step 7: not settled [missing]", "step 8: not settled [missing]", "step 12: not settled [witnessUnsettled]", "problem: tooMany", "not settled"],
+    },
+    {
+      name: "as many step numbers named as may be read (100): the list is read, and each number held to the rule",
+      criteria: SHOP,
+      binding: blanket,
+      recorded: [setupState(7, "0", Array.from({ length: 100 }, (_, at) => at + 1)), setupState(8, "0"), follows(13, Array.from({ length: 100 }, (_, at) => at + 1)), follows(14, [6, 11])],
+      expected: ["step 7: not settled (approved-setup-state) [notAWrite, notBeforeFirstSee, notOfCheck]", "step 8: recorded (approved-setup-state)", "step 12: not settled [witnessUnsettled]", "step 13: not settled (follows-from-steps) [namesSee, notBefore, notOfCheck]", "step 14: recorded (follows-from-steps)", "not settled"],
+    },
+    {
+      name: "more step numbers named than may be read (101): the list is not read",
+      criteria: SHOP,
+      binding: blanket,
+      recorded: [setupState(7, "0", Array.from({ length: 101 }, (_, at) => at + 1)), setupState(8, "0"), follows(13, Array.from({ length: 101 }, (_, at) => at + 1)), follows(14, [6, 11])],
+      expected: ["step 7: not settled (approved-setup-state) [stepsList]", "step 8: recorded (approved-setup-state)", "step 12: not settled [witnessUnsettled]", "step 13: not settled (follows-from-steps) [stepsList]", "step 14: recorded (follows-from-steps)", "not settled"],
+    },
+    {
       name: "a quote's own second answer, read as a starting condition: own-quote-condition with the quote's words settles it",
       criteria: `${ownAnswer}\n`,
       binding: ownAnswerBinding,
@@ -643,11 +936,11 @@ export function recordedCases(): RecordedCase[] {
       expected: ["step 1: not settled (approved-setup-state) [notAfterSetup, flagged, notAWrite, notBeforeFirstSee]", "not settled"],
     },
     {
-      name: "own-quote-condition with words that state nothing",
+      name: "own-quote-condition with words that state nothing: a sign alone is no whole word, and has no letter",
       criteria: `${ownAnswer}\n`,
       binding: ownAnswerBinding,
       recorded: [quoted(1, ownAnswer, ".")],
-      expected: ["step 1: not settled (own-quote-condition) [wordsBlank]", "not settled"],
+      expected: ["step 1: not settled (own-quote-condition) [wordsNotWhole, wordsBlank]", "not settled"],
     },
     {
       name: "signed-configuration is on the list, and there is none yet",

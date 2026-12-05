@@ -1877,12 +1877,13 @@ test("the runner is called by one part of the engine and by no run directly, and
     for (const name of exported.filter((name) => name !== "checkProblems")) assert.doesNotMatch(readText, new RegExp(`\\b${name}\\b`), `${relative} names ${name} of the runner's`);
   }
   // The rules for a check as a whole and the reading of numbers live in their own file, which the runner hands on by
-  // name (above). That file reaches nothing of the runner's and no browser: it takes the two binding formats and
-  // nothing else. The approval kit hands on one name of it, checkProblems, and names nothing else of the runner's;
+  // name (above). That file reaches nothing of the runner's and no browser: it takes the two binding formats and,
+  // since a record of a precondition is held to the text it was made for, the hash of a text (sha256Hex, which
+  // binding.ts already takes from the same file), and nothing else. The approval kit hands on one name of it, checkProblems, and names nothing else of the runner's;
   // the kit's test names that one too, and takes it from the rules' own file, never from the runner.
   const rulesFile = path.join(src, "remote", "check-rules.ts");
   const rulesText = await readFile(rulesFile, "utf8");
-  assert.deepEqual(rulesText.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";']);
+  assert.deepEqual(rulesText.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";', 'import { sha256Hex } from "./request.ts";']);
   assert.doesNotMatch(rulesText, /playwright|carryOutCheck|lookAtPage|\bprocess\./);
   const runnerOwn = exported.filter((name) => !["checkProblems", "expectedInUnit", "readStrictNumber"].includes(name));
   for (const name of runnerOwn) assert.doesNotMatch(rulesText, new RegExp(`\\b${name}\\b`), `the rules' own file names ${name} of the runner's`);

@@ -57,9 +57,14 @@ test("a synthetic starting state: only a value seen after a fixture and before a
     for (const step of preconditionBases(one.binding, one.criteria)) {
       const fixtureStart = step.worked.some((basis) => basis.basis === "fixture-start");
       assert.equal(fixtureStart, step.seenAt === "starting-state" && one.binding.setup.kind === "fixture", one.name);
-      assert.equal(step.seenAt === "starting-state", step.writesBefore.length === 0, one.name);
+      // A check carried out after a journey starts where its journey ended: none of its steps is a starting state.
+      assert.equal(step.seenAt === "starting-state", step.writesBefore.length === 0 && one.binding.after === undefined, one.name);
     }
   }
+  const read = byName("a check carried out after a journey (a read)");
+  const [sight] = preconditionBases(read.binding, read.criteria);
+  assert.deepEqual([sight!.seenAt, sight!.writesBefore, sight!.worked, sight!.offered], ["after-journey-actions", [], [], ["own-quote-condition"]]);
+  assert.match(sight!.words.join(" "), /^Step 2 is seen in the browser of the journey "shop-checkout-journey", once that journey has done every one of its steps: what it shows is a result of the journey's actions, not a starting state\./);
 });
 
 test("each step says in words what supports it and what a person must do", () => {
@@ -75,7 +80,7 @@ test("each step says in words what supports it and what a person must do", () =>
   assert.deepEqual([paidAfter!.seenAt, paidAfter!.waitsOn], ["after-journey-actions", 7]);
   assert.match(paidAfter!.words.join(" "), /^Step 12 is seen after step 11, a write of the journey after the check's first sight: what it shows is a result of the journey's own actions\. witnessed: step 12 is seen after the write of step 11 with 1, and step 7 saw the same reading with 0 before that write\. It supports only the value after the write\./);
   assert.match(paidAfter!.words.join(" "), /A witnessed value that depends on what this check reads can hide a failure as Unverified\./);
-  assert.match(lines!.words.join(" "), /Step 13 has no basis worked out in code[^]*A person must record a basis for it from the list\. Offered for step 13: follows-from-steps \(naming the approved steps before step 13 that fix the value, at least one of them an act: how many things were added or paid, not a rule of the application that a statement states\) or own-quote-condition \(with the words of the quote that state it as a starting condition, apart from the value the check expects\)\. signed-configuration is on the list, but there is no signed configuration yet: it settles nothing\. Until a basis is recorded for it, the check is not approved\./);
+  assert.match(lines!.words.join(" "), /Step 13 has no basis worked out in code[^]*A person must record a basis for it from the list\. Offered for step 13: follows-from-steps \(naming the approved steps before step 13 that fix the value, at least one of them a write: how many things were added or paid, not a rule of the application that a statement states\) or own-quote-condition \(only where the requirement's own words state this starting condition: those words of the quote, whole words with a letter, apart from the value the check expects\)\. signed-configuration is on the list, but there is no signed configuration yet: it settles nothing\. Until a basis is recorded for it, the check is not approved\./);
   // Seen after paying, the line count is a result of the journey: approved setup state is not offered for it.
   assert.deepEqual([lines!.seenAt, lines!.offered], ["after-journey-actions", ["follows-from-steps", "own-quote-condition"]]);
   assert.doesNotMatch(lines!.words.join(" "), /approved-setup-state|Approved setup state/);
@@ -83,6 +88,9 @@ test("each step says in words what supports it and what a person must do", () =>
   const flagged = preconditionBases(pair.binding, pair.criteria).at(-1)!;
   assert.deepEqual(flagged.flags, [{ flag: "another-line", line: 3, written: "129" }]);
   assert.match(flagged.words.join(" "), /Flagged: the value 129 equals the figure "129" that line 3 of the criteria text states\. Another statement's answer is not a basis for a precondition\.[^]*A basis worked out in code does not settle a flagged value by itself\./);
+  // The owner's decision of 5 December 2026 (option (a)): a flagged value is offered the quote's own words alone.
+  assert.deepEqual([flagged.seenAt, flagged.offered], ["after-journey-actions", ["own-quote-condition"]]);
+  assert.match(flagged.words.join(" "), /Offered for step 14: own-quote-condition \(only where the requirement's own words state this starting condition[^]*\)\. follows-from-steps is not offered for step 14: its value is flagged, and what named steps do does not settle a value equal to another line's figure, the check's own expected value or another figure of its own quote \(the owner's decision of 5 December 2026\)\. Only the requirement's own words can settle step 14: where the quote itself states this starting condition, an approver records those words; where it does not, the check stays out and the statement Unverified\./);
   const words = byName("written in words");
   assert.deepEqual(preconditionBases(words.binding, words.criteria).at(-1)!.flags, [{ flag: "another-line", line: 3, written: "one hundred and twenty-nine" }]);
   const arabic = byName("Arabic-Indic");
@@ -165,8 +173,8 @@ test("every case of what a person records gets the outcome written for it", () =
  * a control plane accepts, and is pinned here again on purpose, or not at all.
  */
 const PRECONDITION_VECTOR_FILES: Record<string, string> = {
-  "precondition-bases-v1.json": "07d21b7f491815a9b3086a3b97aef5211b695f06cdb0ecd0976d43d88f798da1",
-  "precondition-recorded-v1.json": "452465675f5b3f6a1a14150369c812a74857235338fbb8a9f24d913c07605d4e",
+  "precondition-bases-v1.json": "ad3c28e0c446a446ea1b6aea515cd229eab77acfa538d7e13dac4044c435c777",
+  "precondition-recorded-v1.json": "082dff5d3cab85f9ae0f7e013977abf3151d6ef1e19cf5fe1f21a140836cee9f",
 };
 
 test("the two files of precondition vectors are the bytes that were pinned", () => {
@@ -183,14 +191,16 @@ function recordFor(basis: RecordedBasisKind, base: PreconditionOfStep, binding: 
   const steps = binding.steps;
   const before = steps.flatMap((step, index) => (index + 1 < base.step ? [{ step, number: index + 1 }] : []));
   if (basis === "follows-from-steps") {
-    const acts = before.filter(({ step }) => step.kind === "act").map(({ number }) => number);
-    return { step: base.step, basis, steps: acts.length > 0 ? acts : [base.step] };
+    const writes = before.filter(({ step }) => step.kind === "act" && step.expects.write === "one").map(({ number }) => number);
+    return { step: base.step, basis, steps: writes.length > 0 ? writes : [base.step] };
   }
   if (basis === "approved-setup-state") return { step: base.step, basis, steps: base.writesBefore.length > 0 ? base.writesBefore : [base.step], value: base.value };
   if (basis === "own-quote-condition") {
     const quote = criteria.slice(binding.quote.start, binding.quote.end);
-    const [start, end] = /[\p{L}\p{Nd}]/u.test(quote.slice(0, binding.expected.start)) ? [0, binding.expected.start] : [binding.expected.end, quote.length];
-    return { step: base.step, basis, words: { start, end, text: quote.slice(start, end) } };
+    // The first whole word with a letter apart from the value expected, or else the quote's first word.
+    const words = [...quote.matchAll(/[\p{L}\p{M}\p{Nd}]+/gu)];
+    const word = words.find((one) => /\p{L}/u.test(one[0]) && (one.index + one[0].length <= binding.expected.start || one.index >= binding.expected.end)) ?? words[0]!;
+    return { step: base.step, basis, words: { start: word.index, end: word.index + word[0].length, text: word[0] } };
   }
   return { step: base.step, basis };
 }
@@ -198,6 +208,13 @@ function recordFor(basis: RecordedBasisKind, base: PreconditionOfStep, binding: 
 test("what is offered for a step is exactly what is taken for it: every basis of the list, for every step of every case", () => {
   let offeredSome = 0;
   for (const one of [...preconditionCases(), ...recordedCases()]) {
+    // Against another text than the binding's revision, nothing is taken, whatever is offered for it.
+    if (createHash("sha256").update(one.criteria).digest("hex") !== one.binding.snapshotSha256) {
+      for (const base of preconditionBases(one.binding, one.criteria)) {
+        for (const basis of RECORDED_BASES) assert.deepEqual(preconditionsSettled(one.binding, one.criteria, [recordFor(basis, base, one.binding, one.criteria)]), { settled: false, steps: [], problems: [RECORDED_BASIS_PROBLEMS.otherText] }, one.name);
+      }
+      continue;
+    }
     for (const base of preconditionBases(one.binding, one.criteria)) {
       assert.ok(!base.offered.includes("signed-configuration"), one.name);
       assert.ok(base.personMustRecord || base.offered.length === 0, one.name);
@@ -219,12 +236,22 @@ test("approved setup state: offered only for a value seen after the setup action
       const words = base.words.join(" ");
       const setupState = base.offered.includes("approved-setup-state");
       assert.equal(setupState, base.personMustRecord && base.seenAt === "after-setup-actions" && base.flags.length === 0, `${one.name}: step ${base.step}`);
+      // follows-from-steps: never for a flagged value, whatever its label (the owner's decision of 5 December 2026).
+      const follows = base.offered.includes("follows-from-steps");
+      assert.equal(follows, base.personMustRecord && base.writesBefore.length > 0 && base.flags.length === 0, `${one.name}: step ${base.step}`);
+      assert.equal(/follows-from-steps is not offered for step \d+: its value is flagged/.test(words), base.personMustRecord && base.writesBefore.length > 0 && base.flags.length > 0, `${one.name}: step ${base.step}`);
+      // A flagged value: the quote's own words alone, or nothing, and the words say which.
+      if (base.flags.length > 0) assert.ok(base.offered.every((basis) => basis === "own-quote-condition"), `${one.name}: step ${base.step}`);
+      assert.equal(/Only the requirement's own words can settle step \d+/.test(words), base.personMustRecord && base.flags.length > 0 && base.offered.includes("own-quote-condition"), `${one.name}: step ${base.step}`);
+      assert.equal(/Nothing on the list can settle step \d+: the check stays out, and the statement Unverified\./.test(words), base.personMustRecord && base.flags.length > 0 && base.offered.length === 0, `${one.name}: step ${base.step}`);
+      // Approved setup state can hide a failure as Unverified, as a witness can: said wherever it is offered.
+      assert.equal(/an approved setup state that depends on what this check reads can hide a failure as Unverified\./.test(words), setupState, `${one.name}: step ${base.step}`);
       // Approved setup state, in words, only where it is offered.
       assert.equal(/Approved setup state is a value a person confirms as what named approved setup steps leave\. It is not a synthetic starting state, not a result of the journey, and not evidence that the application did anything for its users\./.test(words), setupState, `${one.name}: step ${base.step}`);
       assert.equal(new RegExp(`The engine sees the value at step ${base.step} again in every run before the check relies on it: where it is not shown, the check says nothing about the requirement \\(Unverified\\), never a pass and never a failure\\.`).test(words), setupState, `${one.name}: step ${base.step}`);
       // A synthetic starting state (fixture-created state) only before any write; a journey result only after the journey's own write.
       assert.equal(/a synthetic starting state: step/.test(words), base.seenAt === "starting-state" && one.binding.setup.kind === "fixture", `${one.name}: step ${base.step}`);
-      assert.equal(/what it shows is a result of the journey's own actions/.test(words), base.seenAt === "after-journey-actions", `${one.name}: step ${base.step}`);
+      assert.equal(/what it shows is a result of the journey's (own )?actions/.test(words), base.seenAt === "after-journey-actions", `${one.name}: step ${base.step}`);
       // A witnessed value is always a journey result.
       if (base.worked.some((basis) => basis.basis === "witnessed")) assert.equal(base.seenAt, "after-journey-actions", one.name);
       // A flagged value seen after the setup actions is told why it is not offered.
@@ -246,7 +273,7 @@ test("approved setup state: offered only for a value seen after the setup action
   // A flagged starting value: 0, the figure of a heading "Release 0".
   const flagged = preconditionCases().find((one) => one.name.startsWith("a witness whose value before is flagged"))!;
   const [first] = preconditionBases(flagged.binding, flagged.criteria);
-  assert.deepEqual([first!.seenAt, first!.flags, first!.offered], ["after-setup-actions", [{ flag: "another-line", line: 1, written: "0" }], ["follows-from-steps", "own-quote-condition"]]);
+  assert.deepEqual([first!.seenAt, first!.flags, first!.offered], ["after-setup-actions", [{ flag: "another-line", line: 1, written: "0" }], ["own-quote-condition"]]);
   assert.match(first!.words.join(" "), /approved-setup-state is not offered for step 7: its value is flagged, and what a person confirms setup steps leave does not settle a value equal to another line's figure, the check's own expected value or another figure of its own quote \(no reciprocal preconditions\)\./);
 });
 
