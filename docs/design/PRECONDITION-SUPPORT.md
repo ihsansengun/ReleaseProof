@@ -199,8 +199,9 @@ As built (#135):
   text is the revision the check is for (by its hash). The words offered under such a step say: "Only the
   requirement's own words can settle step N: where the quote itself states this starting condition, an approver
   records those words; where it does not, the check stays out and the statement Unverified." No spelling-based or
-  stop-word rule is added (the owner's ruling of 3 December 2026 on spelling-based patches); whether the words state
-  the condition is the approver's word.
+  stop-word rule is added (the owner's ruling of 3 December 2026 on spelling-based patches). Whether the words state
+  the condition is not checked by code: as built, it rests on the approver's word. Whether that is enough is put to
+  the owner (point 3 of "The open points that remain"), not decided.
 - Some legitimate conditions stay Unverified, as the owner accepted: where an unrelated figure flags a starting value
   (a heading "Release 0" and a starting 0 seen after signing in), `approved-setup-state` and `follows-from-steps` are
   gone for it, and unless the quote's own words state that starting condition, there is nothing an approver can
@@ -210,13 +211,17 @@ As built (#135):
 ### The reciprocal pair and the mirror, as they stand
 
 The engine refuses `follows-from-steps` and `approved-setup-state` for their flagged values, and code settles none of
-them. It still takes `own-quote-condition` for them: whole words of the check's own quote, such as "A first paid
-order" or "An order" for the reciprocal pair and the mirror, "An order of the Wool Throw Blanket alone" for a check
-that takes another statement's answer as setup state, and "The" for dogfooding statements 1 and 8 (starting-state
-checks, where `follows-from-steps` never applied). The vectors pin each of these as taken. Code checks where the words
-are, not what they mean, so these rest on the approver's word that the words state the starting condition. That is
-why the dashboard's specific refusals (`borrowed.ts`) stay, as the owner said: "Preserve the existing
-reciprocal-precondition refusals." They cannot be retired while this holds.
+them. It still takes `own-quote-condition` for them: any whole words of the check's own quote with a letter, apart
+from the value it expects, such as "A first paid order" or "An order" for the reciprocal pair and the mirror, "An
+order of the Wool Throw Blanket alone" for a check that takes another statement's answer as setup state, and "The"
+for dogfooding statement 1 (a starting-state check, where `follows-from-steps` never applied). One word ("A") would do
+as well. The vectors pin each of these as taken, and "The" for dogfooding statement 8, whose condition (6, which no
+line states) is not flagged at all. Code checks where the words are, not what they mean, so these rest on the
+approver's word that the words state the starting condition: for a statement that `borrowed.ts` does not list, a
+reciprocal-pair or mirror precondition is settled by recording one whole word of its quote. That is why the
+dashboard's specific refusals (`borrowed.ts`) stay, as the owner said: "Preserve the existing reciprocal-precondition
+refusals." They cannot be retired while this holds. Whether the approver's word is enough here is put to the owner
+(point 3 of "The open points that remain").
 
 ## The shop journeys under this rule
 
@@ -354,9 +359,9 @@ independently observed precondition) is unchanged.
 
 ## The open points that remain
 
-Point 1 is settled; point 2 is the owner's. Code still settles nothing for a value seen after setup actions (the
-stricter option as it was put): under point 1 as decided, a person records a basis for it. The dashboard's stage 2 is
-not built yet.
+Point 1 is settled; points 2 and 3 are the owner's. Code still settles nothing for a value seen after setup actions
+(the stricter option as it was put): under point 1 as decided, a person records a basis for it. The dashboard's
+stage 2 is not merged.
 
 1. **Settled by the owner, 5 December 2026:** "PRECONDITION-SUPPORT open point 1: Approve option A, introducing
    approved-setup-state. The owner confirms the starting value and identifies the approved setup steps that establish
@@ -393,5 +398,35 @@ not built yet.
    background) can come before a sight that is then still `fixture-start`. Ending the starting state at any `act`
    would be stricter still: such a sight would be `after-setup-actions`, and a person would rule on it. Until the
    owner decides, the words say "before any write the check declares", and no more.
+3. **Put to the owner, 5 December 2026: what checks that a requirement "explicitly establishes" a starting
+   condition.** The owner's decision of 5 December 2026 (second set) keeps `own-quote-condition` "available only where
+   the check's own approved requirement explicitly establishes that starting condition". No code enforces
+   "explicitly establishes": `preconditionsSettled` checks where the words are (whole words of the check's own quote,
+   with a letter, apart from the value it expects, against the revision the check is for), not what they mean. So for
+   a statement that `borrowed.ts` does not list, a reciprocal-pair or mirror precondition is settled by recording one
+   whole word of its quote ("A", "order", "The"). As built, the approver's attestation is the only check of meaning.
+   The options:
+   - *A:* accept the approver's attestation as the only check. `own-quote-condition` is on the closed list the owner
+     approved on 3 December (on main); #135 adds the first check of a record of it, narrows what it takes (whole words,
+     a letter, the revision the check is for), and takes the other bases away from a flagged value.
+   - *B:* narrow it further in code. Code can check structure, never meaning. What is mechanically possible:
+     - by the flag: refuse `own-quote-condition` for a value equal to another line's figure or to the check's own
+       expected value (the reciprocal pair, the mirror, dogfooding statement 1, another statement's answer as setup
+       state), and keep it only for a value flagged by another figure of its own quote. A value flagged by an
+       unrelated line (a heading "Release 0") would then stay Unverified even where its quote states the condition
+       (the welcome journey's "A first paid order");
+     - by the words: require them to state the step's value as a figure (by the one reader of figures, number words
+       included). That refuses "A first paid order" for a starting 0, which states no figure, keeps a quote's own
+       second answer ("1 unverified", the circularity within one statement), and is a spelling-based test of the kind
+       the owner ruled against;
+     - a least number of words, or a list of words that state nothing: arbitrary, and a stop-word rule.
+   - *C:* withdraw `own-quote-condition` for a flagged value: every flagged precondition stays out and its statement
+     Unverified, the legitimate ones included (a quote's own second answer; a "Release 0" heading over the welcome
+     journey).
+
+   None of these touches an unflagged value: dogfooding statement 8's condition is not flagged, and only `borrowed.ts`
+   refuses it. **Drafting never fills a basis.** Nothing in the engine's drafting (`draft/propose.ts` with its rules
+   proposer, `draft/model-proposer.ts` and the model's instructions, the paid request) names `own-quote-condition` or
+   any recorded basis: a draft is a binding, and a recorded basis is made only by an approver, with the approval.
 
 Nothing here changes trusted verdicts (they stay disabled) or calls a model.
