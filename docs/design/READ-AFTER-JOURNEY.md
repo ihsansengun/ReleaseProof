@@ -446,6 +446,17 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
   its observation or its expected value) is in either. What the model is shown is the inventory of pages read after
   it, through the strict view (DRAFTED-CHECKS.md). The inventory's hash, which an approval binds, and the draft
   input's hash each cover the journey's id and its binding's hash; neither hash is sent.
+- The one part of a repair request the engine builds after the first reply (the drafts it did not keep, each with
+  its id, its line and the engine's reasons) can reflect the journey, in the engine's fixed words:
+  - a draft that breaks a pair rule is told which, in the words of `PAIR_WORDS` (`src/remote/check-rules.ts`);
+  - a draft whose id is the journey's is told "it names itself as the journey it is carried out after", which
+    confirms an id the model guessed;
+  - which reasons are given shows whether a journey was given at all: without one, a draft with no `see` is not
+    kept for having no condition.
+
+  None of these is the journey's value, step, place or hash. A model could learn from them that a journey was given
+  (its instructions already say so), which rule a draft broke, and whether a guessed id is the journey's. That is
+  judged low risk, and nothing is changed for it.
 - The `rules` proposer is unchanged: its drafts take another line's figure and keep waiting.
 
 ## i. The demonstration on the synthetic shop
