@@ -614,19 +614,20 @@ takes an inventory of `/account` after that journey; (3) the owner approves the 
 from that inventory; (4) the drafted set is imported, and the owner approves the read and its association; (5) runs
 on the correct shop and with each fault.
 
-**Gaps that stop it today:**
+**The gaps that stopped it, as of 5 December 2026:**
 
-1. **The checkout journey is not proposed.** The dashboard repo's `scripts/dogfood/journeys.ts` holds two journeys,
-   each seeing only `paid-orders-count` and its own credited value before paying: a read of
-   `purchase-points-credited` after the welcome journey breaks pair rule 1, and after the blanket journey it would
-   repeat that journey's own check. Its starting values are `after-setup-actions`, governed by PRECONDITION-SUPPORT
-   open point 1, decided by the owner on 5 December 2026 (`approved-setup-state`, built in the engine; the
-   dashboard's stage 2 is not built).
-2. No dashboard path takes an inventory after the owner's journey: `--inventory-after` is a `run-remote` flag the local
-   worker does not pass. A job of the worker, or a script using the backend's issued statement, is needed.
-3. The dashboard's import: dashboard #60, merged (`fe840b0`), refuses any proposal in an after-journey set
-   (`DRAFTED_SET_ERRORS.afterJourneyWithProposal`); stage 4 changes that. D1 of 5 December 2026 (b) and the instructions (h) are built
-   (stage 3); `test/draft-checks.test.ts` drafts this demonstration's read from a recorded reply after a checkout
+1. **Closed (dashboard #63): the checkout journey is proposed.** Before it, the dashboard repo's
+   `scripts/dogfood/journeys.ts` held two journeys, each seeing only `paid-orders-count` and its own credited value
+   before paying: a read of `purchase-points-credited` after the welcome journey breaks pair rule 1, and after the
+   blanket journey it would repeat that journey's own check. Its starting values are `after-setup-actions`, governed by
+   PRECONDITION-SUPPORT open point 1, decided by the owner on 5 December 2026 (`approved-setup-state`, #135); the
+   approver records them with the dashboard's stage 2 (dashboard #63).
+2. **Closed (dashboard #62): a dashboard path takes an inventory after the owner's journey.** The local worker passes
+   `--inventory-after` for a start that asks for one, and keeps the file on the owner's machine only. Not yet run from
+   the dashboard through the real worker and the real engine: the worker's tests use a stand-in engine.
+3. **Closed (dashboard #63): the dashboard's import** takes a proposal in an after-journey set (stage 4), where
+   dashboard #60 (`fe840b0`) refused it (`DRAFTED_SET_ERRORS.afterJourneyWithProposal`). D1 of 5 December 2026 (b)
+   and the instructions (h) are built (stage 3); `test/draft-checks.test.ts` drafts this demonstration's read from a recorded reply after a checkout
    journey of this shape: `purchase-points-credited`, 129, with no `see`, is proposed; `welcome-points-credited` is
    rejected (rule 6) and `latest-order-purchase-points` (rule 1).
 4. The paid run needs the owner's separate approval of the exact request, approval file and command, and, for this
@@ -754,7 +755,7 @@ that refusal.
   before-sightings a read rests on (pair rule 1: the checkout journey's 0s, seen after signing in and filling the
   cart) are such values: the approver records `approved-setup-state` for each, naming the sign-in and the
   add-to-cart. The engine's side is built (`preconditionsSettled`, #135, with the owner's option (a) for a
-  flagged precondition); stage 2 of that design, in the dashboard, is not merged.
+  flagged precondition); stage 2 of that design, in the dashboard, is merged (dashboard #63).
 - **The spending approval for the changed model input.** The instructions change (h), and changed again with the
   decision on repair requests below, so `modelInputSha256` and `modelRepairTemplateSha256` of every strict input
   change. The request is printed again, and the owner approves the exact request, approval file and command before
@@ -844,8 +845,8 @@ that refusal.
   while drafting: one that breaks them is listed as waiting, and is refused once a person states its values and the
   approval kit's set rules are asked of it with the journey. Such a read can wait though no stated value would let it
   stand (one that reads the journey's own element, say). Nothing yet takes a person's values for such a read: the
-  dashboard cannot turn stated values into a read, and its approval of reads (stage 4), which asks the rules, is
-  built and under review, not merged; on the dashboard's main branch no read can be approved at all. The runner asks
+  dashboard cannot turn stated values into a read, and approves no waiting draft (its approval of reads, stage 4 in
+  dashboard #63, asks the rules of a read that was proposed). The runner asks
   them again in any case, before a run and before a read is carried out. Where such a read is placed is put to the
   owner (above).
 - A read sees nothing of the journey's comparison, and the journey nothing of the read's. Nothing here is trusted.

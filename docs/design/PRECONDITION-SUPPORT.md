@@ -361,7 +361,7 @@ independently observed precondition) is unchanged.
 
 Point 1 is settled; points 2 and 3 are the owner's. Code still settles nothing for a value seen after setup actions
 (the stricter option as it was put): under point 1 as decided, a person records a basis for it. The dashboard's
-stage 2 is not merged.
+stage 2 is merged (dashboard #63).
 
 1. **Settled by the owner, 5 December 2026:** "PRECONDITION-SUPPORT open point 1: Approve option A, introducing
    approved-setup-state. The owner confirms the starting value and identifies the approved setup steps that establish
