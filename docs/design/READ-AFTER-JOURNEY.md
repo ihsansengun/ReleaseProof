@@ -779,7 +779,9 @@ that refusal.
   - A draft that breaks a rule of a read and its journey is listed in `rejected`, marked `notHandedBack`, not among
     the drafts that wait for a person: "Such drafts must wait for human review" was read as the drafts that rest on
     the model's own guesses (h). Today such a draft is seen only in the set file the command writes, and as a count
-    in its output; the dashboard does not read `rejected`, so it shows none.
+    in its output; the dashboard does not read `rejected`, so it shows none. The owner decided on 5 December 2026
+    (evening, Q2) that refused drafts are to be visible in the dashboard, with the refusal reason, clearly marked as
+    not approvable, after the first paid run. That settles where they are shown, not this placement.
   - A read that rests on another line's figure or a value of the proposer's own waits in `needsConditionValue`
     without the rules of the two asked of it, even one that breaks a rule whatever value is stated (h): it can wait
     though no stated value would let it stand. Nothing yet takes a person's values for such a read and makes the
@@ -840,8 +842,9 @@ that refusal.
 - A draft that breaks a rule of a read and its journey is not handed back (h), so a model that chose wrongly is not
   told: the read it might have drafted instead is not drafted in that run. The draft and the reasons are in the set
   file; the command's output gives only a count of what was not kept, and the dashboard does not read `rejected`, so
-  a person sees it only in the file. That follows from the owner's decision on repair requests; where such a draft is
-  listed is put to the owner (above).
+  a person sees it only in the file, until the dashboard shows refused drafts (the owner's Q2 of 5 December 2026,
+  evening, after the first paid run). That follows from the owner's decision on repair requests; where such a draft
+  is listed is put to the owner (above).
 - A read that sees a value of the model's own waits for a person without the rules of the two being asked of it
   while drafting: one that breaks them is listed as waiting, and is refused once a person states its values and the
   approval kit's set rules are asked of it with the journey. Such a read can wait though no stated value would let it

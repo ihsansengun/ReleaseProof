@@ -402,8 +402,8 @@ stage 2 is merged (dashboard #63).
    for now, but document the trust limitation explicitly."
 
    **The trust limitation, stated.** For `own-quote-condition`, the engine checks only the shape of what is recorded:
-   whole words of the check's own quote, at their place, with a letter, not the value the check expects, against the
-   revision the check is for. It does not check, and code cannot check, that those words state the starting
+   whole words of the check's own quote, at their place, with a letter, none of them overlapping the place of the
+   value the check expects (the same figure elsewhere in the quote is taken), against the revision the check is for. It does not check, and code cannot check, that those words state the starting
    condition. That rests on the approver's declaration alone. So:
    - one whole word of the quote ("A", "order", "The") recorded by an approver settles the precondition as far as the
      engine is concerned, whether or not the requirement establishes that condition;
@@ -414,14 +414,17 @@ stage 2 is merged (dashboard #63).
    - what still holds: the value is observed on every run before the check relies on it, and where it is not shown
      the check says nothing about the requirement (never a pass, never a failure); `follows-from-steps` and
      `approved-setup-state` stay refused for a flagged value; `borrowed.ts` stays; and drafting never records a basis
-     (below), so no model can make this declaration;
+     (below);
    - an approval records who declared it, not that the declaration is true.
 
-   Accepted for now, as the owner said; it is listed in `docs/MISSION.md` among the open items to close before
-   customer use. Of the bases the dashboard's owner guide suggests for the shop's three journeys
+   Accepted for now, as the owner said; it is listed in `docs/MISSION.md` among the open items (the owner set no date
+   for looking at it again). Of the bases the dashboard's owner guide suggests for the shop's three journeys
    (`docs/OWNER-LOCAL-RUN.md` there), only the blanket journey's step 14 is `own-quote-condition` ("An order of the
-   Wool Throw Blanket alone"); the checkout journey's are `approved-setup-state` and `follows-from-steps`, and its
-   read asks for none. What an owner records is the owner's choice.
+   Wool Throw Blanket alone"); the checkout journey's are `approved-setup-state` and `follows-from-steps`. The read
+   in the engine's recorded reply has no `see` of its own and asks for none, but what a live model drafts is not
+   known: a drafted read may have a `see` of its own (READ-AFTER-JOURNEY.md, h), seen after the journey's actions,
+   where `own-quote-condition` is the only basis offered. If the first paid run's read has one, this limitation
+   applies to it, and recording it, or leaving the read out, is the owner's choice.
 
    The question as it was put, for the record: **what checks that a requirement "explicitly establishes" a starting
    condition.** The owner's decision of 5 December 2026 (second set) keeps `own-quote-condition` "available only where

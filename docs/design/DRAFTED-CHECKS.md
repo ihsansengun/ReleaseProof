@@ -584,7 +584,9 @@ each refuse it). It is not a decision of the owner's: it was put to the
 owner on 5 December 2026 for confirmation. Such a draft is seen in the set
 file the command writes (in `rejected`, with the reasons and
 `notHandedBack`) and as a count in the command's output; the dashboard does
-not read `rejected`, so it shows none. Drafting never writes `affirmed`, of
+not read `rejected`, so it shows none until it shows refused drafts, with the
+refusal reason, marked not approvable (the owner's Q2 of 5 December 2026,
+evening, scheduled after the first paid run). Drafting never writes `affirmed`, of
 the association or of the comparison: whoever approves the read affirms that the journey establishes
 the state its requirement is about (`journey-establishes-state`). Each such
 proposal's notes end with fixed words naming the journey and its hash
