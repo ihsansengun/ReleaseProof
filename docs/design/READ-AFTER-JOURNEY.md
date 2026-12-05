@@ -620,7 +620,8 @@ on the correct shop and with each fault.
    each seeing only `paid-orders-count` and its own credited value before paying: a read of
    `purchase-points-credited` after the welcome journey breaks pair rule 1, and after the blanket journey it would
    repeat that journey's own check. Its starting values are `after-setup-actions`, governed by PRECONDITION-SUPPORT
-   open point 1, still the owner's.
+   open point 1, decided by the owner on 5 December 2026 (`approved-setup-state`, built in the engine; the
+   dashboard's stage 2 is not built).
 2. No dashboard path takes an inventory after the owner's journey: `--inventory-after` is a `run-remote` flag the local
    worker does not pass. A job of the worker, or a script using the backend's issued statement, is needed.
 3. The dashboard's import: dashboard #60, merged (`fe840b0`), refuses any proposal in an after-journey set
@@ -748,12 +749,12 @@ that refusal.
   which ends every stored approval, the journeys' included. **Recommended: (3), keep the refusal, for this first
   milestone.** No read can depend on another; more reads mean more runs, each a fresh synthetic customer and a new
   simulated payment, and the demonstration needs one.
-- **PRECONDITION-SUPPORT open point 1 (existing, still open).** "Which basis a person records for a value seen after
-  approved setup actions. This governs every journey that needs a signed-in browser ... The closed list has no basis
-  that names setup actions as such" (`docs/design/PRECONDITION-SUPPORT.md`, "The open points that remain"; ways A,
-  recommended there, B and C). The before-sightings a read rests on (pair rule 1: the checkout journey's 0s, seen
-  after signing in and filling the cart) are such values. Nothing here decides it, and stage 2 of that design is not
-  built.
+- **PRECONDITION-SUPPORT open point 1: decided by the owner on 5 December 2026.** "Approve option A, introducing
+  approved-setup-state ..." (`docs/design/PRECONDITION-SUPPORT.md`, "The open points that remain"). The
+  before-sightings a read rests on (pair rule 1: the checkout journey's 0s, seen after signing in and filling the
+  cart) are such values: the approver records `approved-setup-state` for each, naming the sign-in and the
+  add-to-cart. The engine's side is built (`preconditionsSettled`, #135, with the owner's option (a) for a
+  flagged precondition); stage 2 of that design, in the dashboard, is not merged.
 - **The spending approval for the changed model input.** The instructions change (h), and changed again with the
   decision on repair requests below, so `modelInputSha256` and `modelRepairTemplateSha256` of every strict input
   change. The request is printed again, and the owner approves the exact request, approval file and command before

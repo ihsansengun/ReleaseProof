@@ -490,8 +490,11 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // (draft-checks.test.ts holds who does: the command).
   const drafting = path.join("draft", "propose.ts");
   // And the rules for a check as a whole (check-rules.ts), moved out of the runner so that the approval kit can carry
-  // them: they ask a binding of either format what it is, and take nothing that authorises, signs or hashes. Their
-  // two lines that bring anything of a binding in are held below.
+  // them: they ask a binding of either format what it is, and take nothing that authorises or signs, and hash no
+  // binding. Since a record of a precondition is held to the text it was made for, they take the hash of a text
+  // (sha256Hex, from request.ts, which binding.ts takes too) to compare the criteria with the snapshot hash the
+  // binding carries, and nothing else of that file. Their two lines that bring anything of a binding in, and that
+  // third line, are held below.
   const checkRules = path.join("remote", "check-rules.ts");
   // And, since E1, the page inventory: one taken after an approved check's journey says which check, by its id
   // and its hash, in a field called `bindingSha256`, and hashes that with the rest. It is handed the hash and works
@@ -510,7 +513,8 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   assert.deepEqual(handed, [
     'export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION, wordsAsked } from "./binding-v2.ts";',
     'export type { ConfirmationCode, Interpretation, Questions, WordsAsked } from "./binding-v2.ts";',
-    'export { checkProblems, PRECONDITION_BASES, preconditionBases } from "./check-rules.ts";',
+    'export { checkProblems, PRECONDITION_BASES, preconditionBases, preconditionsSettled, RECORDED_BASES, RECORDED_BASIS_PROBLEMS } from "./check-rules.ts";',
+    'export type { PreconditionOfStep, PreconditionSettled, PreconditionsSettled, RecordedBasis, RecordedBasisKind } from "./check-rules.ts";',
     'export { SAFEGUARD_VERSION } from "./safeguard.ts";',
     'export { sha256Hex } from "./request.ts";',
   ]);
@@ -540,7 +544,7 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   assert.match(draftingText, /\nfunction journeySha256\(journey: BindingV2\): string \{\n  return bindingV2Sha256\(journey\);\n\}\n/);
   assert.doesNotMatch(draftingText.replaceAll("bindingSha256", "").replace("BindingV2, bindingV2Sha256, FORMAT_2", "").replace("return bindingV2Sha256(journey);", ""), /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
   const rulesCode = readFileSync(path.join(src, checkRules), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  assert.deepEqual(rulesCode.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";']);
+  assert.deepEqual(rulesCode.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";', 'import { sha256Hex } from "./request.ts";']);
   assert.equal((rulesCode.match(/binding(-v2)?\.ts/g) ?? []).length, 2, "the binding modules are named in the rules' two imports, and nowhere else in their code");
   assert.doesNotMatch(rulesCode, /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
   const runnerText = readFileSync(path.join(src, runner), "utf8");
