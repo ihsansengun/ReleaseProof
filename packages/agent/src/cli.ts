@@ -90,8 +90,9 @@ const USAGE = `Usage:
         is left out (counted instead) as far as a filter of known values
         can: docs/check-runner.md says what it misses. Other words a
         signed-in page shows are listed. Of such a file, a model drafting
-        checks is shown only what the stricter filter of the owner's
-        decision D1 allows (docs/design/DRAFTED-CHECKS.md). The check
+        checks is shown only what the stricter filter allows: the strict
+        view, the owner's decision D1 of 4 December 2026
+        (docs/design/DRAFTED-CHECKS.md). The check
         can lose its verdict for what a page sends that the page does not
         account for, and never gain one; where
         every page accounts for itself, the check, its record and the
@@ -191,15 +192,18 @@ const USAGE = `Usage:
         --journey <file> is the approved check (a binding of format version
         2, as approved) whose journey an inventory taken after one was taken
         after. Its id and the SHA-256 of its binding must be the ones the
-        inventory records, or nothing is drafted. With it, a suggestion that
-        only opens pages and reads is a check carried out after that journey,
-        in its browser: the engine writes what it is carried out after and
-        holds it to the rules of the two together, and it needs no condition
-        of its own (the owner's decision of 5 December 2026); its approver
+        inventory records, and the engine's rules, and the runner's, must
+        take it, or nothing is drafted. With it, a suggestion that only opens
+        pages and reads is a check carried out after that journey, in its
+        browser: the engine writes what it is carried out after and holds it
+        to the rules of the two together, and it needs no condition of its
+        own (the owner's decision D1 of 5 December 2026); its approver
         affirms that the journey establishes the state. Without it, no
-        suggestion of such an inventory is one: each waits for a person. It
-        is not sent to a model, and not taken with --print-approval-request
-        or --print-model-input
+        suggestion of such an inventory is one: each waits for a person. A
+        draft that sees no value of its own before it reads is kept only
+        with --journey, as such a check: without --journey, it is not kept,
+        for it has no condition. --journey is not sent to a model, and not
+        taken with --print-approval-request or --print-model-input
         The file must not exist yet: nothing is written over
         Exit status: 0 when a set was written (it may hold no suggestion),
         or a request or what the model would be sent was printed; 2 when it
@@ -804,7 +808,7 @@ async function main(): Promise<number> {
         console.error(`A paid run is also refused while NODE_OPTIONS is set, whatever its value, and while this command's environment holds any name but ${PAID_RUN_ENVIRONMENT.join(", ")} (and macOS's own). Each other name is said, never its value. This command holds the key, so it is started with nothing else in its environment, and never with the key on a command line (in env's arguments, say), where other accounts and exec auditing can read it: "Starting a paid run" in docs/design/DRAFTED-CHECKS.md says how, under the Node's own path (not a shim of a tool that picks the Node version, nor npx or npm, which add names of their own), from packages/agent. The refusal over NODE_OPTIONS catches a setting left there by accident; code it loaded has run before any check, and can hide itself.`);
         console.error("What this does not protect against: a machine, a Node or engine files on disk that were tampered with; this command's own process, which holds the key and builds the request, if it is already compromised (code Node is told to load into it by its own options, such as --require, --import, a loader or --inspect, or by a configuration or environment file of Node's named anywhere on its command line, runs in it and can read the key: check every argument of the command you run); and any other process of this account while the run lasts, which can read the key from this command's environment or attach a debugger to either process. A machine that reaches the API only through a proxy, or that inspects TLS with a certificate authority of its own, cannot make a paid run: the sending process uses neither, and says it could not connect, with nothing sent or charged. No paid run is made on Windows.");
       }
-      // Said of an inventory read signed in: what of it the model is shown, by the stricter filter the owner decided on (D1), with the application's own test-id words, if they were given.
+      // Said of an inventory read signed in: what of it the model is shown, by the stricter filter the owner decided on (the strict view, D1 of 4 December 2026), with the application's own test-id words, if they were given.
       if (inventory.data.afterJourney !== undefined) {
         console.error("This inventory was taken after an approved check's journey, in the signed-in context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can. On 4 December 2026 the owner decided (D1) that such an inventory of synthetic pages may be sent to the model, subject to the final approval of the spending, through the stricter filter only: of its pages, the model is shown elements found by a test id made only of words of the criteria text and of the application's own test-id words given with --test-id-words (a test id an application builds of such words alone is shown, whatever it was built from), or by a role named only with words of the criteria text; and of the words near them and the pages' titles, only words of the criteria text. Every other element and word is left out. What is sent is printed by --print-model-input. The approval would bind the inventory's SHA-256, which covers the journey.");
         console.error(testIdWords === undefined ? "No test-id words were given (--test-id-words): only test ids made of words of the criteria text are shown." : `The test-id words given (--test-id-words ${values["test-id-words"]}): ${[...testIdWords].sort().join(", ")}. The owner approves an application's list for that application, outside the engine; the filter is no guarantee that what it shows of any application is safe to send.`);

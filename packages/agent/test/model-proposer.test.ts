@@ -154,15 +154,21 @@ const AFTER = { runId: "a0000000-0000-4000-8000-000000000461", bindingId: "check
 const strictInput: DraftInput = { ...input, inventory: assembled("http://localhost:3101", inventory.pages as InventoryPage[], INVENTORY_LIMITS.totalBytes, AFTER) };
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
-test("the instructions for pages read after an approved journey say what the owner decided (D1, 5 December 2026): a check that only opens and reads is carried out after that journey and needs no condition of its own; one that types or presses waits; the journey's own check is not repeated", () => {
+test("the instructions for pages read after an approved journey say what the owner decided (D1, 5 December 2026): a check that only opens and reads is carried out after that journey and needs no condition of its own; one that types or presses waits; the journey's own check is not shown, and one that rests on it is refused", () => {
   const strict = MODEL_PROPOSER_STRICT_INSTRUCTIONS;
   assert.match(strict, /The input says "strict": true: its pages were read after an approved journey, in that journey's browser, signed in\./);
   assert.match(strict, /You are not shown the journey, and you do not choose it\./);
   assert.match(strict, /A check that only opens pages and reads is carried out after the approved journey, in its browser: the journey's steps and conditions establish the state the page is in, so the check needs no "see" step of its own\./);
-  assert.match(strict, /If it has one, a "see" step \(with the page's key as "path"\) reads another listed element of the same page, never the element the journey's own check reads, and its "value" is \{"from":"quote","number":n\}: n is another number the checked line itself states, never the number the check reads\./);
+  // (Since the follow-ups to stage 3, the model is no longer told to keep away from "the element the journey's own
+  // check reads", which it is never shown: it is told plainly that it is not shown it, that the engine refuses such a
+  // check, and that the one repair names the rule, in fixed words. Approved by the owner with the new hash, below.)
+  assert.match(strict, /If it has one, a "see" step \(with the page's key as "path"\) reads another listed element of the same page, and its "value" is \{"from":"quote","number":n\}: n is another number the checked line itself states, never the number the check reads\./);
   assert.match(strict, /A value another line of the criteria text states is that statement's expected answer, never this check's: a check that sees one, or a value of your own \(\{"from":"literal","value":\.\.\.\}\), is not proposed, it waits for a person\./);
   assert.match(strict, /is a journey of its own: it is not carried out after the approved journey, and it is never proposed as you write it\. A person is shown it as an unapproved suggestion, and approves each step, each text it types and each write it expects, or does not\./);
-  assert.match(strict, /Do not repeat the journey's own check: a check that reads the element the journey's check reads, or sees the value it expects, is refused by the engine\./);
+  assert.match(strict, /The approved journey has a check of its own, and you are not told which element that check reads or which value it expects\. The engine refuses a check that reads that element, or sees it or that value, as it refuses one that breaks any other rule of a check and the journey it is carried out after: where it refuses one for such a rule, the one repair names the rule, in fixed words\./);
+  // When "no-condition-value" is the reason, where a check that only opens and reads needs no condition of its own.
+  assert.match(strict, /A check that only opens pages and reads needs no "see" step, so "no-condition-value" is never the reason not to propose one: whether the journey brings about the state its line's value holds under is for whoever approves it to affirm\. "no-condition-value" is for a line whose value holds only under a condition that a check's own steps would have to bring about, by typing or pressing, where the line states no other number for that check to see: such a check is a journey of its own, and must see a value first\./);
+  for (const words of ["never the element the journey's own check reads", "Do not repeat the journey's own check"]) assert.ok(!strict.includes(words), words);
   assert.match(strict, /never a password, a key or another secret/);
   assert.match(strict, /Never invent a value: a check's expected value is a number the checked line states\. Never choose an element the inventory does not list\./);
   assert.match(strict, /Only what the owner allows is shown of them: elements found by a test id, or by a role named only with words of the criteria text; and of the words near an element and of a page's title, only words of the criteria text\. Every other element is left out, and every other word is left out\. Do not guess at what is left out\./);
@@ -175,6 +181,9 @@ test("the instructions for pages read after an approved journey say what the own
   assert.equal(MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS, `${strict}${MODEL_PROPOSER_REPAIR_INSTRUCTIONS.slice(MODEL_PROPOSER_INSTRUCTIONS.length)}`);
   // The instructions for every other input are, byte for byte, what they were before the decision.
   assert.deepEqual([sha(MODEL_PROPOSER_INSTRUCTIONS), sha(MODEL_PROPOSER_REPAIR_INSTRUCTIONS)], ["29860e1bf5705a6707ff82cd717e827b1400ebdb1e8df7d81f4ac42a39b03630", "f78dbc0ea7e8d766c28e8c03df600193cb05b3c9c4970520587f72f7782c5de9"]);
+  // And the strict instructions, and their repair, are these bytes: the text the owner is shown with a paid request
+  // of a strict input, whose fingerprint (modelInputSha256, and the repair template's) changes with any change here.
+  assert.deepEqual([sha(MODEL_PROPOSER_STRICT_INSTRUCTIONS), sha(MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS)], ["49c19904373f1374f3698edbe7f8cd46daaa002e6b841e6696b5dc6f151d50ad", "6708593a771b93145bbc9f72b9242a60a1a5f2edaf020e02148d3913248d6bdc"]);
 });
 
 test("a strict input is asked with the strict instructions, first and in its repair, and any other input as before; the journey is sent in neither, and changes neither fingerprint", async () => {

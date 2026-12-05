@@ -447,9 +447,9 @@ const AFTER_A_JOURNEY = (journey: string, sha256: string) => [
   "It is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.",
 ];
 /**
- * Said of a check carried out after a journey that sees no value of its own (D1), after what it is: what conditions
- * it rests on. True of what the engine does: it is carried out only once the journey has done every one of its
- * steps, and a condition of the journey that is not met stops the journey at that step.
+ * Said of a check carried out after a journey that sees no value of its own (D1 of 5 December 2026), after what it
+ * is: what conditions it rests on. True of what the engine does: it is carried out only once the journey has done
+ * every one of its steps, and a condition of the journey that is not met stops the journey at that step.
  */
 const AFTER_A_JOURNEY_SEEING_NOTHING =
   "This check sees no value of its own before it reads: the conditions it rests on are the journey's, each seen to hold in this run before this check starts.";

@@ -162,7 +162,7 @@ comparison (Limits).
 check. Its consequence: the owner's journey pre-selects which elements a read can target. Only an element the journey
 sees before its write, with another value, and does not see after it, can be read after that journey (i).
 
-**Condition binding: the journey is the read's condition (D1, decided).** `bindingProblems` refuses a binding with no
+**Condition binding: the journey is the read's condition (D1 of 5 December 2026, decided).** `bindingProblems` refuses a binding with no
 `see` (`remote/binding.ts`, "it has no condition"). For a read, the rule is met by the pair:
 the journey has at least one `see`, and the read is carried out only once every one of them was observed to hold in
 this run, in this context. A read may have a `see` of its own; drafting lets one stand only with a value its own
@@ -170,7 +170,7 @@ line states (`CONDITION_VALUES_THAT_STAND`), and PRECONDITION-SUPPORT.md governs
 precondition rule: the read's starting condition is owner-approved (the journey, item by item, and the association)
 and independently observed (the journey's conditions and witnessed write, in this run); it is never assumed. What
 is affirmed and not observed is that those conditions are the ones the read's requirement needs (the owner section,
-D1).
+D1 of 5 December 2026).
 
 **Decided by the owner, 5 December 2026 (D1):** "An approved journey can serve as a condition for a subsequent read, provided it independently establishes the required application state. The read must not depend on another check producing its expected value. Preserve the previous ruling against reciprocal preconditions." So a binding of format 2 with `after` is not asked for a `see`
 of its own (`bindingProblems(binding, { afterJourney: true })`, asked so by `bindingV2Problems` and `checkProblems`
@@ -407,8 +407,11 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
   rule 5).
 - The journey given is refused, and nothing is drafted, unless it is the one the inventory records (its id and
   `bindingV2Sha256`), of the criteria revision drafted for, and one a read can be carried out after (no `after` of its
-  own, a fixture, a write after its first `see`, taken by the engine's rules with that criteria text). It is never
-  handed to a proposer. It is in the draft input's hash.
+  own, a fixture, a write after its first `see`, taken by the engine's rules with that criteria text: the rules of
+  format 2 and, since the follow-ups to stage 3, the runner's two sets of rules, `criteriaProblems` and
+  `checkProblems`, as each draft is held to them). A journey the runner would refuse is never carried out, and a read
+  after it could only end Unverified (`journey-not-completed`): nothing is drafted after it, and no model is asked.
+  It is never handed to a proposer. It is in the draft input's hash.
 - Still waiting for a person, with `afterJourneyNote` reworded to say why: a draft with a `fill`, an `act` or a setup
   (`needsJourneyApproval`: Option J); one with a `see` value from another line or the proposer
   (`needsConditionValue`). A draft that breaks a pair rule (its observation not seen before the journey's write, or
@@ -420,14 +423,29 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
 - **The model's instructions for `"strict": true` inputs are their own (built in stage 3,
   `MODEL_PROPOSER_STRICT_INSTRUCTIONS` and its repair).** They say: such pages were read after an approved journey, in
   its browser; a check that only opens pages and reads is carried out after that journey, and needs no `see` of its
-  own; if it has one, its value is one its own line states, and it is not of the element the journey's check reads; a
-  check that types or presses is a journey of its own and waits for a person; do not repeat the journey's own check.
-  The model is not shown the journey and chooses none. The sentences of the other instructions that ask every check
-  to see a value first, or invite a journey before the read, are not in them. The instructions for every other input
-  are unchanged, byte for byte. The change changes the `modelInputSha256` (and the repair template's fingerprint) of
-  every strict input, so the request is printed again (`--print-model-input`) for the owner's spending approval; an
-  approval of the earlier request does not stand for it. `--journey` is not taken with `--print-model-input` or
-  `--print-approval-request`. They are made on top of the corrected instructions (ReleaseProof #127).
+  own; if it has one, its value is one its own line states; a check that types or presses is a journey of its own and
+  waits for a person. The model is not shown the journey and chooses none. Of the journey's own check they say,
+  plainly, that the model is not told which element it reads or which value it expects, that the engine refuses a
+  check that reads that element, or sees it or that value (as it refuses one that breaks any other rule of the two),
+  and that the one repair names the rule broken, in fixed words. They say when `no-condition-value` is the reason:
+  never for a check that only opens and reads, which needs no condition (whether the journey brings about the state
+  its line's value holds under is for its approver to affirm), but for a line whose value holds only under a
+  condition that a check's own steps would have to bring about, by typing or pressing, where the line states no other
+  number for that check to see. (Both were reworded in the follow-ups to stage 3: before, the instructions told the
+  model to keep away from "the element the journey's own check reads", which it is never shown, and listed
+  `no-condition-value` without saying when it applies here.) The sentences of the other instructions that ask every
+  check to see a value first, or invite a journey before the read, are not in them. The instructions for every other
+  input are unchanged, byte for byte. Each change changes the `modelInputSha256` (and the repair template's
+  fingerprint) of every strict input, so the request is printed again (`--print-model-input`) for the owner's
+  spending approval; an approval of an earlier request does not stand for it. A test pins the SHA-256 of the strict
+  instructions and of their repair. `--journey` is not taken with `--print-model-input` or `--print-approval-request`.
+  They are made on top of the corrected instructions (ReleaseProof #127).
+- The journey's content is never in what a model is sent, nor in the fingerprints of its requests that an approval
+  binds (`modelInputSha256`, `modelRepairTemplateSha256`): the first request and the repair's template are the same
+  bytes whether the journey is given or not, and nothing of its binding (its id, its hash, its steps, its conditions,
+  its observation or its expected value) is in either. What the model is shown is the inventory of pages read after
+  it, through the strict view (DRAFTED-CHECKS.md). The inventory's hash, which an approval binds, and the draft
+  input's hash each cover the journey's id and its binding's hash; neither hash is sent.
 - The `rules` proposer is unchanged: its drafts take another line's figure and keep waiting.
 
 ## i. The demonstration on the synthetic shop
@@ -486,7 +504,7 @@ on the correct shop and with each fault.
 2. No dashboard path takes an inventory after the owner's journey: `--inventory-after` is a `run-remote` flag the local
    worker does not pass. A job of the worker, or a script using the backend's issued statement, is needed.
 3. The dashboard's import: dashboard #60, merged (`fe840b0`), refuses any proposal in an after-journey set
-   (`DRAFTED_SET_ERRORS.afterJourneyWithProposal`); stage 4 changes that. D1 (b) and the instructions (h) are built
+   (`DRAFTED_SET_ERRORS.afterJourneyWithProposal`); stage 4 changes that. D1 of 5 December 2026 (b) and the instructions (h) are built
    (stage 3); `test/draft-checks.test.ts` drafts this demonstration's read from a recorded reply after a checkout
    journey of this shape: `purchase-points-credited`, 129, with no `see`, is proposed; `welcome-points-credited` is
    rejected (rule 6) and `latest-order-purchase-points` (rule 1).
@@ -510,7 +528,7 @@ standing is never an unqualified Passed.
 
 Each is one pull request, independently reviewed, smallest first.
 
-Stages 1 and 2 did not depend on D1: they were built and tested with the no-`see` rule applying to reads unchanged
+Stages 1 and 2 did not depend on D1 (of 5 December 2026): they were built and tested with the no-`see` rule applying to reads unchanged
 (a read in their tests has a `see` of its own). D1 was decided on 5 December 2026, and stage 3 is built with it. None
 of them waits on D3: one read per journey is refused from stage 1, and the owner decided on 5 December 2026 to keep
 that refusal.
@@ -547,7 +565,7 @@ that refusal.
    after it given its full time. Try to break: make a read write (form submitted by script, `sendBeacon`, a write on
    leaving); make a journey run twice; close the shared context from a read given up; slip a late request past the
    window; get a read carried out after a journey whose browser was not at rest, or whose readings had not settled.
-3. **Engine: drafting, with D1 (built).** `src/remote/binding.ts`, `src/remote/binding-v2.ts` and
+3. **Engine: drafting, with D1 of 5 December 2026 (built).** `src/remote/binding.ts`, `src/remote/binding-v2.ts` and
    `src/remote/check-rules.ts` (D1: a binding with `after` is not asked for a `see` of its own; the words of a read
    that sees nothing of its own; the vectors; both kits rebuilt and pinned again), `src/draft/propose.ts`
    (`--journey`, proposals of reads with `after` of two fields, the reworded notes), `src/draft/model-proposer.ts`
@@ -573,7 +591,7 @@ that refusal.
 ## For the owner
 
 - **D1. Are a read and its journey, approved together, one complete check with condition binding?** **Decided by
-  the owner on 5 December 2026:** "D1 — Approved. An approved journey can serve as a condition for a subsequent read, provided it independently establishes the required application state. The read must not depend on another check producing its expected value. Preserve the previous ruling against reciprocal preconditions." Built in stage 3 (b, h). The question as it was put:
+  the owner on 5 December 2026:** "D1 — Approved. An approved journey can serve as a condition for a subsequent read, provided it independently establishes the required application state. The read must not depend on another check producing its expected value. Preserve the previous ruling against reciprocal preconditions." Built in stage 3 (b, h). (This is D1 of 5 December 2026, the D1 of this design wherever it is named here. It is not the owner's decision of 4 December 2026 that DRAFTED-CHECKS.md also calls D1: the strict view, what a model may be shown of pages read signed in.) The question as it was put:
   Two decisions of
   22 November 2026 (`docs/design/TRUSTED-BINDING.md`) bear on a read: "Element binding and condition binding are both
   mandatory." and "A binding is a complete approved check that the engine carries out independently, with its

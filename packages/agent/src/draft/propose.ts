@@ -682,8 +682,9 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   if (quoted === undefined) return rejected([WHY.noLine]);
   if (!quoted.standing.ok) return rejected([WHY.lineRefused]);
   // With the approved journey the pages were read after: a draft that only opens pages and reads is a check carried
-  // out after that journey. Its conditions are the journey's: it is not asked for one of its own (D1). What a
-  // proposer says has no part in this: its reply has no field for it, and the journey is never handed to it.
+  // out after that journey. Its conditions are the journey's: it is not asked for one of its own (D1 of 5 December
+  // 2026). What a proposer says has no part in this: its reply has no field for it, and the journey is never handed
+  // to it.
   const after = proposal.setup.kind === "fresh-browser" && proposal.steps.every((step) => step.kind === "open" || step.kind === "see") ? context.journey : undefined;
 
   const reasons: string[] = [];
@@ -1039,7 +1040,8 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DRAFT_LIMITS.mostAnswerMs)) return { refused: "input-not-accepted", problems: [`the time a proposer is waited for must be a whole number of milliseconds, from 1 to ${DRAFT_LIMITS.mostAnswerMs}`] };
   const waited = (timeoutMs as number | undefined) ?? DRAFT_LIMITS.answerMs;
 
-  // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (D1).
+  // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (the
+  // strict view, D1 of 4 December 2026).
   const words = criteriaWords(read.input.criteria.text);
   const idWords: ReadonlySet<string> = new Set(read.input.testIdWords ?? []);
   const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownElement(element, words, idWords);

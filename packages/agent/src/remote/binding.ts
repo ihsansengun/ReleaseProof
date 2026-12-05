@@ -173,7 +173,8 @@ export function bindingProblems(binding: BindingBody, options: { afterJourney?: 
   if (texts.some((text) => LONE_SURROGATE.test(text))) problems.push("it holds text that is not well-formed Unicode");
   else if (texts.some((text) => text !== text.normalize("NFC"))) problems.push("it holds text that is not in Unicode NFC");
   // Condition binding is mandatory: besides the final observation, something must be seen on the way. Of a check
-  // carried out after an approved journey, the journey's conditions are that (D1): it need see nothing of its own.
+  // carried out after an approved journey, the journey's conditions are that (D1 of 5 December 2026): it need see
+  // nothing of its own.
   if (options.afterJourney !== true && !binding.steps.some((step) => step.kind === "see")) problems.push("it has no condition: no step sees a value before the final observation");
   if (binding.setup.kind === "fixture" && !binding.setup.body.includes(FIXTURE_KEY_PLACEHOLDER)) {
     problems.push(`its fixture body has no ${FIXTURE_KEY_PLACEHOLDER}, so two runs would share what the fixture makes`);

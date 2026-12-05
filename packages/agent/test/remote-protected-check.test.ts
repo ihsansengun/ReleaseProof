@@ -1830,7 +1830,7 @@ describe("a check carried out after an approved journey, in the browser the jour
   });
 });
 
-// ---- a check after the journey that sees nothing of its own (stage 3, the owner's decision D1) --------------------
+// ---- a check after the journey that sees nothing of its own (stage 3, the owner's decision D1 of 5 December 2026) ---
 
 /**
  * The pair's check after the journey with no `see` of its own: it opens the stars page and reads the stars, and
@@ -1839,7 +1839,7 @@ describe("a check carried out after an approved journey, in the browser the jour
  */
 const seesNothingAfter = () => pairHere().readOf((binding) => void (binding.steps = [{ kind: "open", path: `/${TOKEN}/stars` }]));
 
-describe("a check carried out after an approved journey that sees nothing of its own (D1)", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
+describe("a check carried out after an approved journey that sees nothing of its own (D1 of 5 December 2026)", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
   test("a check after the journey that sees nothing of its own, on the correct application: the journey is verified, and the check after it is verified with its value, read in the journey's browser", async () => {
     const read = seesNothingAfter();
     assert.deepEqual(read.steps, [{ kind: "open", path: `/${TOKEN}/stars` }]);

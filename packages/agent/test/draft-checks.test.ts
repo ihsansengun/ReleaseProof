@@ -1120,7 +1120,7 @@ test("the words said of a draft of pages read after a journey: without the journ
   assert.equal(readAfterJourneyNote("first-journey", sha, false), readAfterJourneyNote("first-journey", sha, true).replace(" It sees no value of its own before it reads: the conditions it rests on are the journey's.", ""));
 });
 
-test("with the approved journey its inventory was taken after, a draft that only opens a page and reads is proposed as a check carried out after it: `after` and the browser are code's, `affirmed` is never written, and nothing of its own need be seen (D1)", async () => {
+test("with the approved journey its inventory was taken after, a draft that only opens a page and reads is proposed as a check carried out after it: `after` and the browser are code's, `affirmed` is never written, and nothing of its own need be seen (D1 of 5 December 2026)", async () => {
   const { journey, inventory, input } = afterApproved();
   const sha = bindingV2Sha256(journey);
   assert.deepEqual(inventory.afterJourney, { runId: RUN_ID, bindingId: journey.id, bindingSha256: sha });

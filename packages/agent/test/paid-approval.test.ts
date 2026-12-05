@@ -308,7 +308,7 @@ test("the command prints the request for the owner to decide on, asks nothing an
   assert.match(away.stderr, /not on this machine/);
 }));
 
-test("of an inventory taken after an approved journey, the request binds the hash, which covers the journey, and says the model is shown it through the stricter filter the owner decided on (D1)", inDirectory((directory) => {
+test("of an inventory taken after an approved journey, the request binds the hash, which covers the journey, and says the model is shown it through the stricter filter the owner decided on (the strict view, D1 of 4 December 2026)", inDirectory((directory) => {
   home = path.join(directory, "home");
   const ledgerBefore = realLedger();
   const journey = { runId: "a0000000-0000-4000-8000-000000000441", bindingId: "first-journey", bindingSha256: "b".repeat(64) };
@@ -332,7 +332,8 @@ test("of an inventory taken after an approved journey, the request binds the has
   assert.deepEqual(readdirSync(directory).sort(), ["criteria.md", "inventory.json"]);
   assert.ok(!existsSync(home));
   assert.equal(realLedger(), ledgerBefore);
-  // What a model would be handed of it is the stricter view (D1), and neither the run nor the check is in it.
+  // What a model would be handed of it is what the stricter filter shows (the strict view, D1 of 4 December 2026),
+  // and neither the run nor the check is in it.
   const strict = modelInputOf({ ...input, inventory: after })!.text;
   assert.notEqual(strict, modelInputOf(input)!.text);
   assert.equal((JSON.parse(strict) as { strict?: unknown }).strict, true);
