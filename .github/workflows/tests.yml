@@ -75,7 +75,11 @@ jobs:
   isolation:
     # A fixed version of the machine: the rule lifted below is that version's.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # The browser suites below run in full only here (elsewhere a namespace cannot
+    # be made, and they skip). With the checks carried out after a journey (about
+    # eleven minutes of them) the job takes about thirty minutes; it took about
+    # eighteen before them. The limit is the test job's.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:

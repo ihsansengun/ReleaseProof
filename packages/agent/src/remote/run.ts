@@ -74,7 +74,7 @@ import { RemoteRequestRefused, unsupported } from "./request.ts";
 import { remoteResult, REMOTE_VIEWPORT, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./result.ts";
 import { makeRunKey, RemoteResultNotSigned, RunKeyNotWritten, type RunKey } from "./run-key.ts";
 import type { ApprovedChecks } from "./approved-verdict.ts";
-import { approvedJourney, carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
+import { approvedJourney, carryOutApprovedChecks, heldSets, holdsReadAfterJourney, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";
 import { afterJourneyInventory, afterJourneyProblems, type PageInventory } from "./inventory.ts";
 
 /** The longest quote of approved text a requirement may carry. */
@@ -329,12 +329,14 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
     approvedSets = held.sets;
   }
   // A page inventory after a journey: with signed sets, after one approved check of the second format among them,
-  // of static paths. Refused before anything is carried out, as the command refuses it before the run is claimed.
+  // of static paths, and in a run whose sets hold no check carried out after a journey (a read). Refused before
+  // anything is carried out, as the command refuses it before the run is claimed.
   let afterJourney: ReturnType<typeof approvedJourney>;
   if (options.inventoryAfter !== undefined) {
     const journey = approvedSets === undefined ? undefined : approvedJourney(approvedSets, options.inventoryAfter.bindingId);
     const problems = [
       ...(approvedSets === undefined ? ["an inventory after an approved check's journey is taken only in a run that is given signed sets of approved checks"] : journey === undefined ? ["the approved check an inventory is to be taken after is not one binding of format version 2, and only one, among the run's signed sets"] : []),
+      ...(approvedSets !== undefined && holdsReadAfterJourney(approvedSets) ? ["an inventory after an approved check's journey is not taken in a run whose signed sets hold a check carried out after a journey"] : []),
       ...afterJourneyProblems(options.inventoryAfter.paths).map((problem) => `the inventory after the journey: ${problem}`),
     ];
     if (problems.length > 0 || journey === undefined) throw new RemoteRequestRefused(problems);

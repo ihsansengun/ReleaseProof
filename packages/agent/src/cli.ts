@@ -25,7 +25,7 @@ import { draftChecks, DraftFixture, draftInputProblems, DraftInventory, DRAFT_LI
 import { approvalRequest, isLocalOrigin, PAID_DRAFTING_CEILINGS } from "./draft/paid-approval.ts";
 import { asksOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_CLIENT_ENVIRONMENT, openPaidDrafting, PAID_RUN_ENVIRONMENT, paidRunOf } from "./draft/paid-run.ts";
 import { afterJourneyProblems, INVENTORY_LIMITS, inventoryPages, pageInventorySha256, type PageInventory } from "./remote/inventory.ts";
-import { approvedJourney } from "./remote/approved-run.ts";
+import { approvedJourney, holdsReadAfterJourney } from "./remote/approved-run.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
 import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported, type InventoryNotTaken } from "./remote/run.ts";
 import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
@@ -475,6 +475,12 @@ async function main(): Promise<number> {
       // sets just checked, before the run is claimed. (The run asks again of its own sets, as it starts.)
       if (inventoryGiven.length > 0 && (checkedSets === undefined || approvedJourney(checkedSets, values["inventory-after"]) === undefined)) {
         console.error("The inventory after the journey was refused: --inventory-after does not name one approved check of format version 2, and only one, among the signed statements.");
+        return 2;
+      }
+      // Nor in a run whose sets hold a check carried out after a journey (a read): an inventory is taken in a run of
+      // its own. Asked before the run is claimed, as the run asks again as it starts.
+      if (inventoryGiven.length > 0 && checkedSets !== undefined && holdsReadAfterJourney(checkedSets)) {
+        console.error("The inventory after the journey was refused: --inventory-after is not taken in a run whose signed statements hold a check carried out after a journey.");
         return 2;
       }
       const startable = authoriseForExecution(admitted, evidence, trusted, {

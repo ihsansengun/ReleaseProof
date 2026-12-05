@@ -51,11 +51,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Browser } from "playwright";
-import { carryOutCheck, CHECK_LIMITS, lookAtPage, type CheckOptions, type CheckRecord, type PageLooked, type UnverifiedReason } from "./check.ts";
+import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, lookAtPage, type CheckOptions, type CheckRecord, type PageLooked, type UnverifiedReason } from "./check.ts";
 import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, openCheckpoint, type Checkpoint, type CheckpointOutcome } from "./checkpoint.ts";
 import { BROWSER_OWN_NAMES, IsolationRefused, launchIsolatedBrowser, type IsolatedBrowser, type IsolationRefusal } from "./isolated.ts";
 
-export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released" | "afterJourney"> & {
+export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released" | "afterJourney" | "readAfter"> & {
   /**
    * Authorities the application's certificate is verified against at the checkpoint, IN PLACE OF the ones this
    * machine trusts. For an application whose certificate comes from an authority of its owner's, and for tests.
@@ -89,6 +89,24 @@ export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released" | 
     readonly timeLeftMs: () => number;
     readonly look: (page: PageLooked) => Promise<unknown>;
     readonly read: (answer: { readonly pages: readonly ProtectedPage<unknown>[] } | { readonly notTaken: AfterJourneyNotTaken }) => void;
+  };
+  /**
+   * FOR THE ONE CHECK CARRIED OUT AFTER THIS CHECK'S JOURNEY (a "read", whose `after` names this check), and nothing
+   * else: given by what carries out a remote run's approved checks (approved-run.ts), for a journey a read of its
+   * set names. Never with `afterJourney`: handed both, the read is not carried out. The journey is carried out
+   * exactly as without it; then the read is held to the gate and, if the gate lets it through, carried out in the
+   * context the journey ran in, behind the same checkpoint (`carryOutProtectedCheck` says how each is counted).
+   * Its record is the `readAfter` of the record this returns; there is none where it was not started.
+   */
+  readAfter?: {
+    /** The read: a check of the kind the runner is handed (what its own limit is worked out of). */
+    readonly binding: Parameters<typeof defaultLimitMs>[0];
+    /**
+     * Asked first, when the journey is over: how long is left for everything after it, the read and its ending
+     * included. What the read may take is that, less the most the gate may take and three of the runner's graces
+     * (`readAfterMs`), and never more than its own limit. Nothing left: it is not started, and nothing is waited for.
+     */
+    readonly timeLeftMs: () => number;
   };
 };
 
@@ -134,6 +152,12 @@ export type NetworkCounts = Readonly<Record<CheckpointOutcome, number>>;
 export type ProtectedCheckRecord = CheckRecord & {
   /** What the checkpoint counted. Absent if no checkpoint was opened. */
   readonly network?: NetworkCounts;
+  /**
+   * Given `readAfter`: the record of the check carried out after this one's journey, where one was made (it was
+   * not, where there was no time for it). Its `network` is what the checkpoint counted in its window, where it had
+   * one. Never on a record given without `readAfter`.
+   */
+  readonly readAfter?: CheckRecord & { readonly network?: NetworkCounts };
 };
 
 /**
@@ -235,9 +259,47 @@ function protectedBrowser(baseUrl: string, applicationAuthorities: ProtectedChec
  * the check after its counts came to rest (it falls in some page's counts, which then do not account for
  * themselves). Where the inventory accounts for everything, the check's record is what it would be without one.
  * Nothing reaches the application either way. `network` in the record is the counts the check was held to.
+ *
+ * WITH `readAfter` (and no `afterJourney`), the journey is carried out the same way, and its record is made by the
+ * same code; then the check after it is held to the runner's gate and, if it passes, carried out in the journey's
+ * context (check.ts, `CheckOptions.readAfter`). What is added here:
+ *   - Its time: what `readAfter.timeLeftMs` says is left once the journey is over, less what the gate and the
+ *     endings may take (`readAfterMs`). With nothing left it is not started and has no record.
+ *   - The gate's fourth question: the checkpoint's counts, waited on to come to rest as for an inventory, account
+ *     for the journey. Where they do, the read's window starts at them.
+ *   - The read is held to its window: what was counted from there to the browser's end. Its record's `network` is
+ *     that window, and it loses a verdict where `notAccounted` finds something against it.
+ *   - The journey is held to everything counted, LESS the window where the window accounts for itself; where it
+ *     does not, a request in it cannot be told to be the read's and not a late one of the journey's, and the window
+ *     stays on the journey too. With no window (the gate stopped before its fourth question, or the read was not
+ *     started), the journey is held to everything.
+ * So a read can never give the journey a verdict, and can take one away; and where the window accounts for itself,
+ * the journey's record is what it would be without the read.
  */
-export async function carryOutProtectedCheck({ applicationAuthorities, afterJourney, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
+export async function carryOutProtectedCheck({ applicationAuthorities, afterJourney, readAfter, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
   const held = protectedBrowser(options.baseUrl, applicationAuthorities);
+  /** With a check after the journey: the counts its window starts at (those the gate found at rest), and its record. */
+  let readFrom: NetworkCounts | undefined;
+  let readRecord: CheckRecord | undefined;
+  /** What the runner is handed for a check carried out after the journey. Asked nothing of the journey but how many requests it saw. */
+  const reading: CheckOptions["readAfter"] =
+    readAfter === undefined || afterJourney !== undefined
+      ? undefined
+      : {
+          binding: readAfter.binding,
+          limitMs: () => readAfterMs(readAfter.timeLeftMs(), defaultLimitMs(readAfter.binding)),
+          // The gate's fourth question: the checkpoint's counts, waited on to come to rest as for an inventory after
+          // a journey, account for the journey. Where they do, the read's window starts at them.
+          countsAtRest: async (journey) => {
+            const checkpoint = held.checkpoint();
+            if (checkpoint === undefined) return false;
+            const counts = await restingCounts(checkpoint);
+            if (counts === undefined || notAccounted(counts, journey.requestsSeen) !== undefined) return false;
+            readFrom = counts;
+            return true;
+          },
+          recorded: (read) => void (readRecord ??= read),
+        };
   /** With an inventory after the journey: its pages, read one by one, until the browser is ended and the last of them is counted. */
   let inventory: ReturnType<typeof pagesRead<unknown>> | undefined;
   let notTaken: Exclude<AfterJourneyNotTaken, "browser-not-had"> = "journey-not-completed";
@@ -264,7 +326,7 @@ export async function carryOutProtectedCheck({ applicationAuthorities, afterJour
     // The browser is asked for by the runner only once the binding has been found sound, so that a binding that
     // is refused starts nothing; and before the setup, so that a machine that cannot hold a browser asks nothing
     // of the application.
-    const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released, ...(hook === undefined ? {} : { afterJourney: hook }) });
+    const record = await carryOutCheck({ ...options, browser: held.browser, released: held.released, ...(hook === undefined ? {} : { afterJourney: hook }), ...(reading === undefined ? {} : { readAfter: reading }) });
     // A check that was given up while its browser was still starting: the start is waited for, so that what it
     // started is ended before this returns.
     await held.started();
@@ -274,24 +336,53 @@ export async function carryOutProtectedCheck({ applicationAuthorities, afterJour
     const checkpoint = held.checkpoint();
     if (checkpoint === undefined) {
       afterJourney?.read(notOpened);
-      return record;
+      // (A read after a journey whose browser could not be had was not carried out: its record says so.)
+      return withRead(record, readRecord === undefined ? undefined : { ...readRecord });
     }
     // The browser is ended first: what the checkpoint has counted by then is all there will be.
     await held.endBrowser();
     const pages = inventory?.end(afterJourney!.paths);
-    // The check's counts: all of them, less what each page of an inventory accounted for on its own.
-    const network = inventory === undefined ? { ...checkpoint.counts() } : lessOf({ ...checkpoint.counts() }, inventory.accounted());
+    const counted: NetworkCounts = { ...checkpoint.counts() };
+    // A read after the journey: its window runs from the counts the gate found at rest to the browser's end, and
+    // it is held to that. Where nothing is against the window, the journey is not held to it; where something is,
+    // a request in it cannot be told to be the read's and not a late one of the journey's, and it stays on the
+    // journey too. (With no window, the read was not started: everything counted is the journey's.)
+    const window = readFrom === undefined ? undefined : lessOf(counted, readFrom);
+    const windowWhy = window === undefined ? undefined : notAccounted(window, readRecord?.requestsSeen ?? Number.NaN);
+    // The check's counts: all of them, less what each page of an inventory, or the read, accounted for on its own.
+    const network = inventory !== undefined ? lessOf(counted, inventory.accounted()) : window !== undefined && windowWhy === undefined ? lessOf(counted, window) : counted;
     if (afterJourney !== undefined) afterJourney.read(pages === undefined ? notOpened : { pages });
-    const why = notAccounted(network, record.requestsSeen);
-    // A check that already says nothing keeps its own reason. One that had come to a verdict loses it.
-    if (why === undefined || record.outcome === "unverified") return { ...record, network };
-    // And with the verdict, the value it stood on: a check that says nothing reports no value.
-    const { observedValue: _dropped, ...rest } = record;
-    return { ...rest, outcome: "unverified", reason: why, network };
+    const read = readRecord === undefined ? undefined : window === undefined ? { ...readRecord } : heldTo(readRecord, window, windowWhy);
+    return withRead(heldTo(record, network, notAccounted(network, record.requestsSeen)), read);
   } finally {
     await held.started();
     await held.tidy();
   }
+}
+
+/** A record, held to counts: one that already says nothing keeps its own reason; one that had come to a verdict loses it where `why` is something against them. */
+function heldTo(record: CheckRecord, network: NetworkCounts, why: ReturnType<typeof notAccounted>): CheckRecord & { readonly network: NetworkCounts } {
+  if (why === undefined || record.outcome === "unverified") return { ...record, network };
+  // And with the verdict, the value it stood on: a check that says nothing reports no value.
+  const { observedValue: _dropped, ...rest } = record;
+  return { ...rest, outcome: "unverified", reason: why, network };
+}
+
+/** The journey's record, with the read's where one was made. */
+const withRead = (record: ProtectedCheckRecord, read: ProtectedCheckRecord["readAfter"]): ProtectedCheckRecord => (read === undefined ? record : { ...record, readAfter: read });
+
+/**
+ * How long a check carried out after a journey may take, from how long is left when the journey is over: that,
+ * less the most the gate may take (the closing checks' own limit and a grace, `CHECK_LIMITS.restMs` and
+ * `CHECK_LIMITS.graceMs`, and the most the checkpoint's counts are waited on to come to rest,
+ * `JOURNEY_QUIET.mostMs`) and three of the runner's graces (a read that keeps the browser busy past its limit is
+ * given one, the closing of its pages under it one more, and the closing of the journey's context a third), and
+ * never more than the read's own limit. Undefined when nothing is left: the read is not started, and nothing is
+ * waited for.
+ */
+export function readAfterMs(timeLeftMs: number, ownLimitMs: number): number | undefined {
+  const totalMs = Math.min(ownLimitMs, timeLeftMs - (CHECK_LIMITS.restMs + CHECK_LIMITS.graceMs) - JOURNEY_QUIET.mostMs - 3 * CHECK_LIMITS.graceMs);
+  return Number.isFinite(totalMs) && totalMs > 0 ? totalMs : undefined;
 }
 
 /**

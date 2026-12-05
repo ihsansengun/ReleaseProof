@@ -581,6 +581,15 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     "export type ApprovedSets = readonly SignedSetOf<Binding | BindingV2>[];",
     "export function approvedJourney(sets: ApprovedSets, bindingId: unknown): { readonly bindingId: string; readonly bindingSha256: string } | undefined {",
     "return found.length === 1 ? { bindingId: found[0]!.id, bindingSha256: bindingV2Sha256(found[0] as BindingV2) } : undefined;",
+    // (Since stage 2 of docs/design/READ-AFTER-JOURNEY.md it finds, within a set, the check after a journey that
+    // names that journey by its id and the hash worked out here, and carries it right after the journey: it reads
+    // the bindings of a set it already holds, and authorises nothing.)
+    "const isRead = (binding: Binding | BindingV2): boolean => (binding as { formatVersion?: unknown }).formatVersion === 2 && (binding as { after?: unknown }).after !== undefined;",
+    "function readAfterOf(set: ApprovedSets[number], journey: Binding | BindingV2): BindingV2 | undefined {",
+    "const hash = bindingV2Sha256(journey as BindingV2);",
+    "const found = set.bindings.filter((binding) => isRead(binding) && (binding as BindingV2).after?.bindingId === journey.id && (binding as BindingV2).after?.bindingSha256 === hash);",
+    "return found.length === 1 ? (found[0] as BindingV2) : undefined;",
+    "const inCarryingOrder = (set: ApprovedSets[number]): readonly (Binding | BindingV2)[] =>",
     "type OwnRun = Parameters<typeof isSignedSetFor>[1];",
     "export function heldSets(given: unknown, run: OwnRun): { readonly sets: ApprovedSets } | { readonly refused: string[] } {",
     'if (!sets.every((set) => isSignedSetFor(set, run))) return { refused: ["a set of approved checks handed to the run did not come out of the check of the signed statements for this run"] };',
@@ -606,8 +615,10 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   // that signs its result (stage E2 of docs/design/RESULT-ENVELOPE.md) names each of those sets in what it signs,
   // by its snapshot and its hash as the set itself holds them: it reads the one field and works nothing out.
   assert.deepEqual(named(path.join("remote", "run.ts")), [
-    // (Since E1 it also takes in what names the check an inventory is taken after: approved-run.ts, `approvedJourney`.)
-    'import { approvedJourney, carryOutApprovedChecks, heldSets, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
+    // (Since E1 it also takes in what names the check an inventory is taken after: approved-run.ts, `approvedJourney`;
+    // and since stage 2 of docs/design/READ-AFTER-JOURNEY.md, whether the sets hold a check after a journey, with
+    // which no inventory is taken: `holdsReadAfterJourney`, which asks the sets and hands back yes or no.)
+    'import { approvedJourney, carryOutApprovedChecks, heldSets, holdsReadAfterJourney, type ApprovedChecksError, type ApprovedSets, type CarryOutOne } from "./approved-run.ts";',
     "const held = heldSets(options.approvedSets, options.run);",
     "const bindingSets = (approvedSets ?? []).map((set) => ({ snapshotId: set.snapshotId, bindingsSha256: set.bindingsSha256 }));",
   ]);

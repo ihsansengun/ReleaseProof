@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { approvedJourney, carryOutApprovedChecks, heldSets, type ApprovedSets, type CarryOutOne } from "../src/remote/approved-run.ts";
+import { approvedJourney, carryOutApprovedChecks, heldSets, holdsReadAfterJourney, type ApprovedSets, type CarryOutOne } from "../src/remote/approved-run.ts";
 import { authoriseForExecution, memoryLedger, scopeSha256, signedStatement, type Approval, type StartableRun, type TrustedKeys } from "../src/remote/authority.ts";
 import { Binding, bindingSha256, bindingsSha256, isSignedSetFor, signedBindingStatement } from "../src/remote/binding.ts";
 import { authoriseBindingsOfEitherVersion, BindingV2, bindingsV2Sha256, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
@@ -25,7 +25,7 @@ import { INVENTORY_LIMITS, pageInventorySha256, type PageInventory } from "../sr
 import { admitRemoteRun, RemoteRequestRefused, sha256Hex } from "../src/remote/request.ts";
 import { ERRORED_REASONS, type RemoteResult } from "../src/remote/result.ts";
 import { RemoteRecording, RemoteRunNotWritten, runRemote, type RemoteRun } from "../src/remote/run.ts";
-import { pairOf } from "./read-after-journey-pair.ts";
+import { pairOf, sealed } from "./read-after-journey-pair.ts";
 
 const RUN = "a0000000-0000-4000-8000-000000000431";
 const WORKSPACE = "a0000000-0000-4000-8000-00000000000a";
@@ -588,25 +588,160 @@ test("a set that did not come out of the check of the signed statements for this
   assert.equal(written(dir).result.formatVersion, 2);
 });
 
-test("a signed set of a journey and the check after it is held as it was signed, and the run hands each of its checks on by itself to what carries a check out", async () => {
-  // (What carries a check out refuses the one after the journey before anything is asked of the application:
-  // remote-check.test.ts and remote-protected-check-run.test.ts hold that. Here it is stood in for.)
-  const pair = pairOf();
+/**
+ * A run whose criteria hold the pair's text, and the signed set of the pair (and of `more`, checks of the same
+ * text): both out of the engine's own checks of the signatures.
+ */
+function pairAuthorised(pair: ReturnType<typeof pairOf>, more: BindingV2[] = [], over: Record<string, unknown> = {}) {
   const snapshot = snapshotOf({ id: pair.snapshotId, content: pair.criteria });
   const now = new Date();
-  const raw = request(NOWHERE, { criteria: [snapshotOf(RULES), snapshot] });
+  const raw = request(NOWHERE, { criteria: [snapshotOf(RULES), snapshot], ...over });
   const run = authoriseForExecution(admitRemoteRun(raw, now, LOCAL), approvalsFor(raw, now), trusted, { expected: EXPECTED, ledger: memoryLedger(), now });
-  const bindings = [pair.journey, pair.read];
-  const statement = { bindingApprovalVersion: 1 as const, ...common(raw, snapshot, now), bindingFormatVersion: 2, bindingCount: 2, bindingsSha256: bindingsV2Sha256(bindings), approvedBy: "owner-a@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z" };
-  const sets = authoriseBindingsOfEitherVersion(run, { statements: [{ ...statement, signature: signed(signedBindingStatement(statement)) }], bindings }, trusted, now);
+  const bindings = [pair.journey, pair.read, ...more].sort((x, y) => (x.id < y.id ? -1 : 1));
+  const statement = { bindingApprovalVersion: 1 as const, ...common(raw, snapshot, now), bindingFormatVersion: 2, bindingCount: bindings.length, bindingsSha256: bindingsV2Sha256(bindings), approvedBy: "owner-a@releaseproof.test", approvedAt: "2026-11-21T10:00:00Z" };
+  const evidence = { statements: [{ ...statement, signature: signed(signedBindingStatement(statement)) }], bindings };
+  return { raw, now, run, evidence, sets: authoriseBindingsOfEitherVersion(run, evidence, trusted, now) };
+}
+
+test("a signed set of a journey and the check after it is held as it was signed, and the run hands the check after the journey on with its journey, in one call, and never by itself", async () => {
+  // (What carries a check out refuses the one after the journey when it is handed it by itself, before anything
+  // is asked of the application: remote-check.test.ts and remote-protected-check-run.test.ts hold that. Here it
+  // is stood in for. Since stage 2 of docs/design/READ-AFTER-JOURNEY.md the run never hands it so: it hands it
+  // with its journey, as `readAfter`.)
+  const pair = pairOf();
+  const { run, sets } = pairAuthorised(pair);
   // The rules of such a set are asked again where the run holds its sets, and it stands.
   const held = heldSets(sets, run);
   assert.ok("sets" in held && held.sets[0] === sets[0]);
+  assert.equal(holdsReadAfterJourney(sets), true);
   const stood = standIn({ "pair-journey": "verified" });
   const dir = out();
   await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets }, stood);
-  assert.deepEqual(stood.asked.map((asked) => asked.binding.id), ["pair-journey", "pair-read"]);
+  assert.deepEqual(stood.asked.map((asked) => [asked.binding.id, asked.readAfter?.binding.id]), [["pair-journey", "pair-read"]]);
+  // The stand-in made no record of the read: it is unverified, as not carried out.
   assert.deepEqual(written(dir).result.approvedChecks!.counts, { total: 2, verified: 1, failed: 0, unverified: 1 });
+  assert.deepEqual(written(dir).result.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome, check.reason]), [["pair-journey", "verified", undefined], ["pair-read", "unverified", "not-carried-out"]]);
+});
+
+/** A stand-in that answers for the journey and, where it is handed one, for the read after it, and keeps what it was asked. */
+function pairStandIn(outcomes: Record<string, CheckRecord["outcome"]>, onAsked: (options: Parameters<CarryOutOne>[0]) => void = () => {}) {
+  const asked: Parameters<CarryOutOne>[0][] = [];
+  const standInForCheck: CarryOutOne = async (options) => {
+    asked.push(options);
+    onAsked(options);
+    const made = record(options.binding, outcomes[options.binding.id] ?? "unverified");
+    const read = options.readAfter?.binding;
+    return read === undefined ? made : { ...made, readAfter: record(read, outcomes[read.id] ?? "unverified", outcomes[read.id] === "verified" ? { observedValue: "129" } : {}) };
+  };
+  return { asked, standInForCheck };
+}
+
+test("a run carries the journey once, and the check after it right after it in the same call, whatever the order of their ids: the journey's record is kept first, the read's after it", async () => {
+  for (const [journeyId, readId] of [["pair-journey", "pair-read"], ["z-journey", "a-read"]] as const) {
+    const pair = pairOf({ journeyId, readId });
+    const { run, sets } = pairAuthorised(pair);
+    // A journey that failed its comparison still has its read carried out: the run hands it on whatever comes.
+    const stood = pairStandIn({ [journeyId]: "failed", [readId]: "verified" });
+    const dir = out();
+    await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets }, stood);
+    // One call: the journey's, with the read. The read is never handed by itself, and the journey only once.
+    assert.deepEqual(stood.asked.map((asked) => [asked.binding.id, asked.readAfter?.binding.id]), [[journeyId, readId]]);
+    assert.deepEqual(stood.asked[0]!.readAfter!.binding, pair.read);
+    const { result } = written(dir);
+    assert.deepEqual(result.approvedChecks!.counts, { total: 2, verified: 1, failed: 1, unverified: 0 });
+    const byId = new Map(result.approvedChecks!.checks.map((check) => [check.bindingId, check]));
+    assert.deepEqual([byId.get(journeyId)!.outcome, byId.get(readId)!.outcome, byId.get(readId)!.observedValue], ["failed", "verified", "129"]);
+    assert.equal(byId.get(readId)!.bindingSha256, bindingV2Sha256(pair.read));
+  }
+  // What carries the checks out keeps the records in the sequence they were made: the journey's, then the read's.
+  const pair = pairOf({ journeyId: "z-journey", readId: "a-read" });
+  const { run, sets } = pairAuthorised(pair);
+  const records: string[] = [];
+  const stood = pairStandIn({ "z-journey": "verified", "a-read": "verified" });
+  const outcome = await carryOutApprovedChecks({ sets, run, snapshots: run.snapshots, baseUrl: NOWHERE, runId: RUN, now: still, deadline: still() + 600_000, carryOut: async (options) => { const made = await stood.standInForCheck(options); records.push(made.bindingId, ...(made.readAfter ? [made.readAfter.bindingId] : [])); return made; } });
+  assert.deepEqual(records, ["z-journey", "a-read"]);
+  assert.deepEqual(outcome.approvedChecks!.counts, { total: 2, verified: 2, failed: 0, unverified: 0 });
+  assert.equal("erroredBecause" in outcome, false);
+});
+
+test("a read's record is kept only where the read was handed: a record of a read that a call for another check gives back is not counted", async () => {
+  const pair = pairOf();
+  const later = sealed(pair.journeyRaw((binding) => void (binding.id = "zz-later")), pair.criteria);
+  const { run, sets } = pairAuthorised(pair, [later]);
+  // The stand-in says, for the check after the journey too, that the read was verified: only the journey's call may.
+  const standInForCheck: CarryOutOne = async (options) => ({ ...record(options.binding, "verified"), readAfter: record(pair.read, options.binding.id === "zz-later" ? "verified" : "failed") });
+  const dir = out();
+  await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets }, { standInForCheck });
+  const { result } = written(dir);
+  assert.deepEqual(result.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome]), [["pair-journey", "verified"], ["pair-read", "failed"], ["zz-later", "verified"]]);
+  // And a read whose call gives back nothing of it, or something that is not a record, has no record.
+  for (const readAfter of [undefined, null, "verified", 7]) {
+    const { run, sets } = pairAuthorised(pair);
+    const dir = out();
+    await runRemote({ run, recording: recording(), outDir: dir, approvedSets: sets }, { standInForCheck: async (options) => ({ ...record(options.binding, "verified"), readAfter }) as unknown as CheckRecord });
+    assert.deepEqual(written(dir).result.approvedChecks!.checks.map((check) => [check.bindingId, check.outcome, check.reason]), [["pair-journey", "verified", undefined], ["pair-read", "unverified", "not-carried-out"]]);
+  }
+});
+
+test("a read is given no more of the run's time than leaves every check carried after it its own limit and more, and a check after it is given the time it would have been given without it", async () => {
+  const pair = pairOf();
+  const [early, later] = [sealed(pair.journeyRaw((binding) => void (binding.id = "a-early")), pair.criteria), sealed(pair.journeyRaw((binding) => void (binding.id = "zz-later")), pair.criteria)];
+  // The run has ten minutes. The first check uses all but 200 seconds of them.
+  const spent = 10 * 60_000 - 200_000;
+  const timed = async () => {
+    const { run, sets } = pairAuthorised(pair, [early, later]);
+    let at = still();
+    const given: number[] = [];
+    const stood = pairStandIn({}, (options) => {
+      if (options.binding.id === "a-early") at += spent;
+      if (options.readAfter !== undefined) given.push(options.readAfter.timeLeftMs());
+    });
+    const dir = out();
+    await runRemote({ run, recording: recording(), outDir: dir, now: () => at, approvedSets: sets }, stood);
+    return { asked: stood.asked, given };
+  };
+  const withRead = await timed();
+  // The checks before and after the pair are carried as they would be, each given the limit it would have had.
+  assert.deepEqual(withRead.asked.map((asked) => [asked.binding.id, asked.readAfter?.binding.id]), [["a-early", undefined], ["pair-journey", "pair-read"], ["zz-later", undefined]]);
+  // What is left of the run's time when the journey is over, less what the check after the read may take: its own
+  // limit and `PAST_A_CHECK_MS`. (The protected check takes off that what the gate and the read's ending may take.)
+  assert.deepEqual(withRead.given, [200_000 - (defaultLimitMs(later) + 15_000)]);
+  // The same checks with no read among them (the check after the pair stands in the read's place in the set).
+  const plain = pairStandIn({});
+  const { run, sets } = pairAuthorised({ ...pair, read: later }, [early]);
+  let at = still();
+  await runRemote({ run, recording: recording(), outDir: out(), now: () => at, approvedSets: sets }, { standInForCheck: async (options) => ((options.binding.id === "a-early" && (at += spent)), plain.standInForCheck(options)) });
+  assert.deepEqual(withRead.asked.map((asked) => [asked.binding.id, asked.limitMs]), plain.asked.map((asked) => [asked.binding.id, asked.limitMs]));
+  // The read carried last: nothing is kept back for another.
+  const last = pairOf({ journeyId: "y-journey", readId: "z-read" });
+  const lastSets = pairAuthorised(last, [sealed(last.journeyRaw((binding) => void (binding.id = "a-early")), last.criteria)]);
+  let clock = still();
+  const given: number[] = [];
+  await runRemote({ run: lastSets.run, recording: recording(), outDir: out(), now: () => clock, approvedSets: lastSets.sets }, pairStandIn({}, (options) => {
+    if (options.binding.id === "a-early") clock += spent;
+    if (options.readAfter !== undefined) given.push(options.readAfter.timeLeftMs());
+  }));
+  assert.deepEqual(given, [200_000]);
+});
+
+test("a run is refused an inventory after a journey when its sets hold a check carried out after a journey, before anything is carried out or written", async () => {
+  const pair = pairOf();
+  const { run, sets } = pairAuthorised(pair);
+  for (const bindingId of ["pair-journey", "pair-read"]) {
+    const dir = out();
+    const stood = standIn({});
+    await assert.rejects(runRemote({ run, recording: recording(), outDir: dir, now: still, approvedSets: sets, inventoryAfter: { bindingId, paths: ["/account"], taken: () => assert.fail("handed") } }, stood), (error: unknown) => error instanceof RemoteRequestRefused && /not taken in a run whose signed sets hold a check carried out after a journey/.test(error.reasons.join("\n")));
+    assert.deepEqual(stood.asked, []);
+    assert.deepEqual(readdirSync(dir), []);
+  }
+  // Sets with no such check: none is held.
+  assert.equal(holdsReadAfterJourney(authorised([two("a"), two("b")]).sets), false);
+  assert.equal(holdsReadAfterJourney([]), false);
+  // And what carries the checks out, handed an inventory for the very journey a read names, hands that journey no read: the read has no record.
+  const asked: Parameters<CarryOutOne>[0][] = [];
+  const outcome = await carryOutApprovedChecks({ sets, run, snapshots: run.snapshots, baseUrl: NOWHERE, runId: RUN, now: still, deadline: still() + 600_000, carryOut: async (options) => (asked.push(options), record(options.binding, "verified")), afterJourney: { bindingId: "pair-journey", paths: ["/account"], pageLimitMs: 1_000, mostMs: 1_000, look: async () => undefined as never, read: () => {} } });
+  assert.deepEqual(asked.map((options) => [options.binding.id, "afterJourney" in options, "readAfter" in options]), [["pair-journey", true, false]]);
+  assert.deepEqual(outcome.approvedChecks!.checks.map((check) => [check.bindingId, check.reason]), [["pair-journey", undefined], ["pair-read", "not-carried-out"]]);
 });
 
 test("what a run carries out is the list as it was when the run began: a set put into the caller's list afterwards, or a place that answers differently the second time, is never carried out", async () => {
@@ -1065,6 +1200,39 @@ test("the command refuses an inventory after a journey it cannot take before the
   assert.doesNotMatch(done.text, /\/account|\/checkout|journey-check/);
 });
 
+test("the command refuses an inventory after a journey before the run is claimed, with status 2, writing nothing, when the signed statements hold a check carried out after a journey", async () => {
+  const dir = out();
+  const cli = path.resolve(import.meta.dirname, "../src/cli.ts");
+  const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? "" };
+  const pair = pairOf();
+  const { raw, now, evidence } = pairAuthorised(pair);
+  const file = (name: string, value: unknown) => (writeFileSync(path.join(dir, name), typeof value === "string" ? value : JSON.stringify(value)), path.join(dir, name));
+  const ledger = mkdtempSync(path.join(tmpdir(), "rp-ledger-"));
+  const args = (outDir: string, more: string[]) => [
+    "--import", "tsx", cli, "run-remote", file("request.json", raw),
+    "--approvals", file("approvals.json", approvalsFor(raw, now)),
+    "--authority-keys", file("keys.json", { keys: [{ keyId: KEY_ID, publicKeyPem: controlPlane.publicKey.export({ type: "spki", format: "pem" }).toString() }] }),
+    "--expect-run", RUN, "--expect-workspace", WORKSPACE, "--expect-project", PROJECT,
+    "--ledger", ledger, "--recording", file("recording.json", recording()), "--out", outDir, "--allow-local-target",
+    "--approved-checks", file("checks.json", evidence),
+    ...more,
+  ];
+  const exec = (argv: string[]) =>
+    promisify(execFile)(process.execPath, argv, { env, cwd: path.resolve(import.meta.dirname, "..") }).then(
+      (done) => ({ code: 0, text: done.stdout + done.stderr }),
+      (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, text: error.stdout + error.stderr }),
+    );
+  for (const [index, bindingId] of ["pair-journey", "pair-read"].entries()) {
+    const outDir = path.join(dir, `refused-${index}`);
+    const inventoryOut = path.join(dir, `inventory-${index}.json`);
+    const refused = await exec(args(outDir, ["--inventory-after", bindingId, "--inventory-paths", "/account", "--inventory-out", inventoryOut]));
+    assert.equal(refused.code, 2, refused.text);
+    assert.match(refused.text, /The inventory after the journey was refused: --inventory-after is not taken in a run whose signed statements hold a check carried out after a journey\./);
+    assert.ok(!existsSync(path.join(outDir, "result.json")) && !existsSync(path.join(outDir, "remote-run.json")) && !existsSync(inventoryOut));
+  }
+  assert.deepEqual(readdirSync(ledger), [], "a refused run was claimed");
+});
+
 // ---- who may stand in for what carries a check out --------------------------------------
 
 test("only the engine's tests stand in for what carries a check out: every call of runRemote in the source has one argument, and nothing there writes a trusted result", () => {
@@ -1115,7 +1283,9 @@ test("only the engine's tests stand in for what carries a check out: every call 
   // What carries the checks of a run out is called in one place, by the run; and where it is told what to carry
   // a check out with, it uses the engine's own function unless it is told otherwise, which only the line above does.
   assert.deepEqual(files.flatMap((file) => lines(file, /\bcarryOutApprovedChecks\(/).map((line) => path.relative(src, file))), [path.join("remote", "approved-run.ts"), path.join("remote", "run.ts")]);
-  assert.deepEqual(lines(carrying, /\bcarryOut\b/), ["readonly carryOut?: CarryOutOne;", "const carryOut = of.carryOut ?? carryOutProtectedCheck;", "await carryOut({"]);
+  // (Since stage 2 of docs/design/READ-AFTER-JOURNEY.md, what the one call gives back is held a moment, so that the
+  // record of a read carried out with its journey can be kept after the journey's: still one call, and no other.)
+  assert.deepEqual(lines(carrying, /\bcarryOut\b/), ["readonly carryOut?: CarryOutOne;", "const carryOut = of.carryOut ?? carryOutProtectedCheck;", "const made = await carryOut({"]);
   // The command reads the statements of approved checks from a file of their own and has them checked twice:
   // before the run is claimed, and for the run as it starts. It builds no set itself.
   assert.deepEqual(lines(path.join(src, "cli.ts"), /authoriseBindingsOfEitherVersion|approvedSets/), [

@@ -147,12 +147,16 @@ The rules, each refused and never repaired:
   with another value at its last sight before the journey's write, and not
   after it; neither's value is a condition of the other, in any unit; the
   journey types none of the values the check reads; the check does not see the
-  place of the journey's observation); and no more than one check names one
-  journey. A set that breaks one is refused with its statement.
-- *At run time*: the check runner carries none out yet. It refuses every
-  binding with `after`, `unverified` `binding-refused`, before the browser is
-  asked for, so nothing of it is asked of the application. Its journey is
-  carried out as any check is.
+  place of the journey's observation, nor read it: its observation is not that
+  place); and no more than one check names one journey. A set that breaks one is
+  refused with its statement.
+- *At run time*: carried out only with its journey, in the journey's browser
+  context, after the journey's record is made, and only if the gate of
+  READ-AFTER-JOURNEY.md section c lets it through; otherwise it is `unverified`
+  with the gate's reason, and never failed. Handed to the runner by itself, it
+  is refused `unverified` `binding-refused` before the browser is asked for.
+  The journey's own record is the same with or without it, except where what
+  the check sent is not accounted for: that stays on the journey too.
 
 ### Comparison
 
