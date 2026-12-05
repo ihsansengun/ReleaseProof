@@ -425,12 +425,17 @@ export function statedFigures(text: string): StatedFigure[] {
 
 /**
  * The closed list of what may support a precondition (a `see` step), by the design the owner approved on
- * 3 December 2026 (docs/design/PRECONDITION-SUPPORT.md). "Line N of the criteria text" is not on it, and cannot
+ * 3 December 2026 (docs/design/PRECONDITION-SUPPORT.md), with `approved-setup-state`, which the owner added to it on
+ * 5 December 2026 (that design's open point 1, option A). "Line N of the criteria text" is not on it, and cannot
  * be. The first two are worked out in code (`preconditionBases`); the others only a person can record, with the
- * approval.
+ * approval (`RECORDED_BASES`, held by `preconditionsSettled`).
  */
-export const PRECONDITION_BASES = Object.freeze(["witnessed", "fixture-start", "follows-from-steps", "own-quote-condition", "signed-configuration"] as const);
+export const PRECONDITION_BASES = Object.freeze(["witnessed", "fixture-start", "follows-from-steps", "own-quote-condition", "approved-setup-state", "signed-configuration"] as const);
 export type PreconditionBasis = (typeof PRECONDITION_BASES)[number];
+
+/** The bases of the closed list that only a person records, with the approval. Code never claims one of them. */
+export const RECORDED_BASES = Object.freeze(["follows-from-steps", "own-quote-condition", "approved-setup-state", "signed-configuration"] as const);
+export type RecordedBasisKind = (typeof RECORDED_BASES)[number];
 
 /** A basis worked out in code for one `see` step. Steps are counted from 1, as the text an approver is shown counts them. */
 export type WorkedBasis =
@@ -450,13 +455,16 @@ export type FigureFlag =
 /**
  * Where in the check a `see` step stands, which says what produced the state it shows. The owner's decision of
  * 3 December 2026 (docs/MISSION.md, "Fixture-start") tells apart three things: state a fixture created, approved
- * setup actions, and state the journey itself produced.
+ * setup actions, and state the journey itself produced; the owner's decision of 5 December 2026 keeps them apart.
  * - `starting-state`: before any write of the check. After a fixture, the state that fixture created: a synthetic
- *   starting state, which is no evidence that the application did anything for the person using it.
+ *   starting state (`fixture-start`), which is no evidence that the application did anything for the person using it.
  * - `after-setup-actions`: after one or more writes that come before the check's first `see` (signing in, adding
  *   an item: approved journey items that bring the application to where the check begins), and before the check's
- *   first write after that. What it shows may have been produced by those actions.
- * - `after-journey-actions`: after a write that comes after the check's first `see`: state the journey produced.
+ *   first write after that. What it shows may have been produced by those actions. Code settles none of it; where
+ *   its value is not flagged, a person may record `approved-setup-state`: approved setup state, a value the person
+ *   confirms as what named setup steps leave, seen again at every run.
+ * - `after-journey-actions`: after a write that comes after the check's first `see`: state the journey produced, a
+ *   journey result (`witnessed` where the same reading is seen to change across that write).
  */
 export type SeenAt = "starting-state" | "after-setup-actions" | "after-journey-actions";
 
@@ -475,20 +483,53 @@ export type PreconditionOfStep = {
   waitsOn?: number;
   /** A person must record a basis from the list for this step: code settles nothing, or a flag stands. */
   personMustRecord: boolean;
+  /**
+   * The bases a person may record for this step, in the sequence of the list: those `preconditionsSettled` can take
+   * for it. Empty where nothing is to be recorded (code settles it, or it waits on another step). `approved-setup-state`
+   * only for a value seen after the setup actions that is not flagged; `follows-from-steps` only where an act comes
+   * before the step; `own-quote-condition` only where the quote has words apart from the value the check expects;
+   * `signed-configuration` never, while there is none.
+   */
+  offered: RecordedBasisKind[];
   /** All of the above in plain words, for an approver. */
   words: string[];
 };
 
-const RECORDED_WORDS =
-  "A person must record a basis for it from the list: follows-from-steps (naming the approved steps that fix the value), own-quote-condition (with the words of the quote that state it as a starting condition), or signed-configuration (when there is any). Until then the check is not approved.";
+/** Steps by their numbers, in words: "step 4", "steps 4 and 6", "steps 2, 4 and 6". */
+const listed = (numbers: readonly number[]) => (numbers.length === 1 ? `step ${numbers[0]}` : `steps ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`);
+/** Choices in words: "a", "a or b", "a, b or c". */
+const either = (choices: readonly string[]) => (choices.length <= 1 ? choices.join("") : `${choices.slice(0, -1).join(", ")} or ${choices.at(-1)}`);
+
+/** What an approver is told where a person must record a basis for step `n`: what is offered for it, and why not the rest. */
+function recordedWords(n: number, offered: readonly RecordedBasisKind[], value: string, setupSteps: readonly number[], seenAt: SeenAt, flagged: boolean): string[] {
+  const choices = offered.map((basis) =>
+    basis === "follows-from-steps"
+      ? `follows-from-steps (naming the approved steps before step ${n} that fix the value, at least one of them an act: how many things were added or paid, not a rule of the application that a statement states)`
+      : basis === "own-quote-condition"
+        ? "own-quote-condition (with the words of the quote that state it as a starting condition, apart from the value the check expects)"
+        : `approved-setup-state (naming the setup steps, of ${listed(setupSteps)}, whose result the value is, and confirming the value ${value} as written in step ${n})`,
+  );
+  const words = [choices.length === 0 ? `A person must record a basis for it from the list, and none of the list can be recorded for step ${n}.` : `A person must record a basis for it from the list. Offered for step ${n}: ${either(choices)}.`];
+  if (offered.includes("approved-setup-state")) {
+    words.push(
+      "Approved setup state is a value a person confirms as what named approved setup steps leave. It is not a synthetic starting state, not a result of the journey, and not evidence that the application did anything for its users.",
+      `The engine sees the value at step ${n} again in every run before the check relies on it: where it is not shown, the check says nothing about the requirement (Unverified), never a pass and never a failure.`,
+    );
+  } else if (seenAt === "after-setup-actions" && flagged) {
+    words.push(`approved-setup-state is not offered for step ${n}: its value is flagged, and what a person confirms setup steps leave does not settle a value equal to another line's figure, the check's own expected value or another figure of its own quote (no reciprocal preconditions).`);
+  }
+  words.push("signed-configuration is on the list, but there is no signed configuration yet: it settles nothing.", "Until a basis is recorded for it, the check is not approved.");
+  return words;
+}
 
 /**
  * What supports each precondition of a check: for every `see` step of a format-2 binding, in sequence, the bases
- * worked out in code and any figure flag, with words. Pure: the binding and the criteria text (the snapshot's,
- * whole) and nothing else. It refuses nothing and repairs nothing; where code settles nothing, or a flag stands,
- * it says a person must record a basis. A check with no `see` step gets an empty list: no precondition is
- * invented for it. (The engine's runner does not apply this rule: the control plane applies it where checks are
- * proposed, shown, approved and started.)
+ * worked out in code and any figure flag, with words, and the bases a person may record for it. Pure: the binding and
+ * the criteria text (the snapshot's, whole) and nothing else. It refuses nothing and repairs nothing; where code
+ * settles nothing, or a flag stands, it says a person must record a basis, and which. A check with no `see` step gets
+ * an empty list: no precondition is invented for it. (The engine's runner does not apply this rule: the control
+ * plane applies it where checks are proposed, shown, approved and started, holding what a person records to
+ * `preconditionsSettled`.)
  *
  * - `fixture-start` (a synthetic starting state): the check's setup is a fixture (an action the owner approves as
  *   a journey item), and the step comes before ANY write the check declares (an `act` step that expects one write),
@@ -500,14 +541,17 @@ const RECORDED_WORDS =
  *   fixture-start cutoff and the 'synthetic starting state' label"): a step seen after a write (signing in,
  *   adding an item) is not granted it, even before the check's first `see`, since those actions may have produced
  *   what it shows. Such a step is `after-setup-actions` (`seenAt`), which code does not settle: a person records a
- *   basis. A synthetic starting state is never evidence that what the application offers its users worked.
+ *   basis, `approved-setup-state` among those offered where its value is not flagged (the owner's decision of
+ *   5 December 2026). A synthetic starting state is never evidence that what the application offers its users worked.
  * - `witnessed`: by the witness windows of `checkProblems`, the step comes after a write, and the same reading
  *   (not the observation's own element) was last seen before that write, since the write before it, with
  *   another value. It supports only the value after the write, and only once the value before is supported: by
- *   code (then it is settled), or by a basis a person records for that earlier step (`waitsOn`).
+ *   code (then it is settled), or by a basis a person records for that earlier step (`waitsOn`). (Such a step is
+ *   always `after-journey-actions`: no `see` comes before a setup action.)
  * - A flag: the value equals a figure another line of the criteria text states, the check's own expected value,
  *   or another figure of its own quote (or is taken from the quote by place). A flagged step is never settled by
- *   code: a person records a basis. Figures are compared as numbers (`statedFigures`), without sign, and each
+ *   code: a person records a basis, and `approved-setup-state` is not offered for it. Figures are compared as numbers
+ *   (`statedFigures`), without sign, and each
  *   value as an amount in the unit of its own reading: a value read in hundredths meets the figure of the same
  *   amount in units (2499 and "24.99"), a value read in units meets the figure in hundredths (24.99 and "2499"):
  *   a figure of the text carries no unit, so either count of it may be meant, and a flag too many is the safe
@@ -532,6 +576,8 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
   // The quote's own figures, but for the one it expects (a figure that touches the expected value's place).
   const expectedAt = binding.expected;
   const ownFigures = statedFigures(quote).filter((figure) => figure.end <= expectedAt.start || figure.start >= expectedAt.end);
+  // Whether the quote has words apart from the value it expects: words an own-quote-condition could name.
+  const wordsApart = SOME_WORD.test(quote.slice(0, expectedAt.start)) || SOME_WORD.test(quote.slice(expectedAt.end));
 
   const writes = steps.map((_step, index) => index).filter((index) => {
     const step = steps[index]!;
@@ -560,7 +606,6 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     // check's first `see`, or the journey's own actions after it.
     const writesBefore = writes.filter((at) => at < index).map((at) => at + 1);
     const seenAt: SeenAt = firstWrite === undefined || index < firstWrite ? "starting-state" : firstLaterWrite === undefined || index < firstLaterWrite ? "after-setup-actions" : "after-journey-actions";
-    const listed = (numbers: number[]) => (numbers.length === 1 ? `step ${numbers[0]}` : `steps ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`);
 
     // The stricter cutoff, approved by the owner on 3 December 2026: only a value seen before any write the check declares.
     if (binding.setup.kind === "fixture" && seenAt === "starting-state") {
@@ -572,6 +617,10 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     }
     if (seenAt === "after-setup-actions") {
       words.push(`Step ${n} is seen after ${listed(writesBefore)}, the setup actions that come before the check's first sight, so it is not a synthetic starting state: what it shows may have been produced by those actions. Code does not settle it.`);
+    }
+    if (seenAt === "after-journey-actions") {
+      const journeyWrites = writesBefore.filter((at) => at - 1 > firstSee);
+      words.push(`Step ${n} is seen after ${listed(journeyWrites)}, ${journeyWrites.length === 1 ? "a write" : "writes"} of the journey after the check's first sight: what it shows is a result of the journey's own actions.`);
     }
 
     // The witness window: the last write before this step, and the last sight of the same reading before that
@@ -636,13 +685,296 @@ export function preconditionBases(binding: BindingV2, criteria: string): Precond
     const settled = holds && flags.length === 0;
     const pending = !settled && flags.length === 0 && waitsOn !== undefined;
     const personMustRecord = !settled && !pending;
+    // What a person may record for it: only what `preconditionsSettled` would take for this step.
+    const offered: RecordedBasisKind[] = [];
+    if (personMustRecord) {
+      if (steps.some((earlier, at) => at < index && earlier.kind === "act")) offered.push("follows-from-steps");
+      if (wordsApart) offered.push("own-quote-condition");
+      // The owner's decision of 5 December 2026: approved setup state, for a value seen after the setup actions, and
+      // never for a flagged one (no reciprocal preconditions).
+      if (seenAt === "after-setup-actions" && flags.length === 0) offered.push("approved-setup-state");
+    }
     if (worked.length === 0) words.push(`Step ${n} has no basis worked out in code: it is neither seen after a fixture before any write the check declares, nor seen to change across a write.`);
     if (flags.length > 0 && worked.length > 0) words.push("A basis worked out in code does not settle a flagged value by itself.");
     if (settled) words.push(`Settled in code: nothing for a person to record for step ${n}.`);
-    if (personMustRecord) words.push(RECORDED_WORDS);
-    const entry: PreconditionOfStep = { step: n, value: step.expected.value, from: step.expected.from, seenAt, writesBefore, worked, flags, settled, ...(pending ? { waitsOn } : {}), personMustRecord, words };
+    if (personMustRecord) words.push(...recordedWords(n, offered, step.expected.value, writesBefore, seenAt, flags.length > 0));
+    const entry: PreconditionOfStep = { step: n, value: step.expected.value, from: step.expected.from, seenAt, writesBefore, worked, flags, settled, ...(pending ? { waitsOn } : {}), personMustRecord, offered, words };
     byIndex.set(index, entry);
     out.push(entry);
   });
   return out;
+}
+
+/** A letter or a digit of any script: what words that state something have. */
+const SOME_WORD = /[\p{L}\p{Nd}]/u;
+
+// ---- what a person records for a precondition, held ---------------------------------
+
+/**
+ * A basis a person records for one `see` step (`step`, counted from 1 as the text an approver is shown counts
+ * steps), stored with the approval of the check and checked again at import and at start (`preconditionsSettled`).
+ * Exactly these fields, and nothing else: what is stored is what is checked.
+ */
+export type RecordedBasis =
+  /** The approved steps of the check, before this one, whose doing fixes the value (at least one an `act`), each once, lowest first. */
+  | { step: number; basis: "follows-from-steps"; steps: number[] }
+  /**
+   * The words of the check's own quote that state the value as a starting condition: their place in the quote (from its
+   * first character, as the binding's `expected` gives the place of the value it expects) and the words as written there.
+   */
+  | { step: number; basis: "own-quote-condition"; words: { start: number; end: number; text: string } }
+  /**
+   * Approved setup state: the setup steps whose result the value is (each a write, an `act` that expects one write,
+   * before the check's first `see`), each once, lowest first, and the value the person confirms, as written in the step.
+   */
+  | { step: number; basis: "approved-setup-state"; steps: number[]; value: string }
+  /** On the list, and refused while there is no signed configuration. */
+  | { step: number; basis: "signed-configuration" };
+
+/** What is wrong with what a person recorded for a check's preconditions. Fixed words: the step a problem is of is said by where it stands. */
+export const RECORDED_BASIS_PROBLEMS = Object.freeze({
+  unreadable: "the recorded bases could not be read",
+  notAList: "the recorded bases are not a list",
+  notARecord: "a recorded basis is not of the shape the engine reads: a step number from 1 and a basis",
+  notASee: "a basis is recorded for a step that is not a `see` of the check",
+  twice: "more than one basis is recorded for this step",
+  workedInCode: "witnessed and fixture-start are worked out in code: a person does not record them",
+  notOnList: "the basis recorded is not on the closed list",
+  shape: "the basis recorded for this step is not of the shape the engine reads for it",
+  settledInCode: "code settles this step: nothing is recorded for it",
+  waits: "this step is witnessed from the value of an earlier step: nothing is recorded for it, and it is settled once that step is",
+  missing: "a person must record a basis for this step, and none is recorded",
+  witnessUnsettled: "it is witnessed from a value that is not settled: the earlier step it waits on has no valid recorded basis",
+  stepsList: "the named steps are not step numbers from 1, listed once each, lowest first",
+  notOfCheck: "a named step is not a step of the check",
+  notBefore: "a named step does not come before the step whose value it fixes",
+  namesSee: "a named step is a `see`: a sight fixes no value",
+  noAct: "none of the named steps is an act: steps that do nothing in the application fix no value",
+  wordsNotInQuote: "the words recorded are not the check's quote at the place given",
+  wordsBlank: "the words recorded state nothing: they have no letter or digit",
+  wordsAnswer: "the words recorded take in the value the check expects: an answer of the statement is not a starting condition",
+  notAfterSetup: "approved-setup-state is recorded only for a value seen after the setup actions: after a write that comes before the check's first `see`, and before the check's first write after it",
+  flagged: "approved-setup-state does not settle a flagged value: one equal to a figure another line states, the check's own expected value or another figure of its own quote",
+  notAWrite: "a step named for approved-setup-state is not a write: an act that expects one write",
+  notBeforeFirstSee: "a step named for approved-setup-state does not come before the check's first `see`",
+  notTheValue: "the value confirmed for approved-setup-state is not the step's value as written",
+  noSignedConfiguration: "there is no signed configuration yet: signed-configuration settles nothing",
+} as const);
+
+/** One `see` step, as what a person recorded leaves it. */
+export type PreconditionSettled = {
+  step: number;
+  /**
+   * How it is settled: in code (`preconditionBases`), by the basis recorded for it, or witnessed (in code) from a
+   * value that a recorded basis settles. Absent: not settled.
+   */
+  settledBy?: "code" | "recorded" | "witnessed";
+  /** The basis recorded for it, where one of `RECORDED_BASES` is (whether it holds or not). */
+  recorded?: RecordedBasisKind;
+  /** What is wrong, in fixed words (`RECORDED_BASIS_PROBLEMS`). */
+  problems: string[];
+};
+
+export type PreconditionsSettled = {
+  /** Every precondition of the check is settled, and nothing is wrong with what was recorded. */
+  settled: boolean;
+  /** Each `see` step, in sequence, as `preconditionBases` gives them. */
+  steps: PreconditionSettled[];
+  /** What is wrong with what was recorded and belongs to no `see` step of the check, in fixed words. */
+  problems: string[];
+};
+
+/** The own fields of a plain record, each a plain value; undefined for anything else (a list, a getter, an instance of a class). */
+function fieldsOf(value: unknown): Map<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return undefined;
+  const fields = new Map<string, unknown>();
+  for (const key of Reflect.ownKeys(value)) {
+    const described = typeof key === "string" ? Object.getOwnPropertyDescriptor(value, key) : undefined;
+    if (described === undefined || !("value" in described)) return undefined;
+    fields.set(key as string, described.value);
+  }
+  return fields;
+}
+
+/** The items of a plain list, each a plain value; undefined for anything else. */
+function itemsOf(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return undefined;
+  const items: unknown[] = [];
+  for (let at = 0; at < value.length; at++) {
+    const described = Object.getOwnPropertyDescriptor(value, String(at));
+    if (described === undefined || !("value" in described)) return undefined;
+    items.push(described.value);
+  }
+  return items;
+}
+
+/** Whether the fields are exactly these, no more and no fewer. */
+const exactly = (fields: Map<string, unknown>, names: readonly string[]) => fields.size === names.length && names.every((name) => fields.has(name));
+const isStepNumber = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+const isPlace = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** Named steps as a list of step numbers from 1, once each, lowest first; undefined if they are not. */
+function namedSteps(value: unknown): number[] | undefined {
+  const items = itemsOf(value);
+  if (items === undefined || items.length === 0 || !items.every(isStepNumber)) return undefined;
+  return items.every((number, at) => at === 0 || number > items[at - 1]!) ? items : undefined;
+}
+
+/** The fields each recorded basis has, and nothing else. */
+const RECORDED_FIELDS: Readonly<Record<RecordedBasisKind, readonly string[]>> = {
+  "follows-from-steps": ["step", "basis", "steps"],
+  "own-quote-condition": ["step", "basis", "words"],
+  "approved-setup-state": ["step", "basis", "steps", "value"],
+  "signed-configuration": ["step", "basis"],
+};
+
+/**
+ * Whether the preconditions of a check are all settled, by code or by what a person recorded for them: the rule a
+ * control plane holds an approval to (docs/design/PRECONDITION-SUPPORT.md), where the approval is recorded, at
+ * import and at start, so that it is not written a second time. Pure: the binding, the criteria text (the snapshot's,
+ * whole) and what was recorded, as stored (a list of `RecordedBasis`, read here from whatever it is: nothing is
+ * taken for granted, and nothing thrown); nothing else. It refuses nothing of the binding and repairs nothing.
+ *
+ * For each `see` step, by `preconditionBases`:
+ * - settled in code: nothing is recorded for it (a basis recorded for it is a problem);
+ * - waiting on an earlier step (`waitsOn`, a witnessed value whose value before needs a person): nothing is recorded
+ *   for it; it is settled once that step is settled by its recorded basis;
+ * - a person must record: exactly one basis of `RECORDED_BASES`, which holds by its own rule:
+ *   - `follows-from-steps`: named steps of the check, each before this step, none a `see`, at least one an `act`;
+ *   - `own-quote-condition`: words of the check's own quote, at their place in it, with a letter or digit, not
+ *     taking in the place of the value the check expects (that is its answer, not a starting condition);
+ *   - `approved-setup-state` (the owner's decision of 5 December 2026): only for a step seen after the setup actions
+ *     (`seenAt` "after-setup-actions") whose value is not flagged (no reciprocal preconditions: a value equal to
+ *     another line's figure, the check's own expected value or another figure of its own quote is not settled by what
+ *     a person confirms setup steps leave); naming setup steps that are each a write (an `act` that expects one
+ *     write) before the check's first `see`, and so before this step; confirming the step's value exactly as written;
+ *   - `signed-configuration`: refused, while there is none.
+ * A recorded basis stands for the value at its step only; the engine still sees that value at every run, and where it
+ * is not shown the check says nothing about the requirement (`condition-not-met`, Unverified), never a pass and
+ * never a failure. Nothing here makes a result trusted. A check with no `see` step has no precondition: settled with
+ * nothing recorded (an empty list), and a basis recorded for it is a problem.
+ */
+export function preconditionsSettled(binding: BindingV2, criteria: string, recorded: unknown): PreconditionsSettled {
+  const W = RECORDED_BASIS_PROBLEMS;
+  const bases = preconditionBases(binding, criteria);
+  const outcome: PreconditionSettled[] = bases.map((base) => ({ step: base.step, problems: [] }));
+  const problems: string[] = [];
+  // Each record, by the step it names: read whole first (its words and named steps too), so that nothing is held
+  // against the binding while half read.
+  const byStep = new Map<number, RecordRead[]>();
+  try {
+    const records = itemsOf(recorded);
+    if (records === undefined) problems.push(W.notAList);
+    for (const record of records ?? []) {
+      const fields = fieldsOf(record);
+      const step = fields?.get("step");
+      if (fields === undefined || !isStepNumber(step) || typeof fields.get("basis") !== "string") {
+        problems.push(W.notARecord);
+        continue;
+      }
+      if (!bases.some((base) => base.step === step)) {
+        problems.push(W.notASee);
+        continue;
+      }
+      byStep.set(step, [...(byStep.get(step) ?? []), { fields, words: fieldsOf(fields.get("words")), named: namedSteps(fields.get("steps")) }]);
+    }
+  } catch {
+    // What cannot be read (a list or record that throws on being asked) records nothing.
+    byStep.clear();
+    problems.splice(0, problems.length, W.unreadable);
+  }
+
+  const { steps } = binding;
+  const firstSee = steps.findIndex((step) => step.kind === "see");
+  const quote = criteria.slice(binding.quote.start, binding.quote.end);
+  bases.forEach((base, at) => {
+    const settled = outcome[at]!;
+    const records = byStep.get(base.step) ?? [];
+    const one = records.length === 1 ? records[0]! : undefined;
+    const basis = one?.fields.get("basis");
+    if (one !== undefined && (RECORDED_BASES as readonly unknown[]).includes(basis)) settled.recorded = basis as RecordedBasisKind;
+    if (records.length > 1) settled.problems.push(W.twice);
+    if (base.settled) {
+      settled.settledBy = "code";
+      if (records.length > 0) settled.problems.push(W.settledInCode);
+      return;
+    }
+    if (base.waitsOn !== undefined) {
+      // Settled, or not, once the step it waits on is (below).
+      if (records.length > 0) settled.problems.push(W.waits);
+      return;
+    }
+    if (records.length === 0) settled.problems.push(W.missing);
+    if (one === undefined) return;
+    const wrong = recordProblems(one, base, binding, quote, firstSee);
+    settled.problems.push(...wrong);
+    if (wrong.length === 0) settled.settledBy = "recorded";
+  });
+  // A witness waits on the first step of its chain that needs a person (`preconditionBases`), and every link of the
+  // chain is witnessed and not flagged: the chain holds once that step's recorded basis does.
+  bases.forEach((base, at) => {
+    if (base.settled || base.waitsOn === undefined) return;
+    const root = outcome[bases.findIndex((other) => other.step === base.waitsOn)];
+    if (root?.settledBy === "recorded" && root.problems.length === 0) outcome[at]!.settledBy = "witnessed";
+    else outcome[at]!.problems.push(W.witnessUnsettled);
+  });
+  return { settled: problems.length === 0 && outcome.every((step) => step.settledBy !== undefined && step.problems.length === 0), steps: outcome, problems };
+}
+
+/** A record as read: its own fields, and its words and named steps where they are of the shape they are read in. */
+type RecordRead = { fields: Map<string, unknown>; words: Map<string, unknown> | undefined; named: number[] | undefined };
+
+/** What is wrong with the one basis recorded for a step a person must record a basis for. Fixed words. */
+function recordProblems({ fields, words, named }: RecordRead, base: PreconditionOfStep, binding: BindingV2, quote: string, firstSee: number): string[] {
+  const W = RECORDED_BASIS_PROBLEMS;
+  const basis = fields.get("basis");
+  if (basis === "witnessed" || basis === "fixture-start") return [W.workedInCode];
+  if (!(RECORDED_BASES as readonly unknown[]).includes(basis)) return [W.notOnList];
+  const kind = basis as RecordedBasisKind;
+  if (!exactly(fields, RECORDED_FIELDS[kind])) return [W.shape];
+  const { steps } = binding;
+  const problems: string[] = [];
+  const add = (problem: string) => void (problems.includes(problem) ? undefined : problems.push(problem));
+  if (kind === "signed-configuration") return [W.noSignedConfiguration];
+  if (kind === "own-quote-condition") {
+    if (words === undefined || !exactly(words, ["start", "end", "text"])) return [W.shape];
+    const [start, end, text] = [words.get("start"), words.get("end"), words.get("text")];
+    if (!isPlace(start) || !isPlace(end) || typeof text !== "string") return [W.shape];
+    if (!(start < end && end <= quote.length && quote.slice(start, end) === text)) return [W.wordsNotInQuote];
+    if (!SOME_WORD.test(text)) add(W.wordsBlank);
+    if (start < binding.expected.end && end > binding.expected.start) add(W.wordsAnswer);
+    return problems;
+  }
+  // The two that name steps.
+  if (kind === "approved-setup-state") {
+    const value = fields.get("value");
+    if (typeof value !== "string") return [W.shape];
+    if (base.seenAt !== "after-setup-actions") add(W.notAfterSetup);
+    if (base.flags.length > 0) add(W.flagged);
+    if (value !== base.value) add(W.notTheValue);
+    if (named === undefined) return [...problems, W.stepsList];
+    for (const number of named) {
+      const step = steps[number - 1];
+      if (step === undefined) add(W.notOfCheck);
+      else {
+        if (!(step.kind === "act" && step.expects.write === "one")) add(W.notAWrite);
+        if (!(number - 1 < firstSee)) add(W.notBeforeFirstSee);
+      }
+    }
+    return problems;
+  }
+  // follows-from-steps
+  if (named === undefined) return [W.stepsList];
+  for (const number of named) {
+    const step = steps[number - 1];
+    if (step === undefined) add(W.notOfCheck);
+    else {
+      if (!(number < base.step)) add(W.notBefore);
+      if (step.kind === "see") add(W.namesSee);
+    }
+  }
+  if (!named.some((number) => number < base.step && steps[number - 1]?.kind === "act")) add(W.noAct);
+  return problems;
 }

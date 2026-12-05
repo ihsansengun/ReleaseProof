@@ -1889,15 +1889,21 @@ test("the runner is called by one part of the engine and by no run directly, and
   const kitText = (await readFile(path.join(src, "remote", "approval-kit.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitText)), ["checkProblems"]);
   // Besides checkProblems, the kit hands on what supports a precondition (docs/design/PRECONDITION-SUPPORT.md,
-  // stage 1): the closed list of bases and the pure function that works them out, and nothing else of the rules' file.
-  assert.deepEqual(kitText.match(/^.*check-rules.*$/gm), ['export { checkProblems, PRECONDITION_BASES, preconditionBases } from "./check-rules.ts";']);
-  // That function is the rules' own, takes no runner name, and the runner does not hand it on: it is not one of the runner's exports.
-  assert.ok(!exported.includes("preconditionBases") && !exported.includes("PRECONDITION_BASES") && !exported.includes("statedFigures"));
+  // stage 1): the closed list of bases and the pure function that works them out; and, since approved-setup-state
+  // (the owner's decision of 5 December 2026), the bases a person records, the fixed words of what is wrong with a
+  // record, and the pure function that holds what a person recorded to the rule, with their types. Nothing else of
+  // the rules' file.
+  assert.deepEqual(kitText.match(/^.*check-rules.*$/gm), [
+    'export { checkProblems, PRECONDITION_BASES, preconditionBases, preconditionsSettled, RECORDED_BASES, RECORDED_BASIS_PROBLEMS } from "./check-rules.ts";',
+    'export type { PreconditionOfStep, PreconditionSettled, PreconditionsSettled, RecordedBasis, RecordedBasisKind } from "./check-rules.ts";',
+  ]);
+  // Those are the rules' own, take no runner name, and the runner does not hand them on: none is one of the runner's exports.
+  for (const name of ["preconditionBases", "PRECONDITION_BASES", "statedFigures", "preconditionsSettled", "RECORDED_BASES", "RECORDED_BASIS_PROBLEMS"]) assert.ok(!exported.includes(name), name);
   // (And, since the first stage of a check after a journey, the rules of such a check with its journey: `pairProblems`,
   // pure, which binding-v2.ts asks of a set. It names nothing of the runner's: held above. Since the third stage, the
   // fixed, frozen words of those rules, `PAIR_WORDS`, which drafting names in the one request to repair a draft.)
-  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PAIR_WORDS", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "pairProblems", "preconditionBases", "readStrictNumber", "statedFigures"]);
-  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 17, "every export of the rules' file is one this test names");
+  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PAIR_WORDS", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "PreconditionSettled", "PreconditionsSettled", "RECORDED_BASES", "RECORDED_BASIS_PROBLEMS", "Reading", "RecordedBasis", "RecordedBasisKind", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "pairProblems", "preconditionBases", "preconditionsSettled", "readStrictNumber", "statedFigures"]);
+  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 24, "every export of the rules' file is one this test names");
   assert.doesNotMatch(kitText, /\/check(\.[cm]?[jt]s)?["'`]/);
   const kitTest = await readFile(path.join(root, "packages", "agent", "test", "remote-approval-kit.test.ts"), "utf8");
   assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitTest)), ["checkProblems"]);

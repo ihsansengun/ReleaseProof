@@ -18,10 +18,16 @@
  * control plane shows an approver the bases the engine works out, the figures it flags, and where a person must
  * record a basis, without writing that rule a second time.
  *
+ * And the rule a basis a person records is held to (`preconditionsSettled`, with `RECORDED_BASES`, the bases of the
+ * list only a person records, and `RECORDED_BASIS_PROBLEMS`, its fixed words), with `approved-setup-state`, which the
+ * owner added to the list on 5 December 2026: so that a control plane records a basis under each verification item,
+ * and checks it again at import and at start, by the engine's own rule.
+ *
  * Nothing here gives a verdict, signs anything or reads a key.
  */
 export { BindingV2, bindingV2Problems, bindingV2Sha256, bindingsV2Sha256, BINDING_FORMAT_VERSION_2, confirmationProblems, CONFIRMATION_CODES, FORMAT_2, interpretationOf, questionsOf, TEMPLATE_VERSION, wordsAsked } from "./binding-v2.ts";
 export type { ConfirmationCode, Interpretation, Questions, WordsAsked } from "./binding-v2.ts";
-export { checkProblems, PRECONDITION_BASES, preconditionBases } from "./check-rules.ts";
+export { checkProblems, PRECONDITION_BASES, preconditionBases, preconditionsSettled, RECORDED_BASES, RECORDED_BASIS_PROBLEMS } from "./check-rules.ts";
+export type { PreconditionOfStep, PreconditionSettled, PreconditionsSettled, RecordedBasis, RecordedBasisKind } from "./check-rules.ts";
 export { SAFEGUARD_VERSION } from "./safeguard.ts";
 export { sha256Hex } from "./request.ts";

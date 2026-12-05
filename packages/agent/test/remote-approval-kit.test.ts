@@ -28,7 +28,7 @@ test("the built kit is these exact bytes: a change of the rules it carries is se
 });
 
 /** What the kit hands on, and no more. A name added here is a decision about what a control plane is given. */
-const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "PRECONDITION_BASES", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "bindingV2Sha256", "bindingsV2Sha256", "checkProblems", "confirmationProblems", "interpretationOf", "preconditionBases", "questionsOf", "sha256Hex", "wordsAsked"];
+const HANDED = ["BINDING_FORMAT_VERSION_2", "BindingV2", "CONFIRMATION_CODES", "FORMAT_2", "PRECONDITION_BASES", "RECORDED_BASES", "RECORDED_BASIS_PROBLEMS", "SAFEGUARD_VERSION", "TEMPLATE_VERSION", "bindingV2Problems", "bindingV2Sha256", "bindingsV2Sha256", "checkProblems", "confirmationProblems", "interpretationOf", "preconditionBases", "preconditionsSettled", "questionsOf", "sha256Hex", "wordsAsked"];
 
 test("the built kit carries nothing but the rules: it hands on these names, reaches for the schema library and a hash, and for nothing else", async () => {
   await buildApprovalKit(file);
@@ -110,6 +110,29 @@ test("the built kit works out what supports each precondition as the engine does
     const refused = checkProblems(binding);
     if ((vector.bases as unknown[]).length === 0) assert.deepEqual(refused, ["it has no condition: no step sees a value before the final observation"], vector.name);
     else assert.deepEqual(refused, [], vector.name);
+    assert.deepEqual(kit.checkProblems(binding), refused, vector.name);
+  }
+});
+
+test("the built kit holds what a person records for a precondition as the engine does, for every vector of it, and each vector's check is one the engine takes", async () => {
+  await buildApprovalKit(file);
+  const kit = await import(pathToFileURL(file).href);
+  const { checkProblems, preconditionsSettled, RECORDED_BASES, RECORDED_BASIS_PROBLEMS } = await import("../src/remote/check-rules.ts");
+  assert.deepEqual(kit.RECORDED_BASES, RECORDED_BASES);
+  assert.deepEqual(kit.RECORDED_BASIS_PROBLEMS, RECORDED_BASIS_PROBLEMS);
+  assert.ok(Object.isFrozen(kit.RECORDED_BASES) && Object.isFrozen(kit.RECORDED_BASIS_PROBLEMS));
+  const vectors = JSON.parse(readFileSync(new URL("./vectors/precondition-recorded-v1.json", import.meta.url), "utf8")) as { vectors: { name: string; criteria: string; binding: unknown; recorded: unknown; settled: { settled: boolean } }[] };
+  assert.ok(vectors.vectors.length >= 20);
+  // Some settle, and most do not: the vectors hold the refusals as well as the shop's journeys.
+  assert.ok(vectors.vectors.some((vector) => vector.settled.settled) && vectors.vectors.some((vector) => !vector.settled.settled));
+  for (const vector of vectors.vectors) {
+    const binding = kit.BindingV2.parse(vector.binding);
+    assert.deepEqual(kit.preconditionsSettled(binding, vector.criteria, vector.recorded), vector.settled, vector.name);
+    assert.deepEqual(preconditionsSettled(binding, vector.criteria, vector.recorded), vector.settled, vector.name);
+    // What is recorded never makes a check one the engine refuses, nor one it takes: the check's own rules are apart.
+    const refused = checkProblems(binding);
+    if (binding.steps.some((step: { kind: string }) => step.kind === "see")) assert.deepEqual(refused, [], vector.name);
+    else assert.deepEqual(refused, ["it has no condition: no step sees a value before the final observation"], vector.name);
     assert.deepEqual(kit.checkProblems(binding), refused, vector.name);
   }
 });
