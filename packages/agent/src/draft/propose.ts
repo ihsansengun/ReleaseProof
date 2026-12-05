@@ -97,7 +97,9 @@ export const PROPOSERS_OWN_VALUE = "unverified suggestion of the proposer, not f
  *   - "journey-not-given": that journey's binding was not given (`journey`), so nothing here holds the draft to it;
  *   - "journey-steps": it has a setup of its own, or a step that types or presses: a journey of its own;
  *   - "condition-value": it only opens pages and reads, but a condition of its own sees a value its own line does
- *     not state (another line's figure, or the proposer's own).
+ *     not state (another line's figure, or the proposer's own). The rules of such a check and its journey are not
+ *     asked of it here (the owner's decision of 5 December 2026 on repair requests): no value of the proposer's own
+ *     is held against the journey while drafting. The engine asks them before it is approved and before it runs.
  */
 export type AfterJourneyWait = "journey-not-given" | "journey-steps" | "condition-value";
 /**
@@ -110,7 +112,7 @@ export type AfterJourneyWait = "journey-not-given" | "journey-steps" | "conditio
 export function afterJourneyNote(bindingId: string, why: AfterJourneyWait = "journey-not-given"): string {
   const read = `The pages it reads were read after the journey of the approved check "${bindingId}", in that journey's browser, signed in.`;
   if (why === "journey-steps") return `${read} It has a setup of its own, or a step that types or presses: it is a journey of its own, never a check carried out after that one, and as it stands it would read those pages in a new browser, without it. A person approves its journey, or replaces it.`;
-  if (why === "condition-value") return `${read} It only opens pages and reads, and would be carried out after that journey; but a condition of its own sees a value its own line of the criteria text does not state (another line's figure, or the proposer's own), and such a value is no basis for a condition. A person states each such value first.`;
+  if (why === "condition-value") return `${read} It only opens pages and reads, and would be carried out after that journey; but a condition of its own sees a value its own line of the criteria text does not state (another line's figure, or the proposer's own), and such a value is no basis for a condition. A person states each such value first. The rules of a check carried out after a journey, taken with that journey, were not asked of it here, so that no value of the proposer's own is held against the journey while drafting: the engine's approval kit holds them, for an approval screen to ask of it with that journey before it is approved, and the runner asks them again before a run and before it is carried out.`;
   return `${read} It does not do that journey itself: as it stands it would read those pages in a new browser, without it. Nothing says it is run after that journey; a person decides what it is run after.`;
 }
 /**
@@ -241,8 +243,9 @@ export const NOT_PROPOSED_REASONS = [
   "ambiguous-element",
   "unsupported-step",
   /**
-   * An element was found, and no value is known for the condition a check must have: a value seen on the way
-   * must be stated, and what a page shows is not in an inventory.
+   * An element was found for the line, and no value is known for a condition that a check of it must see on the
+   * way: such a value must be stated (by the line itself, or by the steps before it), and what a page shows is not
+   * in an inventory. A proposer that says it may say why in its own words; the rules proposer's are in its note.
    */
   "no-condition-value",
 ] as const;
@@ -300,12 +303,25 @@ export type ProposerReply = { proposals: ModelProposal[]; notProposed: z.infer<t
  */
 export const PROPOSER_REPLY_SHAPE = z.strictObject({ proposals: z.array(Proposal).max(DRAFT_LIMITS.replyEntries), notProposed: z.array(Said).max(DRAFT_LIMITS.replyEntries) });
 
-/** A proposal that was not kept, as it is handed back for the one repair. */
-export type Rejected = { id: string; line?: number; reasons: string[] };
+/**
+ * Said of a proposal that was not kept for a rule asked of it against what its proposer is not shown, and that is
+ * therefore never handed back for the one repair (the owner's decision of 5 December 2026 on repair requests: "Close
+ * the path that allows the model to validate its own guesses."). Its reasons are kept here, for a person.
+ */
+export const NOT_HANDED_BACK = "not handed back to the proposer: it was refused for a rule asked of it against what the proposer is not shown, or not shown whole (the journey it would be carried out after; of a model, a setup, or the words found near a field), and the proposer is told nothing of it, not even that it was not kept";
+
+/**
+ * A proposal that was not kept, with the engine's reasons: as it is handed back for the one repair, or, with
+ * `notHandedBack`, as it is kept for a person alone.
+ */
+export type Rejected = { id: string; line?: number; reasons: string[]; notHandedBack?: typeof NOT_HANDED_BACK };
 
 /**
  * What suggests. `paid` says whether asking it costs money: nothing here asks one that does. `repair`, where
- * there is one, is asked at most once, with the proposals that were not kept and the engine's reasons.
+ * there is one, is asked at most once, with the proposals that were not kept for a reason it can check against
+ * what it was given, and the engine's reasons. One not kept for a rule asked against anything it was not given (the
+ * journey a check would be carried out after; of a model, the setups and what it is not shown of a page) is never
+ * handed to it (`notHandedBack`), and nothing tells it apart from one that was kept.
  */
 export interface Proposer {
   readonly kind: "fixture" | "rules" | "model";
@@ -402,6 +418,10 @@ export type DraftSet = {
   /** Not proposals: each types or presses something first, and waits for a person to approve that journey. */
   needsJourneyApproval: NeedsJourneyApproval[];
   notProposed: NotProposed[];
+  /**
+   * Proposals that were not kept, with the engine's reasons. Those marked `notHandedBack` were refused for a rule
+   * asked against what the proposer was not shown, and were not handed back for the one repair.
+   */
   rejected: Rejected[];
   /** What was wrong with a reply as a whole, in fixed words. */
   replyProblems: string[];
@@ -421,8 +441,10 @@ export type DraftSet = {
   /**
    * Present when that check's binding was given (`journey`), and found to be the one the inventory names. Then a
    * draft that only opens pages and reads is a check carried out after that journey (`after`), held to the rules of
-   * such a check and of the two together; one whose conditions are all of its own line, or that has none, is a
-   * proposal, and says what it is carried out after (`readAfterJourneyNote`).
+   * such a check; one whose conditions are all of its own line, or that has none, is held to the rules of the two
+   * together too, and is a proposal, and says what it is carried out after (`readAfterJourneyNote`). One that sees a
+   * value its own line does not state waits for a person, and the rules of the two are not asked of it here
+   * (`afterJourneyNote`, "condition-value").
    */
   journeyGiven?: true;
 };
@@ -655,7 +677,12 @@ const locatorKey = (locator: ListedLocator) => JSON.stringify(locator.by === "te
 
 /** The approved journey the inventory was taken after, where it was given: its binding and that binding's hash. */
 type GivenJourney = { binding: BindingV2; sha256: string };
-type Context = { input: DraftInput; journey?: GivenJourney; lines: CriteriaLine[]; byLine: Map<number, CriteriaLine>; pages: Map<string, Map<string, Listed>> };
+/**
+ * `model`: the proposer is a model, which is shown less than the input holds (what it is sent, `modelInputOf`): no
+ * setup, no field of a secret kind, and, of pages read signed in, only what the stricter filter shows. `pages` then
+ * holds only what it is shown, and what is judged against the rest is not handed back to it.
+ */
+type Context = { input: DraftInput; journey?: GivenJourney; lines: CriteriaLine[]; byLine: Map<number, CriteriaLine>; pages: Map<string, Map<string, Listed>>; model: boolean };
 /** `read`: a check carried out after the given journey (it has `after`), and whether it sees nothing of its own. */
 type Kept = Drafted & { id: string; at: number; ownValues: NeedsConditionValue["conditions"]; journey: JourneyStep[]; read?: { seesNothing: boolean } };
 type Judged = { kept?: Kept; rejected?: Rejected };
@@ -673,11 +700,19 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   // A name is repeated only if it is one a binding could have: nothing else of a proposal is ever repeated.
   const id = typeof named.id === "string" && NAME.test(named.id) ? named.id : stand;
   const line = typeof named.line === "number" && context.byLine.has(named.line) ? named.line : undefined;
-  const rejected = (reasons: string[]): Judged => ({ rejected: { id, ...(line === undefined ? {} : { line }), reasons: [...new Set(reasons)].slice(0, 20) } });
+  // Not handed back (`notHandedBack`): refused for a rule asked against what the proposer is not shown. Whether a
+  // draft is handed back, and with which reasons, never depends on what it was not shown: every rule asked of what it
+  // is shown is asked first, and a draft is handed back only for those.
+  let unseen = false;
+  const rejected = (reasons: string[], withheld = unseen): Judged => ({ rejected: { id, ...(line === undefined ? {} : { line }), reasons: [...new Set(reasons)].slice(0, 20), ...(withheld ? { notHandedBack: NOT_HANDED_BACK } : {}) } });
 
   const parsed = Proposal.safeParse(copy);
   if (!parsed.success) return rejected(parsed.error.issues.slice(0, 5).map((issue) => `${issue.path.map((part) => String(part).replace(/[^A-Za-z0-9]/g, "?").slice(0, 40)).join(".") || "the proposal"}: not what a proposal holds there (${issue.code})`));
   const proposal = parsed.data;
+  // A model is shown no setup: what is said of one it names (that no such setup was offered, that it has no place for
+  // the run's key, which fields it gives back) would tell it what it was not shown. So nothing of a model's draft that
+  // names one is handed back, whatever it is refused for. (It is told to name none.)
+  unseen = context.model && proposal.setup.kind === "fixture";
   const quoted = context.byLine.get(proposal.line);
   if (quoted === undefined) return rejected([WHY.noLine]);
   if (!quoted.standing.ok) return rejected([WHY.lineRefused]);
@@ -688,6 +723,8 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   const after = proposal.setup.kind === "fresh-browser" && proposal.steps.every((step) => step.kind === "open" || step.kind === "see") ? context.journey : undefined;
 
   const reasons: string[] = [];
+  /** Reasons found against what a model is not shown whole: asked last, after every other rule, and not handed back. */
+  const unshown: string[] = [];
   const notes: string[] = [];
   const ownValues: NeedsConditionValue["conditions"] = [];
   const journey: JourneyStep[] = [];
@@ -739,8 +776,10 @@ function judged(entry: unknown, index: number, context: Context): Judged {
         const listed = element(what, step.path, step.locator);
         if (listed !== undefined && listed.kind !== "field") reasons.push(WHY.notAField(what));
         if (step.value.from === "literal") {
-          const words = `${step.locator.by === "testid" ? step.locator.value : step.locator.name} ${listed?.nearbyText ?? ""}`;
-          if (listed?.secretField === true || SECRET_WORDS.test(words)) reasons.push(WHY.secretLiteral(what));
+          // The field's locator is the proposer's own words; the words near it a model is not shown whole (masked, and of
+          // pages read signed in only those of the criteria text), so what they say of it is not handed back to one.
+          if (listed?.secretField === true || SECRET_WORDS.test(step.locator.by === "testid" ? step.locator.value : step.locator.name)) reasons.push(WHY.secretLiteral(what));
+          else if (SECRET_WORDS.test(listed?.nearbyText ?? "")) (context.model ? unshown : reasons).push(WHY.secretLiteral(what));
           journey.push({ step: at + 1, kind: "fill", path: step.path, locator: { ...step.locator }, value: { from: "literal", suggestedText: step.value.text, standing: PROPOSERS_OWN_VALUE }, standing: JOURNEY_NOT_APPROVED });
           return { kind: "fill", path: step.path, locator: step.locator, value: { from: "literal", text: step.value.text } };
         }
@@ -805,12 +844,25 @@ function judged(entry: unknown, index: number, context: Context): Judged {
     // What it is carried out after, written by code: the journey's id and its binding's hash. Its approver's word on it (`affirmed`) is never written here.
     ...(after === undefined ? {} : { after: { bindingId: after.binding.id, bindingSha256: after.sha256 } }),
   };
-  const found = screened(binding, context.input.criteria.text);
+  // The engine's rules, asked first with stand-ins for what no proposer is shown of the journey a read would be
+  // carried out after: its id (one that is not the draft's), its hash, and its browser's language and time zone
+  // (drafting's own). What they refuse is the draft's own doing, and is handed back.
+  const asShown = after === undefined ? binding : { ...binding, locale: DRAFT_DEFAULTS.locale, timezone: DRAFT_DEFAULTS.timezone, after: { bindingId: proposal.id === "journey" ? "journey-2" : "journey", bindingSha256: "0".repeat(64) } };
+  const found = screened(asShown, context.input.criteria.text);
   if (!found.ok) return rejected(found.reasons);
-  // The rules of the two together: one reason for each rule it breaks, in the engine's words.
-  if (after !== undefined) {
-    const broken = pairProblems(found.whole, after.binding);
-    if (broken.length > 0) return rejected(broken.map((problem) => WHY.pair(Object.values(PAIR_WORDS).includes(problem as never) ? problem : NOT_SCREENED)));
+  // From here on, what a draft is judged against is what its proposer is not shown: nothing of it is handed back.
+  if (unshown.length > 0) return rejected(unshown, true);
+  // A read that rests on a value of the proposer's own (another line's figure, or its own) is not judged against the
+  // journey here at all: it waits for a person, who states each such value, and the rules of the two are asked of it
+  // before it is approved and before it is carried out (the owner's decision of 5 December 2026 on repair requests:
+  // "The model must not establish the authority of its own expected values or preconditions."). Every other read is
+  // asked them now, with the journey as it is; one that breaks one is not kept, and is not handed back.
+  if (after !== undefined && ownValues.length === 0) {
+    const whole = screened(binding, context.input.criteria.text);
+    if (!whole.ok) return rejected(whole.reasons, true);
+    // The rules of the two together: one reason for each rule it breaks, in the engine's words.
+    const broken = pairProblems(whole.whole, after.binding);
+    if (broken.length > 0) return rejected(broken.map((problem) => WHY.pair(Object.values(PAIR_WORDS).includes(problem as never) ? problem : NOT_SCREENED)), true);
   }
   return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions: found.questions, notes, ownValues, journey, ...(after === undefined ? {} : { read: { seesNothing: !proposal.steps.some((step) => step.kind === "see") } }) } };
 }
@@ -898,8 +950,18 @@ export const JOURNEY_REFUSALS = {
   chained: "the journey given (--journey) is itself carried out after a journey, and nothing is carried out after such a check",
   noFixture: "the journey given (--journey) has no fixture, and nothing is carried out after a journey without one",
   noWrite: "the journey given (--journey) makes no write after its first condition, and nothing is carried out after such a journey",
+  browser: "the journey given (--journey) sets the browser to a language or a time zone that is not one, and the runner would carry out neither it nor a check after it",
   notTaken: (problem: string) => `the journey given (--journey) is not a check the engine takes with this criteria text: ${problem}`,
 } as const;
+
+/**
+ * Why a proposer that costs money is not asked of an inventory taken after an approved check's journey without that
+ * check given (`journey`). The owner, 5 December 2026: "Require --journey with a valid approved journey for strict
+ * paid runs during the initial Option F experiment. This is a restriction for the current milestone, not a permanent
+ * requirement for autonomous QA." The command (draft-checks) refuses such a run before it reads a key or builds a
+ * request; this refuses it again here.
+ */
+export const PAID_RUN_NEEDS_JOURNEY = "a proposer that costs money is not asked of an inventory taken after an approved check's journey without that check (--journey): for the current milestone, the initial Option F experiment, a paid run of such an inventory needs the approved journey the inventory was taken after (the owner's decision of 5 December 2026), which is not a lasting requirement";
 
 /**
  * The SHA-256 of the approved journey given (`journey`), as the inventory records the check it was taken after. The
@@ -913,7 +975,8 @@ function journeySha256(journey: BindingV2): string {
 /**
  * What is wrong with the approved journey given with an inventory, besides its shape: it is the check the inventory
  * names, by id and hash; and it could have a check carried out after it at all, by the rules of a set (one revision,
- * no `after` of its own, a fixture, a write after its first `see`) and the engine's own (its text renders as it was
+ * no `after` of its own, a fixture, a write after its first `see`), the runner's first question of a browser (a
+ * language and a time zone it can be set to), and the engine's own (its text renders as it was
  * approved, with this criteria text; and the two sets of rules the runner holds a check to before it carries it
  * out, as `screened` asks them of each draft). What decides it alone decides it for every draft, so it is asked
  * once, here.
@@ -928,6 +991,15 @@ function journeyProblems(journey: BindingV2, input: Pick<DraftInput, "criteria" 
   if (journey.setup.kind !== "fixture") problems.push(JOURNEY_REFUSALS.noFixture);
   const firstSee = journey.steps.findIndex((step) => step.kind === "see");
   if (firstSee === -1 || !journey.steps.some((step, index) => index > firstSee && step.kind === "act" && step.expects.write === "one")) problems.push(JOURNEY_REFUSALS.noWrite);
+  // The runner sets the browser to its language and time zone before it asks anything of the application, and ends
+  // the journey there if either is not one (as its shape allows: "en-US-GB" is written like a language tag and is not
+  // one). A read after it is carried out in that browser, with them: so it is asked here, as the runner asks it.
+  try {
+    Intl.getCanonicalLocales(journey.locale);
+    new Intl.DateTimeFormat("en", { timeZone: journey.timezone });
+  } catch {
+    problems.push(JOURNEY_REFUSALS.browser);
+  }
   if (problems.length > 0) return problems;
   try {
     const format = FORMAT_2.problems(journey, input.criteria.text);
@@ -1014,6 +1086,9 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   }
   if (paid !== false) {
     if (paid !== true || approval === undefined) return { refused: "input-not-accepted", problems: ["the proposer is one that costs money to ask, and none such is asked without the owner's approval"] };
+    // Of pages read after an approved journey, only with that journey's approved check (the owner's decision of 5
+    // December 2026, for the initial Option F experiment). The command refuses such a run before it reads a key.
+    if (read.input.inventory.afterJourney !== undefined && read.input.journey === undefined) return { refused: "input-not-accepted", problems: [PAID_RUN_NEEDS_JOURNEY] };
     const approved = PaidApprovalFile.safeParse(approval);
     let model: unknown;
     let heldTo: unknown[] = [];
@@ -1040,11 +1115,13 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DRAFT_LIMITS.mostAnswerMs)) return { refused: "input-not-accepted", problems: [`the time a proposer is waited for must be a whole number of milliseconds, from 1 to ${DRAFT_LIMITS.mostAnswerMs}`] };
   const waited = (timeoutMs as number | undefined) ?? DRAFT_LIMITS.answerMs;
 
-  // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (the
-  // strict view, D1 of 4 December 2026).
+  // A model names only elements it could be shown: never a field of a secret kind, and of pages read signed in only
+  // what the stricter filter shows (the strict view, D1 of 4 December 2026). One it names that it was not shown is
+  // not there to it, whether or not the page has it, so that what it is told of a draft never says which it was.
+  // (Of every locator an inventory lists, a model is shown the ones that can be listed: the inventory lists no other.)
   const words = criteriaWords(read.input.criteria.text);
   const idWords: ReadonlySet<string> = new Set(read.input.testIdWords ?? []);
-  const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownElement(element, words, idWords);
+  const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || (read.input.inventory.afterJourney === undefined ? !element.secretField : shownElement(element, words, idWords));
   // The approved journey decides what is kept, and nothing else: it is held apart, and never handed to a proposer.
   const { journey: given, ...forProposer } = read.input;
   const context: Context = {
@@ -1053,6 +1130,7 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
     lines: read.lines,
     byLine: new Map(read.lines.map((line) => [line.line, line])),
     pages: new Map(read.input.inventory.pages.filter((page) => page.notTaken === undefined).map((page) => [page.path, new Map(page.elements.filter(shownTo).map((element) => [locatorKey(element.locator), element]))])),
+    model: kind === "model",
   };
   const nothing = (problem: string): Round => ({ kept: [], rejected: [], said: new Map(), problems: [problem] });
   // Waited for, and no longer than the time given: a proposer that never answers has said nothing. (What it was
@@ -1075,8 +1153,12 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   const said = first.said;
   const problems = [...first.problems];
   let repairRounds: 0 | 1 = 0;
-  // Once, and only for what was not kept. What a repair says of anything else is passed over.
-  const back = rejected.filter((one) => !one.reasons.includes(WHY.sameId));
+  // Once, and only for what was not kept for a reason the proposer can check against what it was given. What a repair
+  // says of anything else is passed over. A draft refused for a rule asked against what it was not given (the rules of
+  // a check and the journey it would be carried out after, above all) is never handed back, and nothing is said of it:
+  // no outcome of those rules reaches a proposer (the owner's decision of 5 December 2026 on repair requests: "Close
+  // the path that allows the model to validate its own guesses.").
+  const back = rejected.filter((one) => !one.reasons.includes(WHY.sameId) && one.notHandedBack === undefined);
   let repair: unknown;
   try {
     repair = proposer.repair;
@@ -1270,7 +1352,7 @@ export class RulesProposer implements Proposer {
         .sort((a, b) => Math.abs(a.other.line - line.line) - Math.abs(b.other.line - line.line) || a.other.line - b.other.line);
       const condition = others[0];
       if (condition === undefined) {
-        notProposed.push({ line: line.line, reason: "no-condition-value", note: "an element was found for the line, and no other line of the criteria text states a number for another element of the same page. A check must see a stated value on the way, and what a page shows is not in an inventory" });
+        notProposed.push({ line: line.line, reason: "no-condition-value", note: "an element was found for the line, and no value is known for a condition that a check of it must see on the way: these rules state none of their own, no other line states a number for another element of the same page, and what a page shows is not in an inventory" });
         continue;
       }
       proposals.push({

@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { afterJourneyNote, ANOTHER_LINES_FIGURE, CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputProblems, draftInputSha256, DraftInventory, FixtureProposer, JOURNEY_REFUSALS, NOT_PROPOSED_REASONS, PROPOSERS_OWN_VALUE, readAfterJourneyNote, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
+import { afterJourneyNote, ANOTHER_LINES_FIGURE, CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputProblems, draftInputSha256, DraftInventory, FixtureProposer, JOURNEY_REFUSALS, NOT_HANDED_BACK, NOT_PROPOSED_REASONS, PAID_RUN_NEEDS_JOURNEY, PROPOSERS_OWN_VALUE, readAfterJourneyNote, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer, type Rejected } from "../src/draft/propose.ts";
+import * as KIT from "../src/remote/approval-kit.ts";
 import { AFFIRMED, afterJourneySetProblems, BindingV2, bindingV2Sha256, FORMAT_2, interpretationOf, JOURNEY_ESTABLISHES_STATE, NOTHING_ELSE_GOVERNS, questionsOf, TEMPLATE_VERSION } from "../src/remote/binding-v2.ts";
 import { checkProblems, PAIR_WORDS } from "../src/remote/check-rules.ts";
 import { assembled, INVENTORY_LIMITS, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
@@ -1114,7 +1115,9 @@ test("the words said of a draft of pages read after a journey: without the journ
   assert.equal(afterJourneyNote("first-journey"), `The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in. It does not do that journey itself: as it stands it would read those pages in a new browser, without it. Nothing says it is run after that journey; a person decides what it is run after.`);
   assert.equal(afterJourneyNote("first-journey", "journey-not-given"), afterJourneyNote("first-journey"));
   assert.equal(afterJourneyNote("first-journey", "journey-steps"), `The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in. It has a setup of its own, or a step that types or presses: it is a journey of its own, never a check carried out after that one, and as it stands it would read those pages in a new browser, without it. A person approves its journey, or replaces it.`);
-  assert.equal(afterJourneyNote("first-journey", "condition-value"), `The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in. It only opens pages and reads, and would be carried out after that journey; but a condition of its own sees a value its own line of the criteria text does not state (another line's figure, or the proposer's own), and such a value is no basis for a condition. A person states each such value first.`);
+  // (Since the owner's decision of 5 December 2026 on repair requests, such a read is not judged against the journey
+  // while drafting, and says so, and where those rules are asked instead.)
+  assert.equal(afterJourneyNote("first-journey", "condition-value"), `The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in. It only opens pages and reads, and would be carried out after that journey; but a condition of its own sees a value its own line of the criteria text does not state (another line's figure, or the proposer's own), and such a value is no basis for a condition. A person states each such value first. The rules of a check carried out after a journey, taken with that journey, were not asked of it here, so that no value of the proposer's own is held against the journey while drafting: the engine's approval kit holds them, for an approval screen to ask of it with that journey before it is approved, and the runner asks them again before a run and before it is carried out.`);
   const sha = "c".repeat(64);
   assert.equal(readAfterJourneyNote("first-journey", sha, true), `It is carried out only after the journey of the approved check "first-journey" (binding ${sha}), in that journey's browser, in the same run, and never by itself: the pages it reads were read there, signed in. It has no setup of its own and does nothing in the application; its language and time zone are the journey's. It sees no value of its own before it reads: the conditions it rests on are the journey's. Whoever approves it affirms that the journey establishes the state its requirement is about (journey-establishes-state); nothing here affirms it. A set holds at most one check carried out after one journey.`);
   assert.equal(readAfterJourneyNote("first-journey", sha, false), readAfterJourneyNote("first-journey", sha, true).replace(" It sees no value of its own before it reads: the conditions it rests on are the journey's.", ""));
@@ -1237,12 +1240,208 @@ test("a read that breaks a rule of the two with its journey is not kept, in the 
     const set = await drafted(input, recorded([draft]));
     assert.deepEqual([set.proposals, set.needsConditionValue, set.needsJourneyApproval], [[], [], []], what);
     assert.deepEqual(set.rejected.map((one) => one.reasons), [words.map(pairWhy)], what);
+    // Kept for a person, and never handed back (the owner's decision of 5 December 2026 on repair requests).
+    assert.deepEqual(set.rejected.map((one) => one.notHandedBack), [NOT_HANDED_BACK], what);
   }
   // The same drafts without the journey are not judged against it: each that sees nothing is no check, and every other waits.
   const { input } = afterApproved();
   const { journey: _given, ...without } = input;
   const unjudged = await drafted(without, recorded([readOf(3, "rule-6", "balance"), readOf(3, "rule-5a", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("balance", { from: "quote", number: 2 })] })]));
   assert.deepEqual([unjudged.rejected.map((one) => [one.id, one.reasons]), unjudged.needsJourneyApproval.map((one) => one.id)], [[["rule-6", [NO_CONDITION_WHY]]], ["rule-5a"]]);
+});
+
+/** A model stand-in that costs nothing: its reply, and what it is handed for the one repair, each time it is asked to repair. */
+const repairing = (reply: unknown, kind: Proposer["kind"] = "model") => {
+  const handed: Rejected[][] = [];
+  const proposer: Proposer = { kind, label: "a stand-in that repairs", paid: false, propose: () => Promise.resolve(structuredClone(reply)), repair: (_input, rejected) => (handed.push(structuredClone(rejected) as Rejected[]), Promise.resolve({ proposals: [], notProposed: [] })) };
+  return { handed, proposer };
+};
+
+test("no outcome of the rules of a check and its journey reaches a proposer: a read refused for one is kept for a person with the engine's reasons, never handed back, and what the repair is handed is what it would be handed had the read been kept (5 December 2026)", async () => {
+  const BUY_AT = 3;
+  // A draft refused for a reason of its own, which the proposer can check against what it was given: handed back.
+  const ownFault = readOf(3, "own-fault", "nowhere");
+  const OWN_FAULT = { id: "own-fault", line: 3, reasons: ["the observation names an element that is not in the inventory for its page"] };
+  const { journey } = afterApproved();
+  const cases: [string, ((binding: Raw) => void) | undefined, unknown, string[]][] = [
+    ["rule 1", undefined, readOf(3, "read", "level"), [pairWhy(PAIR_WORDS.notSeenBefore)]],
+    ["rule 2", undefined, readOf(3, "read", "count"), [pairWhy(PAIR_WORDS.seenAfter)]],
+    ["rule 3", (binding) => (binding.steps as Raw[]).push(pairOf().see("level", "129")), readOf(3, "read", "stars"), [pairWhy(PAIR_WORDS.journeySeesValue)]],
+    ["rule 4", (binding) => (binding.steps as Raw[]).splice(BUY_AT + 1, 0, { kind: "fill", path: "/buy", locator: { by: "testid", value: "note" }, value: { from: "literal", text: "129" } }), readOf(3, "read", "stars"), [pairWhy(PAIR_WORDS.typed)]],
+    ["rule 5, its place", undefined, readOf(3, "read", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("balance", { from: "quote", number: 2 })] }), [pairWhy(PAIR_WORDS.seesJourneyPlace)]],
+    ["rule 5, its value", undefined, readOf(5, "read", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("level", { from: "quote", number: 2 })] }), [pairWhy(PAIR_WORDS.seesJourneyValue)]],
+    ["rule 6", undefined, readOf(3, "read", "balance"), [pairWhy(PAIR_WORDS.readsJourneyPlace)]],
+    // Named after the journey, which no proposer is told: refused by the rule of a read by itself, as the engine asks it with its journey.
+    ["the journey's id", undefined, readOf(3, journey.id, "stars"), ["it names itself as the journey it is carried out after"]],
+  ];
+  // Every rule of the two is among them.
+  assert.equal(new Set(cases.flatMap(([, , , reasons]) => reasons).filter((reason) => reason.startsWith("with the journey"))).size, Object.keys(PAIR_WORDS).length);
+  // Of any proposer: a model (shown the account's elements, by the application's own test-id words), and one handed the input whole.
+  for (const kind of ["model", "fixture"] as const) {
+    const shownAll = (input: DraftInput): DraftInput => (kind === "model" ? { ...input, testIdWords: ["balance", "count", "level", "stars"] } : input);
+    // Beside the draft refused for a reason of its own, a read that is kept: what the repair is handed then.
+    const { handed: keptHanded, proposer: keptProposer } = repairing({ proposals: [readOf(3, "read", "stars"), ownFault], notProposed: [] }, kind);
+    const kept = await drafted(shownAll(afterApproved().input), keptProposer);
+    assert.deepEqual(kept.proposals.map((one) => (one.binding as { id: string }).id), ["read"], kind);
+    assert.deepEqual(keptHanded, [[OWN_FAULT]], kind);
+    for (const [what, change, draft, reasons] of cases) {
+      const input = shownAll(afterApproved(change).input);
+      const { handed, proposer } = repairing({ proposals: [draft, ownFault], notProposed: [] }, kind);
+      const set = await drafted(input, proposer);
+      // For a person: the engine's own reasons, and that it was not handed back.
+      assert.deepEqual(set.rejected.find((one) => one.id !== "own-fault"), { id: (draft as { id: string }).id, line: (draft as { line: number }).line, reasons, notHandedBack: NOT_HANDED_BACK }, `${kind}: ${what}`);
+      assert.deepEqual([set.proposals, set.needsConditionValue, set.needsJourneyApproval], [[], [], []], `${kind}: ${what}`);
+      // To the proposer: the draft refused for a reason of its own, and nothing else, exactly as when the read was kept.
+      assert.deepEqual(handed, keptHanded, `${kind}: ${what}`);
+      assert.equal(set.repairRounds, 1, `${kind}: ${what}`);
+      // Alone, it leaves nothing to repair, as a reply all of whose drafts were kept does: the proposer is not asked again.
+      const alone = repairing({ proposals: [draft], notProposed: [] }, kind);
+      const without = await drafted(input, alone.proposer);
+      assert.deepEqual([alone.handed, without.repairRounds, without.rejected.length], [[], 0, 1], `${kind}: ${what}`);
+    }
+  }
+  // A read whose fault is its own is handed back for that fault alone, whatever the journey is: the rules asked with
+  // the journey as it is are asked only of a read that every other rule takes. (Named after the journey, it is told
+  // only of the element it named.)
+  const { handed, proposer } = repairing({ proposals: [readOf(3, journey.id, "nowhere")], notProposed: [] });
+  const named = await drafted(afterApproved().input, proposer);
+  assert.deepEqual(handed, [[{ ...OWN_FAULT, id: journey.id }]]);
+  assert.deepEqual(named.rejected, [{ ...OWN_FAULT, id: journey.id }]);
+  // (What a model is told of this is held by model-proposer.test.ts.)
+});
+
+test("with the journey, a read that rests on a value of the proposer's own is not judged against the journey while drafting: it waits for a person, says so, and the rules of the two are asked of it when it is approved and when it runs (5 December 2026)", async () => {
+  const { journey, input } = afterApproved();
+  const open = { kind: "open", path: "/account" };
+  // Each, with the value it suggests, would break a rule of the two; none is asked it here.
+  const drafts: [string, unknown, string][] = [
+    // Its own value is the journey's expected value (rule 5).
+    ["own-journeys-value", readOf(3, "own-journeys-value", "stars", { steps: [open, seeing("level", { from: "literal", value: "100" })] }), PAIR_WORDS.seesJourneyValue],
+    // Another line's figure, which is the journey's expected value (rule 5).
+    ["another-lines-journeys-value", readOf(3, "another-lines-journeys-value", "stars", { steps: [open, seeing("level", { from: "line", line: 5, number: 2 })] }), PAIR_WORDS.seesJourneyValue],
+    // A value of its own, seen at the journey's own element (rule 5).
+    ["own-at-journeys-place", readOf(3, "own-at-journeys-place", "stars", { steps: [open, seeing("balance", { from: "literal", value: "7" })] }), PAIR_WORDS.seesJourneyPlace],
+    // A value of its own, and an element the journey did not see before its write (rule 1).
+    ["own-unseen-before", readOf(3, "own-unseen-before", "level", { steps: [open, seeing("stars", { from: "literal", value: "7" })] }), PAIR_WORDS.notSeenBefore],
+    // A value of its own, and the journey's own element read again (rule 6).
+    ["own-journeys-element", readOf(3, "own-journeys-element", "balance", { steps: [open, seeing("stars", { from: "literal", value: "7" })] }), PAIR_WORDS.readsJourneyPlace],
+  ];
+  // A model, shown the account's elements by the application's own test-id words.
+  const { handed, proposer } = repairing({ proposals: drafts.map(([, draft]) => draft), notProposed: [] });
+  const set = await drafted({ ...input, testIdWords: ["balance", "count", "level", "stars"] }, proposer);
+  // Nothing was refused, so nothing was handed back: the proposer learns nothing of the journey from any of them.
+  assert.deepEqual([handed, set.repairRounds, set.rejected, set.proposals, set.needsJourneyApproval], [[], 0, [], [], []]);
+  assert.deepEqual(set.needsConditionValue.map((one) => one.id).sort(), drafts.map(([id]) => id).sort());
+  for (const one of set.needsConditionValue) {
+    const [, , rule] = drafts.find(([id]) => id === one.id)!;
+    // It says what it waits for, that the rules of the two were not asked of it, and where they are.
+    assert.equal(one.notes.at(-1), afterJourneyNote(journey.id, "condition-value"), one.id);
+    assert.match(one.notes.at(-1)!, /were not asked of it here/);
+    assert.ok(one.conditions.length > 0 && one.conditions.every((condition) => condition.standing === PROPOSERS_OWN_VALUE || condition.standing === ANOTHER_LINES_FIGURE), one.id);
+    assert.deepEqual(one.bindingIfConfirmed.after, { bindingId: journey.id, bindingSha256: bindingV2Sha256(journey) }, one.id);
+    // Approved as it stands, with the value suggested and an approver's word: the rules of a binding by itself take it,
+    const approved = sealed({ ...one.bindingIfConfirmed, after: { ...(one.bindingIfConfirmed.after as Raw), affirmed: JOURNEY_ESTABLISHES_STATE }, confirmations: [], affirmed: AFFIRMED, governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS }, interpretationSha256: "0".repeat(64) }, READ_LINES);
+    assert.deepEqual(FORMAT_2.problems(approved, READ_LINES), [], one.id);
+    // and the rules of the two are asked of it then: by the approval kit's rules of a set, which an approval screen asks
+    // of a read with its journey, and by the runner's, before a run and before it is carried out. Each refuses it.
+    const words = `binding "${one.id}" and the journey it is carried out after break a rule of the two: ${rule}`;
+    assert.ok(KIT.FORMAT_2.setProblems!([journey, approved]).includes(words), one.id);
+    assert.ok(afterJourneySetProblems([journey, approved]).includes(words), one.id);
+  }
+  // The same read with a value its own line states is asked the rules now, refused, and not handed back.
+  const quoted = await drafted(input, recorded([readOf(3, "own-journeys-element", "balance", { steps: [open, seeing("stars", { from: "quote", number: 2 })] })]));
+  assert.deepEqual(quoted.rejected.map((one) => [one.id, one.reasons, one.notHandedBack]), [["own-journeys-element", [pairWhy(PAIR_WORDS.readsJourneyPlace)], NOT_HANDED_BACK]]);
+  // (A draft that types a text of its own, or presses, is no read: it is never asked the rules of the two, and waits
+  // as a journey of its own. The test of such drafts with the journey, above, holds that.)
+});
+
+test("of a model's drafts, what is judged against what it is not shown is never handed back to it: a setup it names, the words found near a field; and an element it is not shown is not there to it, whether or not the page has it", async () => {
+  const OPEN_STEP = { kind: "open", path: "/summary" };
+  const STATED = { kind: "see", ...CLOSED, value: { from: "quote", number: 1 } };
+  // A field the page lists with the word "password" near it, though not in its name: a model is not shown such words whole.
+  const nearSecret = element(role("textbox", "Code"), "field", "Enter your password here");
+  const inventory = inventoryOf([{ ...PLAIN_PAGE[0]!, elements: [...PLAIN_PAGE[0]!.elements, nearSecret] }, PLAIN_PAGE[1]!]);
+  const input = inputOf(TEXT, inventory, { fixtures: [SETUP] });
+  const ownFault = sound(3, { id: "own-fault", observation: { path: "/summary", locator: shown("nowhere") } });
+  const OWN_FAULT = { id: "own-fault", line: 3, reasons: ["the observation names an element that is not in the inventory for its page"] };
+  const drafts = [
+    // A setup that was offered (kept, as a journey), one that was not, and one that gives back no such field: a model is shown no setup.
+    sound(1, { id: "offered", setup: { kind: "fixture", name: SETUP.name } }),
+    sound(1, { id: "not-offered", setup: { kind: "fixture", name: "another-setup" } }),
+    sound(1, { id: "no-such-field", setup: { kind: "fixture", name: SETUP.name }, steps: [OPEN_STEP, { kind: "fill", path: "/summary", locator: role("textbox", "Search"), value: { from: "fixture", field: "token" } }, STATED] }),
+    // A text of its own typed into a field whose nearby words say it is for a secret.
+    sound(1, { id: "near-secret", steps: [OPEN_STEP, { kind: "fill", path: "/summary", locator: role("textbox", "Code"), value: { from: "literal", text: "abc" } }, STATED] }),
+    ownFault,
+  ];
+  const model = repairing({ proposals: drafts, notProposed: [] });
+  const set = await drafted(input, model.proposer);
+  assert.deepEqual(model.handed, [[OWN_FAULT]]);
+  assert.deepEqual(set.needsJourneyApproval.map((one) => one.id), ["offered"]);
+  assert.deepEqual(set.rejected.map((one) => [one.id, one.reasons, one.notHandedBack]), [
+    ["near-secret", ["step 2 types a text of its own into a field for a secret"], NOT_HANDED_BACK],
+    ["no-such-field", ["step 2 types a value its setup is not said to give back"], NOT_HANDED_BACK],
+    ["not-offered", ["it names a setup that was not offered"], NOT_HANDED_BACK],
+    ["own-fault", OWN_FAULT.reasons, undefined],
+  ]);
+  // A proposer that is handed the input whole, setups and words, is handed each back, as before.
+  const whole = repairing({ proposals: drafts, notProposed: [] }, "fixture");
+  const given = await drafted(input, whole.proposer);
+  assert.deepEqual(whole.handed.map((list) => list.map((one) => one.id)), [["not-offered", "no-such-field", "near-secret", "own-fault"]]);
+  assert.ok(given.rejected.every((one) => one.notHandedBack === undefined));
+  // A field of a secret kind is not shown to a model: one it names is not there to it, and it is told so in the same
+  // words whether or not the page has one. Its own words for the field ("Password") still say what they say.
+  const typesInto = sound(1, { id: "types-into", steps: [OPEN_STEP, { kind: "fill", path: "/summary", locator: role("textbox", "Password"), value: { from: "literal", text: "abc" } }, STATED] });
+  const told = async (inventory: DraftInventory) => {
+    const asked = repairing({ proposals: [typesInto], notProposed: [] });
+    await drafted(inputOf(TEXT, inventory), asked.proposer);
+    return asked.handed;
+  };
+  const withField = await told(plainInventory);
+  const withoutField = await told(inventoryOf([{ ...PLAIN_PAGE[0]!, elements: PLAIN_PAGE[0]!.elements.filter((one) => !one.secretField) }, PLAIN_PAGE[1]!]));
+  assert.ok(plainInventory.pages[0]!.elements.some((one) => one.secretField && JSON.stringify(one.locator) === JSON.stringify(role("textbox", "Password"))));
+  assert.deepEqual(withField, withoutField);
+  assert.deepEqual(withField, [[{ id: "types-into", line: 1, reasons: ["step 2 names an element that is not in the inventory for its page", "step 2 types a text of its own into a field for a secret"] }]]);
+});
+
+test("a proposer that costs money is not asked of pages read after an approved journey without that journey's approved check: a restriction of the current milestone, the initial Option F experiment (the owner's decision of 5 December 2026)", async () => {
+  let asked = 0;
+  const paid: Proposer = { kind: "model", label: "a paid stand-in", paid: true, propose: () => ((asked += 1), Promise.resolve({ proposals: [], notProposed: [] })) };
+  const { input } = afterApproved();
+  const { journey: _given, ...without } = input;
+  // Refused before the approval is read: whatever approval is given, here none that stands.
+  assert.deepEqual(await draftChecks(without, paid, { paidApproval: {} as never }), { refused: "input-not-accepted", problems: [PAID_RUN_NEEDS_JOURNEY] });
+  // With the journey, the journey is not what stops it (the approval does); nor is an inventory taken after no journey held to it.
+  for (const other of [input, inputOf(TEXT, plainInventory)]) {
+    const refused = await draftChecks(other, paid, { paidApproval: {} as never });
+    assert.ok("refused" in refused && refused.problems.length > 0 && !refused.problems.includes(PAID_RUN_NEEDS_JOURNEY), JSON.stringify(refused));
+  }
+  // A proposer that costs nothing is drafted for as before, without the journey: every draft waits.
+  assert.ok(!("refused" in (await draftChecks(without, recorded([readOf(3, "stars-after", "stars")])))));
+  assert.equal(asked, 0);
+  assert.match(PAID_RUN_NEEDS_JOURNEY, /for the current milestone, the initial Option F experiment/);
+  assert.match(PAID_RUN_NEEDS_JOURNEY, /which is not a lasting requirement$/);
+});
+
+test("the journey given must set the browser to a language and a time zone there are, as the runner asks before it does anything: one that does not is refused before a proposer is asked", async () => {
+  let asked = 0;
+  const counting: Proposer = { kind: "fixture", label: "counts", paid: false, propose: () => ((asked += 1), Promise.resolve({ proposals: [], notProposed: [] })) };
+  for (const [what, change] of [
+    ["a language written as one, that is none", (binding: Raw) => (binding.locale = "en-US-GB")],
+    ["a time zone written as one, that is none", (binding: Raw) => (binding.timezone = "Not/AZone")],
+  ] as const) {
+    const { journey, input } = afterApproved(change);
+    // Its shape, the format's rules and the runner's two sets of rules take it: the browser is asked only when it runs.
+    assert.deepEqual([FORMAT_2.problems(journey, READ_LINES), checkProblems(journey)], [[], []], what);
+    assert.deepEqual(draftInputProblems(input), [JOURNEY_REFUSALS.browser], what);
+    const refused = await draftChecks(input, counting);
+    assert.deepEqual(refused, { refused: "input-not-accepted", problems: [JOURNEY_REFUSALS.browser] }, what);
+  }
+  // The runner's question (check.ts, before anything is asked of the application), asked of the same values.
+  assert.throws(() => Intl.getCanonicalLocales("en-US-GB"), RangeError);
+  assert.throws(() => new Intl.DateTimeFormat("en", { timeZone: "Not/AZone" }), RangeError);
+  assert.equal(asked, 0);
+  // The journey of the pair (en-GB, Europe/London) is taken as before.
+  assert.deepEqual(draftInputProblems(afterApproved().input), []);
 });
 
 test("the journey given must be the one the inventory was taken after, and one a check can be carried out after: anything else is refused before a proposer is asked", async () => {
@@ -1327,7 +1526,13 @@ test("the proposer is never handed the journey, and nothing it says chooses one;
     repair: (given) => (handed.push(given), Promise.resolve({ proposals: [readOf(3, "not-kept", "level")], notProposed: [] })),
   };
   const set = await drafted(input, watching);
-  assert.equal(handed.length, 2);
+  // Asked once: the one draft not kept broke a rule of the two, which is never handed back (5 December 2026), so there
+  // was nothing to repair. A draft refused for a reason of its own is handed back, and the repair is handed nothing of
+  // the journey either.
+  assert.equal(handed.length, 1);
+  assert.deepEqual(set.rejected.map((one) => [one.id, one.notHandedBack]), [["not-kept", NOT_HANDED_BACK]]);
+  await drafted(input, { ...watching, propose: (given) => (handed.push(given), Promise.resolve({ proposals: [readOf(3, "not-kept", "nowhere")], notProposed: [] })) });
+  assert.equal(handed.length, 3);
   for (const given of handed) {
     assert.equal("journey" in (given as object), false);
     assert.ok(!JSON.stringify(given).includes(`"formatVersion"`));
@@ -1344,6 +1549,63 @@ test("the proposer is never handed the journey, and nothing it says chooses one;
   const shownToIt = await drafted(strictInput, model({ proposals: [readOf(3, "shown", "value")], notProposed: [] }));
   // (It is shown; the journey never saw it before its write, so it is no read after this journey: rule 1.)
   assert.deepEqual(shownToIt.rejected.map((one) => one.reasons), [[pairWhy(PAIR_WORDS.notSeenBefore)]]);
+});
+
+test("the command makes no paid run of pages read after a journey without --journey: it is refused before a key is read or a request is built, and what is printed before any spending says which journey it needs (5 December 2026, for the current milestone)", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "rp-draft-paid-journey-"));
+  try {
+    const { journey } = afterApproved();
+    const sha = bindingV2Sha256(journey);
+    // On this machine, as a paid run's target must be.
+    const local = assembled("http://localhost:3101", [ACCOUNT], INVENTORY_LIMITS.totalBytes, { runId: RUN_ID, bindingId: journey.id, bindingSha256: sha });
+    const file = (name: string, content: string) => (writeFileSync(path.join(directory, name), content), path.join(directory, name));
+    const criteria = file("criteria.md", READ_LINES);
+    const inventoryFile = file("inventory.json", JSON.stringify(local));
+    const common = ["--criteria", criteria, "--revision", "read-r1", "--inventory", inventoryFile, "--proposer", "model", "--model", "claude-haiku-5-5"];
+    // No approval is there: the engine never writes one, and none is needed to see where the run stops.
+    const approval = path.join(directory, "no-approval.json");
+    const out = path.join(directory, "set.json");
+    const words = (said: string) => {
+      assert.ok(said.includes(`A paid run of an inventory taken after an approved check's journey is made only with that check given with --journey <file>: the approved check the inventory records, the SHA-256 of whose binding is ${sha}, which the engine's rules and the runner's must take.`), said);
+      assert.ok(said.includes("This is a restriction of the current milestone, the initial Option F experiment (the owner's decision of 5 December 2026), not a lasting requirement of autonomous QA."), said);
+      assert.ok(!said.includes(journey.id), said);
+    };
+    const refused = cli(...common, "--paid-approval", approval, "--out", out);
+    assert.equal(refused.status, 2);
+    assert.equal(refused.stdout, "");
+    assert.match(refused.stderr, /^No model was asked, no key was read and nothing was written\. A paid run of/);
+    words(refused.stderr);
+    // Refused before the approval is looked at, and so before the key is read and the ledger is opened: nothing written.
+    assert.doesNotMatch(refused.stderr, /approval file|ANTHROPIC_API_KEY|ledger/);
+    assert.ok(!existsSync(out));
+    // With the journey the inventory was taken after, it goes on, to the approval (here none): the journey was what it lacked.
+    const journeyFile = file("journey.json", JSON.stringify(journey));
+    const onward = cli(...common, "--paid-approval", approval, "--journey", journeyFile, "--out", out);
+    assert.equal(onward.status, 2);
+    assert.match(onward.stderr, /^No model was asked\. The run is not under the owner's approval:\n  - the approval file could not be read/);
+    // A journey that is not that one is refused by drafting's admission, as before, before a request is built.
+    const other = cli(...common, "--paid-approval", approval, "--journey", file("other.json", JSON.stringify(afterApproved((binding) => (binding.drawing = { within: 2 })).journey)), "--out", out);
+    assert.equal(other.status, 2);
+    assert.equal(other.stderr, `Nothing was drafted and no model was asked:\n  - ${JOURNEY_REFUSALS.notThatJourney}\n`);
+    assert.ok(!existsSync(out));
+    // Drafting that costs nothing is not held to it.
+    const rules = cli("--criteria", criteria, "--revision", "read-r1", "--inventory", inventoryFile, "--proposer", "rules", "--out", out);
+    assert.equal(rules.status, 0, rules.stderr);
+    // Printed before any spending: which journey a paid run of this inventory needs. What an approval would say, and what
+    // the model would be sent, are not changed by it: neither names the journey.
+    const request = cli(...common, "--print-approval-request", "--max-usd", "0.5", "--max-runs", "1", "--max-usd-total", "1");
+    assert.equal(request.status, 0, request.stderr);
+    words(request.stderr);
+    assert.equal((JSON.parse(request.stdout) as { inventorySha256: string }).inventorySha256, local.sha256);
+    const model = cli(...common, "--print-model-input");
+    assert.equal(model.status, 0, model.stderr);
+    words(model.stderr);
+    for (const printed of [request.stdout, model.stdout]) assert.ok(!printed.includes(sha) && !printed.includes(journey.id));
+    // And that a draft refused for a rule of the two is not handed back to the model.
+    assert.match(model.stderr, /One refused for a rule of a check and the journey it would be carried out after, or for anything else the model is not sent \(a setup, words of a page it is not shown\), is not in it, and the model is told nothing of it/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 // The synthetic shop's demonstration (docs/design/READ-AFTER-JOURNEY.md, i): one checkout journey, the owner's, and
