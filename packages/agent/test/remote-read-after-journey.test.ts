@@ -30,12 +30,17 @@ const encoded = (binding: BindingV2) => encodedV2(binding) as unknown[];
 
 // ---- what was there before stays as it was --------------------------------------------
 
-/** Every file of vectors as it was before `after` existed: the hash of each file's bytes. A control plane is held to these. */
+/**
+ * Every file of vectors as it was before `after` existed: the hash of each file's bytes. A control plane is held to these.
+ * (precondition-bases-v1.json was on this list as well, as `after` left it, ce7cbef5d51e89df13f82841bcf577e936d05e1e677c3d4bc5625bb59ab137ed.
+ * `approved-setup-state`, the owner's decision of 5 December 2026, changed what an approver is told of a precondition on
+ * purpose, after `after`: its bytes are pinned since in remote-precondition-bases.test.ts, with the vectors of what a
+ * person records.)
+ */
 const VECTOR_FILES: Record<string, string> = {
   "approval-t1-s1.json": "a5864c4d8ac97386aebad190d7fae6212b4c636f6bb1dac7415ea188d0b5ecc0",
   "envelope-v1.json": "baa73f9aa426d7d7542adc6a7abe5c4bf83a1a4929e8a258cbdd0fa32db08bf6",
   "issuer-v1.json": "ecede2a73946e82731b40bdf2d31b9d297ef0e0b7f97a791b4a9a4848f51bab4",
-  "precondition-bases-v1.json": "ce7cbef5d51e89df13f82841bcf577e936d05e1e677c3d4bc5625bb59ab137ed",
   "interpretation-v1.txt": "2906fac2c26908b0daab04210e6717d0af734c43664a19ba630a5f1923538454",
 };
 
