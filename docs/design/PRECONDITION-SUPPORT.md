@@ -200,8 +200,8 @@ As built (#135):
   requirement's own words can settle step N: where the quote itself states this starting condition, an approver
   records those words; where it does not, the check stays out and the statement Unverified." No spelling-based or
   stop-word rule is added (the owner's ruling of 3 December 2026 on spelling-based patches). Whether the words state
-  the condition is not checked by code: as built, it rests on the approver's word. Whether that is enough is put to
-  the owner (point 3 of "The open points that remain"), not decided.
+  the condition is not checked by code: as built, it rests on the approver's word. The owner accepted that for now
+  (5 December 2026), with the trust limitation stated: point 3 of "The open points that remain".
 - Some legitimate conditions stay Unverified, as the owner accepted: where an unrelated figure flags a starting value
   (a heading "Release 0" and a starting 0 seen after signing in), `approved-setup-state` and `follows-from-steps` are
   gone for it, and unless the quote's own words state that starting condition, there is nothing an approver can
@@ -220,8 +220,8 @@ line states) is not flagged at all. Code checks where the words are, not what th
 approver's word that the words state the starting condition: for a statement that `borrowed.ts` does not list, a
 reciprocal-pair or mirror precondition is settled by recording one whole word of its quote. That is why the
 dashboard's specific refusals (`borrowed.ts`) stay, as the owner said: "Preserve the existing reciprocal-precondition
-refusals." They cannot be retired while this holds. Whether the approver's word is enough here is put to the owner
-(point 3 of "The open points that remain").
+refusals." They cannot be retired while this holds. The owner accepted the approver's word here for now, with the
+trust limitation stated (point 3 of "The open points that remain").
 
 ## The shop journeys under this rule
 
@@ -359,7 +359,7 @@ independently observed precondition) is unchanged.
 
 ## The open points that remain
 
-Point 1 is settled; points 2 and 3 are the owner's. Code still settles nothing for a value seen after setup actions
+Points 1 and 3 are settled; point 2 is the owner's. Code still settles nothing for a value seen after setup actions
 (the stricter option as it was put): under point 1 as decided, a person records a basis for it. The dashboard's
 stage 2 is merged (dashboard #63).
 
@@ -398,7 +398,32 @@ stage 2 is merged (dashboard #63).
    background) can come before a sight that is then still `fixture-start`. Ending the starting state at any `act`
    would be stricter still: such a sight would be `after-setup-actions`, and a person would rule on it. Until the
    owner decides, the words say "before any write the check declares", and no more.
-3. **Put to the owner, 5 December 2026: what checks that a requirement "explicitly establishes" a starting
+3. **Settled by the owner, 5 December 2026 (evening), option A for now:** "For Q1, accept the approver's declaration
+   for now, but document the trust limitation explicitly."
+
+   **The trust limitation, stated.** For `own-quote-condition`, the engine checks only the shape of what is recorded:
+   whole words of the check's own quote, at their place, with a letter, not the value the check expects, against the
+   revision the check is for. It does not check, and code cannot check, that those words state the starting
+   condition. That rests on the approver's declaration alone. So:
+   - one whole word of the quote ("A", "order", "The") recorded by an approver settles the precondition as far as the
+     engine is concerned, whether or not the requirement establishes that condition;
+   - a careless or mistaken declaration can therefore let a check stand on a starting condition its requirement does
+     not establish, a reciprocal-pair or mirror precondition included, for any statement that the dashboard's
+     specific refusals (`borrowed.ts`) do not list. In the cases this document describes, that turns a real failure
+     into Unverified;
+   - what still holds: the value is observed on every run before the check relies on it, and where it is not shown
+     the check says nothing about the requirement (never a pass, never a failure); `follows-from-steps` and
+     `approved-setup-state` stay refused for a flagged value; `borrowed.ts` stays; and drafting never records a basis
+     (below), so no model can make this declaration;
+   - an approval records who declared it, not that the declaration is true.
+
+   Accepted for now, as the owner said; it is listed in `docs/MISSION.md` among the open items to close before
+   customer use. Of the bases the dashboard's owner guide suggests for the shop's three journeys
+   (`docs/OWNER-LOCAL-RUN.md` there), only the blanket journey's step 14 is `own-quote-condition` ("An order of the
+   Wool Throw Blanket alone"); the checkout journey's are `approved-setup-state` and `follows-from-steps`, and its
+   read asks for none. What an owner records is the owner's choice.
+
+   The question as it was put, for the record: **what checks that a requirement "explicitly establishes" a starting
    condition.** The owner's decision of 5 December 2026 (second set) keeps `own-quote-condition` "available only where
    the check's own approved requirement explicitly establishes that starting condition". No code enforces
    "explicitly establishes": `preconditionsSettled` checks where the words are (whole words of the check's own quote,

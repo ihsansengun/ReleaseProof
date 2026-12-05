@@ -168,6 +168,11 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
    held. That is enough to explain the failure, and it is not shown to be what happened in the three sightings. The plain path cannot count what it
    is not told of; the protected path refuses a request without a ticket before the application sees it. What
    to do with the test, which asserts of the plain path something it cannot promise, is for the owner.
+10. **Accepted for now (the owner, 5 December 2026, evening): `own-quote-condition` rests on the approver's
+   declaration alone.** Code checks where the recorded words are, never that they state the starting condition, so
+   a mistaken declaration can let a check stand on a condition its requirement does not establish (in the cases
+   described, a real failure turned into Unverified). The limitation is stated in full in
+   `docs/design/PRECONDITION-SUPPORT.md` (open point 3). To be looked at again before customer use.
 
 ## What the shop demonstration needs (found 29 November 2026)
 
@@ -311,10 +316,13 @@ the correct and defective synthetic shop, through independently reviewed PRs mer
    (the Option F row above). Done in dashboard #64: the export of the paid command's inputs from the owner's own
    run, the owner's guide, and the whole path in the dashboard's CI with a recorded reply, so that neither paid run is
    spent on a path that was never run. The preview's package (TEST-ONLY stand-ins) was shown to the owner on
-   5 December 2026. Next, the owner's own steps: the journey run with an inventory of `/account`, the export, and
+   5 December 2026. Next, the owner's own steps: approving the criteria revision and the checkout journey with its
+   bases, the journey run with an inventory of `/account`, the export, and
    commands (a) and (b), which print the request the owner would approve; the owner then decides whether to approve
    it and run the paid command. Nothing is approved or spent until then.
 5. The check run against the synthetic shop as it is and with its planted points fault (`points-rounding`).
+6. After the first paid run (the owner, 5 December 2026, evening, Q2): refused model drafts shown in the dashboard,
+   each with its refusal reason, clearly marked as not approvable.
 
 What the check does not need, D4 among it (held by the 5 December priority, "Prioritise the first executable
 model-generated check"), waits for it. No spending or hosted deployment is authorised yet, and trusted verdicts
@@ -544,6 +552,9 @@ on RPAI-32, the paid experiment's issue).
 
 | Date | Question | Decision |
 | --- | --- | --- |
+| 5 Dec 2026 (evening) | Q1: what checks that a requirement's own words state a starting condition (`own-quote-condition`; `docs/design/PRECONDITION-SUPPORT.md`, open point 3) | "For Q1, accept the approver's declaration for now, but document the trust limitation explicitly." The limitation is stated in that document (point 3), and listed among the open items to close before customer use (item 10). |
+| 5 Dec 2026 (evening) | Q2: where refused model drafts are shown | "For Q2, I prefer refused drafts to be visible in the dashboard, including the refusal reason, clearly marked as not approvable. Schedule this after the first paid run." In the remaining plan (item 6). Until then they are in the drafted set's file and the command's output only. |
+| 5 Dec 2026 (evening) | What waits until the first paid run | "Keep all changes that could affect the paid request fingerprint or execution code on hold." "Do not execute any paid requests without my explicit approval." The owner is guided through the paid run one step at a time. |
 | 5 Dec 2026 (second set) | A flagged precondition seen after setup actions | "Approve option (a). Refuse follows-from-steps for a flagged precondition observed after setup actions. Keep own-quote-condition available only where the check's own approved requirement explicitly establishes that starting condition. Preserve the existing reciprocal-precondition refusals. Relabelling a condition must not bypass the restriction. Accept the conservative limitation that some legitimate conditions may remain Unverified when their independent basis cannot be established. Since neither option affects the current shop journeys, keep the change narrowly scoped." Built in #135. |
 | 5 Dec 2026 (second set) | Recording a page inventory on the run (dashboard #62) | "Approve recording that an inventory was requested. Distinguish requested, completed and unsuccessful inventory generation. Do not treat inventory generation as evidence of verification or allow it to improve a verdict. Do not persist unnecessary page contents." |
 | 5 Dec 2026 (second set) | The basis for a value seen after approved setup actions (`docs/design/PRECONDITION-SUPPORT.md`, open point 1) | "Approve option A, introducing approved-setup-state. The owner confirms the starting value and identifies the approved setup steps that establish it. The engine must independently observe the value before relying on it. Keep fixture-created state, approved setup state and journey results distinct. Do not reintroduce reciprocal preconditions." Open point 2 (whether an `act` that declares no write ends the starting state) stays open (not decided). |
