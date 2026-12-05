@@ -1670,6 +1670,52 @@ describe("a check carried out after an approved journey, in the browser the jour
     }
   });
 
+  // The closing checks run again alone decide here: the journey's record says only that an element was missing at
+  // its first final reading (no reason that says the browser is not at rest), its last two readings settled, and its
+  // counts come to rest; but a window its last reading's page opened sends a slow request once that page is closed.
+  // Only the closing checks, run again, find it still under way (staged in the review of the second stage).
+  test("a window a journey's page opened, sending a slow request once that page is closed, leaves its browser not known to be at rest: the check after it is not carried out", async () => {
+    let slow = 0;
+    const { journey, read, readAsked } = await pairCarried({
+      balance: (held) => (held.since === 2 ? undefined : String(held.balance)),
+      account: (held) => (held.since === 4 ? `<script>window.open('/${TOKEN}/pop3')</script>` : ""),
+      more: (key, _request, response) => {
+        if (key === `GET /${TOKEN}/pop3`) return response.writeHead(200, { "content-type": "text/html" }).end(`<html><body><p>pop3</p><script>const t = setInterval(() => { if (window.opener === null || window.opener.closed) { clearInterval(t); fetch('/${TOKEN}/slow3'); } }, 25)</script></body></html>`), true;
+        if (key !== `GET /${TOKEN}/slow3`) return false;
+        slow += 1;
+        setTimeout(() => response.writeHead(200, { "content-type": "text/plain" }).end("x"), 11_000);
+        return true;
+      },
+    });
+    assert.ok(slow > 0, "the window sent nothing");
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "element-missing"], JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
+  // A page's script runs until the page is closed, and may open a window while the others are being closed: the
+  // closing asks for the list of pages again until none is left, so no page of the journey's is open when the check
+  // after it begins (staged in the review of the second stage: before, such a window stayed open and kept sending).
+  test("a window a journey's page opens while the journey's pages are being closed is closed too: none is open when the check after it begins", async () => {
+    const at: Record<string, number> = {};
+    const { journey, read } = await pairCarried({
+      account: (held) => (held.since === 5 ? `<script>for (let k = 0; k < 6; k++) window.open('/${TOKEN}/pop?k=' + k)</script>` : ""),
+      more: (key, request, response) => {
+        const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(`<html><body>${body}</body></html>`);
+        if (key === `GET /${TOKEN}/pop`) {
+          const last = (request.url ?? "").endsWith("k=5");
+          return html(`<p>pop</p>${last ? `<script>const t = setInterval(() => { if (window.opener === null || window.opener.closed) { clearInterval(t); setTimeout(() => window.open('/${TOKEN}/pop2'), 700); } }, 25)</script>` : ""}`), true;
+        }
+        if (key === `GET /${TOKEN}/pop2`) return (at.pop2 = (at.pop2 ?? 0) + 1), html(`<p>pop2</p><script>setTimeout(() => setInterval(() => fetch('/${TOKEN}/ping'), 300), 4000)</script>`), true;
+        if (key === `GET /${TOKEN}/ping`) return (at.ping = (at.ping ?? 0) + 1), response.writeHead(200, { "content-type": "text/plain" }).end("pong"), true;
+        return false;
+      },
+    });
+    assert.ok((at.pop2 ?? 0) > 0, "no window was opened while the journey's pages were being closed");
+    assert.equal(journey.outcome, "verified", JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.observedValue], ["verified", "129"], JSON.stringify({ read, at }));
+  });
+
   // The route of the check after the journey is asked before the journey's: a write the journey lists in its
   // background, and its route would let go with a ticket, is held when a page of the check sends it.
   test("a write the journey lists as background is held when a page of the check after it sends it: it never reaches the application", async () => {

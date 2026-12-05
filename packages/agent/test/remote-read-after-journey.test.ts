@@ -125,7 +125,7 @@ test("the text of a read says what it is: the journey by its id and its binding'
   const section = text.slice(text.indexOf("\nAFTER A JOURNEY\n"), text.indexOf("\nSETUP\n"));
   assert.match(section, /It is never carried out by itself or in a new browser\./);
   assert.match(section, /and never failed, if the journey does not do every one of its steps/);
-  assert.match(section, /Whether the journey's own value is the one it expects never makes this check verified or failed; it can only leave it Unverified\./);
+  assert.match(section, /This check is carried out whether or not the journey's own value is the one it expects\. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified\./);
   assert.match(section, /\n\(journey-establishes-state\)\nYou affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about\./);
   assert.match(text, /\nSETUP\nNone of its own: the browser the journey named above ran in, as the journey left it\. Nothing is sent to the application for this check before its steps\.\n/);
   assert.doesNotMatch(text, /A new browser with nothing stored/);

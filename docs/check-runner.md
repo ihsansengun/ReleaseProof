@@ -115,7 +115,9 @@ the criteria snapshot the binding is for:
    read again on the same page once the whole approved time has passed
    there. A page that shows a placeholder first and its value later, or a
    value it then corrects, shows itself here.
-6. Closes every page with its script switched off (see below).
+6. Closes every page with its script switched off, and asks for the list
+   of pages again until none is left: a page's script runs until it is
+   closed and may open a window meanwhile (see below).
 
 The outcome is one of:
 
@@ -302,16 +304,18 @@ journey expected or whether it saw it.
    `time-ran-out`, `engine-error`, `page-not-at-rest`, `uncounted-write`,
    `request-failed`, `error-answer`, `page-error`,
    `redirect-to-other-host` or `leave-script-suppressed`; and the closing
-   checks (every page closed as the engine closes its own, everything sent
-   accounted for, a round trip to the browser, nothing in flight, nothing
-   gone wrong, no leave script kept from running) passed. Where the journey
-   stopped before them (a final reading that found no value, a contradiction
-   that disagreed), they are run again after its record is made, under a
-   limit of their own (`CHECK_LIMITS.restMs`, given up one grace later).
+   checks (every page closed as the engine closes its own, until none is
+   left, everything sent accounted for, a round trip to the browser,
+   nothing in flight, nothing gone wrong, no leave script kept from
+   running) passed. Where the journey stopped before them (a final reading
+   that found no value, a contradiction that disagreed), they are run again
+   after its record is made, under a limit of their own
+   (`CHECK_LIMITS.restMs`, given up one grace later).
 3. The journey's own scheduled final readings settled, whatever their value:
-   the last two both found a value, the same one, and the record does not
-   say `not-drawn-in-time`. [0, 100, 100] and [0, 50, 50] are both settled;
-   [100, 100, none] is not.
+   the last two both found a value, the same one, the hold reading taken
+   after them (step 5 above) found it again, and the record does not say
+   `not-drawn-in-time`. [0, 100, 100] and [0, 50, 50] are both settled;
+   [100, 100, none] is not, nor is [0, 100, 100] held as 50.
 4. What the checkpoint counted came to rest (`JOURNEY_QUIET.mostMs`) and
    accounts for the journey (`notAccounted` finds nothing).
 5. No value the journey used (every string and number of its fixture's
@@ -334,16 +338,17 @@ context, makes no browser and calls no fixture. Its watch is made after the
 journey's, with its own lists (a read lists no background request and
 tolerates an error only for a `GET` or a `HEAD`), and the browser library
 asks the route made last first: the journey's lists decide nothing during
-the read. Any request to the target that is not a `GET` or a `HEAD` is held
-before it is sent and never reaches the application (tests hold a request
-by script, a form submitted by script, a beacon, a request that outlives its
-page, and a beacon as the page is left or unloaded). The read then says
-nothing: a write sent while the page is open ends it `uncounted-write`, and
-the journey keeps its record; a beacon sent as the page is left or unloaded
-is held as the page closes, and the read ends `request-not-accounted`, which
-(by the accounting below) takes the journey's verdict too. A write the
-journey lists in its background is held the same way: the read's route is
-asked before the journey's. Requests to other hosts are blocked. It closes only
+the read. Any request to the target that is not a `GET` or a `HEAD` never
+reaches the application (tests hold a request by script, a form submitted by
+script, a beacon, a request that outlives its page, and a beacon as the page
+is left or unloaded), and the read says nothing. One sent while the page is
+open is held before it is sent: the read ends `uncounted-write`, and the
+journey keeps its record. A beacon sent as the page is left or unloaded goes
+without a ticket and the checkpoint refuses it: the read ends
+`request-not-accounted`, which (by the accounting below) takes the journey's
+verdict too. A write the journey lists in its background is held like any
+other: the read's route is asked before the journey's. Requests to other
+hosts are blocked. It closes only
 its own pages, whether it ends or is given up; the journey closes the
 context once the read is over.
 

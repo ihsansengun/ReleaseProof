@@ -1053,8 +1053,9 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
     // After a journey, not before every write a page was kept from sending is over (see `heldOver`): a page closed
     // while one is not could have it let go without the engine's mark, and the journey would lose its verdict for it.
     if (opened !== undefined) await heldOver(watch, deadline + CHECK_LIMITS.graceMs);
-    // Every page still open, one the application opened itself included, is closed as the engine closes its own.
-    for (const page of context.pages()) await closeByEngine(watch, page);
+    // Every page still open, one the application opened itself included, is closed as the engine closes its own:
+    // a window a page opens while the others are being closed included (see `closeEveryPage`).
+    if (!(await closeEveryPage(watch, context, deadline))) throw new Stop("page-not-at-rest");
     // Nothing is open now, so nothing new is sent. What was sent and is not yet accounted for (a request that
     // failed a moment ago, whose reason is still being found out) is waited for: no verdict is given over it.
     await allAccounted(watch, deadline);
@@ -1071,7 +1072,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
       // kind, asking nothing of the application (the cookies for an address that can be none), does the same.
       await context.cookies("http://round-trip.invalid/").catch(() => {});
     }
-    if (watch.inFlight.size > 0) throw new Stop("page-not-at-rest");
+    if (watch.inFlight.size > 0 || (context !== undefined && context.pages().length > 0)) throw new Stop("page-not-at-rest");
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
     // The engine kept a page from what it had registered to do on being left. Whatever that was, it was not done.
     if (watch.leaveSuppressed) throw new Stop("leave-script-suppressed");
@@ -1094,7 +1095,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
     if (context && watching && !givenUp) {
       // (After a journey, not before every write a page was kept from sending is over: as above.)
       if (opened !== undefined) await heldOver(watching, deadline + CHECK_LIMITS.graceMs);
-      for (const page of context.pages()) await closeByEngine(watching, page).catch(() => {});
+      await closeEveryPage(watching, context, deadline, true).catch(() => false);
     }
     const reason: UnverifiedReason = !(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason;
     return record({ outcome: "unverified", reason, expected, ...progress });
@@ -1228,18 +1229,18 @@ async function gateAfter(journey: JourneyLeft, read: BindingV2, countsAtRest: (j
 
 /**
  * The closing checks, run again on a journey's context once its record is made, where they did not pass in its
- * body: every page closed as the engine closes its own, everything sent accounted for, a round trip to the
- * browser, nothing in flight, nothing gone wrong, no leave script kept from running. Under a limit of their own,
+ * body: every page closed as the engine closes its own, until none is left, everything sent accounted for, a round
+ * trip to the browser, nothing in flight, nothing gone wrong, no leave script kept from running. Under a limit of their own,
  * `CHECK_LIMITS.restMs` (the bound `allAccounted` already has), and given up one grace past it: the journey's own
  * timer is over, and neither closing a page nor waiting for it to settle takes a deadline. Whether all passed.
  */
 async function restAgain(context: BrowserContext, watch: Watch): Promise<boolean> {
   const deadline = now() + CHECK_LIMITS.restMs;
   const checks = (async () => {
-    for (const page of context.pages()) await closeByEngine(watch, page);
+    if (!(await closeEveryPage(watch, context, deadline))) return false;
     await allAccounted(watch, deadline);
     await context.cookies("http://round-trip.invalid/").catch(() => {});
-    return watch.inFlight.size === 0 && watch.wrong === undefined && !watch.leaveSuppressed;
+    return watch.inFlight.size === 0 && context.pages().length === 0 && watch.wrong === undefined && !watch.leaveSuppressed;
   })().catch(() => false);
   let timer: NodeJS.Timeout | undefined;
   const outOfTime = new Promise<boolean>((resolve) => void (timer = setTimeout(() => resolve(false), CHECK_LIMITS.restMs + CHECK_LIMITS.graceMs)));
@@ -1264,16 +1265,19 @@ export function recordLeftAtRest(made: CheckRecord): boolean {
 
 /**
  * Whether a journey's own final readings settled, whatever their value: of its scheduled final readings (the first
- * `readings` of them; the hold after them is taken only on the way to a verdict, and so depends on what it
- * expected), the last two both found a value, and the same one, and its record does not say a value was not drawn
- * in time, as its reason or at any reading. Two equal values before a reading that found none are not settled: the
- * element may have gone. Pure: it reads the record and nothing else. Exported for its tests only.
+ * `readings` of them), the last two both found a value, and the same one; where the hold after them was taken (only
+ * on the way to a verdict), each of its readings found that value too; and its record does not say a value was not
+ * drawn in time, as its reason or at any reading. Two equal values before a reading that found none are not
+ * settled: the element may have gone; nor is a value the hold found moving. Asking the hold only where it was taken
+ * can only keep a check after the journey from being carried out, never let one through. Pure: it reads the record
+ * and nothing else. Exported for its tests only.
  */
 export function readingsSettled(made: CheckRecord, readings: number): boolean {
   if (made.reason === "not-drawn-in-time" || made.finalReadings.some((reading) => reading.problem === "not-drawn-in-time")) return false;
   const scheduled = made.finalReadings.slice(0, readings);
   const [before, last] = [scheduled[readings - 2], scheduled[readings - 1]];
-  return readings >= 2 && scheduled.length === readings && before?.value !== undefined && last?.value !== undefined && before.value === last.value;
+  if (!(readings >= 2 && scheduled.length === readings && before?.value !== undefined && last?.value !== undefined && before.value === last.value)) return false;
+  return made.finalReadings.slice(readings).every((reading) => reading.value === last.value);
 }
 
 /**
@@ -1462,7 +1466,7 @@ async function lookedAt<T>(
       // Ended as a check ends: every page closed, everything sent accounted for, and nothing gone wrong by then.
       // (Not before every write the page was kept from sending is over: see `heldOver`.)
       await heldOver(watch, deadline + CHECK_LIMITS.graceMs);
-      for (const open of context.pages()) await closeByEngine(watch, open);
+      if (!(await closeEveryPage(watch, context, deadline))) throw new Stop("page-not-at-rest");
       await allAccounted(watch, deadline);
       sound();
       // (The journey's context is left open, with no page in it, for the next page or for its closing.)
@@ -1474,7 +1478,7 @@ async function lookedAt<T>(
     } catch (error) {
       if (context && watching && !givenUp) {
         await heldOver(watching, deadline + CHECK_LIMITS.graceMs);
-        for (const page of context.pages()) await closeByEngine(watching, page).catch(() => {});
+        await closeEveryPage(watching, context, deadline, true).catch(() => false);
       }
       return ended(!(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason);
     }
@@ -1815,6 +1819,21 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
  */
 /** What a page can register to do as it is left. (`beforeunload` is not among them: it is not run when the engine closes a page.) */
 const LEAVING = new Set(["pagehide", "unload", "visibilitychange", "freeze"]);
+
+/**
+ * Every page of `context` closed as the engine closes its own, and the list asked for again until none is left:
+ * a page's script runs until the page is closed (behind tickets, through `settled` and `leftMs`), and may open a
+ * window meanwhile, which a list taken before would miss (the browser is started with pop-ups allowed). One pass
+ * at least; more only while the time lasts. Whether none is left. Once none is, nothing of the context runs any
+ * more (service workers are refused), so none can be opened after. `tolerant`, where a check has already stopped:
+ * a page that cannot be closed does not keep the others from being closed.
+ */
+async function closeEveryPage(watch: Watch, context: BrowserContext, deadline: number, tolerant = false): Promise<boolean> {
+  do {
+    for (const page of context.pages()) await (tolerant ? closeByEngine(watch, page).catch(() => {}) : closeByEngine(watch, page));
+  } while (context.pages().length > 0 && now() < deadline);
+  return context.pages().length === 0;
+}
 
 async function closeByEngine(watch: Watch, page: Page): Promise<void> {
   if (page.isClosed()) return;

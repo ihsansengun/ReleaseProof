@@ -58,8 +58,9 @@ A proposal carries `after` with `bindingId` and `bindingSha256` only; `affirmed`
   > never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to
   > be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all
   > accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a
-  > check of its own would be. If the run's time does not reach it, it is not carried out. Whether the journey's own
-  > value is the one it expects never makes this check verified or failed; it can only leave it Unverified.
+  > check of its own would be. If the run's time does not reach it, it is not carried out. This check is
+  > carried out whether or not the journey's own value is the one it expects. That can change only whether the
+  > journey reads its own value once more before this check starts, or leave this check Unverified.
   > (journey-establishes-state) You affirm that once that journey has done every one of its steps, with every
   > condition it sees met, the application is in the state this requirement is about. The engine observes the
   > journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not,
@@ -182,7 +183,8 @@ these hold, asked in this order:
 
 1. **Every step done.** The record's `stepsDone` is the number of the journey's steps. A `see` that is not met stops
    the journey at that step, so every condition of the journey was observed to hold, in this run, in this context.
-2. **The browser known to be at rest.** The closing checks (every page closed as the engine closes its own,
+2. **The browser known to be at rest.** The closing checks (every page closed as the engine closes its own, and the
+   list of pages asked for again until none is left, since a page's script may open a window while the others close,
    `allAccounted`, a round trip to the browser, nothing in flight, `watch.wrong` unset, no leave script suppressed:
    `remote/check.ts:935-955`) run today on the way to a verified or failed record, and before the stops at
    `read-given-up` and `final-readings-disagree` that follow them (`remote/check.ts:963`, `:965`). A final reading
@@ -202,13 +204,14 @@ these hold, asked in this order:
 3. **The journey's own final readings settled, whatever their value.** Of the journey's scheduled final readings
    (step 4 of `carryOutCheck`: the first `settling.readings` entries of its `finalReadings`, the last not before the
    approved settling time after its last write), the last two both found a value, and the same value; and the
-   journey's record does not say `not-drawn-in-time`, as its reason or at any of its final readings. If either of the last two found none, it is not settled, even
-   with two equal values before it: the element may have gone. The hold after the scheduled readings (at least
-   three, `settling.readings`) is left out, because it is taken only on the way to a verdict
-   (`remote/check.ts:919-933`), and so depends on the journey's expected value. Today's verdict rules
-   (`remote/check.ts:906-911`: verified needs the last two or more readings equal to the expected value, failed needs
-   every reading the same other value) would let [0, 100, 100] with 100 expected through and stop [0, 50, 50]; this
-   rule treats them alike.
+   journey's record does not say `not-drawn-in-time`, as its reason or at any of its final readings. If either of
+   the last two found none, it is not settled, even with two equal values before it: the element may have gone. The
+   hold after the scheduled readings (at least three, `settling.readings`) is taken only on the way to a verdict
+   (`carryOutCheck`, after the scheduled readings), and so only for some expected values; where it was taken, each of
+   its readings must have found the last scheduled value too, or the readings did not settle. Asking it where it was
+   taken can only keep the read from being carried out. Today's verdict rules (verified needs the last two or more
+   readings equal to the expected value, failed needs every reading the same other value) would let [0, 100, 100]
+   with 100 expected through and stop [0, 50, 50]; this rule treats them alike (`readingsSettled`).
 4. **The counts at rest and accounted for**, as for the inventory today: what the checkpoint counted comes to rest
    within `JOURNEY_QUIET.mostMs` (10 seconds, `restingCounts`), and `notAccounted` finds nothing against it.
 5. **No value the journey used is one the read expects.** The values the journey used (every string and number of
@@ -223,9 +226,12 @@ these hold, asked in this order:
 The journey's outcome and reason play no part beyond 1 to 3, and none of them asks what the journey expected: "not
 another check returning its expected value". What the journey expected still shapes how it ends: its hold (one more
 reading kept on its page for the settling time) is taken only on the way to a verdict, so only when its readings are
-its expected value, or all one other value. The hold takes time, and can end the journey with a reason of item 2 or
-with a page given up that carries over. Each of these can only leave the read Unverified or not carried out, never
-verified or failed; and a hold that found the journey's own value still moving is not asked (item 3).
+its expected value, or all one other value. The hold loads the journey's observation page once more and takes time,
+so it changes when the read starts; and it can end the journey with a reason of item 2, with a page given up that
+carries over, or with its value found moving (item 3). Each of these can only change when the read starts, or leave
+it Unverified or not carried out. Where the application's state changes with time or with page views, a later start
+can change what the read observes; that is what the application shows then, not a verdict borrowed from the
+journey. The approver's text says this in its own words.
 
 | What the journey came to | Each read after it |
 | --- | --- |
@@ -563,10 +569,13 @@ one read per journey is refused from stage 1.
   existing ... evidence restrictions" asks. Its consequence: a model-drafted read whose page sends a beacon as it is
   left or unloaded (a common analytics pattern) ends `request-not-accounted`, and the owner's approved journey loses
   its verdict with it (the review of stage 2 showed this). The alternative: charge the read's window to the read
-  alone. The gate (c, item 4) has already found the journey's counts at rest and accounted for, with no page of the
-  journey open, before the read begins; what is sent after that is the read's. Either way no false verdict can
-  follow. The choice is whether an unapproved suggestion, once approved as a read, can lower the verdict of an
-  approved journey. Recommended: charge the read alone, once the owner agrees, since the journey's own evidence was
+  alone. Before the read begins, the gate (c, items 2 and 4) has found the journey's counts at rest and accounted
+  for, and no page left in its context: the closing asks for the list of pages again until none is left, a window a
+  page opened meanwhile included (a single pass over the list could miss one; the review of stage 2 staged it). With
+  no page left nothing of the journey runs, so what is sent after that is the read's. Either way the read itself is
+  Unverified, and nothing unapproved reaches the application; the question is only whether the journey is
+  Unverified too. The choice is whether an unapproved suggestion, once approved as a read, can lower the verdict of
+  an approved journey. Recommended: charge the read alone, once the owner agrees, since the journey's own evidence was
   complete before the read began. Until then the existing rule stays.
 - **For information: a read without its journey refuses the run.** Where a signed set holds a read and not its
   journey at the named hash, the whole statement is refused before the run is claimed (e), and no check of that
