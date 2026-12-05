@@ -178,21 +178,22 @@ answer; if it is yes, the one change (a binding with `after` is not asked for a 
 The journey is carried out by the same code as without reads, and its record is made before any read starts: its
 steps, readings, outcome and reason are those it would have without them. Two things differ, as with an inventory
 today: its context is kept open after its record, with a round trip to the browser in place of the closing
-(`remote/check.ts:943`), and the accounting in d can make it Unverified. A read is carried out only when all of
+(where `carriedOut` closes its pages), and the accounting in d can make it Unverified. A read is carried out only when all of
 these hold, asked in this order:
 
 1. **Every step done.** The record's `stepsDone` is the number of the journey's steps. A `see` that is not met stops
    the journey at that step, so every condition of the journey was observed to hold, in this run, in this context.
 2. **The browser known to be at rest.** The closing checks (every page closed as the engine closes its own, and the
-   list of pages asked for again until none is left, since a page's script may open a window while the others close,
-   `allAccounted`, a round trip to the browser, nothing in flight, `watch.wrong` unset, no leave script suppressed:
-   `remote/check.ts:935-955`) run today on the way to a verified or failed record, and before the stops at
-   `read-given-up` and `final-readings-disagree` that follow them (`remote/check.ts:963`, `:965`). A final reading
-   that finds no value throws before them (`remote/check.ts:903`, and the other stops between there and the
-   closing), and the catch (`remote/check.ts:966-969`) only closes the pages. So when a read follows, the runner runs
-   the same closing checks after the record is made on every path on which every step was done and they did not
-   already run. They get a limit of their own: the journey's give-up timer is cleared before the hook
-   (`remote/check.ts:987`), and `closeByEngine` and `settled` take no deadline. The limit is `CHECK_LIMITS.restMs`
+   list of pages asked for again until none is left, since a page's script may open a window while the others close:
+   `closeEveryPage`, bounded by `CHECK_LIMITS.restMs` and ended by a pass that closes nothing; then `allAccounted`, a
+   round trip to the browser, nothing in flight and no page open, `watch.wrong` unset, no leave script suppressed:
+   the closing in `carriedOut`, after the final readings and the hold) run today on the way to a verified or failed
+   record, and before the stops at `read-given-up` and `final-readings-disagree` that follow them. A final reading
+   that finds no value throws before them (as do the other stops between the readings and the closing), and the
+   catch only closes the pages, taking the reason first and asking for the list once more at most. So when a read
+   follows, the runner runs the same closing checks after the record is made on every path on which every step was
+   done and they did not already run (`restAgain`). They get a limit of their own: the journey's give-up timer is
+   cleared before the hook, and `closeByEngine` and `settled` take no deadline. The limit is `CHECK_LIMITS.restMs`
    (10 seconds, the bound `allAccounted` already has), on a timer of their own, and the checks are given up one grace
    (`CHECK_LIMITS.graceMs`, 5 seconds) past it. The context is known to be at rest only if they all pass in that time;
    not if one fails, if they run out of time, if the journey was given up, or if its record says one of the reasons

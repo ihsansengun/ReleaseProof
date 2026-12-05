@@ -1091,13 +1091,14 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
     throw new Stop("final-readings-disagree");
   } catch (error) {
     // Past its time limit, whatever stopped a check may only have been the limit: an action of the browser cut short.
+    // The reason is taken before the pages are closed, which takes time of its own: it is what stopped the check.
+    const reason: UnverifiedReason = !(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason;
     // Pages left open by a check that stopped early are closed as any other: with their script off.
     if (context && watching && !givenUp) {
       // (After a journey, not before every write a page was kept from sending is over: as above.)
       if (opened !== undefined) await heldOver(watching, deadline + CHECK_LIMITS.graceMs);
       await closeEveryPage(watching, context, deadline, true).catch(() => false);
     }
-    const reason: UnverifiedReason = !(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason;
     return record({ outcome: "unverified", reason, expected, ...progress });
   }
   };
@@ -1476,11 +1477,13 @@ async function lookedAt<T>(
       if (watch.wrong !== undefined) throw new Stop(watch.wrong);
       return { taken, requestsSeen, otherHostBlocked: watch.blockedOtherHost };
     } catch (error) {
+      // (The reason first, as for a check.)
+      const reason: UnverifiedReason = !(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason;
       if (context && watching && !givenUp) {
         await heldOver(watching, deadline + CHECK_LIMITS.graceMs);
         await closeEveryPage(watching, context, deadline, true).catch(() => false);
       }
-      return ended(!(error instanceof Stop) ? "engine-error" : now() >= deadline ? "time-ran-out" : error.reason);
+      return ended(reason);
     }
   };
   // As for a check: a page that keeps the browser busy is not waited for past the limit and a grace.
@@ -1823,16 +1826,23 @@ const LEAVING = new Set(["pagehide", "unload", "visibilitychange", "freeze"]);
 /**
  * Every page of `context` closed as the engine closes its own, and the list asked for again until none is left:
  * a page's script runs until the page is closed (behind tickets, through `settled` and `leftMs`), and may open a
- * window meanwhile, which a list taken before would miss (the browser is started with pop-ups allowed). One pass
- * at least; more only while the time lasts. Whether none is left. Once none is, nothing of the context runs any
- * more (service workers are refused), so none can be opened after. `tolerant`, where a check has already stopped:
- * a page that cannot be closed does not keep the others from being closed.
+ * window meanwhile, which a list taken before would miss (the browser is started with pop-ups allowed). Once none
+ * is left, nothing of the context runs any more (service workers are refused), so none can be opened after.
+ * Bounded, and never a retry of what did not close: a pass that closes nothing ends it, and so does
+ * `CHECK_LIMITS.restMs` (or the deadline, if sooner), so windows that keep opening windows are not chased for the
+ * rest of the check's time. `tolerant`, where a check has already stopped and its reason is taken: a page that
+ * cannot be closed does not keep the others from being closed, and the list is asked for once more at most; what
+ * is left is closed with the context, or, before a check after a journey, by `restAgain`, which is not tolerant.
+ * Whether none is left.
  */
 async function closeEveryPage(watch: Watch, context: BrowserContext, deadline: number, tolerant = false): Promise<boolean> {
-  do {
-    for (const page of context.pages()) await (tolerant ? closeByEngine(watch, page).catch(() => {}) : closeByEngine(watch, page));
-  } while (context.pages().length > 0 && now() < deadline);
-  return context.pages().length === 0;
+  const until = Math.min(deadline, now() + CHECK_LIMITS.restMs);
+  for (let pass = 1; ; pass += 1) {
+    const pages = context.pages();
+    if (pages.length === 0) return true;
+    for (const page of pages) await (tolerant ? closeByEngine(watch, page).catch(() => {}) : closeByEngine(watch, page));
+    if (!pages.some((page) => page.isClosed()) || now() >= until || (tolerant && pass >= 2)) return context.pages().length === 0;
+  }
 }
 
 async function closeByEngine(watch: Watch, page: Page): Promise<void> {

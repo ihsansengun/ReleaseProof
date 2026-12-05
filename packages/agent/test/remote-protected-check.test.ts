@@ -1712,8 +1712,59 @@ describe("a check carried out after an approved journey, in the browser the jour
       },
     });
     assert.ok((at.pop2 ?? 0) > 0, "no window was opened while the journey's pages were being closed");
+    // The window opened while the pages were being closed was closed before it sent anything.
+    assert.equal(at.ping ?? 0, 0, JSON.stringify(at));
     assert.equal(journey.outcome, "verified", JSON.stringify(journey));
     assert.deepEqual([read?.outcome, read?.observedValue], ["verified", "129"], JSON.stringify({ read, at }));
+  });
+
+  // The closing is bounded: windows that keep opening windows while the pages are being closed are chased for
+  // `CHECK_LIMITS.restMs` at most, not for the rest of the journey's time, and the journey says why it stopped
+  // (staged in the review of the second stage: before the bound, it took its whole limit and said `time-ran-out`).
+  test("windows that keep opening windows while a journey's pages are being closed leave it not at rest within the closing's own bound, not at its limit", async () => {
+    const at: Record<string, number> = {};
+    const chain = `<script>setTimeout(() => window.open('/${TOKEN}/chain'), 100)</script>`;
+    const began = Date.now();
+    const { journey, read, readAsked } = await pairCarried({
+      account: (held) => (held.since === 5 ? `<script>window.open('/${TOKEN}/first')</script>` : ""),
+      more: (key, _request, response) => {
+        const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(`<html><body>${body}</body></html>`);
+        // The first window waits for the journey's last page to be closed, and then starts the chain.
+        if (key === `GET /${TOKEN}/first`) return html(`<p>first</p><script>const t = setInterval(() => { if (window.opener === null || window.opener.closed) { clearInterval(t); setTimeout(() => window.open('/${TOKEN}/chain'), 100); } }, 25)</script>`), true;
+        if (key === `GET /${TOKEN}/chain`) return (at.chain = (at.chain ?? 0) + 1), html(`<p>chain</p>${chain}`), true;
+        return false;
+      },
+    });
+    const took = Date.now() - began;
+    assert.ok((at.chain ?? 0) > 1, JSON.stringify(at));
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "page-not-at-rest"], JSON.stringify(journey));
+    assert.ok(took < 90_000, `the journey and its check took ${took} ms`);
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
+  // Where a journey has already stopped, its pages are closed with one more look at the list at most, and the reason
+  // is what stopped it: windows that keep opening windows do not turn it into `time-ran-out` (staged in the review).
+  test("a journey that stops while its pages keep opening windows says what stopped it, and does not wait for its limit", async () => {
+    const at: Record<string, number> = {};
+    const chain = `<script>setTimeout(() => window.open('/${TOKEN}/again'), 100)</script>`;
+    const began = Date.now();
+    const { journey } = await pairCarried(
+      {
+        account: (held) => (held.since === 4 ? chain : ""),
+        more: (key, _request, response) => {
+          if (key !== `GET /${TOKEN}/again`) return false;
+          at.again = (at.again ?? 0) + 1;
+          return response.writeHead(200, { "content-type": "text/html" }).end(`<html><body><p>again</p>${chain}</body></html>`), true;
+        },
+      },
+      { read: null },
+    );
+    const took = Date.now() - began;
+    assert.ok((at.again ?? 0) > 0, JSON.stringify(at));
+    assert.equal(journey.outcome, "unverified", JSON.stringify(journey));
+    assert.notEqual(journey.reason, "time-ran-out", JSON.stringify(journey));
+    assert.ok(took < 60_000, `the journey took ${took} ms`);
   });
 
   // The route of the check after the journey is asked before the journey's: a write the journey lists in its

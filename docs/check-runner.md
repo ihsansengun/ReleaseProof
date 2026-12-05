@@ -117,7 +117,11 @@ the criteria snapshot the binding is for:
    value it then corrects, shows itself here.
 6. Closes every page with its script switched off, and asks for the list
    of pages again until none is left: a page's script runs until it is
-   closed and may open a window meanwhile (see below).
+   closed and may open a window meanwhile (see below). This is bounded: a
+   pass that closes nothing ends it, and so does `CHECK_LIMITS.restMs`. A
+   page still open then leaves the check `page-not-at-rest`. A check that
+   has already stopped keeps the reason it stopped for, and asks for the
+   list once more at most.
 
 The outcome is one of:
 
