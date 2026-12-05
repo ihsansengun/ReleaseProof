@@ -108,7 +108,9 @@ of a check and the journey it would be carried out after; of a model, a
 setup, or the words near a field that it is shown masked or not at all) is
 kept in the set with the reasons, marked `notHandedBack`, and is never handed
 back: nothing tells it apart, to the proposer, from a proposal that was
-kept. The repair is not sent when nothing is left to hand back.
+kept. (A person sees it in the set file; the command's output counts it
+among those not kept, and the dashboard does not read `rejected`.) The
+repair is not sent when nothing is left to hand back.
 
 ## Every line is accounted for
 
@@ -423,15 +425,19 @@ it has one, its value is one its own line states; a check that types or
 presses is a journey of its own and waits for a person. The model is not
 shown the journey and chooses none. They say so plainly of the journey's own
 check: the model is not told which element it reads or which value it
-expects; the engine refuses a check that reads that element, or sees it or
-that value, as it refuses one that breaks any other rule of a check and its
-journey; that one that breaks such a rule is not kept, is not handed back,
-and nothing is said of it, so the one repair never names such a rule; and
-that a check that sees another line's figure or a value of the model's own
-is not held to those rules while drafting, but waits for a person, who
-states each such value, and the rules are asked of it after that, never in
-answer to the model (since the owner's decision of 5 December 2026 on
-repair requests; before it they said the one repair names the rule broken).
+expects, nor what else the journey sees or types; the engine holds a check
+that only opens pages and reads, and sees no value but those its own line
+states, to the rules of a check and its journey; one that breaks such a rule
+is not kept, is not handed back, and nothing is said of it, so the one
+repair never names such a rule; and a check that sees another line's figure
+or a value of the model's own is not held to those rules while drafting, but
+waits for a person, who states each such value, and the rules are asked of
+it after that, never in answer to the model. So a check that sees, as a
+value of the model's own, the value the journey expects waits; it is not
+refused while drafting. (Since the owner's decision of 5 December 2026 on repair
+requests. Before it they said that the engine refuses a check that reads the
+journey's element, or sees it or its value, as it refuses one that breaks
+any other rule of the two, and that the one repair names the rule broken.)
 They say when `no-condition-value` is the reason, where a check that only opens and
 reads needs no condition: never for such a check (whether the journey brings
 about the state its line's value holds under is for its approver to affirm),
@@ -489,7 +495,12 @@ preconditions." So now:
 - a read that sees another line's figure or a value of the model's own is not
   judged against the journey while drafting: it waits in
   `needsConditionValue`, and its note says that those rules were not asked of
-  it here and are asked before it is approved and before it is carried out;
+  it here and are asked before it is approved and before it is carried out.
+  So it can wait though no value a person states would let it stand (one
+  that reads the journey's own element, say). Nothing yet takes a person's
+  values for such a read and makes the check of them: the dashboard cannot
+  turn stated values into a read. Where such a read is placed is put to the
+  owner (5 December 2026); it is not changed here;
 - of a model, a draft that names a setup (it is shown none) is not handed
   back, whatever it is refused for; a refusal to type a text of its own into
   a field found only by the words near it (shown masked, or, of pages read
@@ -552,7 +563,11 @@ its own line states, as for any draft; one with another line's figure or a
 value of the proposer's own waits in `needsConditionValue`, its note saying
 why, and is not judged against the journey while drafting (the owner's
 decision on repair requests, above): its note says the rules of the two are
-asked before it is approved and before it is carried out. Every other read
+asked before it is approved and before it is carried out. So it can wait
+though no stated value would let it stand: with the journey, the `rules`
+proposer's drafts that read the journey's own element, or have a `see` of
+their own at it with another line's figure, wait now, where they were rejected before (rules 6
+and 5). Its placement is put to the owner (above). Every other read
 is held to the engine's rules of a read and of a read and its journey
 together (`pairProblems`; READ-AFTER-JOURNEY.md, b): one that breaks a rule
 of the two is not kept, with one fixed reason for each rule broken ("with
@@ -560,10 +575,17 @@ the journey it would be carried out after, it breaks a rule of the two: "
 and the engine's words), and is never handed back, so a draft that repeats
 the journey's own check (reads its element, or sees the value it expects) is
 never a proposal, and its proposer is not told. It is listed as not kept,
-not as waiting for a person, because no person can make it stand: the
-approval kit's set rules, the authorisation of a run's signed sets and the
-runner each refuse it. Drafting never writes `affirmed`, of the association or of the
-comparison: whoever approves the read affirms that the journey establishes
+not as waiting for a person. That is the reading taken here of the owner's
+words "Such drafts must wait for human review" (those of the drafts that
+rest on the model's own guesses, which wait; a draft that breaks a rule of
+the two is not one of them, since no person can make it stand: the approval
+kit's set rules, the authorisation of a run's signed sets and the runner
+each refuse it). It is not a decision of the owner's: it was put to the
+owner on 5 December 2026 for confirmation. Such a draft is seen in the set
+file the command writes (in `rejected`, with the reasons and
+`notHandedBack`) and as a count in the command's output; the dashboard does
+not read `rejected`, so it shows none. Drafting never writes `affirmed`, of
+the association or of the comparison: whoever approves the read affirms that the journey establishes
 the state its requirement is about (`journey-establishes-state`). Each such
 proposal's notes end with fixed words naming the journey and its hash
 (`readAfterJourneyNote`). A draft with a setup, a `fill` or an `act` is a
@@ -572,7 +594,8 @@ journey of its own, never a check carried out after that one: it waits in
 nothing of its own is not kept, as before. Drafting may suggest more than one
 read of one journey; a signed set holds at most one (the owner kept that
 refusal on 5 December 2026), so an approver chooses one at most. The `rules`
-proposer is unchanged.
+proposer drafts as before; with the journey, its drafts that would break a
+rule of the two wait, as above, where they were rejected before.
 
 **A paid run needs the journey, for the current milestone.** The owner
 decided on 5 December 2026: "Require --journey with a valid approved
@@ -580,9 +603,9 @@ journey for strict paid runs during the initial Option F experiment. This is
 a restriction for the current milestone, not a permanent requirement for
 autonomous QA." `draft-checks --proposer model` with an inventory taken
 after a journey and no `--journey` is refused, with exit status 2, once the
-inventory is read and held to its hash, and before the setups, the approval
-file or a key is read and before any request is built. It says which check
-it needs, by the SHA-256 of its binding as the inventory records it, and
+inventory is read and held to its hash, and before the setups, the test-id
+words, the approval file or a key is read and before any request is built.
+It says which check it needs, by the SHA-256 of its binding as the inventory records it, and
 that the restriction is of the current milestone, the initial Option F
 experiment, not a lasting one. Drafting refuses such an input again before
 it reads the approval (`PAID_RUN_NEEDS_JOURNEY`). `--print-approval-request`
@@ -591,10 +614,18 @@ neither request, and what they print for such an inventory says, before any
 spending, that the paid run needs `--journey` with that check, named by that
 hash. The approval file's words and fields are unchanged: the inventory's
 hash, which it binds, already covers which check the inventory was taken
-after. Runs without a model are unchanged. A journey given is refused, as
-before, unless it is the one the inventory records and a check can be
-carried out after it, and now also when its language or time zone is not one
-the runner could set the browser to. Until stage 4 of that design is built, the
+after. A journey given is refused, as before, unless it is the one the
+inventory records and a check can be carried out after it, and now also when
+its language or time zone is not one the runner could set the browser to;
+whichever the proposer, the command reads it and asks drafting's admission
+of it before it reads the setups and the test-id words, so every refusal of
+the journey comes before them. Without `--journey`, runs without a model
+are as before. With it, they change: a read that rests on another line's
+figure or a value of the proposer's own waits, where one that broke a rule
+of the two was rejected before; a fixture proposer's repair is no longer
+handed a refusal for a rule of the two, nor one found with the journey's own
+id, language or time zone; and a journey whose language or time zone the
+runner could not set is refused. Until stage 4 of that design is built, the
 dashboard's import refuses a set that holds a proposal and was drafted after
 a journey.
 
