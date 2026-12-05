@@ -12,6 +12,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { afterJourneyNote, ANOTHER_LINES_FIGURE, CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputProblems, draftInputSha256, DraftInventory, FixtureProposer, JOURNEY_REFUSALS, NOT_HANDED_BACK, NOT_PROPOSED_REASONS, PAID_RUN_NEEDS_JOURNEY, PROPOSERS_OWN_VALUE, readAfterJourneyNote, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer, type Rejected } from "../src/draft/propose.ts";
+import { firstAskOf, repairAskOf } from "../src/draft/model-proposer.ts";
 import * as KIT from "../src/remote/approval-kit.ts";
 import { AFFIRMED, afterJourneySetProblems, BindingV2, bindingV2Sha256, FORMAT_2, interpretationOf, JOURNEY_ESTABLISHES_STATE, NOTHING_ELSE_GOVERNS, questionsOf, TEMPLATE_VERSION } from "../src/remote/binding-v2.ts";
 import { checkProblems, PAIR_WORDS } from "../src/remote/check-rules.ts";
@@ -1140,7 +1141,10 @@ test("with the approved journey its inventory was taken after, a draft that only
     assert.notDeepEqual([one.binding.locale, one.binding.timezone], [DRAFT_DEFAULTS.locale, DRAFT_DEFAULTS.timezone]);
     assert.deepEqual(one.binding.setup, { kind: "fresh-browser" });
     assert.equal(one.notes.at(-1), readAfterJourneyNote(journey.id, sha, index === 0));
-    approvableRead(one.binding, journey, READ_LINES);
+    // The questions it carries are the engine's of the binding as it is kept, in the journey's browser.
+    const asked = questionsOf(approvableRead(one.binding, journey, READ_LINES), READ_LINES);
+    assert.ok(asked.ok);
+    assert.deepEqual(one.questions, asked.questions.map((question) => question.code));
   }
   assert.deepEqual(set.proposals[0]!.binding.steps, [{ kind: "open", path: "/account" }]);
   assert.ok(!JSON.stringify(set).includes('"affirmed"'));
@@ -1342,6 +1346,10 @@ test("with the journey, a read that rests on a value of the proposer's own is no
     // Approved as it stands, with the value suggested and an approver's word: the rules of a binding by itself take it,
     const approved = sealed({ ...one.bindingIfConfirmed, after: { ...(one.bindingIfConfirmed.after as Raw), affirmed: JOURNEY_ESTABLISHES_STATE }, confirmations: [], affirmed: AFFIRMED, governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS }, interpretationSha256: "0".repeat(64) }, READ_LINES);
     assert.deepEqual(FORMAT_2.problems(approved, READ_LINES), [], one.id);
+    // Its questions, though only the first screen asked them (with stand-ins for the journey), are those of it as it is.
+    const asked = questionsOf(approved, READ_LINES);
+    assert.ok(asked.ok, one.id);
+    assert.deepEqual(one.questions, asked.questions.map((question) => question.code), one.id);
     // and the rules of the two are asked of it then: by the approval kit's rules of a set, which an approval screen asks
     // of a read with its journey, and by the runner's, before a run and before it is carried out. Each refuses it.
     const words = `binding "${one.id}" and the journey it is carried out after break a rule of the two: ${rule}`;
@@ -1401,6 +1409,51 @@ test("of a model's drafts, what is judged against what it is not shown is never 
   assert.ok(plainInventory.pages[0]!.elements.some((one) => one.secretField && JSON.stringify(one.locator) === JSON.stringify(role("textbox", "Password"))));
   assert.deepEqual(withField, withoutField);
   assert.deepEqual(withField, [[{ id: "types-into", line: 1, reasons: ["step 2 names an element that is not in the inventory for its page", "step 2 types a text of its own into a field for a secret"] }]]);
+});
+
+test("of a model's drafts, every rule asked of what it is shown is asked before any rule asked of what it is not: a draft with a fault of its own is handed back for that fault, in the same words and the same repair, whatever the words near a field it types into say", async () => {
+  const { journey } = afterApproved();
+  // Pages read after the journey (the strict view), with a field found by a test id of the application's own words.
+  // Its nearby words are none of the criteria text's, so a model is shown none of them: in one inventory they hold a
+  // word that marks a field for a secret, in the other they do not.
+  const inputWith = (nearby: string): DraftInput => ({
+    ...afterApproved().input,
+    inventory: assembled("https://app.example", [{ ...ACCOUNT, elements: [...ACCOUNT.elements, element(shown("code"), "field", nearby)] }], INVENTORY_LIMITS.totalBytes, { runId: RUN_ID, bindingId: journey.id, bindingSha256: bindingV2Sha256(journey) }),
+    testIdWords: ["balance", "code", "count", "level", "stars"],
+  });
+  const [PLAIN, SECRET] = ["Enter your code", "Enter your password"];
+  const open = { kind: "open", path: "/account" };
+  const types = { kind: "fill", path: "/account", locator: shown("code"), value: { from: "literal", text: "abc" } };
+  const sees = seeing("level", { from: "quote", number: 2 });
+  const drafts = [
+    // A fault drafting finds of what the model is shown: its observation names an element that is not listed.
+    readOf(3, "off-element", "nowhere", { steps: [open, types, sees] }),
+    // A fault the engine's rules of a check by itself find (the first screen): a fill that follows no open of its page.
+    readOf(3, "unopened", "stars", { steps: [types, sees] }),
+    // No fault but the field's nearby words: refused, and not handed back, with them; kept, as a journey, without.
+    readOf(3, "types-code", "stars", { steps: [open, types, sees] }),
+  ];
+  const drafting = async (nearby: string) => {
+    const { handed, proposer } = repairing({ proposals: drafts, notProposed: [] });
+    const set = await drafted(inputWith(nearby), proposer);
+    return { handed, set };
+  };
+  const [plain, secret] = [await drafting(PLAIN), await drafting(SECRET)];
+  // The nearby words decide something: the draft with no other fault.
+  assert.deepEqual(plain.set.needsJourneyApproval.map((one) => one.id), ["types-code"]);
+  assert.deepEqual(secret.set.needsJourneyApproval, []);
+  assert.deepEqual(secret.set.rejected.find((one) => one.id === "types-code"), { id: "types-code", line: 3, reasons: ["step 2 types a text of its own into a field for a secret"], notHandedBack: NOT_HANDED_BACK });
+  // And nothing that is handed back: each draft with a fault of its own is handed back for that fault alone, unmarked.
+  assert.equal(plain.handed.length, 1);
+  assert.deepEqual(plain.handed[0]!.map((one) => [one.id, one.reasons.length > 0, one.notHandedBack]), [["off-element", true, undefined], ["unopened", true, undefined]]);
+  assert.deepEqual(plain.handed[0]![0]!.reasons, ["the observation names an element that is not in the inventory for its page"]);
+  assert.match(plain.handed[0]![1]!.reasons.join("; "), /a fill does not follow an open of its page/);
+  assert.deepEqual(secret.handed, plain.handed);
+  assert.deepEqual(secret.set.rejected.filter((one) => one.id !== "types-code"), plain.set.rejected);
+  // The model is shown neither word, and the one repair it would be sent is the same bytes.
+  const notKept = (handed: Rejected[]) => handed.map(({ id, line, reasons }) => ({ id, line, reasons }));
+  assert.equal(firstAskOf("a-model", inputWith(SECRET))!.body, firstAskOf("a-model", inputWith(PLAIN))!.body);
+  assert.equal(repairAskOf("a-model", inputWith(SECRET), notKept(secret.handed[0]!))!.body, repairAskOf("a-model", inputWith(PLAIN), notKept(plain.handed[0]!))!.body);
 });
 
 test("a proposer that costs money is not asked of pages read after an approved journey without that journey's approved check: a restriction of the current milestone, the initial Option F experiment (the owner's decision of 5 December 2026)", async () => {
@@ -1570,23 +1623,39 @@ test("the command makes no paid run of pages read after a journey without --jour
       assert.ok(said.includes("This is a restriction of the current milestone, the initial Option F experiment (the owner's decision of 5 December 2026), not a lasting requirement of autonomous QA."), said);
       assert.ok(!said.includes(journey.id), said);
     };
-    const refused = cli(...common, "--paid-approval", approval, "--out", out);
+    // A list of setups and a list of test-id words that are not there: neither is read, so neither is said to be missing.
+    const unread = ["--setups", path.join(directory, "no-setups.json"), "--test-id-words", path.join(directory, "no-words.json")];
+    const refused = cli(...common, ...unread, "--paid-approval", approval, "--out", out);
     assert.equal(refused.status, 2);
     assert.equal(refused.stdout, "");
     assert.match(refused.stderr, /^No model was asked, no key was read and nothing was written\. A paid run of/);
     words(refused.stderr);
-    // Refused before the approval is looked at, and so before the key is read and the ledger is opened: nothing written.
-    assert.doesNotMatch(refused.stderr, /approval file|ANTHROPIC_API_KEY|ledger/);
+    // Refused before the setups, the test-id words or the approval are looked at, and so before the key is read and the
+    // ledger is opened: nothing written.
+    assert.doesNotMatch(refused.stderr, /setups|test-id words|approval file|ANTHROPIC_API_KEY|ledger/);
     assert.ok(!existsSync(out));
+    // The two lists are what stops the command once the journey is given: they are read after it.
+    assert.match(cli(...common, ...unread, "--paid-approval", approval, "--journey", file("journey-first.json", JSON.stringify(journey)), "--out", out).stderr, /^The list of setups could not be read/);
     // With the journey the inventory was taken after, it goes on, to the approval (here none): the journey was what it lacked.
     const journeyFile = file("journey.json", JSON.stringify(journey));
     const onward = cli(...common, "--paid-approval", approval, "--journey", journeyFile, "--out", out);
     assert.equal(onward.status, 2);
     assert.match(onward.stderr, /^No model was asked\. The run is not under the owner's approval:\n  - the approval file could not be read/);
-    // A journey that is not that one is refused by drafting's admission, as before, before a request is built.
-    const other = cli(...common, "--paid-approval", approval, "--journey", file("other.json", JSON.stringify(afterApproved((binding) => (binding.drawing = { within: 2 })).journey)), "--out", out);
+    // A journey that is not that one is refused by drafting's admission, as before, before a request is built; and, as
+    // the refusal without one, before the setups and the test-id words are read.
+    const other = cli(...common, ...unread, "--paid-approval", approval, "--journey", file("other.json", JSON.stringify(afterApproved((binding) => (binding.drawing = { within: 2 })).journey)), "--out", out);
     assert.equal(other.status, 2);
     assert.equal(other.stderr, `Nothing was drafted and no model was asked:\n  - ${JOURNEY_REFUSALS.notThatJourney}\n`);
+    // So is the journey an inventory records that sets the browser to a language there is not, and one that is no
+    // approved check at all.
+    const unset = afterApproved((binding) => (binding.locale = "en-US-GB")).journey;
+    const unsetInventory = file("unset-inventory.json", JSON.stringify(assembled("http://localhost:3101", [ACCOUNT], INVENTORY_LIMITS.totalBytes, { runId: RUN_ID, bindingId: unset.id, bindingSha256: bindingV2Sha256(unset) })));
+    const browser = cli(...common.map((one) => (one === inventoryFile ? unsetInventory : one)), ...unread, "--paid-approval", approval, "--journey", file("unset.json", JSON.stringify(unset)), "--out", out);
+    assert.equal(browser.status, 2);
+    assert.equal(browser.stderr, `Nothing was drafted and no model was asked:\n  - ${JOURNEY_REFUSALS.browser}\n`);
+    const shapeless = cli(...common, ...unread, "--paid-approval", approval, "--journey", file("shapeless.json", "{}"), "--out", out);
+    assert.equal(shapeless.status, 2);
+    assert.equal(shapeless.stderr, "The journey (--journey) is not an approved check of format version 2: its shape does not hold.\n");
     assert.ok(!existsSync(out));
     // Drafting that costs nothing is not held to it.
     const rules = cli("--criteria", criteria, "--revision", "read-r1", "--inventory", inventoryFile, "--proposer", "rules", "--out", out);

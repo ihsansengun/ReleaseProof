@@ -209,9 +209,12 @@ const USAGE = `Usage:
         affirms that the journey establishes the state. One that sees a
         value its own line does not state (another line's figure, or the
         proposer's own) waits for a person, and the rules of the two are
-        not asked of it while drafting: they are asked when it is approved
-        and when it runs. A suggestion refused for a rule of the two is
-        kept in the set, with the engine's reasons, for a person, and is
+        not asked of it while drafting, so it can wait though no value a
+        person states would let it stand. They are asked of it once its
+        values are stated (the approval kit's rules of a set; nothing yet
+        takes such values and makes the check of them), and by the runner
+        before it runs. A suggestion refused for a rule of the two is
+        kept in the set file, with the engine's reasons, and is
         never handed back to the proposer: the one repair is handed only
         what was not kept for a reason the proposer can check against what
         it was given (the owner's decision of 5 December 2026 on repair
@@ -770,6 +773,30 @@ async function main(): Promise<number> {
       console.error(`No model was asked, no key was read and nothing was written. ${PAID_RUN_NEEDS_JOURNEY_WORDS(inventory.data.afterJourney)}`);
       return 2;
     }
+    // What is refused of the input, in drafting's words. Nothing of a file's own words is printed.
+    const inputRefused = (problems: string[]) => console.error(`${printOnly ? "Nothing was printed" : "Nothing was drafted"}${values.proposer === "model" ? " and no model was asked" : ""}:\n${problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+    // The approved check whose journey the inventory was taken after: read, and held to the inventory by drafting's
+    // admission, before the setups and the test-id words are read, so that every refusal of the journey comes where
+    // the refusal of a paid run without one does, before anything else is read for the run.
+    let journey: BindingV2 | undefined;
+    if (values.journey !== undefined) {
+      const text = await read("journey", values.journey);
+      const listed = text === undefined ? undefined : json("journey", text);
+      if (listed === undefined) return 2;
+      const shaped = BindingV2.safeParse(listed.value);
+      if (!shaped.success) {
+        console.error("The journey (--journey) is not an approved check of format version 2: its shape does not hold.");
+        return 2;
+      }
+      journey = shaped.data;
+      // Asked without the setups and the test-id words: no rule asked of the journey reads either, so what this refuses
+      // the whole input's admission, below, refuses too. It only comes first.
+      const journeyRefused = draftInputProblems({ criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: [], maxProposals: most, journey });
+      if (journeyRefused.length > 0) {
+        inputRefused(journeyRefused);
+        return 2;
+      }
+    }
     let fixtures: unknown = [];
     if (values.setups !== undefined) {
       const text = await read("list of setups", values.setups);
@@ -795,25 +822,12 @@ async function main(): Promise<number> {
       }
       testIdWords = (value as { words: string[] }).words;
     }
-    // The approved check whose journey the inventory was taken after: held to the inventory by drafting's admission.
-    let journey: BindingV2 | undefined;
-    if (values.journey !== undefined) {
-      const text = await read("journey", values.journey);
-      const listed = text === undefined ? undefined : json("journey", text);
-      if (listed === undefined) return 2;
-      const shaped = BindingV2.safeParse(listed.value);
-      if (!shaped.success) {
-        console.error("The journey (--journey) is not an approved check of format version 2: its shape does not hold.");
-        return 2;
-      }
-      journey = shaped.data;
-    }
     const input: DraftInput = { criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as DraftFixture[], maxProposals: most, ...(testIdWords === undefined ? {} : { testIdWords }), ...(journey === undefined ? {} : { journey }) };
     // Admitted as drafting would admit it, before anything is printed for it or a paid run is opened for it: an input
     // that would never be drafted is given no request, nothing to approve and no entry in the ledger.
     const inputProblems = draftInputProblems(input);
     if (inputProblems.length > 0) {
-      console.error(`${printOnly ? "Nothing was printed" : "Nothing was drafted"}${values.proposer === "model" ? " and no model was asked" : ""}:\n${inputProblems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+      inputRefused(inputProblems);
       return 2;
     }
     if (printOnly) {

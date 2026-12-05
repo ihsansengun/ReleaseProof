@@ -99,7 +99,10 @@ export const PROPOSERS_OWN_VALUE = "unverified suggestion of the proposer, not f
  *   - "condition-value": it only opens pages and reads, but a condition of its own sees a value its own line does
  *     not state (another line's figure, or the proposer's own). The rules of such a check and its journey are not
  *     asked of it here (the owner's decision of 5 December 2026 on repair requests): no value of the proposer's own
- *     is held against the journey while drafting. The engine asks them before it is approved and before it runs.
+ *     is held against the journey while drafting. So such a read can wait though no value a person states would let
+ *     it stand (one that reads the journey's own element, say). The approval kit's rules of a set ask them of it once
+ *     its values are stated, and the runner before it runs; the dashboard cannot yet make a check of a read with
+ *     stated values. Where such a read is placed is put to the owner (5 December 2026).
  */
 export type AfterJourneyWait = "journey-not-given" | "journey-steps" | "condition-value";
 /**
@@ -857,14 +860,21 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   // before it is approved and before it is carried out (the owner's decision of 5 December 2026 on repair requests:
   // "The model must not establish the authority of its own expected values or preconditions."). Every other read is
   // asked them now, with the journey as it is; one that breaks one is not kept, and is not handed back.
+  // The questions an approver is asked are those of the binding as it is kept: of the screen with the journey, where
+  // it ran. Where it did not, the first screen's: of a draft that is no read, that screen was of the binding itself;
+  // of a read that waits for its values, the stand-ins change nothing the questions are asked of (`questionsOf` reads
+  // the quote, the text, the governing spans and the values taken from the quote, never the language, the time zone
+  // or `after`).
+  let questions = found.questions;
   if (after !== undefined && ownValues.length === 0) {
     const whole = screened(binding, context.input.criteria.text);
     if (!whole.ok) return rejected(whole.reasons, true);
     // The rules of the two together: one reason for each rule it breaks, in the engine's words.
     const broken = pairProblems(whole.whole, after.binding);
     if (broken.length > 0) return rejected(broken.map((problem) => WHY.pair(Object.values(PAIR_WORDS).includes(problem as never) ? problem : NOT_SCREENED)), true);
+    questions = whole.questions;
   }
-  return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions: found.questions, notes, ownValues, journey, ...(after === undefined ? {} : { read: { seesNothing: !proposal.steps.some((step) => step.kind === "see") } }) } };
+  return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions, notes, ownValues, journey, ...(after === undefined ? {} : { read: { seesNothing: !proposal.steps.some((step) => step.kind === "see") } }) } };
 }
 
 type Round = { kept: Kept[]; rejected: Rejected[]; said: Map<number, NotProposed>; problems: string[] };
