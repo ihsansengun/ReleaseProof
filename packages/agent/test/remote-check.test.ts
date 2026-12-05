@@ -1859,8 +1859,20 @@ test("the runner is called by one part of the engine and by no run directly, and
     // (And what counts the approved checks of a run, which reads the runner's records: a tripwire of its own holds who uses that.)
     // (And what carries the approved checks of a run out, which names the runner's record and asks it how long a
     // check may take, and calls nothing else of it: held below. Its tests name the record too.)
-    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && !file.endsWith(path.join("draft", "propose.ts")) && !file.endsWith("draft-checks.test.ts") && !file.endsWith(path.join("remote", "check-rules.ts")) && !file.endsWith(path.join("remote", "approval-kit.ts")) && !file.endsWith("remote-approval-kit.test.ts") && !file.endsWith("remote-binding.test.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && !file.endsWith(path.join("draft", "propose.ts")) && !file.endsWith("draft-checks.test.ts") && !file.endsWith(path.join("remote", "check-rules.ts")) && !file.endsWith(path.join("remote", "approval-kit.ts")) && !file.endsWith("remote-approval-kit.test.ts") && !file.endsWith("remote-binding.test.ts") && !file.endsWith("remote-read-after-journey.test.ts") && !file.endsWith(path.join("vectors", "read-after-journey-cases.ts")) && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
+  }
+  // The test of a check carried out after a journey, and the cases of its vectors, name one rule of the runner's,
+  // `checkProblems`, and take it from the rules' own file, to hold that the runner's rules take a read with no `see`
+  // of its own (D1): each names nothing else of the runner's, and takes nothing from the runner itself.
+  for (const [relative, line] of [
+    [path.join("test", "remote-read-after-journey.test.ts"), 'import { checkProblems, pairProblems } from "../src/remote/check-rules.ts";'],
+    [path.join("test", "vectors", "read-after-journey-cases.ts"), 'import { checkProblems, pairProblems } from "../../src/remote/check-rules.ts";'],
+  ] as const) {
+    const readText = await readFile(path.join(root, "packages", "agent", relative), "utf8");
+    assert.doesNotMatch(readText, /\/check(\.[cm]?[jt]s)?["'`]/, `${relative} takes nothing from the runner itself`);
+    assert.deepEqual(readText.match(/^import .*check-rules.*$/gm), [line]);
+    for (const name of exported.filter((name) => name !== "checkProblems")) assert.doesNotMatch(readText, new RegExp(`\\b${name}\\b`), `${relative} names ${name} of the runner's`);
   }
   // The rules for a check as a whole and the reading of numbers live in their own file, which the runner hands on by
   // name (above). That file reaches nothing of the runner's and no browser: it takes the two binding formats and
@@ -1880,9 +1892,10 @@ test("the runner is called by one part of the engine and by no run directly, and
   // That function is the rules' own, takes no runner name, and the runner does not hand it on: it is not one of the runner's exports.
   assert.ok(!exported.includes("preconditionBases") && !exported.includes("PRECONDITION_BASES") && !exported.includes("statedFigures"));
   // (And, since the first stage of a check after a journey, the rules of such a check with its journey: `pairProblems`,
-  // pure, which binding-v2.ts asks of a set. It names nothing of the runner's: held above.)
-  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "pairProblems", "preconditionBases", "readStrictNumber", "statedFigures"]);
-  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 16, "every export of the rules' file is one this test names");
+  // pure, which binding-v2.ts asks of a set. It names nothing of the runner's: held above. Since the third stage, the
+  // fixed, frozen words of those rules, `PAIR_WORDS`, which drafting names in the one request to repair a draft.)
+  assert.deepEqual([...rulesText.matchAll(/^export\s+(?:async\s+)?[a-z]+\s+([A-Za-z_$][\w$]*)/gm)].map((match) => match[1]!).sort(), ["BoundLocator", "FigureFlag", "PAIR_WORDS", "PRECONDITION_BASES", "PreconditionBasis", "PreconditionOfStep", "Reading", "SeenAt", "StatedFigure", "WorkedBasis", "checkProblems", "expectedInUnit", "holdsValue", "pairProblems", "preconditionBases", "readStrictNumber", "statedFigures"]);
+  assert.equal([...rulesText.matchAll(/^export\b/gm)].length, 17, "every export of the rules' file is one this test names");
   assert.doesNotMatch(kitText, /\/check(\.[cm]?[jt]s)?["'`]/);
   const kitTest = await readFile(path.join(root, "packages", "agent", "test", "remote-approval-kit.test.ts"), "utf8");
   assert.deepEqual(exported.filter((name) => new RegExp(`\\b${name}\\b`).test(kitTest)), ["checkProblems"]);
