@@ -16,7 +16,7 @@ import { OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
 import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readingsSettled, readStrictNumber, recordLeftAtRest, UNVERIFIED_REASONS, type CheckRecord, type FinalReading, type UnverifiedReason } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
-import { pairOf } from "./read-after-journey-pair.ts";
+import { pairOf, sealed } from "./read-after-journey-pair.ts";
 
 // ---- a stand-in application ----------------------------------------------------
 
@@ -279,6 +279,27 @@ test("a binding that breaks a rule of the journey is refused, and its check is n
   }
   // A chain of writes, each with a sight between: witnessed.
   assert.deepEqual(checkProblems(binding({ steps: [see("count", "0"), see("balance", "0"), ...BUY, see("count", "1"), ...BUY, see("count", "2")], expected: { start: 0, end: 3, value: "200" } })), []);
+});
+
+test("a check carried out after a journey that sees nothing of its own, handed to the runner by itself, is refused before a browser is asked for: no browser is had here, and nothing is sent anywhere", async () => {
+  // A read that only opens its page and reads, as drafting suggests one after an approved journey (the owner's
+  // decision D1 of 5 December 2026): no `see` of its own. Its conditions are its journey's, so by itself it has none.
+  const { journey, readRaw, criteria } = pairOf();
+  const lone = sealed(readRaw((binding) => (binding.steps = [{ kind: "open", path: "/account" }]), journey), criteria);
+  assert.equal(lone.steps.some((step) => step.kind === "see"), false);
+  // With its journey, every rule of a set takes it: what refuses it below is that it is handed without its journey.
+  assert.deepEqual(afterJourneySetProblems([journey, lone]), []);
+  assert.deepEqual([checkProblems(lone), criteriaProblems(lone, criteria)], [[], []]);
+  let asked = 0;
+  const noBrowser = (): Promise<Browser> => ((asked += 1), Promise.reject(new Error("no browser is had here")));
+  // An address nothing listens on: were anything sent, it would end otherwise than refused.
+  const record = await carryOutCheck({ browser: noBrowser, baseUrl: "http://127.0.0.1:9", runId: "99999999-9999-4999-8999-999999999999", binding: lone, criteria });
+  unverified(record, "binding-refused");
+  assert.deepEqual(record.refused, ["it is carried out only after its journey, in its browser"]);
+  assert.equal(asked, 0);
+  assert.deepEqual([record.bindingId, record.bindingSha256], [lone.id, bindingV2Sha256(lone)]);
+  assert.deepEqual([record.stepsDone, record.writesCounted, record.requestsSeen, record.finalReadings.length, record.contradictionSeen], [0, 0, 0, 0, false]);
+  assert.equal("expected" in record, false);
 });
 
 // ---- rules that need the criteria text -----------------------------------------

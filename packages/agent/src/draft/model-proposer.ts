@@ -66,8 +66,11 @@ export const MODEL_PROPOSER_REPAIR_INSTRUCTIONS = `${MODEL_PROPOSER_INSTRUCTIONS
  * sentences of the other instructions that ask every check to see a value first are not in these. The model is not
  * told which journey it is, and chooses none: code writes what a check is carried out after, from the inventory and
  * the journey's binding, and holds each check to the rules of the two together. Nothing of the journey is in these
- * words: they say that the model is not told which element the journey's own check reads, that the engine refuses a
- * check that would rest on that check or repeat it, and that the one repair names the rule, in fixed words.
+ * words: they say that the model is not told which element the journey's own check reads, or anything else of the
+ * journey; that a check that breaks a rule of the two is not kept and is never handed back, and nothing is said of
+ * it (the owner's decision of 5 December 2026 on repair requests: "Close the path that allows the model to validate
+ * its own guesses."); and that a check resting on another line's figure or a value of the model's own waits for a
+ * person, without those rules asked of it while drafting.
  */
 export const MODEL_PROPOSER_STRICT_INSTRUCTIONS = `You draft checks for a release-verification engine. You are given the lines of an approved criteria text and an inventory of the pages of a web application: for each page, a key standing for it ("page-1", ...) and its title, and the elements it shows that can be read, each with a locator, a kind and the words drawn near it (no number of a page is shown at all).
 
@@ -80,14 +83,18 @@ For each line that states a number a page should show, propose one check:
 - "setup": {"kind":"fresh-browser"}. "id": a short name of letters, digits, "-" and "_". "rationale": one or two sentences on why that element, in plain words, with no number in them.
 
 A check that types into a field or presses something ("fill" a listed field with {"from":"literal","text":...}, never a password, a key or another secret; "act" on a listed button or link, with "expects" {"write":"none"} or {"write":"one","method":...,"path":<the key of the page it is sent to>}) is a journey of its own: it is not carried out after the approved journey, and it is never proposed as you write it. A person is shown it as an unapproved suggestion, and approves each step, each text it types and each write it expects, or does not.
-The approved journey has a check of its own, and you are not told which element that check reads or which value it expects. The engine refuses a check that reads that element, or sees it or that value, as it refuses one that breaks any other rule of a check and the journey it is carried out after: where it refuses one for such a rule, the one repair names the rule, in fixed words.
+The approved journey has a check of its own, and you are not told which element that check reads or which value it expects, nor what else the journey sees or types. The engine holds a check that only opens pages and reads, and sees no value but those its own line states, to the rules of a check and the journey it is carried out after: one that breaks such a rule is not kept, it is not handed back to you, and nothing is said of it, so the one repair never names such a rule. A check that sees another line's figure or a value of your own is not held to those rules here: it waits for a person, who states each such value, and the rules are asked of it after that, never in answer to you.
 Never invent a value: a check's expected value is a number the checked line states. Never choose an element the inventory does not list.
 For a line you cannot propose a check for, say so in "notProposed", with "reason" one of: "no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value", and a short "note".
 A check that only opens pages and reads needs no "see" step, so "no-condition-value" is never the reason not to propose one: whether the journey brings about the state its line's value holds under is for whoever approves it to affirm. "no-condition-value" is for a line whose value holds only under a condition that a check's own steps would have to bring about, by typing or pressing, where the line states no other number for that check to see: such a check is a journey of its own, and must see a value first.
 Answer with the JSON object only.`;
 
-/** The system text of the one repair of a strict input: its instructions, and what the repair is, in the same words. */
-export const MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS = `${MODEL_PROPOSER_STRICT_INSTRUCTIONS}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep, with its reasons. Answer for those only.`;
+/**
+ * The system text of the one repair of a strict input: its instructions, and what the repair is. "notKept" holds only
+ * what was not kept for a reason the model can check against what it is sent (the owner's decision of 5 December
+ * 2026 on repair requests), and these words say so.
+ */
+export const MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS = `${MODEL_PROPOSER_STRICT_INSTRUCTIONS}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep for a reason you can check against what you were given, with its reasons. A check that was not kept for a rule of a check and the journey it is carried out after, or for anything else you are not given, is not in it, and nothing is said of it. Answer for those listed only.`;
 
 /** Whether what a model is given of an input is the strict view, by the one rule `modelInputOf` uses: its inventory was taken after an approved journey. */
 const strictInput = (input: DraftInput) => input.inventory.afterJourney !== undefined;

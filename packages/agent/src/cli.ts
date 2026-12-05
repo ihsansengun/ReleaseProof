@@ -32,6 +32,13 @@ import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
 import { loadRemoteRequest, RemoteRequestRefused, sha256Hex } from "./remote/request.ts";
 import { Scenario, Step, type RunReport, type ScenarioResult } from "./schema.ts";
 
+/**
+ * What the command says of a paid run of an inventory taken after an approved check's journey: it needs that check,
+ * given with --journey, named by the SHA-256 of its binding (the inventory records it; its id is not printed). This is
+ * the one place the command reads that field for it. The owner's decision of 5 December 2026, for the current milestone.
+ */
+const PAID_RUN_NEEDS_JOURNEY_WORDS = (takenAfter: { bindingSha256: string }) => `A paid run of an inventory taken after an approved check's journey is made only with that check given with --journey <file>: the approved check the inventory records, the SHA-256 of whose binding is ${takenAfter.bindingSha256}, which the engine's rules and the runner's must take. Without it the run is refused before any key is read or any request is built. This is a restriction of the current milestone, the initial Option F experiment (the owner's decision of 5 December 2026), not a lasting requirement of autonomous QA.`;
+
 const USAGE = `Usage:
   releaseproof run --ticket <file|key> (--repo <owner/name> --pr <n> | --pr-file <json>) --manifest <file>
         ticket + pull request -> discovery, analysis, plan, execution, report
@@ -192,18 +199,38 @@ const USAGE = `Usage:
         --journey <file> is the approved check (a binding of format version
         2, as approved) whose journey an inventory taken after one was taken
         after. Its id and the SHA-256 of its binding must be the ones the
-        inventory records, and the engine's rules, and the runner's, must
-        take it, or nothing is drafted. With it, a suggestion that only opens
+        inventory records, the engine's rules, and the runner's, must take
+        it, and its language and time zone must be ones a browser can be
+        set to, or nothing is drafted. With it, a suggestion that only opens
         pages and reads is a check carried out after that journey, in its
         browser: the engine writes what it is carried out after and holds it
         to the rules of the two together, and it needs no condition of its
         own (the owner's decision D1 of 5 December 2026); its approver
-        affirms that the journey establishes the state. Without it, no
-        suggestion of such an inventory is one: each waits for a person. A
-        draft that sees no value of its own before it reads is kept only
-        with --journey, as such a check: without --journey, it is not kept,
-        for it has no condition. --journey is not sent to a model, and not
-        taken with --print-approval-request or --print-model-input
+        affirms that the journey establishes the state. One that sees a
+        value its own line does not state (another line's figure, or the
+        proposer's own) waits for a person, and the rules of the two are
+        not asked of it while drafting, so it can wait though no value a
+        person states would let it stand. They are asked of it once its
+        values are stated (the approval kit's rules of a set; nothing yet
+        takes such values and makes the check of them), and by the runner
+        before it runs. A suggestion refused for a rule of the two is
+        kept in the set file, with the engine's reasons, and is
+        never handed back to the proposer: the one repair is handed only
+        what was not kept for a reason the proposer can check against what
+        it was given (the owner's decision of 5 December 2026 on repair
+        requests). Without --journey, no suggestion of such an inventory is
+        one: each waits for a person. A draft that sees no value of its own
+        before it reads is kept only with --journey, as such a check:
+        without --journey, it is not kept, for it has no condition.
+        --journey is not sent to a model, and not taken with
+        --print-approval-request or --print-model-input. A paid run
+        (--paid-approval) of an inventory taken after a journey is made only
+        with --journey: without it, it is refused before any key is read or
+        any request is built. That is a restriction of the current
+        milestone, the initial Option F experiment (the owner's decision of
+        5 December 2026), not a lasting requirement of autonomous QA; what
+        --print-approval-request and --print-model-input print for such an
+        inventory says which journey it needs, by the SHA-256 of its binding
         The file must not exist yet: nothing is written over
         Exit status: 0 when a set was written (it may hold no suggestion),
         or a request or what the model would be sent was printed; 2 when it
@@ -737,6 +764,39 @@ async function main(): Promise<number> {
       console.error("The inventory is not one this engine wrote, or was changed since: its shape or its hash does not hold.");
       return 2;
     }
+    // The owner, 5 December 2026: "Require --journey with a valid approved journey for strict paid runs during the
+    // initial Option F experiment. This is a restriction for the current milestone, not a permanent requirement for
+    // autonomous QA." Refused here, before anything else is read for the run, before any request is built and before a
+    // key is read. (A journey given is held to the inventory and to the engine's rules by drafting's admission, below,
+    // before either too.)
+    if (values.proposer === "model" && !printOnly && inventory.data.afterJourney !== undefined && values.journey === undefined) {
+      console.error(`No model was asked, no key was read and nothing was written. ${PAID_RUN_NEEDS_JOURNEY_WORDS(inventory.data.afterJourney)}`);
+      return 2;
+    }
+    // What is refused of the input, in drafting's words. Nothing of a file's own words is printed.
+    const inputRefused = (problems: string[]) => console.error(`${printOnly ? "Nothing was printed" : "Nothing was drafted"}${values.proposer === "model" ? " and no model was asked" : ""}:\n${problems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+    // The approved check whose journey the inventory was taken after: read, and held to the inventory by drafting's
+    // admission, before the setups and the test-id words are read, so that every refusal of the journey comes where
+    // the refusal of a paid run without one does, before anything else is read for the run.
+    let journey: BindingV2 | undefined;
+    if (values.journey !== undefined) {
+      const text = await read("journey", values.journey);
+      const listed = text === undefined ? undefined : json("journey", text);
+      if (listed === undefined) return 2;
+      const shaped = BindingV2.safeParse(listed.value);
+      if (!shaped.success) {
+        console.error("The journey (--journey) is not an approved check of format version 2: its shape does not hold.");
+        return 2;
+      }
+      journey = shaped.data;
+      // Asked without the setups and the test-id words: no rule asked of the journey reads either, so what this refuses
+      // the whole input's admission, below, refuses too. It only comes first.
+      const journeyRefused = draftInputProblems({ criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: [], maxProposals: most, journey });
+      if (journeyRefused.length > 0) {
+        inputRefused(journeyRefused);
+        return 2;
+      }
+    }
     let fixtures: unknown = [];
     if (values.setups !== undefined) {
       const text = await read("list of setups", values.setups);
@@ -762,25 +822,12 @@ async function main(): Promise<number> {
       }
       testIdWords = (value as { words: string[] }).words;
     }
-    // The approved check whose journey the inventory was taken after: held to the inventory by drafting's admission.
-    let journey: BindingV2 | undefined;
-    if (values.journey !== undefined) {
-      const text = await read("journey", values.journey);
-      const listed = text === undefined ? undefined : json("journey", text);
-      if (listed === undefined) return 2;
-      const shaped = BindingV2.safeParse(listed.value);
-      if (!shaped.success) {
-        console.error("The journey (--journey) is not an approved check of format version 2: its shape does not hold.");
-        return 2;
-      }
-      journey = shaped.data;
-    }
     const input: DraftInput = { criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as DraftFixture[], maxProposals: most, ...(testIdWords === undefined ? {} : { testIdWords }), ...(journey === undefined ? {} : { journey }) };
     // Admitted as drafting would admit it, before anything is printed for it or a paid run is opened for it: an input
     // that would never be drafted is given no request, nothing to approve and no entry in the ledger.
     const inputProblems = draftInputProblems(input);
     if (inputProblems.length > 0) {
-      console.error(`${printOnly ? "Nothing was printed" : "Nothing was drafted"}${values.proposer === "model" ? " and no model was asked" : ""}:\n${inputProblems.map((problem) => `  - ${problem.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "?")}`).join("\n")}`);
+      inputRefused(inputProblems);
       return 2;
     }
     if (printOnly) {
@@ -801,7 +848,7 @@ async function main(): Promise<number> {
         console.error(`Every request is written, byte for byte as it is printed below (the key in place of ${KEY_STANDS_FOR}), to ${MODEL_API_URL} and nowhere else, by a sending process of its own. That process holds the request to the approved fingerprint before it opens any connection, and sends nothing else. It is started with nothing of this command's options or environment (no NODE_OPTIONS, no proxy, no extra certificate authorities, no TLS key log, no configuration file) and an empty working directory of its own, and it verifies the API's certificate against the certificate authorities Node carries with it. The model client builds the body and reads the answer; it is not given the key, and what it would send is not sent.`);
         console.error('The model is asked with adaptive thinking at effort "medium" ("thinking" and "output_config.effort" in the body): fixed in the engine, and the owner\'s to change.');
         console.error("A second attempt of an ask (after a lost connection, a rate limit, an overload or a server error) sends the same bytes as the first.");
-        console.error('The repair ask depends on the first reply in one part only: "notKept" in its user text, the list of the first reply\'s proposals the engine did not keep, each with the id the model gave it (where it is a name a check could have), the line it named where the criteria text holds that line, and the engine\'s reasons in its own words. Everything else in it is fixed, and approved by its SHA-256.');
+        console.error('The repair ask depends on the first reply in one part only: "notKept" in its user text, the list of the first reply\'s proposals the engine did not keep for a reason the model can check against what it is sent, each with the id the model gave it (where it is a name a check could have), the line it named where the criteria text holds that line, and the engine\'s reasons in its own words. A proposal refused for a rule asked against what the model is not sent (the journey a check would be carried out after, a setup, words of a page it is not shown whole) is not in it. Everything else in it is fixed, and approved by its SHA-256.');
         console.error("The setups (--setups) are not sent to the model: they decide what is kept of a reply that names one, and the approval binds them by setupsSha256.");
         console.error(`A paid run is refused, before anything is written into the ledger or sent, while any of these is set in its environment, whatever its value: ${MODEL_CLIENT_ENVIRONMENT.join(", ")}. The model client could read them to change where a request goes, how it is authenticated or what it carries. The key is read from ANTHROPIC_API_KEY alone.`);
         console.error(`The sending process runs under the Node this command runs under, whichever one the shell found: ${process.execPath} (${process.version}).`);
@@ -812,6 +859,9 @@ async function main(): Promise<number> {
       if (inventory.data.afterJourney !== undefined) {
         console.error("This inventory was taken after an approved check's journey, in the signed-in context it ran in. Values of the check's fixture answer and texts it typed were filtered out of it, as far as a filter of known values can. On 4 December 2026 the owner decided (D1) that such an inventory of synthetic pages may be sent to the model, subject to the final approval of the spending, through the stricter filter only: of its pages, the model is shown elements found by a test id made only of words of the criteria text and of the application's own test-id words given with --test-id-words (a test id an application builds of such words alone is shown, whatever it was built from), or by a role named only with words of the criteria text; and of the words near them and the pages' titles, only words of the criteria text. Every other element and word is left out. What is sent is printed by --print-model-input. The approval would bind the inventory's SHA-256, which covers the journey.");
         console.error(testIdWords === undefined ? "No test-id words were given (--test-id-words): only test ids made of words of the criteria text are shown." : `The test-id words given (--test-id-words ${values["test-id-words"]}): ${[...testIdWords].sort().join(", ")}. The owner approves an application's list for that application, outside the engine; the filter is no guarantee that what it shows of any application is safe to send.`);
+        // Said before any spending: what a paid run of this inventory needs besides the approval.
+        console.error(`${PAID_RUN_NEEDS_JOURNEY_WORDS(inventory.data.afterJourney)} The journey is not sent to the model, and the approval does not name it: the inventory's SHA-256, which the approval binds, covers which check it is (its id and the SHA-256 of its binding).`);
+        console.error("The one repair is handed only the proposals of the first reply that the engine did not keep for a reason the model can check against what it is sent. One refused for a rule of a check and the journey it would be carried out after, or for anything else the model is not sent (a setup, words of a page it is not shown), is not in it, and the model is told nothing of it (the owner's decision of 5 December 2026 on repair requests). A check that sees a value its own line does not state waits for a person, and those rules are not asked of it while drafting.");
       }
       if (requestOnly) console.log(JSON.stringify(approvalRequest(run, requested!), null, 2));
       else {

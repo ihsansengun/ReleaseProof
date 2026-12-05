@@ -579,6 +579,10 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
     // (Since stage 3 of docs/design/READ-AFTER-JOURNEY.md it also reads the shape of one approved binding, the journey
     // given to draft-checks with --journey, and hands it to drafting, which holds it to the inventory's record.)
     'import { authoriseBindingsOfEitherVersion, BindingV2 } from "./remote/binding-v2.ts";',
+    // (And since the owner's decision of 5 December 2026 on strict paid runs, for the current milestone: a paid run of
+    // an inventory taken after a journey is refused without --journey, and what it says names the check it needs by the
+    // hash that inventory records: a field read, and printed, in this one line.)
+    "const PAID_RUN_NEEDS_JOURNEY_WORDS = (takenAfter: { bindingSha256: string }) => `A paid run of an inventory taken after an approved check's journey is made only with that check given with --journey <file>: the approved check the inventory records, the SHA-256 of whose binding is ${takenAfter.bindingSha256}, which the engine's rules and the runner's must take. Without it the run is refused before any key is read or any request is built. This is a restriction of the current milestone, the initial Option F experiment (the owner's decision of 5 December 2026), not a lasting requirement of autonomous QA.`;",
     // (Kept since E1, to ask of them, before the run is claimed, whether the check an inventory is to be taken after is one of them.)
     "const checkedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
     "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",

@@ -166,7 +166,12 @@ test("the instructions for pages read after an approved journey say what the own
   assert.match(strict, /If it has one, a "see" step \(with the page's key as "path"\) reads another listed element of the same page, and its "value" is \{"from":"quote","number":n\}: n is another number the checked line itself states, never the number the check reads\./);
   assert.match(strict, /A value another line of the criteria text states is that statement's expected answer, never this check's: a check that sees one, or a value of your own \(\{"from":"literal","value":\.\.\.\}\), is not proposed, it waits for a person\./);
   assert.match(strict, /is a journey of its own: it is not carried out after the approved journey, and it is never proposed as you write it\. A person is shown it as an unapproved suggestion, and approves each step, each text it types and each write it expects, or does not\./);
-  assert.match(strict, /The approved journey has a check of its own, and you are not told which element that check reads or which value it expects\. The engine refuses a check that reads that element, or sees it or that value, as it refuses one that breaks any other rule of a check and the journey it is carried out after: where it refuses one for such a rule, the one repair names the rule, in fixed words\./);
+  // (Since the owner's decision of 5 December 2026 on repair requests, "Close the path that allows the model to
+  // validate its own guesses", no outcome of the rules of a check and its journey reaches the model: a check refused
+  // for one is not handed back, and the words say so; and a check resting on another line's figure or a value of its
+  // own waits, without those rules asked of it. Before, they said the one repair named such a rule.)
+  assert.match(strict, /The approved journey has a check of its own, and you are not told which element that check reads or which value it expects, nor what else the journey sees or types\. The engine holds a check that only opens pages and reads, and sees no value but those its own line states, to the rules of a check and the journey it is carried out after: one that breaks such a rule is not kept, it is not handed back to you, and nothing is said of it, so the one repair never names such a rule\. A check that sees another line's figure or a value of your own is not held to those rules here: it waits for a person, who states each such value, and the rules are asked of it after that, never in answer to you\./);
+  assert.ok(!strict.includes("the one repair names the rule"));
   // When "no-condition-value" is the reason, where a check that only opens and reads needs no condition of its own.
   assert.match(strict, /A check that only opens pages and reads needs no "see" step, so "no-condition-value" is never the reason not to propose one: whether the journey brings about the state its line's value holds under is for whoever approves it to affirm\. "no-condition-value" is for a line whose value holds only under a condition that a check's own steps would have to bring about, by typing or pressing, where the line states no other number for that check to see: such a check is a journey of its own, and must see a value first\./);
   for (const words of ["never the element the journey's own check reads", "Do not repeat the journey's own check"]) assert.ok(!strict.includes(words), words);
@@ -178,13 +183,19 @@ test("the instructions for pages read after an approved journey say what the own
   // What the other instructions say that the decision changes is not said here: no condition is asked of every check,
   // and no journey before the read is invited.
   for (const words of ["A check must see the state the page is in", "Only such a check can be proposed", "Where nothing in the checked line or the steps fixes the starting state", "You may propose the journey a user would take", "starting state", "masked as #", 'Where the input says "strict": true']) assert.ok(!strict.includes(words), words);
-  // The repair of a strict input: these instructions, and what a repair is, in the words of the other repair.
-  assert.equal(MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS, `${strict}${MODEL_PROPOSER_REPAIR_INSTRUCTIONS.slice(MODEL_PROPOSER_INSTRUCTIONS.length)}`);
+  // The repair of a strict input: these instructions, and what a repair is, saying what "notKept" leaves out. (The
+  // other repair's words are as they were: of any other input, nothing is left out of it but a check that names a
+  // setup or types a text of its own near a word for a secret, both of which those instructions say never to do.)
+  assert.equal(MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS, `${strict}\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep for a reason you can check against what you were given, with its reasons. A check that was not kept for a rule of a check and the journey it is carried out after, or for anything else you are not given, is not in it, and nothing is said of it. Answer for those listed only.`);
+  assert.equal(MODEL_PROPOSER_REPAIR_INSTRUCTIONS.slice(MODEL_PROPOSER_INSTRUCTIONS.length), '\n\nThis is the one repair: "notKept" lists checks of your earlier reply that the engine did not keep, with its reasons. Answer for those only.');
   // The instructions for every other input are, byte for byte, what they were before the decision.
   assert.deepEqual([sha(MODEL_PROPOSER_INSTRUCTIONS), sha(MODEL_PROPOSER_REPAIR_INSTRUCTIONS)], ["29860e1bf5705a6707ff82cd717e827b1400ebdb1e8df7d81f4ac42a39b03630", "f78dbc0ea7e8d766c28e8c03df600193cb05b3c9c4970520587f72f7782c5de9"]);
   // And the strict instructions, and their repair, are these bytes: the text the owner is shown with a paid request
   // of a strict input, whose fingerprint (modelInputSha256, and the repair template's) changes with any change here.
-  assert.deepEqual([sha(MODEL_PROPOSER_STRICT_INSTRUCTIONS), sha(MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS)], ["49c19904373f1374f3698edbe7f8cd46daaa002e6b841e6696b5dc6f151d50ad", "6708593a771b93145bbc9f72b9242a60a1a5f2edaf020e02148d3913248d6bdc"]);
+  // (They changed with the owner's decision of 5 December 2026 on repair requests; they were 49c19904... and
+  // 6708593a... The new ones are shown to the owner with the paid request before any paid run; no approval of them is
+  // recorded here.)
+  assert.deepEqual([sha(MODEL_PROPOSER_STRICT_INSTRUCTIONS), sha(MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS)], ["b11ae63361739c083128373712326acf194ac548ff5638a99f720c0b0983fc77", "7d160f836fb694bf822c829b1353f905544e4c85c114a18b0ece85104e4126bc"]);
 });
 
 test("a strict input is asked with the strict instructions, first and in its repair, and any other input as before; the journey is sent in neither, and changes neither fingerprint", async () => {
