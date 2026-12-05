@@ -9943,14 +9943,14 @@
           {
             "step": 7,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
           {
             "step": 8,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
@@ -10189,14 +10189,14 @@
           {
             "step": 7,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
           {
             "step": 8,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
@@ -10435,7 +10435,7 @@
           {
             "step": 7,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
@@ -10717,7 +10717,7 @@
           {
             "step": 9,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
@@ -10961,7 +10961,7 @@
           {
             "step": 8,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
@@ -11442,14 +11442,14 @@
           {
             "step": 7,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
           {
             "step": 8,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit"
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)"
             ],
             "recorded": "own-quote-condition"
           },
@@ -16296,7 +16296,7 @@
           {
             "step": 1,
             "problems": [
-              "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit",
+              "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)",
               "the words recorded state no condition: they have no letter, and a figure alone states none"
             ],
             "recorded": "own-quote-condition"

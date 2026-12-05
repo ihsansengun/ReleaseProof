@@ -174,7 +174,7 @@ test("every case of what a person records gets the outcome written for it", () =
  */
 const PRECONDITION_VECTOR_FILES: Record<string, string> = {
   "precondition-bases-v1.json": "ad3c28e0c446a446ea1b6aea515cd229eab77acfa538d7e13dac4044c435c777",
-  "precondition-recorded-v1.json": "082dff5d3cab85f9ae0f7e013977abf3151d6ef1e19cf5fe1f21a140836cee9f",
+  "precondition-recorded-v1.json": "1b9a6604bc32b717f034434391875bdfed9d82ff19eacf44bf87a68fc7d1f5de",
 };
 
 test("the two files of precondition vectors are the bytes that were pinned", () => {

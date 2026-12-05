@@ -798,7 +798,7 @@ export const RECORDED_BASIS_PROBLEMS = Object.freeze({
   namesSee: "a named step is a `see`: a sight fixes no value",
   noWrite: "none of the named steps is a write (an act that expects one write): steps that do nothing in the application fix no value",
   wordsNotInQuote: "the words recorded are not the check's quote at the place given",
-  wordsNotWhole: "the words recorded are not whole words of the quote: they begin or end inside a word, or with a character that is neither a letter nor a digit",
+  wordsNotWhole: "the words recorded are not whole words of the quote: they begin or end inside a word or a character, or with a character that is no part of a word (a letter, a combining mark or a digit)",
   wordsBlank: "the words recorded state no condition: they have no letter, and a figure alone states none",
   wordsAnswer: "the words recorded take in the value the check expects: an answer of the statement is not a starting condition",
   notAfterSetup: "approved-setup-state is recorded only for a value seen after the setup actions: after a write that comes before the check's first `see`, and before the check's first write after it",
