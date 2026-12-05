@@ -351,8 +351,9 @@ is left or unloaded), and the read says nothing. One sent while the page is
 open is held before it is sent: the read ends `uncounted-write`, and the
 journey keeps its record. A beacon sent as the page is left or unloaded goes
 without a ticket and the checkpoint refuses it: the read ends
-`request-not-accounted`, which (by the accounting below) takes the journey's
-verdict too. A write the journey lists in its background is held like any
+`request-not-accounted`. The browser library does not tell of such a request,
+so it cannot be established to be the read's: by the accounting below it
+takes the journey's verdict too. A write the journey lists in its background is held like any
 other: the read's route is asked before the journey's. Requests to other
 hosts are blocked. It closes only
 its own pages, whether it ends or is given up; the journey closes the
@@ -376,10 +377,30 @@ nothing left it is not started and has no record.
 **Accounting.** The read's window starts at the counts the gate found at
 rest and runs to the browser's end; the read is held to it, and its
 `network` is that window. The journey is held to everything counted, less
-the window where the window accounts for itself. A window that does not
-cannot be told to be the read's and not a late request of the journey's: it
-stays on the journey too, which can lose its verdict for it
-(`request-not-accounted`), never gain one.
+the window where the window accounts for itself. A window that does not is
+charged to the read alone (the owner's decision D4, 5 December 2026), the
+journey held to everything less it, only where all three hold
+(`chargedToReadAlone`):
+
+1. the read was started: the gate let it through and it has a record;
+2. nothing in the window can have reached the application unaccounted for:
+   nothing failed on the way, and with its refusals left aside the window
+   accounts for itself, so all that is against it is refusals at the
+   checkpoint, which reach nothing;
+3. every request the checkpoint forwarded or refused in the window is matched,
+   one to one and in memory alone, with a request the browser library told
+   the read's watch a page of the read's started, by method, origin (the
+   target's, or any other), path and whether it had a query. Nothing of the
+   matching is recorded, written or printed.
+
+Anywhere else the window stays on the journey too, which can lose its
+verdict for it (`request-not-accounted`), never gain one. The read is
+Unverified either way. What the library never tells of keeps both
+Unverified: a request sent as a page is left or unloaded, what the browser
+loads ahead, a resend on a used ticket, a socket, and a request of a window
+opened with no tie to its opener. The matching compares what the checkpoint
+keeps, not the query's text, a ticket or a time: two requests alike in all
+it compares are not told apart (`docs/design/READ-AFTER-JOURNEY.md`, Limits).
 
 **Reasons.** Two reasons are added, both unverified and neither able to
 become a verdict: `journey-not-completed` and `journey-state-unknown`. The

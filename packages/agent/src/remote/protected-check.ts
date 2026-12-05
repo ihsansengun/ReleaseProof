@@ -43,8 +43,12 @@
  * against the check too.
  *
  * What it gives back holds numbers and fixed words only. No address, path,
- * header or body of any request is kept, written or printed here: the
- * checkpoint's notes, which hold paths, are not read at all.
+ * header or body of any request is kept, written or printed here. The
+ * checkpoint's notes, which hold paths, are read for one thing alone: where
+ * the window of a check after a journey does not account for itself, they are
+ * matched, in memory, against the requests that check's pages were seen to
+ * start (`chargedToReadAlone`), and what comes of that is yes or no. Nothing
+ * of them is put in a record, written or printed.
  */
 import { X509Certificate } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -52,7 +56,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Browser } from "playwright";
 import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, lookAtPage, type CheckOptions, type CheckRecord, type PageLooked, type UnverifiedReason } from "./check.ts";
-import { CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, openCheckpoint, type Checkpoint, type CheckpointOutcome } from "./checkpoint.ts";
+import { CHECKPOINT_LIMITS, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, openCheckpoint, type Checkpoint, type CheckpointNote, type CheckpointOutcome } from "./checkpoint.ts";
 import { BROWSER_OWN_NAMES, IsolationRefused, launchIsolatedBrowser, type IsolatedBrowser, type IsolationRefusal } from "./isolated.ts";
 
 export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released" | "afterJourney" | "readAfter"> & {
@@ -160,6 +164,9 @@ export type ProtectedCheckRecord = CheckRecord & {
   readonly readAfter?: CheckRecord & { readonly network?: NetworkCounts };
 };
 
+/** What the checkpoint refused, but the browser's own asking after its maker's services: each makes a check say nothing (`notAccounted`). */
+const REFUSED = ["refused-unmarked", "refused-origin", "refused-reused", "refused-upgrade", "refused-malformed"] as const satisfies readonly CheckpointOutcome[];
+
 /**
  * Whether everything the checkpoint counted is accounted for by what the check runner saw. Undefined if so;
  * otherwise the reason the check says nothing.
@@ -177,6 +184,71 @@ export function notAccounted(counts: NetworkCounts, requestsSeen: number): "requ
   if (!Number.isSafeInteger(requestsSeen) || counts.forwarded > requestsSeen || (counts.forwarded === 0 && requestsSeen > 0)) return "request-not-accounted";
   if (counts["upstream-failed"] > 0) return "request-failed";
   return undefined;
+}
+
+/** A request a page of a check after a journey was seen to start, as the runner hands it on (check.ts, `CheckOptions.readAfter`). */
+type StartedByRead = NonNullable<Parameters<NonNullable<CheckOptions["readAfter"]>["recorded"]>[1]>[number];
+
+/**
+ * Whether a read's window, which does not account for itself, is charged to the read alone: the read is held to it
+ * as always, and the journey is held to everything counted less it. The owner's decision D4 of 5 December 2026
+ * (docs/design/READ-AFTER-JOURNEY.md, "Accounting" in d): only where the engine can establish that what is against
+ * the window is the read's, and could not have changed what the application holds. Yes only where all of these
+ * hold; otherwise the window stays on the journey too.
+ *   1. The read was started: the gate let it through, its watch was made, and it has a record (`read.started`).
+ *   2. Nothing in the window can have reached the application unaccounted for. Every count is a whole number, none
+ *      failed on the way, and with its refusals left aside the window accounts for itself by `notAccounted`'s own
+ *      rule (no more forwarded than the read saw, and some where it saw some). What is against it is refusals, and
+ *      a refused request never reached the application.
+ *   3. Each of those refusals is the read's, by what was seen. `notes` are the checkpoint's notes of the window, and
+ *      must be all of them: as many of each outcome (but the browser's own asking) as the window counts. Every
+ *      request forwarded or refused in the window is then matched, one to one, with a request a page of the read's
+ *      was seen to start (`read.seen`): the same method, the same origin (the target's, or, for a note's `other`, any
+ *      other), the same path, and a query on both or on neither. The forwarded take theirs first, so that no request
+ *      seen stands for two. A note the checkpoint did not keep as the request came (its method or path kept as `?`,
+ *      a path as long as one is cut to, a tunnel asked for, which it keeps as `CONNECT` and `/`) matches nothing. Nor
+ *      does a refused socket (`refused-upgrade`) or a request no page makes (`refused-malformed`): neither is ever
+ *      shown to the engine as a request a page started, and the checkpoint may keep `/` for its path, so a match
+ *      could only be a likeness. Nothing is matched by a ticket, a query's text or a time: two requests alike in all
+ *      that is compared are not told apart.
+ * Pure: it reads what it is handed and keeps nothing.
+ */
+export function chargedToReadAlone(window: NetworkCounts, notes: readonly CheckpointNote[], origin: string, read: { readonly started: boolean; readonly requestsSeen: number; readonly seen: readonly StartedByRead[] }): boolean {
+  // 1. The read was started.
+  if (read.started !== true) return false;
+  // 2. Nothing that could have reached the application unaccounted for: every count is a refusal's.
+  for (const outcome of CHECKPOINT_OUTCOMES) if (!Number.isSafeInteger(window[outcome]) || window[outcome] < 0) return false;
+  if (window["upstream-failed"] !== 0) return false;
+  const refusalsAside = Object.fromEntries(CHECKPOINT_OUTCOMES.map((outcome) => [outcome, (REFUSED as readonly string[]).includes(outcome) ? 0 : window[outcome]])) as NetworkCounts;
+  if (notAccounted(refusalsAside, read.requestsSeen) !== undefined) return false;
+  // 3. Each refusal matched, one to one, with a request a page of the read's was seen to start.
+  const dealt = notes.filter((note) => note.outcome !== "refused-browser-own");
+  for (const outcome of CHECKPOINT_OUTCOMES) if (outcome !== "refused-browser-own" && dealt.filter((note) => note.outcome === outcome).length !== window[outcome]) return false;
+  const left = new Map<string, number>();
+  for (const one of read.seen) {
+    const key = keyOf(one.method, one.origin === origin ? origin : "other", one.path, one.query);
+    if (key !== undefined) left.set(key, (left.get(key) ?? 0) + 1);
+  }
+  const matched = (note: CheckpointNote): boolean => {
+    if (note.outcome === "refused-upgrade" || note.outcome === "refused-malformed") return false;
+    const key = keyOf(note.method, note.origin, note.path, note.query);
+    const there = key === undefined ? 0 : (left.get(key) ?? 0);
+    if (there === 0) return false;
+    left.set(key!, there - 1);
+    return true;
+  };
+  return dealt.filter((note) => note.outcome === "forwarded").every(matched) && dealt.filter((note) => (REFUSED as readonly string[]).includes(note.outcome)).every(matched);
+}
+
+/**
+ * What a request is compared by: its method, origin, path and whether it had a query, as the checkpoint keeps
+ * them. Undefined for what is not kept as it came (a method or a path not plain, which the checkpoint keeps as
+ * `?`; a tunnel, which it keeps as `CONNECT` and `/`) or may have been cut (a path as long as the longest the
+ * checkpoint keeps).
+ */
+function keyOf(method: string, origin: string, path: string, query: boolean): string | undefined {
+  if (!/^[A-Z]{1,16}$/.test(method) || method === "CONNECT" || !/^\/[\x21-\x7e]*$/.test(path) || path.length >= CHECKPOINT_LIMITS.path) return undefined;
+  return JSON.stringify([method, origin, path, query === true]);
 }
 
 /**
@@ -269,18 +341,34 @@ function protectedBrowser(baseUrl: string, applicationAuthorities: ProtectedChec
  *     for the journey. Where they do, the read's window starts at them.
  *   - The read is held to its window: what was counted from there to the browser's end. Its record's `network` is
  *     that window, and it loses a verdict where `notAccounted` finds something against it.
- *   - The journey is held to everything counted, LESS the window where the window accounts for itself; where it
- *     does not, a request in it cannot be told to be the read's and not a late one of the journey's, and the window
- *     stays on the journey too. With no window (the gate stopped before its fourth question, or the read was not
- *     started), the journey is held to everything.
- * So a read can never give the journey a verdict, and can take one away; and where the window accounts for itself,
- * the journey's record is what it would be without the read.
+ *   - The journey is held to everything counted, LESS the window where the window accounts for itself.
+ *   - Where it does not, the window is charged to the read alone (the owner's decision D4 of 5 December 2026) only
+ *     where `chargedToReadAlone` finds that it can be: the read was started; nothing in the window was forwarded
+ *     beyond what the read accounts for, and nothing failed on the way, so that all that is against it is refusals,
+ *     which never reached the application; and every request the checkpoint forwarded or refused in the window is
+ *     matched, one to one, with a request a page of the read's was seen to start (its notes of the window, read
+ *     here for that and for nothing else). The journey is then held to everything less the window, and the read,
+ *     to the window, stays Unverified with its reason. Anywhere else the window stays on the journey too: a request
+ *     in it is not known to be the read's, or could have reached the application. What a page sends as it is left
+ *     or unloaded, and what the browser loads ahead for a page, are never seen by the engine: refused in a window,
+ *     they keep both Unverified.
+ *   - With no window (the gate stopped before its fourth question, or the read was not started), the journey is held
+ *     to everything.
+ * So a read can never give the journey a verdict, and can take one away only where what it sent is not known to be
+ * its own or could have reached the application; where the window accounts for itself, or is charged to the read
+ * alone, the journey's record is what it would be without the read.
  */
 export async function carryOutProtectedCheck({ applicationAuthorities, afterJourney, readAfter, ...options }: ProtectedCheckOptions): Promise<ProtectedCheckRecord> {
   const held = protectedBrowser(options.baseUrl, applicationAuthorities);
-  /** With a check after the journey: the counts its window starts at (those the gate found at rest), and its record. */
+  /**
+   * With a check after the journey: the counts its window starts at (those the gate found at rest), the checkpoint's
+   * notes as they were then (only to tell the window's own from them), its record, and the requests its pages were
+   * seen to start, where its watch was made. Held in memory, here, until this returns.
+   */
   let readFrom: NetworkCounts | undefined;
+  let notesBefore: ReadonlySet<CheckpointNote> | undefined;
   let readRecord: CheckRecord | undefined;
+  let readSeen: readonly StartedByRead[] | undefined;
   /** What the runner is handed for a check carried out after the journey. Asked nothing of the journey but how many requests it saw. */
   const reading: CheckOptions["readAfter"] =
     readAfter === undefined || afterJourney !== undefined
@@ -296,9 +384,16 @@ export async function carryOutProtectedCheck({ applicationAuthorities, afterJour
             const counts = await restingCounts(checkpoint);
             if (counts === undefined || notAccounted(counts, journey.requestsSeen) !== undefined) return false;
             readFrom = counts;
+            // The notes as they are now, taken with no wait after the counts: a note made in between would be one the
+            // window's notes lack, and they would not be all of the window's (`chargedToReadAlone`, 3).
+            notesBefore = new Set(checkpoint.notes());
             return true;
           },
-          recorded: (read) => void (readRecord ??= read),
+          recorded: (read, seen) => {
+            if (readRecord !== undefined) return;
+            readRecord = read;
+            readSeen = seen;
+          },
         };
   /** With an inventory after the journey: its pages, read one by one, until the browser is ended and the last of them is counted. */
   let inventory: ReturnType<typeof pagesRead<unknown>> | undefined;
@@ -344,13 +439,25 @@ export async function carryOutProtectedCheck({ applicationAuthorities, afterJour
     const pages = inventory?.end(afterJourney!.paths);
     const counted: NetworkCounts = { ...checkpoint.counts() };
     // A read after the journey: its window runs from the counts the gate found at rest to the browser's end, and
-    // it is held to that. Where nothing is against the window, the journey is not held to it; where something is,
-    // a request in it cannot be told to be the read's and not a late one of the journey's, and it stays on the
-    // journey too. (With no window, the read was not started: everything counted is the journey's.)
+    // it is held to that. Where nothing is against the window, the journey is not held to it. Where something is,
+    // the window is charged to the read alone only where what is against it is refusals, each matched with a
+    // request a page of the read's was seen to start (`chargedToReadAlone`); otherwise a request in it is not known
+    // to be the read's, or could have reached the application, and it stays on the journey too. (With no window,
+    // the read was not started: everything counted is the journey's.)
     const window = readFrom === undefined ? undefined : lessOf(counted, readFrom);
     const windowWhy = window === undefined ? undefined : notAccounted(window, readRecord?.requestsSeen ?? Number.NaN);
-    // The check's counts: all of them, less what each page of an inventory, or the read, accounted for on its own.
-    const network = inventory !== undefined ? lessOf(counted, inventory.accounted()) : window !== undefined && windowWhy === undefined ? lessOf(counted, window) : counted;
+    const readAlone =
+      window !== undefined &&
+      windowWhy !== undefined &&
+      notesBefore !== undefined &&
+      chargedToReadAlone(window, checkpoint.notes().filter((note) => !notesBefore!.has(note)), new URL(options.baseUrl).origin, {
+        started: readRecord !== undefined && readSeen !== undefined,
+        requestsSeen: readRecord?.requestsSeen ?? Number.NaN,
+        seen: readSeen ?? [],
+      });
+    // The check's counts: all of them, less what each page of an inventory, or the read, accounted for on its own
+    // or was charged with alone.
+    const network = inventory !== undefined ? lessOf(counted, inventory.accounted()) : window !== undefined && (windowWhy === undefined || readAlone) ? lessOf(counted, window) : counted;
     if (afterJourney !== undefined) afterJourney.read(pages === undefined ? notOpened : { pages });
     const read = readRecord === undefined ? undefined : window === undefined ? { ...readRecord } : heldTo(readRecord, window, windowWhy);
     return withRead(heldTo(record, network, notAccounted(network, record.requestsSeen)), read);

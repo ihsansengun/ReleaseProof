@@ -21,9 +21,9 @@ import { fileURLToPath } from "node:url";
 import { Binding } from "../src/remote/binding.ts";
 import { BindingV2, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, CHECK_LIMITS, fixtureKey, UNVERIFIED_REASONS } from "../src/remote/check.ts";
-import { certificateFor, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES } from "../src/remote/checkpoint.ts";
+import { certificateFor, CHECKPOINT_LIMITS, CHECKPOINT_MARK_HEADER, CHECKPOINT_OUTCOMES, type CheckpointNote } from "../src/remote/checkpoint.ts";
 import { BROWSER_OWN_NAMES, namespaceCommand } from "../src/remote/isolated.ts";
-import { afterJourneyMs, carryOutProtectedCheck, notAccounted, readAfterMs, type NetworkCounts, type ProtectedCheckOptions, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
+import { afterJourneyMs, carryOutProtectedCheck, chargedToReadAlone, notAccounted, readAfterMs, type NetworkCounts, type ProtectedCheckOptions, type ProtectedCheckRecord } from "../src/remote/protected-check.ts";
 import { afterJourneyInventory, type InventoryPage } from "../src/remote/inventory.ts";
 import { comparedForm, JOURNEY_VALUE_LONGEST, journeyValueTest } from "../src/remote/journey-values.ts";
 import { sha256Hex } from "../src/remote/request.ts";
@@ -226,12 +226,12 @@ const listedOn = (page: InventoryPage) => page.elements.map((element) => (elemen
  * Sends one request the engine never let go straight to the checkpoint of the check under way, as a browser
  * sending something by itself does: it is refused there, and counted. Nothing of it reaches the application.
  */
-const unmarkedToCheckpoint = (baseUrl: string) => {
+const unmarkedToCheckpoint = (baseUrl: string, at = `/${TOKEN}/late`) => {
   const [checkpointDirectory] = readdirSync(ownTemporary).filter((name) => name.startsWith("rp-check-"));
   const host = new URL(baseUrl).host;
   connect(path.join(ownTemporary, checkpointDirectory!, "c.sock"))
     .on("error", () => {})
-    .end(`GET ${baseUrl}/${TOKEN}/late HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    .end(`GET ${baseUrl}${at} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
 };
 
 // ---- in the protected browser --------------------------------------------------
@@ -1390,7 +1390,9 @@ async function pairCarried(extra: PairExtra = {}, how: { runId?: string; read?: 
   }
 }
 /** Sends one request the engine never let go to the checkpoint of the check under way, from the stand-in, as it answers `request`. */
-const unmarkedFrom = (request: IncomingMessage) => unmarkedToCheckpoint(`http://${request.headers.host}`);
+const unmarkedFrom = (request: IncomingMessage, at?: string) => unmarkedToCheckpoint(`http://${request.headers.host}`, at);
+/** What the checkpoint refused, but the browser's own asking after its maker's services. */
+const refusedIn = (counts: NetworkCounts) => (["refused-unmarked", "refused-origin", "refused-reused", "refused-upgrade", "refused-malformed"] as const).reduce((sum, outcome) => sum + counts[outcome], 0);
 
 describe("a check carried out after an approved journey, in the browser the journey ran in", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
   test("the journey makes its one purchase, and the check after it reads in the journey's browser and is verified: each record held to its own counts, and the journey's what it is without it", async () => {
@@ -1542,9 +1544,77 @@ describe("a check carried out after an approved journey, in the browser the jour
     assert.ok(sent);
     assert.deepEqual([read?.outcome, read?.reason, read?.observedValue], ["unverified", "request-not-accounted", undefined], JSON.stringify(read));
     assert.ok(read!.network!["refused-unmarked"] > 0);
-    // What is in the window cannot be told to be the check's and not a late one of the journey's: it is the journey's too.
+    // No page of the check's was seen to start it, so it is not known to be the check's (D4): it is the journey's too.
     assert.deepEqual([journey.outcome, journey.reason, journey.observedValue], ["unverified", "request-not-accounted", undefined], JSON.stringify(journey));
     assert.ok(journey.network!["refused-unmarked"] > 0);
+  });
+
+  // The owner's decision D4 (5 December 2026): a window that does not account for itself is charged to the check
+  // after the journey alone where all that is against it is refusals, which never reached the application, and each
+  // is matched, one to one, with a request a page of that check's was seen to start. Anything else stays on both.
+  test("a request a page of the check after the journey was seen to start, refused at the checkpoint, is charged to that check alone: it says nothing, and the journey keeps its verdict", async () => {
+    // After the purchase the stars page asks for an address of the application's that answers by sending the
+    // browser to another host. The browser tells the engine of the request that follows, from that page, and sends it
+    // through the checkpoint, which refuses it: its origin is not on the list. It reaches neither the application nor
+    // the other host. (Of the requests a page sends that are refused there, this is the one the engine is told of
+    // every time: one let go unmarked as a page is closed is told of about one time in three, and what a page sends
+    // as it is left or unloaded, or the browser loads ahead for it, never. Those are held below and in the pure test.)
+    let reached = 0;
+    const other = createServer((_request, response) => void ((reached += 1), response.writeHead(200).end("x")));
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    try {
+      const away = `http://127.0.0.1:${(other.address() as AddressInfo).port}/away`;
+      const both = await pairCarried({
+        stars: (held) => (held.count > 0 ? `<script>fetch('/${TOKEN}/hop').catch(() => {})</script>` : ""),
+        more: (key, _request, response) => (key === `GET /${TOKEN}/hop` ? (response.writeHead(302, { location: away }).end(), true) : false),
+      });
+      const alone = await pairCarried({}, { read: null });
+      assert.equal(reached, 0, "a request of the check after the journey reached the other host");
+      assert.ok(both.ledger.requests.includes(`GET /${TOKEN}/hop`));
+      // The check after the journey says nothing: its own watch saw the answer send its page elsewhere, and its
+      // window, which holds the refusal, does not account for itself.
+      assert.deepEqual([both.read?.outcome, both.read?.reason, both.read?.observedValue], ["unverified", "redirect-to-other-host", undefined], JSON.stringify(both.read));
+      assert.ok(both.read!.network!["refused-origin"] > 0, JSON.stringify(both.read!.network));
+      assert.equal(notAccounted(both.read!.network!, both.read!.requestsSeen), "request-not-accounted");
+      // The journey is held to everything less the window: it keeps its verdict, and its record is what it is without the check after it.
+      assert.deepEqual([both.journey.outcome, both.journey.reason, both.journey.observedValue], ["verified", undefined, "100"], JSON.stringify(both.journey));
+      assert.deepEqual(butOrdinary(both.journey.network!), NONE);
+      assert.deepEqual(untimed(both.journey), untimed(alone.journey));
+      holdsNothingOfARequest(both.journey, both.baseUrl);
+      holdsNothingOfARequest(both.read as ProtectedCheckRecord, both.baseUrl);
+    } finally {
+      await close(other);
+    }
+  });
+
+  test("a request alike to those the pages of the check after the journey sent, sent to the checkpoint from elsewhere in its window, is matched with none of them: it takes the verdict of both", async () => {
+    // The same method and path as the stars page the check opens, sent as that page is first answered. Every stars
+    // page the check opened went through and is matched with its own request: one request seen stands for one sent.
+    let sent = false;
+    const { journey, read } = await pairCarried({
+      more: (key, request, _response, held) => {
+        if (key === `GET /${TOKEN}/stars` && held.count > 0 && !sent) (sent = true), unmarkedFrom(request, `/${TOKEN}/stars`);
+        return false;
+      },
+    });
+    assert.ok(sent);
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "request-not-accounted"], JSON.stringify(read));
+    assert.ok(read!.network!["refused-unmarked"] > 0 && read!.network!.forwarded > 0);
+    assert.deepEqual([journey.outcome, journey.reason, journey.observedValue], ["unverified", "request-not-accounted", undefined], JSON.stringify(journey));
+  });
+
+  test("a request of the check after the journey that failed on the way keeps both Unverified, refused or not: it reached the application", async () => {
+    let cut = 0;
+    const { journey, read } = await pairCarried({
+      stars: (held) => (held.count > 0 ? `<script>fetch('/${TOKEN}/cut').catch(() => {})</script>` : ""),
+      more: (key, request) => (key === `GET /${TOKEN}/cut` ? ((cut += 1), request.socket.destroy(), true) : false),
+    });
+    assert.ok(cut > 0);
+    assert.equal(read?.outcome, "unverified", JSON.stringify(read));
+    assert.ok(read!.network!["upstream-failed"] > 0, JSON.stringify(read!.network));
+    assert.equal(journey.outcome, "unverified", JSON.stringify(journey));
+    assert.ok(["request-failed", "request-not-accounted"].includes(journey.reason!), journey.reason);
+    assert.ok(journey.network!["upstream-failed"] > 0, JSON.stringify(journey.network));
   });
 
   test("a value the journey's fixture answered that the check after it expects to read: it is not carried out; and an answer whose values cannot all be held leaves the journey's state unknown", async () => {
@@ -1614,6 +1684,15 @@ describe("a check carried out after an approved journey, in the browser the jour
       assert.ok(["uncounted-write", "request-not-accounted", "page-not-at-rest", "leave-script-suppressed", "request-failed"].includes(read!.reason!), read!.reason);
       // The journey keeps its verdict where the window accounts for itself; where it does not, it loses it, never more.
       assert.ok(journey.outcome === "verified" || (journey.outcome === "unverified" && journey.reason === "request-not-accounted"), JSON.stringify(journey));
+      // What a page sends as it is left or unloaded is never told of: the browser library tells the engine of nothing
+      // a page sends once it is being closed (nor does the browser's debugging interface, measured). Refused at the
+      // checkpoint, it cannot be matched with a request a page of the check's was seen to start, so it is not known
+      // to be the check's, and stays on the journey too (D4). Where nothing reached the checkpoint, the window
+      // accounts for itself and the journey keeps its verdict.
+      if (how === "a beacon as it is left" || how === "a beacon on unload") {
+        if (refusedIn(read!.network!) > 0) assert.deepEqual([journey.outcome, journey.reason], ["unverified", "request-not-accounted"], JSON.stringify({ journey, read }));
+        else assert.equal(journey.outcome, "verified", JSON.stringify({ journey, read }));
+      }
     });
   }
 
@@ -2018,6 +2097,85 @@ test("anything refused, anything that failed on the way, and anything forwarded 
   assert.ok((UNVERIFIED_REASONS as readonly string[]).includes("request-not-accounted") && (UNVERIFIED_REASONS as readonly string[]).includes("browser-not-had"));
 });
 
+// The owner's decision D4 of 5 December 2026: a read's window that does not account for itself is charged to the read
+// alone only where the read was started (1), nothing in it can have reached the application unaccounted for (2), and
+// every request the checkpoint forwarded or refused in it is matched, one to one, with one a page of the read's was
+// seen to start (3). Anything else keeps the window on the journey too.
+test("a read's window is charged to the read alone only where the read was started, all that is against it is refusals, and each is matched one to one with a request its pages were seen to start", () => {
+  const target = "http://127.0.0.1:4100";
+  const note = (outcome: CheckpointNote["outcome"], method: string, path: string, more: Partial<CheckpointNote> = {}): CheckpointNote => ({ outcome, method, origin: target, path, query: false, ...more });
+  const seen = (method: string, path: string, more: { origin?: string; query?: boolean } = {}) => ({ method, origin: more.origin ?? target, path, query: more.query ?? false });
+  // The read opened its page, which asked for two more things; one of them was refused (as a request let go unmarked as a page is closed is).
+  const window: NetworkCounts = { ...NONE, forwarded: 2, "refused-unmarked": 1 };
+  const notes = [note("forwarded", "GET", "/p/stars"), note("forwarded", "GET", "/p/data"), note("refused-unmarked", "GET", "/p/tick", { query: true })];
+  const started = { started: true, requestsSeen: 3, seen: [seen("GET", "/p/stars"), seen("GET", "/p/data"), seen("GET", "/p/tick", { query: true })] };
+  assert.equal(notAccounted(window, started.requestsSeen), "request-not-accounted");
+  assert.equal(chargedToReadAlone(window, notes, target, started), true);
+  // The browser's own asking after its maker's services is no request of anybody's here, as for `notAccounted`.
+  assert.equal(chargedToReadAlone({ ...window, "refused-browser-own": 2 }, [...notes, note("refused-browser-own", "CONNECT", "/", { origin: "other" }), note("refused-browser-own", "CONNECT", "/", { origin: "other" })], target, started), true);
+  // A request refused unmarked, for somewhere nobody knows, or on a used ticket is matched the same way. A refused
+  // socket, or a request no page makes, never is: neither is ever shown to the engine as a request a page started.
+  for (const outcome of ["refused-unmarked", "refused-origin", "refused-reused", "refused-upgrade", "refused-malformed"] as const) {
+    const one = { ...NONE, forwarded: 2, [outcome]: 1 };
+    const kept = note(outcome, "GET", "/p/tick", { query: true, ...(outcome === "refused-origin" ? { origin: "other" } : {}) });
+    const was = outcome === "refused-origin" ? [...started.seen.slice(0, 2), seen("GET", "/p/tick", { origin: "http://127.0.0.1:4200", query: true })] : started.seen;
+    assert.equal(chargedToReadAlone(one, [...notes.slice(0, 2), kept], target, { ...started, seen: was }), outcome !== "refused-upgrade" && outcome !== "refused-malformed", outcome);
+  }
+  // A request to another host, kept by the checkpoint as `other`, is matched with one seen to any other origin.
+  const away = [...notes.slice(0, 2), note("refused-origin", "GET", "/away", { origin: "other" })];
+  assert.equal(chargedToReadAlone({ ...NONE, forwarded: 2, "refused-origin": 1 }, away, target, { ...started, seen: [...started.seen.slice(0, 2), seen("GET", "/away", { origin: "http://127.0.0.1:4200" })] }), true);
+  assert.equal(chargedToReadAlone({ ...NONE, forwarded: 2, "refused-origin": 1 }, away, target, { ...started, seen: [...started.seen.slice(0, 2), seen("GET", "/away")] }), false);
+
+  // 1. The read was not started (the gate stopped it, its watch was never made, or it has no record): no.
+  assert.equal(chargedToReadAlone(window, notes, target, { ...started, started: false }), false);
+
+  // 2. Anything that could have reached the application unaccounted for: no, however the rest is matched.
+  // Failed on the way.
+  assert.equal(chargedToReadAlone({ ...window, "upstream-failed": 1 }, [...notes, note("upstream-failed", "GET", "/p/data")], target, started), false);
+  // More forwarded than the read saw (here, more than its record counted, though as many as were seen by the end).
+  assert.equal(chargedToReadAlone(window, notes, target, { ...started, requestsSeen: 1 }), false);
+  // Nothing forwarded where the read saw something.
+  assert.equal(chargedToReadAlone({ ...NONE, "refused-unmarked": 1 }, [notes[2]!], target, started), false);
+  // Counts that are not counts, and a number seen that is none.
+  for (const odd of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+    assert.equal(chargedToReadAlone({ ...window, "refused-unmarked": odd }, notes, target, started), false, String(odd));
+    assert.equal(chargedToReadAlone(window, notes, target, { ...started, requestsSeen: odd }), false, String(odd));
+  }
+
+  // 3. A refusal that no request seen from a page of the read's stands for: no.
+  assert.equal(chargedToReadAlone(window, notes, target, { ...started, seen: started.seen.slice(0, 2) }), false);
+  // One to one: a refusal alike to a request that was forwarded is not matched with the request seen for that one.
+  const twice = [note("forwarded", "GET", "/p/stars"), note("forwarded", "GET", "/p/data"), note("refused-unmarked", "GET", "/p/stars")];
+  assert.equal(chargedToReadAlone(window, twice, target, { ...started, seen: started.seen.slice(0, 2) }), false);
+  assert.equal(chargedToReadAlone(window, twice, target, { ...started, seen: [...started.seen.slice(0, 2), seen("GET", "/p/stars")] }), true);
+  // And a forwarded request that no request seen stands for keeps it there too, whatever the refusals are matched with.
+  assert.equal(chargedToReadAlone(window, notes, target, { ...started, seen: [seen("GET", "/p/stars"), seen("GET", "/p/tick", { query: true }), seen("GET", "/p/tick", { query: true })] }), false);
+  // Compared by method, origin, path, and a query on both or neither.
+  for (const [why, other] of [
+    ["another method", seen("HEAD", "/p/tick", { query: true })],
+    ["another path", seen("GET", "/p/tock", { query: true })],
+    ["no query", seen("GET", "/p/tick")],
+    ["another origin", seen("GET", "/p/tick", { origin: "http://127.0.0.1:4200", query: true })],
+  ] as const) assert.equal(chargedToReadAlone(window, notes, target, { ...started, seen: [...started.seen.slice(0, 2), other] }), false, why);
+  // The notes must be all of the window's: fewer (the checkpoint's notes were full), or more, of an outcome than it counted, and nothing is matched.
+  assert.equal(chargedToReadAlone(window, notes.slice(0, 2), target, started), false);
+  assert.equal(chargedToReadAlone(window, [...notes, note("refused-unmarked", "GET", "/p/tick", { query: true })], target, { ...started, seen: [...started.seen, seen("GET", "/p/tick", { query: true })] }), false);
+  assert.equal(chargedToReadAlone(window, [notes[0]!, notes[2]!], target, started), false);
+  // What the checkpoint did not keep as it came matches nothing, whatever was seen: a method or a path kept as `?`,
+  // a path that may have been cut, and a tunnel to somewhere nobody knows (kept as CONNECT, with no path).
+  const long = `/${"a".repeat(CHECKPOINT_LIMITS.path - 1)}`;
+  for (const [why, kept, was] of [
+    ["a method not kept", note("refused-unmarked", "?", "/p/tick", { query: true }), seen("?", "/p/tick", { query: true })],
+    ["a path not kept", note("refused-unmarked", "GET", "?"), seen("GET", "?")],
+    ["a path that may have been cut", note("refused-unmarked", "GET", long), seen("GET", long)],
+    ["a tunnel", note("refused-origin", "CONNECT", "/", { origin: "other" }), seen("CONNECT", "/", { origin: "https://elsewhere.example" })],
+  ] as const) {
+    const outcome = kept.outcome as "refused-unmarked" | "refused-origin";
+    assert.equal(chargedToReadAlone({ ...NONE, forwarded: 2, [outcome]: 1 }, [...notes.slice(0, 2), kept], target, { ...started, seen: [...started.seen.slice(0, 2), was] }), false, why);
+  }
+  assert.equal(long.length, CHECKPOINT_LIMITS.path);
+});
+
 test("a check after a journey is given what is left once the journey is over, less what the gate and the endings may take, and never more than its own limit; with nothing left, nothing", () => {
   // The closing checks and a grace, the wait for the counts to rest, and three graces.
   const most = CHECK_LIMITS.restMs + CHECK_LIMITS.graceMs + 10_000 + 3 * CHECK_LIMITS.graceMs;
@@ -2060,8 +2218,9 @@ test("the protected check is called in one place, for the approved checks of a r
   assert.equal(exported.length, [...text.matchAll(/^export\b/gm)].length, "every export is one this test can name");
   // (And what the page inventory is handed: pages opened to be looked at, behind the same checkpoint, with no check carried out. Held below to its one caller.)
   // (And how long the pages of an inventory after a journey may take, from what is left: arithmetic, for its test.
-  // And, since stage 2 of docs/design/READ-AFTER-JOURNEY.md, how long a check after a journey may take: the same.)
-  assert.deepEqual(exported, ["NetworkCounts", "ProtectedCheckOptions", "ProtectedCheckRecord", "ProtectedPage", "ProtectedRefusal", "afterJourneyMs", "carryOutProtectedCheck", "notAccounted", "readAfterMs", "readPagesProtected"]);
+  // And, since stage 2 of docs/design/READ-AFTER-JOURNEY.md, how long a check after a journey may take: the same.
+  // And, since the owner's decision D4, whether a read's window is charged to the read alone: pure, for its test.)
+  assert.deepEqual(exported, ["NetworkCounts", "ProtectedCheckOptions", "ProtectedCheckRecord", "ProtectedPage", "ProtectedRefusal", "afterJourneyMs", "carryOutProtectedCheck", "chargedToReadAlone", "notAccounted", "readAfterMs", "readPagesProtected"]);
   const refers = new RegExp(`protected-check|\\b(?:${exported.join("|")})\\b`);
   let files = 0;
   for (const file of await readdir(root, { recursive: true })) {
@@ -2131,6 +2290,19 @@ test("the protected check is called in one place, for the approved checks of a r
   assert.ok(files > 20);
   // It gives back a record and nothing else: it writes no file of its own and says nothing aloud.
   assert.doesNotMatch(text, /console\.|writeFile|appendFile|createWriteStream|process\.std(out|err)/);
-  // And it does not read the checkpoint's notes, which hold paths.
-  assert.doesNotMatch(text, /\.notes\(/);
+  // And it reads the checkpoint's notes, which hold paths, in these two places and nowhere else, since the owner's
+  // decision D4: as they are when a read's window starts, only to tell the window's own from them, and the window's
+  // own when the browser is ended, handed straight to the one function that matches them with what the read's pages
+  // were seen to start, which answers yes or no. (Until D4 it read none: this held that.)
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.deepEqual(code.split("\n").map((line) => line.trim()).filter((line) => /\bnotes|\.notes\(/.test(line)), [
+    "export function chargedToReadAlone(window: NetworkCounts, notes: readonly CheckpointNote[], origin: string, read: { readonly started: boolean; readonly requestsSeen: number; readonly seen: readonly StartedByRead[] }): boolean {",
+    'const dealt = notes.filter((note) => note.outcome !== "refused-browser-own");',
+    "let notesBefore: ReadonlySet<CheckpointNote> | undefined;",
+    "notesBefore = new Set(checkpoint.notes());",
+    "notesBefore !== undefined &&",
+    "chargedToReadAlone(window, checkpoint.notes().filter((note) => !notesBefore!.has(note)), new URL(options.baseUrl).origin, {",
+  ]);
+  // And what that function gives back is yes or no: nothing of a note leaves it.
+  assert.match(code, /export function chargedToReadAlone\([^)]*\): boolean \{/);
 });

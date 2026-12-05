@@ -282,11 +282,34 @@ the journey is found only once the browser is ended, after the reads: see "Accou
   more than its own limit (`defaultLimitMs`). A read with nothing left is not started: it has no record, and is
   unverified as not carried out. A check after the journey is given the time it would have been given without reads.
 - **Accounting.** The read's window starts at the gate, at the counts the gate found at rest (item 4 of c), as
-  `pagesRead(checkpoint, counts)` starts an inventory's (`remote/protected-check.ts:258`, `:347`), and runs to the
-  browser's end; the read is held to it, as an inventory page is. The journey is held, as with an inventory today, to
-  everything counted less what the read's window accounted for. A window that is not accounted for stays on the
-  journey too, because a request in it cannot be told to be the read's and not a late one of the journey's: the
-  journey can become Unverified for it, never verified or failed (the owner section says so to the owner).
+  `pagesRead(checkpoint, counts)` starts an inventory's (`remote/protected-check.ts`), and runs to the browser's
+  end; the read is held to it, as an inventory page is. The journey is held, as with an inventory today, to
+  everything counted less the read's window where the window accounts for itself. Where it does not, the owner's
+  decision D4 (5 December 2026, the owner section) applies: the window is charged to the read alone, and the journey
+  held to everything less it, only where the engine establishes that all that is against the window is the read's
+  and never reached the application (`chargedToReadAlone`). All three must hold:
+  1. **The read was started.** The gate let it through, its watch was made, and it has a record.
+  2. **Nothing in the window can have reached the application unaccounted for.** No request failed on the way
+     (`upstream-failed` is 0), and with its refusals left aside the window accounts for itself by `notAccounted`'s
+     own rule: no more forwarded than the read saw, and some where it saw some. So all that is against the window is
+     refusals at the checkpoint, and a refused request never reached the application: it cannot have changed the
+     state the journey's readings recorded. Anything forwarded beyond what the read accounts for, or failed on the
+     way, could have.
+  3. **Each refusal is the read's, by what was seen.** The checkpoint's notes of the window, all of them (as many of
+     each outcome, the browser's own asking after its maker's services aside, as it counted; its notes stop at
+     2,000), are matched one to one with the requests the read's own watch was told of, by the browser library,
+     from a page of the read's. The gate found no page of the journey's left, so every page there is then is the
+     read's or one a page of the read's opened. A note and a request match where they have the same method, the
+     same origin (the target's, or, for a note's `other`, any other), the same path, and a query on both or neither.
+     The forwarded take theirs first, so that no request seen stands for two. A note the checkpoint did not keep as
+     the request came (a method or path kept as `?`, a path as long as it cuts one to, a tunnel kept as `CONNECT`
+     and `/`), a refused socket (`refused-upgrade`) and a request no page makes (`refused-malformed`) match nothing.
+     The notes and the requests seen are compared in memory, in the protected check; what comes of it is yes or
+     no, and nothing of either is put in a record, written or printed.
+
+  Anywhere else the window stays on the journey too: the journey becomes Unverified for it, never verified or
+  failed. Either way the read is Unverified with its reason, and nothing unapproved reaches the application. What
+  the engine is never told of, and so cannot charge to the read alone, is in Limits.
 - **One read per journey in a set, refused otherwise (e, rule 5).** This is a refusal that fails closed, and it holds
   whatever the owner says in D3: D3 can only relax it later. If it is relaxed so that reads share the journey's
   context, these would hold as well: reads carried out one after another, by id; each window from the counts found
@@ -565,21 +588,22 @@ one read per journey is refused from stage 1.
 - **The spending approval for the changed model input.** The instructions change (h), so `modelInputSha256` changes.
   The request is printed again, and the owner approves the exact request, approval file and command before any paid
   run; an approval of the earlier input does not stand for it.
-- **D4: may a read's unaccounted requests take away the journey's verdict?** As built (stage 2), a read's network
-  window that is not accounted for stays on its journey too: it can turn the journey's Failed, or Verified, into
-  Unverified. It never turns an Unverified into a verdict, nor one verdict into the other. This is the existing rule
-  for every check (everything sent in its browser context is accounted for, or it says nothing), kept as "Preserve all
-  existing ... evidence restrictions" asks. Its consequence: a model-drafted read whose page sends a beacon as it is
-  left or unloaded (a common analytics pattern) ends `request-not-accounted`, and the owner's approved journey loses
-  its verdict with it (the review of stage 2 showed this). The alternative: charge the read's window to the read
-  alone. Before the read begins, the gate (c, items 2 and 4) has found the journey's counts at rest and accounted
-  for, and no page left in its context: the closing asks for the list of pages again until none is left, a window a
-  page opened meanwhile included (a single pass over the list could miss one; the review of stage 2 staged it). With
-  no page left nothing of the journey runs, so what is sent after that is the read's. Either way the read itself is
-  Unverified, and nothing unapproved reaches the application; the question is only whether the journey is
-  Unverified too. The choice is whether an unapproved suggestion, once approved as a read, can lower the verdict of
-  an approved journey. Recommended: charge the read alone, once the owner agrees, since the journey's own evidence was
-  complete before the read began. Until then the existing rule stays.
+- **D4: may a read's unaccounted requests take away the journey's verdict?** Decided 5 December 2026, approved with
+  a safeguard: "Attribute unaccounted requests to the read alone when the engine can reliably establish that they
+  belong to the read and cannot invalidate the journey's evidence. If attribution is uncertain, or the request could
+  invalidate the journey's evidence, keep both affected results Unverified. Do not weaken network accounting or
+  evidence requirements." Built as d ("Accounting") sets out: the read's window is charged to the read alone only
+  where the read was started, all that is against the window is refusals at the checkpoint (nothing forwarded beyond
+  what the read accounts for, nothing failed on the way), and every request the checkpoint forwarded or refused in
+  the window is matched, one to one, with a request a page of the read's was seen to start. Anywhere else the window
+  stays on the journey too, as stage 2 built it for every case. Nothing of the network accounting or the evidence
+  rules is changed: the read is held to its window as before, and the journey to everything less a window only where
+  the window accounts for itself or is the read's by those three. What it does not reach, stated plainly: the case
+  that raised the question, a read's page that sends a beacon as it is left or unloaded, still takes the journey's
+  verdict. The engine is never told of such a request (Limits), so it cannot be established to be the read's. (Before
+  the decision, as built in stage 2: a window not accounted for always stayed on the journey too. Its history: the
+  review of stage 2 showed the beacon case; the gate's finding no page of the journey's left, by asking for the list
+  of pages again until none is left, was the reason given for charging the read alone.)
 - **For information: a read without its journey refuses the run.** Where a signed set holds a read and not its
   journey at the named hash, the whole statement is refused before the run is claimed (e), and no check of that
   snapshot is carried out. That differs from the literal "report the check as Unverified with the reason", which is
@@ -594,7 +618,27 @@ one read per journey is refused from stage 1.
   every check and inventory.
 - A read shares its journey's context: what the journey left in the browser is what the read sees.
 - The read's window begins at the counts the gate found at rest (a second with nothing counted). A request a page of
-  the journey sends later than that falls in the read's window: it makes the read and the journey Unverified.
+  the journey sends later than that falls in the read's window: no page of the read's was seen to start it, so it
+  makes the read and the journey Unverified.
+- A window that does not account for itself is charged to the read alone (D4) only for what the engine is told a
+  page of the read's started. Measured with this browser and browser library, it is never told of: what a page sends
+  as it is left or unloaded (a beacon or a `keepalive` request on `pagehide`, `unload` or `visibilitychange`; nor
+  does the browser's debugging interface tell of it); what the browser loads ahead for a page (speculation rules); a
+  request the browser sends a second time by itself on a used ticket (after an answer that asks for a password, or
+  one that says the request timed out); a socket (a WebSocket's tunnel is refused as `CONNECT`); and a request of a
+  window opened with no tie to its opener (`noopener`), whose page the library does not give. A request let go
+  unmarked as a page is closed is told of about one time in three. Refused in a read's window, each of these keeps
+  both the read and the journey Unverified. So a read whose page sends a beacon as it is left (the case that raised
+  D4) still takes the journey's verdict. What is told of every time is a request a page starts while it is open,
+  such as the one an answer sends on to another host, which the checkpoint refuses.
+- The matching of D4 compares what the checkpoint keeps of a request: its method, its origin (the target's, or
+  `other`), its path without the query, and whether it had a query. It does not compare the query's text, a ticket
+  or a time, and two requests alike in all it compares are not told apart. A refusal is charged to the read where
+  the read's pages were seen to start at least as many requests alike to it as the checkpoint forwarded and refused
+  alike in the window; a request seen that never reached the checkpoint (one given up before it was sent) can then
+  stand for an unseen one alike to it. In the window nothing else is known to send to the target's address: no page
+  of the journey's is left, and the checkpoint's socket is the engine's alone. A refused request reaches nothing,
+  whoever sent it.
 - The test of the journey's fixture values against the read's (c, item 5) inherits the lenient "made" rule of
   `holdsValue`: only a number standing by itself counts, so a value such as "129pts" is not flagged. The journey's
   literals are held to the stricter "written" rule (b, rule 4).

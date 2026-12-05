@@ -604,15 +604,28 @@ export type CheckOptions = {
    *     is the read's reason.
    *   - Then the read is carried out in the journey's context, with a watch of its own made after the journey's,
    *     and is held to the journey's evidence rules too. It never closes the context: only its own pages.
-   * Its record, whatever it came to, is handed to `recorded`, once, before this returns the journey's.
+   * Its record, whatever it came to, is handed to `recorded`, once, before this returns the journey's. With it, where
+   * the gate let the read through and the read's watch was made, `seen`: every request a page of the read's was
+   * seen to start (`StartedByRead`). It is the list itself, which goes on taking what the browser tells of late
+   * until the browser is ended. It is for the accounting of the read's window and for nothing else: held in
+   * memory, never written, printed or put in a record.
    */
   readonly readAfter?: {
     readonly binding: Binding | BindingV2;
     readonly limitMs: () => number | undefined;
     readonly countsAtRest: (journey: CheckRecord) => Promise<boolean>;
-    readonly recorded: (read: CheckRecord) => void;
+    readonly recorded: (read: CheckRecord, seen?: readonly StartedByRead[]) => void;
   };
 };
+
+/**
+ * A request a page of a check carried out after a journey was seen to start, as the browser library told of it,
+ * from that page: its method, the origin it was for, its path without the query, and whether it had a query
+ * (`search` not empty), never the query itself or anything else of it. A request whose page cannot be told (one
+ * for a window opened with no tie to its opener, or for no page at all) is not one. Only the gate's having found
+ * no page of the journey's left makes every page there is then the read's or one a page of the read's opened.
+ */
+type StartedByRead = { readonly method: string; readonly origin: string; readonly path: string; readonly query: boolean };
 
 /**
  * The context of an approved journey, handed by the gate to the check carried out after it, with what of the
@@ -620,8 +633,12 @@ export type CheckOptions = {
  * many reads its pages gave up. Never handed out of this file.
  */
 type JourneyOpened = { readonly context: BrowserContext; readonly blockedOtherHost: boolean; readonly readsGivenUp: number };
-/** What the check carried out after a journey is handed in place of a browser: the journey, and the gate. */
-type InJourney = { readonly journey: BindingV2 | undefined; readonly gate: (read: BindingV2) => Promise<JourneyOpened | UnverifiedReason> };
+/**
+ * What the check carried out after a journey is handed in place of a browser: the journey, and the gate; and
+ * `watched`, told once the check's own watch is made (after the gate let it through) of the list that watch keeps of
+ * the requests the check's pages were seen to start.
+ */
+type InJourney = { readonly journey: BindingV2 | undefined; readonly gate: (read: BindingV2) => Promise<JourneyOpened | UnverifiedReason>; readonly watched?: (seen: readonly StartedByRead[]) => void };
 
 /** Ends a check as unverified. Thrown inside, never out of `carryOutCheck`. */
 class Stop extends Error {
@@ -875,8 +892,12 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
       inTime();
       context = opened.context;
     }
-    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1), () => void (progress.readsGivenUp += 1));
+    // After a journey, the requests the check's own pages are seen to start are kept, for the accounting of its window
+    // alone (`CheckOptions.readAfter`); for any other check, nothing of them is.
+    const startedHere: StartedByRead[] | undefined = opened === undefined ? undefined : [];
+    const watch = await watchRequests(context, origin, binding, options.released, () => void (progress.requestsSeen += 1), () => void (progress.readsGivenUp += 1), startedHere);
     watching = watch;
+    if (startedHere !== undefined) inJourney?.watched?.(startedHere);
 
     /** Stops the check if anything has gone wrong anywhere in it so far. */
     const sound = () => {
@@ -1198,11 +1219,14 @@ async function readAfterJourney(options: CheckOptions, inJourney: InJourney | un
     // unverified, as not carried out), and nothing is waited for.
     const limitMs = readAfter.limitMs();
     if (limitMs === undefined || !Number.isFinite(limitMs) || !(limitMs > 0)) return;
+    // The requests the read's pages were seen to start: there is such a list only once the gate has let the read
+    // through and its watch is made.
+    let seen: readonly StartedByRead[] | undefined;
     const read = await carriedOut(
       { browser: NO_BROWSER, released, baseUrl: options.baseUrl, runId: options.runId, binding: readAfter.binding, criteria: options.criteria, limitMs },
-      { journey: journey.binding, gate: (read) => gateAfter(journey, read, readAfter.countsAtRest) },
+      { journey: journey.binding, gate: (read) => gateAfter(journey, read, readAfter.countsAtRest), watched: (list) => void (seen ??= list) },
     );
-    readAfter.recorded(read);
+    readAfter.recorded(read, seen);
   } catch {
     // What threw here has no record: the read is unverified, as not carried out.
   }
@@ -1602,8 +1626,14 @@ type Watch = {
  * the target that is not a plain read is a write: counted for the `act` under
  * way if there is one, something gone wrong if there is none, and passed over
  * only if the binding lists it as background.
+ *
+ * With `startedBy` (a check carried out after a journey, and nothing else), every request the browser tells of
+ * from a page that was not in the context when the watch was made is added to it, as `StartedByRead` says: to the
+ * target or not, let go, held or blocked. Nothing else is done with it here.
  */
-async function watchRequests(context: BrowserContext, origin: string, binding: Pick<Binding, "background" | "tolerated">, released: CheckOptions["released"], seen: () => void, givenUp: () => void): Promise<Watch> {
+async function watchRequests(context: BrowserContext, origin: string, binding: Pick<Binding, "background" | "tolerated">, released: CheckOptions["released"], seen: () => void, givenUp: () => void, startedBy?: StartedByRead[]): Promise<Watch> {
+  /** The pages there were when the watch was made (after a journey, none: the gate found none left). */
+  const pagesBefore = new Set(context.pages());
   let window: ActWindow | undefined;
   const writes = new Map<Request, Written>();
   const watch: Watch = {
@@ -1755,6 +1785,20 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
     const sender = pageOf(request);
     if (url && sender && watch.closing.has(sender) && !watch.behindTickets && !listed(binding.background, method, url)) watch.wrong ??= "page-not-at-rest";
   });
+  // A request a page of this check's own was seen to start: as `StartedByRead` says, and nothing more of it.
+  if (startedBy !== undefined) {
+    context.on("request", (request) => {
+      const page = pageOf(request);
+      if (page === undefined || pagesBefore.has(page)) return;
+      try {
+        const url = new URL(request.url());
+        if (url.protocol !== "http:" && url.protocol !== "https:") return;
+        startedBy.push({ method: request.method(), origin: url.origin, path: url.pathname, query: url.search !== "" });
+      } catch {
+        // Not an address: no request of the kind kept.
+      }
+    });
+  }
   context.on("response", (response) => {
     const request = response.request();
     const url = toTarget(request);
