@@ -1,8 +1,8 @@
 # Design: a read after an approved journey (Option F)
 
 Status: **design, revised after two independent reviews. Stage 1 (j) is built with this document, stage 2 (the
-runner) after it, and stage 3 (drafting, with the owner's decision D1 of 5 December 2026) after that; stage 4 is
-not.** Trusted verdicts stay disabled: every result says
+runner) after it, and stage 3 (drafting, with the owner's decision D1 of 5 December 2026) after that; stage 4, in the
+dashboard, is merged there (dashboard #63).** Trusted verdicts stay disabled: every result says
 `verdictsTrusted: false`, and nothing here changes that. Each stage below is its own pull request, reviewed
 independently. The points that are the owner's are in the last section but one; the stages that do not depend on
 them can go ahead.
@@ -834,8 +834,9 @@ that refusal.
 - A place is compared as written (b). A pair that names one element two ways (a path with and without a trailing
   "/", a role and name and a test id) is not seen to share it: a read could then repeat the journey's comparison, or
   the journey see the read's place after its write. The first counts one comparison twice; the second can only make
-  the read Unverified, never verified or failed on its own account. Neither is trusted; the dashboard is to show both
-  readings' places side by side when it asks for the association (stage 4).
+  the read Unverified, never verified or failed on its own account. Neither is trusted; the dashboard shows both
+  readings' places side by side when it asks for the association (stage 4, dashboard #63:
+  `src/lib/bindings/after-journey.ts`).
 - A draft that breaks a rule of a read and its journey is not handed back (h), so a model that chose wrongly is not
   told: the read it might have drafted instead is not drafted in that run. The draft and the reasons are in the set
   file; the command's output gives only a count of what was not kept, and the dashboard does not read `rejected`, so
