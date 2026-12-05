@@ -894,7 +894,10 @@ test("drafting imports the engine's rules and nothing that opens a browser, sign
   assert.deepEqual(reached.filter((file) => file.startsWith("execute")), [path.join("execute", "capture.ts"), path.join("execute", "kept.ts")]);
   assert.ok(reached.includes(path.join("remote", "binding-v2.ts")) && reached.length < 24, reached.join(", "));
   assert.deepEqual([...outside].sort(), ["node:crypto", "node:fs", "node:fs/promises", "node:path", "playwright", "zod"]);
-  assert.equal((code.match(/checkProblems|criteriaProblems/g) ?? []).length, 4);
+  // Named in three lines, two names in each: the import; the rules asked of each draft (`screened`); and, since the
+  // follow-ups to stage 3, the same two asked of the approved journey given with an inventory (`journeyProblems`),
+  // which is held to the same two sets of rules as a draft. (It was 4 before that third line.)
+  assert.equal((code.match(/checkProblems|criteriaProblems/g) ?? []).length, 6);
   // It reads no file, asks no address and no setting of the machine, runs nothing it is handed, and says nothing aloud.
   assert.doesNotMatch(code, /console\.|process\.|writeFile|readFile|appendFile|createWriteStream|\bfetch\(|XMLHttpRequest|WebSocket|node:(?:http|https|net|tls|dgram|dns|child_process|fs)|\beval\(|new Function|Date\.now|Math\.random/);
   assert.doesNotMatch(code, /playwright|chromium|anthropic|api[_-]?key/i);
@@ -1277,6 +1280,40 @@ test("the journey given must be the one the inventory was taken after, and one a
   assert.equal(asked, 0);
   // None of the words names the journey, its hash or anything of the inventory.
   for (const words of Object.values(JOURNEY_REFUSALS)) assert.ok(!String(typeof words === "function" ? words("x") : words).includes(journey.id));
+});
+
+test("the journey given is held to the runner's two sets of rules as a draft is: one the format's rules take and the runner's refuse is refused before a proposer is asked, in the engine's words; a sound one is still taken", async () => {
+  let asked = 0;
+  const counting: Proposer = { kind: "fixture", label: "counts", paid: false, propose: () => ((asked += 1), Promise.resolve({ proposals: [readOf(3, "stars-after", "stars")], notProposed: [] })) };
+  const BUY_AT = 3;
+  const cases: [string, (binding: Raw) => void, string][] = [
+    // The rules about a journey (`checkProblems`): its last sight, the count after the purchase, taken away, so the
+    // purchase has no witness; or a step that types the value it expects to read.
+    ["a write with no witness", (binding) => (binding.steps as Raw[]).pop(), "a write has no witness: no reading other than the observation's is seen before it with one value and after it with another"],
+    ["it types its own value", (binding) => (binding.steps as Raw[]).splice(BUY_AT + 1, 0, { kind: "fill", path: "/buy", locator: { by: "testid", value: "note" }, value: { from: "literal", text: "100" } }), "a step types a value that the check expects to read"],
+    // The rules that need the criteria text (`criteriaProblems`): its expected value is not the number written at its place.
+    ["its expected value not the number at its place", (binding) => ((binding.expected as Raw).value = "101"), "its expected value is not the number written at its place in the quote"],
+  ];
+  for (const [what, change, problem] of cases) {
+    const { journey, input } = afterApproved(change);
+    // The rules of the format, which an approval screen asks, take it as sealed: only the runner's refuse it.
+    assert.deepEqual(FORMAT_2.problems(journey, READ_LINES), [], what);
+    assert.deepEqual(checkProblems(journey), problem.startsWith("its expected value") ? [] : [problem], what);
+    const refused = await draftChecks(input, counting);
+    assert.ok("refused" in refused, what);
+    assert.deepEqual(refused.problems, [JOURNEY_REFUSALS.notTaken(problem)], what);
+    assert.deepEqual(draftInputProblems(input), [JOURNEY_REFUSALS.notTaken(problem)], what);
+    // The words hold nothing of the journey's own: not its id, nor its binding's hash.
+    for (const word of [journey.id, bindingV2Sha256(journey)]) assert.ok(!JSON.stringify(refused).includes(word), what);
+  }
+  // No proposer was asked for any of them.
+  assert.equal(asked, 0);
+  // The sound journey is taken as before, and a read is drafted after it.
+  const { journey, input } = afterApproved();
+  assert.deepEqual([FORMAT_2.problems(journey, READ_LINES), checkProblems(journey), draftInputProblems(input)], [[], [], []]);
+  const set = await drafted(input, counting);
+  assert.equal(asked, 1);
+  assert.deepEqual(set.proposals.map((one) => [(one.binding as { id: string }).id, one.binding.after]), [["stars-after", { bindingId: journey.id, bindingSha256: bindingV2Sha256(journey) }]]);
 });
 
 test("the proposer is never handed the journey, and nothing it says chooses one; a model is held to what the stricter filter shows of pages read signed in", async () => {

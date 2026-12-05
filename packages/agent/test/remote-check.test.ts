@@ -1859,12 +1859,14 @@ test("the runner is called by one part of the engine and by no run directly, and
     // (And what counts the approved checks of a run, which reads the runner's records: a tripwire of its own holds who uses that.)
     // (And what carries the approved checks of a run out, which names the runner's record and asks it how long a
     // check may take, and calls nothing else of it: held below. Its tests name the record too.)
-    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && !file.endsWith(path.join("draft", "propose.ts")) && !file.endsWith("draft-checks.test.ts") && !file.endsWith(path.join("remote", "check-rules.ts")) && !file.endsWith(path.join("remote", "approval-kit.ts")) && !file.endsWith("remote-approval-kit.test.ts") && !file.endsWith("remote-binding.test.ts") && !file.endsWith("remote-read-after-journey.test.ts") && !file.endsWith(path.join("vectors", "read-after-journey-cases.ts")) && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
+    if (file !== runner && !file.endsWith(path.join("remote", "approved-run.ts")) && !file.endsWith("remote-run-approved.test.ts") && !file.endsWith(path.join("remote", "approved-verdict.ts")) && !file.endsWith("remote-approved-verdict.test.ts") && !file.endsWith("remote-check.test.ts") && !file.endsWith("remote-check-drawing.test.ts") && !file.endsWith(path.join("remote", "protected-check.ts")) && !file.endsWith("remote-protected-check.test.ts") && !file.endsWith("remote-binding-v2.test.ts") && !file.endsWith(path.join("remote", "inventory.ts")) && !file.endsWith("remote-inventory.test.ts") && !file.endsWith("remote-inventory-pages.test.ts") && !file.endsWith(path.join("draft", "propose.ts")) && !file.endsWith("draft-checks.test.ts") && !file.endsWith(path.join("remote", "check-rules.ts")) && !file.endsWith(path.join("remote", "approval-kit.ts")) && !file.endsWith("remote-approval-kit.test.ts") && !file.endsWith("remote-binding.test.ts") && path.relative(root, file) !== path.join("packages", "agent", "test", "remote-read-after-journey.test.ts") && path.relative(root, file) !== path.join("packages", "agent", "test", "vectors", "read-after-journey-cases.ts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-protected", "run.mts") && path.relative(root, file) !== path.join("eval", "demonstrations", "shop-approved", "run.mts")) assert.doesNotMatch(text, refers, `${path.relative(root, file)} refers to the check runner`);
     if (file.startsWith(src)) assert.doesNotMatch(text, /verdictsTrusted\s*[:=]\s*true/, `${path.relative(root, file)} writes a trusted result`);
   }
   // The test of a check carried out after a journey, and the cases of its vectors, name one rule of the runner's,
   // `checkProblems`, and take it from the rules' own file, to hold that the runner's rules take a read with no `see`
-  // of its own (D1): each names nothing else of the runner's, and takes nothing from the runner itself.
+  // of its own (the owner's decision D1 of 5 December 2026): each names nothing else of the runner's, and takes
+  // nothing from the runner itself. (Each is let off above by its exact path from the root, as the two files of
+  // eval/ are, and not by how its name ends: a new file whose name merely ends the same way is held like any other.)
   for (const [relative, line] of [
     [path.join("test", "remote-read-after-journey.test.ts"), 'import { checkProblems, pairProblems } from "../src/remote/check-rules.ts";'],
     [path.join("test", "vectors", "read-after-journey-cases.ts"), 'import { checkProblems, pairProblems } from "../../src/remote/check-rules.ts";'],
@@ -1917,11 +1919,16 @@ test("the runner is called by one part of the engine and by no run directly, and
   // a binding and the criteria text alone and need no browser. It asks them of a suggestion before it keeps it,
   // so that nothing is suggested that the runner would refuse outright. It does not call the runner, opens no
   // page and has no browser to hand anything: every line of its code that names anything of the runner's is here.
-  // (Its test names the two, to hold the same line.)
+  // (Its test names the two, to hold the same lines.)
   const drafting = (await readFile(path.join(src, "draft", "propose.ts"), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(drafting.split("\n").map((line) => line.trim()).filter((line) => refers.test(line)), [
     'import { checkProblems, criteriaProblems } from "../remote/check.ts";',
     "const whenCarriedOut = [...criteriaProblems(whole, criteria), ...checkProblems(whole)];",
+    // (Since the follow-ups to stage 3 of docs/design/READ-AFTER-JOURNEY.md, the approved journey given with an
+    // inventory (--journey) is held to the same two sets of rules as a draft, before anything is drafted after it: a
+    // journey the runner would refuse is never carried out, and a read after it could only end Unverified. The same
+    // two rules, asked of a binding and the text alone; nothing else of the runner's is named.)
+    "const refused = format.length > 0 ? format : [...criteriaProblems(journey, input.criteria.text), ...checkProblems(journey)];",
   ]);
   assert.doesNotMatch(drafting, /carryOutCheck|lookAtPage|playwright|chromium|Browser\b|newContext|newPage|\.goto\(|launch/);
   // What carries the approved checks of a run out takes two things of the runner's and no more: the type of its
