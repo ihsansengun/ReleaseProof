@@ -1830,6 +1830,46 @@ describe("a check carried out after an approved journey, in the browser the jour
   });
 });
 
+// ---- a check after the journey that sees nothing of its own (stage 3, the owner's decision D1) --------------------
+
+/**
+ * The pair's check after the journey with no `see` of its own: it opens the stars page and reads the stars, and
+ * nothing else. Its conditions are the journey's (the owner's decision D1, 5 December 2026), so the runner is to
+ * carry it out on the gate alone, as it carries out one that sees something of its own.
+ */
+const seesNothingAfter = () => pairHere().readOf((binding) => void (binding.steps = [{ kind: "open", path: `/${TOKEN}/stars` }]));
+
+describe("a check carried out after an approved journey that sees nothing of its own (D1)", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
+  test("a check after the journey that sees nothing of its own, on the correct application: the journey is verified, and the check after it is verified with its value, read in the journey's browser", async () => {
+    const read = seesNothingAfter();
+    assert.deepEqual(read.steps, [{ kind: "open", path: `/${TOKEN}/stars` }]);
+    const { journey, read: record, readAsked, ledger } = await pairCarried({}, { read });
+    assert.deepEqual([journey.outcome, journey.observedValue], ["verified", "100"], JSON.stringify(journey));
+    assert.deepEqual([record?.outcome, record?.reason, record?.observedValue, record?.bindingId], ["verified", undefined, "129", "pair-read"], JSON.stringify(record));
+    // It read the stars after the purchase, in the journey's browser (one without its cookie is asked to sign in),
+    // called no fixture and wrote nothing: one fixture call and one purchase, the journey's.
+    assert.ok(readAsked.length >= 1);
+    assert.deepEqual([ledger.keys.length, ledger.requests.filter((request) => request.startsWith("POST ")).length], [1, 2]);
+    assert.ok(record!.network);
+    assert.deepEqual(butOrdinary(record!.network), NONE);
+  });
+
+  test("a check after the journey that sees nothing of its own, where the application shows another value for its element after the journey: it is failed, with the value observed", async () => {
+    const { journey, read: record } = await pairCarried({ purchase: (held) => void ((held.balance += 100), (held.count += 1), (held.stars = 130)) }, { read: seesNothingAfter() });
+    assert.deepEqual([journey.outcome, journey.observedValue], ["verified", "100"], JSON.stringify(journey));
+    assert.deepEqual([record?.outcome, record?.reason, record?.observedValue], ["failed", undefined, "130"], JSON.stringify(record));
+  });
+
+  test("a check after the journey that sees nothing of its own, after a journey that did not do every step: it is not carried out, and nothing of it is asked", async () => {
+    // The purchase does not count: the journey's last step does not see what it is to see.
+    const { journey, read: record, readAsked } = await pairCarried({ purchase: (held) => void ((held.balance += 100), (held.stars = 129)) }, { read: seesNothingAfter() });
+    assert.deepEqual([journey.outcome, journey.reason], ["unverified", "condition-not-met"], JSON.stringify(journey));
+    assert.ok(journey.stepsDone < pairHere().journey.steps.length);
+    assert.deepEqual([record?.outcome, record?.reason, record?.requestsSeen], ["unverified", "journey-not-completed", 0], JSON.stringify(record));
+    assert.deepEqual(readAsked, []);
+  });
+});
+
 // ---- where no such browser can be had ------------------------------------------
 
 describe("where the protected browser cannot be had, the check says nothing and asks nothing", () => {

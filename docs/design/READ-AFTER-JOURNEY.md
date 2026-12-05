@@ -303,10 +303,13 @@ the journey is found only once the browser is ended, after the reads: see "Accou
   browser's end; the read is held to it, as an inventory page is. The journey is held, as with an inventory today, to
   everything counted less what the read's window accounted for. A window that is not accounted for stays on the
   journey too, because a request in it cannot be told to be the read's and not a late one of the journey's: the
-  journey can become Unverified for it, never verified or failed (the owner section says so to the owner).
+  journey can become Unverified for it, never verified or failed. The owner decided D4 on 5 December 2026 (the owner
+  section): a request may be charged to the read alone where the engine can reliably establish that it is the read's
+  and cannot invalidate the journey's evidence. That is not built in stage 3; until it is, this rule stands.
 - **One read per journey in a set, refused otherwise (e, rule 5).** This is a refusal that fails closed, and it holds
-  whatever the owner says in D3: D3 can only relax it later. (The owner decided D3 on 5 December 2026: keep the
-  refusal.) If it is relaxed so that reads share the journey's
+  whatever the owner says in D3: D3 can only relax it later. (The owner decided D3 on 5 December 2026: no shared
+  browser state between independent reads for now, so the refusal stays; grouping reads after a shared journey is a
+  future optimisation, RPAI-49.) If it is relaxed so that reads share the journey's
   context, these would hold as well: reads carried out one after another, by id; each window from the counts found
   at rest before it to the moment, after its pages are closed, when the counts have rested again (the last to the
   browser's end); a read's outcome never stops the next, but its ending does if it leaves the context not known to
@@ -424,7 +427,7 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
   are unchanged, byte for byte. The change changes the `modelInputSha256` (and the repair template's fingerprint) of
   every strict input, so the request is printed again (`--print-model-input`) for the owner's spending approval; an
   approval of the earlier request does not stand for it. `--journey` is not taken with `--print-model-input` or
-  `--print-approval-request`.
+  `--print-approval-request`. They are made on top of the corrected instructions (ReleaseProof #127).
 - The `rules` proposer is unchanged: its drafts take another line's figure and keep waiting.
 
 ## i. The demonstration on the synthetic shop
@@ -585,10 +588,15 @@ that refusal.
   come from another line or from the proposer, and wait for a person. Stages 1 and 2 are built either way, on the
   rule as it stood; stage 3's proposals of reads with no `see` of their own waited on the answer, and so did the
   demonstration (i).
-- **D3. Whether reads after one journey may share browser state.** **Decided by the owner on 5 December 2026: keep
-  the refusal** ("Do not share browser state between independent reads for now"): option (3) below, as built since
-  stage 1. The question as it was put: The engine refuses a set in which two reads name
-  one journey (e, rule 5), whatever D3 says: that fails closed, and D3 can only relax it later. Three ways: (1) share:
+- **D3. Whether reads after one journey may share browser state.** **Decided by the owner on 5 December 2026:** "Do
+  not share browser state between independent reads for now. Each read should have independently established state,
+  using fresh synthetic data where necessary. Record grouping compatible read-only checks after a shared journey as a
+  future execution-efficiency optimisation under RPAI-11." So the refusal of two reads of one journey in a set (e,
+  rule 5) stays, as built since stage 1: option (3) below. Each read rests on the state its own journey establishes in
+  the run, with the fresh synthetic customer that journey's fixture makes for that run. The grouping of compatible
+  read-only checks after a shared journey is recorded as a future execution-efficiency optimisation under RPAI-11, as
+  RPAI-49; nothing here builds it. The question as it was put: The engine refuses a set in which two reads name one
+  journey (e, rule 5), whatever D3 says: that fails closed, and D3 can only relax it later. Three ways: (1) share:
   reads carried one after another in the journey's context, as d sets out; what one read leaves in the browser is
   there for the next, and one given up or not at rest makes the later ones Unverified. (2) A copy each: every read in
   a new context of the same isolated browser, made from the journey's stored state (cookies and local storage, and
@@ -609,10 +617,14 @@ that refusal.
 - **The spending approval for the changed model input.** The instructions change (h), so `modelInputSha256` changes.
   The request is printed again, and the owner approves the exact request, approval file and command before any paid
   run; an approval of the earlier input does not stand for it.
-- **D4: may a read's unaccounted requests take away the journey's verdict?** **Decided by the owner (5 December
-  2026); to be built separately, in a pull request of its own, not in stage 3.** Until it is built, the rule as built
-  in stage 2 stays. The question as it was put: As built (stage 2), a read's network
-  window that is not accounted for stays on its journey too: it can turn the journey's Failed, or Verified, into
+- **D4: may a read's unaccounted requests take away the journey's verdict?** **Decided by the owner on 5 December
+  2026:** "Approved with a safeguard. Attribute unaccounted requests to the read alone when the engine can reliably
+  establish that they belong to the read and cannot invalidate the journey's evidence. If attribution is uncertain, or
+  the request could invalidate the journey's evidence, keep both affected results Unverified. Do not weaken network
+  accounting or evidence requirements." **It is not built in stage 3**; it is to be built in a pull request of its
+  own. Until it is, the existing rule stands: a window that does not account for itself stays on the journey too, so
+  the journey can become Unverified for it (d, Accounting). The question as it was put: As built (stage 2), a read's
+  network window that is not accounted for stays on its journey too: it can turn the journey's Failed, or Verified, into
   Unverified. It never turns an Unverified into a verdict, nor one verdict into the other. This is the existing rule
   for every check (everything sent in its browser context is accounted for, or it says nothing), kept as "Preserve all
   existing ... evidence restrictions" asks. Its consequence: a model-drafted read whose page sends a beacon as it is
