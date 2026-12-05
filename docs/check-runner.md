@@ -318,8 +318,10 @@ journey expected or whether it saw it.
 3. The journey's own scheduled final readings settled, whatever their value:
    the last two both found a value, the same one, the hold reading taken
    after them (step 5 above) found it again, and the record does not say
-   `not-drawn-in-time`. [0, 100, 100] and [0, 50, 50] are both settled;
-   [100, 100, none] is not, nor is [0, 100, 100] held as 50.
+   `not-drawn-in-time`. A hold that was started and stopped before it read
+   twice is not settled either: it records only its reason. [0, 100, 100]
+   and [0, 50, 50] are both settled; [100, 100, none] is not, nor is
+   [0, 100, 100] held as 50, nor a hold that found no value.
 4. What the checkpoint counted came to rest (`JOURNEY_QUIET.mostMs`) and
    accounts for the journey (`notAccounted` finds nothing).
 5. No value the journey used (every string and number of its fixture's

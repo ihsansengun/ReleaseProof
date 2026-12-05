@@ -209,8 +209,10 @@ these hold, asked in this order:
    the last two found none, it is not settled, even with two equal values before it: the element may have gone. The
    hold after the scheduled readings (at least three, `settling.readings`) is taken only on the way to a verdict
    (`carryOutCheck`, after the scheduled readings), and so only for some expected values; where it was taken, each of
-   its readings must have found the last scheduled value too, or the readings did not settle. Asking it where it was
-   taken can only keep the read from being carried out. Today's verdict rules (verified needs the last two or more
+   its readings must have found the last scheduled value too, or the readings did not settle. A hold that stops
+   before it has read twice (its first reading finds no value, or the page stops it) records only its reason, not a
+   reading; the runner tells the gate a hold was started (`holdStarted`), and a started hold without both its
+   readings is not settled either. Asking it where it was taken can only keep the read from being carried out. Today's verdict rules (verified needs the last two or more
    readings equal to the expected value, failed needs every reading the same other value) would let [0, 100, 100]
    with 100 expected through and stop [0, 50, 50]; this rule treats them alike (`readingsSettled`).
 4. **The counts at rest and accounted for**, as for the inventory today: what the checkpoint counted comes to rest

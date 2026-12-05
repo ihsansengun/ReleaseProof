@@ -1814,6 +1814,12 @@ test("a journey's final readings settled: the last two scheduled both found a va
   assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "0"), at(2, "100"), at(3, "100"), at(4, "100"), at(5, "50")]), 3), false);
   assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "0"), at(2, "100"), at(3, "100"), at(4, "50"), at(5, "50")]), 3), false);
   assert.equal(readingsSettled(journeyRecord("element-missing", [at(1, "0"), at(2, "100"), at(3, "100"), at(4, "100"), wrong(5, "element-missing")]), 3), false);
+  // A hold that was started and stopped before it read twice records only its reason: not settled. Where no hold
+  // was started (the journey was on no way to a verdict), the scheduled readings decide alone.
+  assert.equal(readingsSettled(journeyRecord("element-not-displayed", [at(1, "100"), at(2, "100"), at(3, "100")]), 3, true), false);
+  assert.equal(readingsSettled(journeyRecord("element-missing", [at(1, "0"), at(2, "100"), at(3, "100"), at(4, "100")]), 3, true), false);
+  assert.equal(readingsSettled(journeyRecord(undefined, [at(1, "0"), at(2, "100"), at(3, "100"), at(4, "100"), at(5, "100")]), 3, true), true);
+  assert.equal(readingsSettled(journeyRecord("element-not-displayed", [at(1, "100"), at(2, "100"), at(3, "100")]), 3, false), true);
   // Not drawn in time: as the record's reason, or at any reading, the hold's included.
   assert.equal(readingsSettled(journeyRecord("not-drawn-in-time", [at(1, "0"), at(2, "100"), at(3, "100")]), 3), false);
   assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "not-drawn-in-time"), at(3, "100"), at(4, "100")]), 4), false);

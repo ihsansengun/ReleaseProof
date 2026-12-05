@@ -689,7 +689,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
    * gate as after any other journey (it did none of its steps), and is never carried out.
    */
   const early = async (made: CheckRecord, journey?: BindingV2): Promise<CheckRecord> => {
-    await readAfterJourney(options, inJourney, { binding: journey, made, givenUp: false, closedAtRest: false });
+    await readAfterJourney(options, inJourney, { binding: journey, made, givenUp: false, closedAtRest: false, holdStarted: false });
     return made;
   };
   // The shape first, by the version the binding says it is of: nothing reads a field of what is not whole. What
@@ -824,6 +824,12 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
    * running. Asked by the gate of a check after this journey, which runs them again where they did not pass here.
    */
   let closedAtRest = false;
+  /**
+   * Whether the hold after the final readings was started. A hold that stops before it has read twice (its first
+   * reading finds no value, or the page stops it) leaves no reading of its own in the record, only its reason; the
+   * gate of a check after this journey asks this, so that such a hold is not taken for a settled one.
+   */
+  let holdStarted = false;
   const body = async (): Promise<CheckRecord> => {
   try {
     // A language or a time zone that is not one: found before anything is asked of the application.
@@ -1039,6 +1045,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
       // is held on its page for the whole approved time: a verdict is the same value there at the start and the end.
       const afterMs = Math.floor(now() - began);
       const settleMs = binding.settling.within * 1_000;
+      holdStarted = true;
       const held: [string, string | UnverifiedReason] =
         drawMs === undefined
           ? await readHeld(context, watch, origin, binding.observation, settleMs, deadline)
@@ -1133,7 +1140,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
     // The one check carried out after this journey, where one is handed (`readAfter`): held to the gate, and
     // carried out in this context if the gate lets it through. Whatever comes of it is not the journey's: its
     // record is made, and is what is returned.
-    await readAfterJourney(options, inJourney, { binding: asJourney, made, givenUp, closedAtRest, ...(context === undefined || watching === undefined ? {} : { left: { context, watch: watching, valuesAll: journeyValuesAll, values: journeyValues, readsGivenUp: () => progress.readsGivenUp } }) });
+    await readAfterJourney(options, inJourney, { binding: asJourney, made, givenUp, closedAtRest, holdStarted, ...(context === undefined || watching === undefined ? {} : { left: { context, watch: watching, valuesAll: journeyValuesAll, values: journeyValues, readsGivenUp: () => progress.readsGivenUp } }) });
     return made;
   } finally {
     clearTimeout(timer);
@@ -1156,6 +1163,8 @@ type JourneyLeft = {
   readonly givenUp: boolean;
   /** Whether the closing checks passed in the journey's body. */
   readonly closedAtRest: boolean;
+  /** Whether the journey's hold after its final readings was started (see `readingsSettled`). */
+  readonly holdStarted: boolean;
   /**
    * Where the journey had a context: it, the journey's watch, the values it used (every value of its fixture's
    * answer and every text it typed, and whether those could all be held), and how many reads its pages have given
@@ -1219,7 +1228,7 @@ async function gateAfter(journey: JourneyLeft, read: BindingV2, countsAtRest: (j
   if (journey.givenUp || left === undefined || !recordLeftAtRest(made)) return "journey-state-unknown";
   if (!journey.closedAtRest && !(await restAgain(left.context, left.watch))) return "journey-state-unknown";
   // 3. Its own final readings settled, whatever their value.
-  if (!readingsSettled(made, binding.settling.readings)) return "journey-state-unknown";
+  if (!readingsSettled(made, binding.settling.readings, journey.holdStarted)) return "journey-state-unknown";
   // 4. What was counted of the browser's requests came to rest, and accounts for the journey: the caller's to ask.
   if (!(await countsAtRest(made).catch(() => false))) return "journey-state-unknown";
   // 5. No value the journey used is one the check expects to read. Values that could not all be held: not known.
@@ -1269,16 +1278,20 @@ export function recordLeftAtRest(made: CheckRecord): boolean {
  * `readings` of them), the last two both found a value, and the same one; where the hold after them was taken (only
  * on the way to a verdict), each of its readings found that value too; and its record does not say a value was not
  * drawn in time, as its reason or at any reading. Two equal values before a reading that found none are not
- * settled: the element may have gone; nor is a value the hold found moving. Asking the hold only where it was taken
- * can only keep a check after the journey from being carried out, never let one through. Pure: it reads the record
- * and nothing else. Exported for its tests only.
+ * settled: the element may have gone; nor is a value the hold found moving. A hold that was started (`holdStarted`)
+ * and has not both its readings in the record stopped before it read twice, and is not settled either: a hold that
+ * stops records only its reason. Asking the hold only where it was taken can only keep a check after the journey
+ * from being carried out, never let one through. Pure: it reads the record, and whether a hold was started, and
+ * nothing else. Exported for its tests only.
  */
-export function readingsSettled(made: CheckRecord, readings: number): boolean {
+export function readingsSettled(made: CheckRecord, readings: number, holdStarted = false): boolean {
   if (made.reason === "not-drawn-in-time" || made.finalReadings.some((reading) => reading.problem === "not-drawn-in-time")) return false;
   const scheduled = made.finalReadings.slice(0, readings);
   const [before, last] = [scheduled[readings - 2], scheduled[readings - 1]];
   if (!(readings >= 2 && scheduled.length === readings && before?.value !== undefined && last?.value !== undefined && before.value === last.value)) return false;
-  return made.finalReadings.slice(readings).every((reading) => reading.value === last.value);
+  const hold = made.finalReadings.slice(readings);
+  if (holdStarted && hold.length < 2) return false;
+  return hold.every((reading) => reading.value === last.value);
 }
 
 /**

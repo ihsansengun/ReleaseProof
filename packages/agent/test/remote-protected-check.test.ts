@@ -1693,15 +1693,29 @@ describe("a check carried out after an approved journey, in the browser the jour
     assert.deepEqual(readAsked, []);
   });
 
+  // Two windows the journey's last step opens, which the engine never reads (a page it is reading is left to read:
+  // windows opened from it as it is read can keep it from being read on a slow machine, as CI showed in the review
+  // of the second stage). The first, as it is closed, tells the second, which is then still open.
+  const windowsWaiting = (start: string) => ({
+    account: (held: PairLedger) => (held.since === 1 ? `<script>window.open('/${TOKEN}/w1')</script>` : ""),
+    waiting: (key: string, html: (body: string) => void): boolean => {
+      if (key === `GET /${TOKEN}/w1`) return html(`<p>w1</p><script>window.open('/${TOKEN}/w2'); addEventListener('pagehide', () => localStorage.setItem('go', String(Date.now())))</script>`), true;
+      if (key === `GET /${TOKEN}/w2`) return html(`<p>w2</p><script>addEventListener('storage', (e) => { if (e.key === 'go') { ${start} } })</script>`), true;
+      return false;
+    },
+  });
+
   // A page's script runs until the page is closed, and may open a window while the others are being closed: the
   // closing asks for the list of pages again until none is left, so no page of the journey's is open when the check
   // after it begins (staged in the review of the second stage: before, such a window stayed open and kept sending).
   test("a window a journey's page opens while the journey's pages are being closed is closed too: none is open when the check after it begins", async () => {
     const at: Record<string, number> = {};
+    const waiting = windowsWaiting(`for (let k = 0; k < 6; k++) window.open('/${TOKEN}/pop?k=' + k)`);
     const { journey, read } = await pairCarried({
-      account: (held) => (held.since === 5 ? `<script>for (let k = 0; k < 6; k++) window.open('/${TOKEN}/pop?k=' + k)</script>` : ""),
+      account: waiting.account,
       more: (key, request, response) => {
         const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(`<html><body>${body}</body></html>`);
+        if (waiting.waiting(key, html)) return true;
         if (key === `GET /${TOKEN}/pop`) {
           const last = (request.url ?? "").endsWith("k=5");
           return html(`<p>pop</p>${last ? `<script>const t = setInterval(() => { if (window.opener === null || window.opener.closed) { clearInterval(t); setTimeout(() => window.open('/${TOKEN}/pop2'), 700); } }, 25)</script>` : ""}`), true;
@@ -1718,19 +1732,31 @@ describe("a check carried out after an approved journey, in the browser the jour
     assert.deepEqual([read?.outcome, read?.observedValue], ["verified", "129"], JSON.stringify({ read, at }));
   });
 
+  // A hold that stops before it has read twice records only its reason, not a reading: the journey's own value was
+  // not shown where it was held, so its readings are not settled, and the check after it is not carried out
+  // (staged in the review of the second stage: before, the gate found nothing wrong in such a record).
+  test("a journey whose hold finds no value has not settled: the check after it is not carried out", async () => {
+    const { journey, read, readAsked } = await pairCarried({ balance: (held) => (held.since === 5 ? undefined : String(held.balance)) });
+    assert.equal(journey.outcome, "unverified", JSON.stringify(journey));
+    assert.equal(journey.finalReadings.length, 3, JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+    assert.deepEqual(readAsked, []);
+  });
+
   // The closing is bounded: windows that keep opening windows while the pages are being closed are chased for
   // `CHECK_LIMITS.restMs` at most, not for the rest of the journey's time, and the journey says why it stopped
   // (staged in the review of the second stage: before the bound, it took its whole limit and said `time-ran-out`).
   test("windows that keep opening windows while a journey's pages are being closed leave it not at rest within the closing's own bound, not at its limit", async () => {
     const at: Record<string, number> = {};
     const chain = `<script>setTimeout(() => window.open('/${TOKEN}/chain'), 100)</script>`;
+    const waiting = windowsWaiting(`setTimeout(() => window.open('/${TOKEN}/chain'), 100)`);
     const began = Date.now();
     const { journey, read, readAsked } = await pairCarried({
-      account: (held) => (held.since === 5 ? `<script>window.open('/${TOKEN}/first')</script>` : ""),
+      account: waiting.account,
       more: (key, _request, response) => {
         const html = (body: string) => response.writeHead(200, { "content-type": "text/html" }).end(`<html><body>${body}</body></html>`);
-        // The first window waits for the journey's last page to be closed, and then starts the chain.
-        if (key === `GET /${TOKEN}/first`) return html(`<p>first</p><script>const t = setInterval(() => { if (window.opener === null || window.opener.closed) { clearInterval(t); setTimeout(() => window.open('/${TOKEN}/chain'), 100); } }, 25)</script>`), true;
+        // The chain starts once the first waiting window is closed, while the journey's pages are being closed.
+        if (waiting.waiting(key, html)) return true;
         if (key === `GET /${TOKEN}/chain`) return (at.chain = (at.chain ?? 0) + 1), html(`<p>chain</p>${chain}`), true;
         return false;
       },
