@@ -1765,6 +1765,12 @@ describe("a check carried out after an approved journey, in the browser the jour
     const took = Date.now() - began;
     assert.ok((at.chain ?? 0) > 1, JSON.stringify(at));
     assert.deepEqual([journey.outcome, journey.reason], ["unverified", "page-not-at-rest"], JSON.stringify(journey));
+    // It did every step, took its three final readings and held the last for the approved time, each with a value:
+    // its not being at rest is the closing's, not a step's, a reading's or the hold's, which could each stop with the
+    // same reason. (On ReleaseProof#131 a step's stop was element-not-displayed, which the reason above holds.)
+    assert.equal(journey.stepsDone, 6, JSON.stringify(journey));
+    assert.equal(journey.finalReadings.length, 5, JSON.stringify(journey));
+    assert.ok(journey.finalReadings.every((reading) => reading.problem === undefined && reading.value !== undefined), JSON.stringify(journey));
     assert.ok(took < 90_000, `the journey and its check took ${took} ms`);
     assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
     assert.deepEqual(readAsked, []);
@@ -1831,7 +1837,7 @@ describe("a check carried out after an approved journey, in the browser the jour
   });
 });
 
-// ---- a check after the journey that sees nothing of its own (stage 3, the owner's decision D1) --------------------
+// ---- a check after the journey that sees nothing of its own (stage 3, the owner's decision D1 of 5 December 2026) ---
 
 /**
  * The pair's check after the journey with no `see` of its own: it opens the stars page and reads the stars, and
@@ -1840,7 +1846,7 @@ describe("a check carried out after an approved journey, in the browser the jour
  */
 const seesNothingAfter = () => pairHere().readOf((binding) => void (binding.steps = [{ kind: "open", path: `/${TOKEN}/stars` }]));
 
-describe("a check carried out after an approved journey that sees nothing of its own (D1)", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
+describe("a check carried out after an approved journey that sees nothing of its own (D1 of 5 December 2026)", { skip: can ? false : "this machine does not let such a browser be made; see the tests of the refusal" }, () => {
   test("a check after the journey that sees nothing of its own, on the correct application: the journey is verified, and the check after it is verified with its value, read in the journey's browser", async () => {
     const read = seesNothingAfter();
     assert.deepEqual(read.steps, [{ kind: "open", path: `/${TOKEN}/stars` }]);

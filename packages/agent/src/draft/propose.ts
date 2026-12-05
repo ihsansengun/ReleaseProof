@@ -682,8 +682,9 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   if (quoted === undefined) return rejected([WHY.noLine]);
   if (!quoted.standing.ok) return rejected([WHY.lineRefused]);
   // With the approved journey the pages were read after: a draft that only opens pages and reads is a check carried
-  // out after that journey. Its conditions are the journey's: it is not asked for one of its own (D1). What a
-  // proposer says has no part in this: its reply has no field for it, and the journey is never handed to it.
+  // out after that journey. Its conditions are the journey's: it is not asked for one of its own (D1 of 5 December
+  // 2026). What a proposer says has no part in this: its reply has no field for it, and the journey is never handed
+  // to it.
   const after = proposal.setup.kind === "fresh-browser" && proposal.steps.every((step) => step.kind === "open" || step.kind === "see") ? context.journey : undefined;
 
   const reasons: string[] = [];
@@ -913,7 +914,9 @@ function journeySha256(journey: BindingV2): string {
  * What is wrong with the approved journey given with an inventory, besides its shape: it is the check the inventory
  * names, by id and hash; and it could have a check carried out after it at all, by the rules of a set (one revision,
  * no `after` of its own, a fixture, a write after its first `see`) and the engine's own (its text renders as it was
- * approved, with this criteria text). What decides it alone decides it for every draft, so it is asked once, here.
+ * approved, with this criteria text; and the two sets of rules the runner holds a check to before it carries it
+ * out, as `screened` asks them of each draft). What decides it alone decides it for every draft, so it is asked
+ * once, here.
  */
 function journeyProblems(journey: BindingV2, input: Pick<DraftInput, "criteria" | "inventory">): string[] {
   const taken = input.inventory.afterJourney;
@@ -927,9 +930,12 @@ function journeyProblems(journey: BindingV2, input: Pick<DraftInput, "criteria" 
   if (firstSee === -1 || !journey.steps.some((step, index) => index > firstSee && step.kind === "act" && step.expects.write === "one")) problems.push(JOURNEY_REFUSALS.noWrite);
   if (problems.length > 0) return problems;
   try {
-    return FORMAT_2.problems(journey, input.criteria.text)
-      .slice(0, 5)
-      .map((problem) => JOURNEY_REFUSALS.notTaken(problem));
+    const format = FORMAT_2.problems(journey, input.criteria.text);
+    // Then, in the sequence `screened` asks them of a draft, the runner's two sets of rules. A journey the runner
+    // refuses is never carried out, and a read after it could only end Unverified (its journey not completed): so
+    // nothing is drafted after it, and no model is asked for it.
+    const refused = format.length > 0 ? format : [...criteriaProblems(journey, input.criteria.text), ...checkProblems(journey)];
+    return refused.slice(0, 5).map((problem) => JOURNEY_REFUSALS.notTaken(problem));
   } catch {
     return [JOURNEY_REFUSALS.notTaken(NOT_SCREENED)];
   }
@@ -1034,7 +1040,8 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DRAFT_LIMITS.mostAnswerMs)) return { refused: "input-not-accepted", problems: [`the time a proposer is waited for must be a whole number of milliseconds, from 1 to ${DRAFT_LIMITS.mostAnswerMs}`] };
   const waited = (timeoutMs as number | undefined) ?? DRAFT_LIMITS.answerMs;
 
-  // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (D1).
+  // A model names only elements it could be shown: of pages read signed in, those the stricter filter shows (the
+  // strict view, D1 of 4 December 2026).
   const words = criteriaWords(read.input.criteria.text);
   const idWords: ReadonlySet<string> = new Set(read.input.testIdWords ?? []);
   const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownElement(element, words, idWords);

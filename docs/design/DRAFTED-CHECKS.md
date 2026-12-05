@@ -362,8 +362,9 @@ other. It is asked only under an **approval file the owner wrote**
 
 A set drafted so says `proposer.paid: true`. It is still only suggestions.
 
-**What a model is shown of pages read signed in (the owner's decision D1,
-4 December 2026).** An inventory taken after an approved check's journey
+**What a model is shown of pages read signed in: the strict view (the
+owner's decision D1 of 4 December 2026; not D1 of 5 December 2026 in
+READ-AFTER-JOURNEY.md, that a journey can be a read's condition).** An inventory taken after an approved check's journey
 (`afterJourney`) was read in that journey's signed-in browser. The owner
 approved sending such an inventory of synthetic pages to the model, subject
 to the final approval of the spending, through a stricter filter only:
@@ -408,16 +409,52 @@ below), the system text of a strict input is instructions of its own
 (`MODEL_PROPOSER_STRICT_INSTRUCTIONS`, and its repair): such pages were read
 after an approved journey, in its browser; a check that only opens pages and
 reads is carried out after that journey, and needs no `see` of its own; if
-it has one, its value is one its own line states, and it is not of the
-element the journey's check reads; a check that types or presses is a
-journey of its own and waits for a person; the journey's own check is not to
-be repeated. The model is not shown the journey and chooses none. The
-sentences of the other instructions that ask every check to see a value
-first, or invite a journey before the read, are not in them. The
-instructions for every other input are unchanged, byte for byte. So the
-`modelInputSha256` of a strict input, and its repair template's
-fingerprint, changed with them: an approval of the earlier request does not
-stand for it, and `--print-model-input` prints the new one.
+it has one, its value is one its own line states; a check that types or
+presses is a journey of its own and waits for a person. The model is not
+shown the journey and chooses none. They say so plainly of the journey's own
+check: the model is not told which element it reads or which value it
+expects; the engine refuses a check that reads that element, or sees it or
+that value, as it refuses one that breaks any other rule of a check and its
+journey; and the one repair names the rule broken, in fixed words. They say
+when `no-condition-value` is the reason, where a check that only opens and
+reads needs no condition: never for such a check (whether the journey brings
+about the state its line's value holds under is for its approver to affirm),
+but for a line whose value holds only under a condition that a check's own
+steps would have to bring about, by typing or pressing, where the line
+states no other number for that check to see. The sentences of the other
+instructions that ask every check to see a value first, or invite a journey
+before the read, are not in them. The instructions for every other input are
+unchanged, byte for byte. So the `modelInputSha256` of a strict input, and
+its repair template's fingerprint, changed with them (and again with the
+follow-ups to stage 3, which reworded the two places above): an approval of
+an earlier request does not stand for it, and `--print-model-input` prints
+the new one. A test pins the SHA-256 of the strict instructions and of their
+repair (`test/model-proposer.test.ts`), as it pins the others.
+
+The journey's content is never in what a model is sent, nor in the
+fingerprints of its requests that an approval binds (`modelInputSha256`,
+`modelRepairTemplateSha256`): the first request and the repair's template are
+the same bytes whether the journey is given (`--journey`) or not, and nothing
+of its binding (its id, its hash, its steps, its conditions, its observation
+or its expected value) is in either. What the model is shown is the
+inventory of pages read after it, through the strict view, as above. (The
+inventory's hash, which an approval binds, and the draft input's hash,
+`inputSha256`, each cover the journey's id and its binding's hash; neither
+hash is sent.)
+
+The one part of a repair request the engine builds after the first reply
+(the drafts it did not keep, each with its id, its line and the engine's
+reasons) can reflect the journey. The words are fixed, but a reason read
+against the draft it is given for confirms or rules out a guess: the
+journey's observation element, the elements it sees before and after its
+write, the values its own conditions expect among the numbers the criteria
+text states, its expected value, a number it types (even one in neither the
+criteria text nor the inventory, because the pair rules are asked of drafts
+that see a value of the model's own), whether a guessed id is the journey's,
+and whether a journey was given at all. READ-AFTER-JOURNEY.md, h, gives the
+probe and the bounds. Whether to accept this before a paid run, or to close
+the part that judges the model's own values, is put to the owner with the
+paid request.
 
 A path in the reply that is not a page key stands for no page, so a guessed
 path is never confirmed by the reasons the repair hands back.
@@ -443,7 +480,12 @@ taken after. Nothing is drafted unless its id and `bindingV2Sha256` are the
 ones the inventory records (`afterJourney`), it is of the criteria revision
 drafted for, and a check can be carried out after it (it has no `after` of
 its own, a fixture of its own and a write after its first `see`, and the
-engine's rules take it with that criteria text). It is never handed to a
+engine's rules take it with that criteria text: the rules of format 2, and,
+since the follow-ups to stage 3, the two sets of rules the runner holds a
+check to before it carries it out, `criteriaProblems` and `checkProblems`,
+as each draft is held to them). A journey the runner would refuse is never
+carried out, and a read after it could only end Unverified: nothing is
+drafted after it, and no model is asked. It is never handed to a
 proposer or sent to a model, and a paid approval does not name it: the
 inventory's hash, which an approval binds, covers its id and hash. It is in
 the input's hash (`inputSha256`), and the set says it was given

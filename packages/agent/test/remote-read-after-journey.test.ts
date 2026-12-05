@@ -421,6 +421,31 @@ test("a read that sees nothing of its own is taken by every rule of the engine, 
   assert.ok(bindingV2Problems(readWith((binding) => ((binding.steps = OPEN_ONLY), ((binding.after as Raw).bindingId = binding.id)))).includes(AFTER_REFUSALS.itself));
 });
 
+test("a read that sees nothing of its own, handed in a set without its journey, is refused with its set, in the engine's words: it is let off its condition only by its `after`, and the set holds that word to its journey", () => {
+  // The runner's rules ask the rule of version 1 with `afterJourney` set from the binding's own field `after`
+  // (check-rules.ts, `checkProblems`): so they take such a read by itself, wherever its journey is. They do not
+  // look for the journey: what does is the rule of its set.
+  assert.deepEqual(checkProblems(seesNothing), []);
+  assert.deepEqual(bindingV2Problems(seesNothing), []);
+  // Asked without that word (`afterJourney` not given, or false), the rule of version 1 refuses it: it has no condition.
+  assert.deepEqual(bindingProblems(seesNothing), [NO_CONDITION]);
+  assert.deepEqual(bindingProblems(seesNothing, {}), [NO_CONDITION]);
+  assert.deepEqual(bindingProblems(seesNothing, { afterJourney: false }), [NO_CONDITION]);
+  // Alone in its set, or beside another binding under its journey's id, its set is refused: its journey is not in it at the hash it names.
+  const notItsJourney = journeyWith((binding) => (binding.drawing = { within: 2 }));
+  assert.deepEqual(afterJourneySetProblems([seesNothing]), [AFTER_REFUSALS.notInSet("pair-read")]);
+  assert.deepEqual(FORMAT_2.setProblems!([seesNothing]), [AFTER_REFUSALS.notInSet("pair-read")]);
+  assert.deepEqual(afterJourneySetProblems([notItsJourney, seesNothing]), [AFTER_REFUSALS.notInSet("pair-read")]);
+  // Signed so, it is refused with its statement when the run's sets are authorised (`authoriseBindingSets`), and no
+  // set of the run stands, the sound set of another snapshot beside it included.
+  const said = (problem: string) => `the set for "pair-r1" is refused because ${problem}`;
+  assert.equal(refused([seesNothing]), said(AFTER_REFUSALS.notInSet("pair-read")));
+  assert.equal(refused([notItsJourney, seesNothing]), said(AFTER_REFUSALS.notInSet("pair-read")));
+  assert.equal(refused([seesNothing], [OTHER.journey, OTHER.read]), said(AFTER_REFUSALS.notInSet("pair-read")));
+  // With its journey in its set, the same read stands (as above).
+  assert.equal(signedSets([journey, seesNothing]).length, 1);
+});
+
 test("a read that sees nothing of its own breaks the rules of the two as one with a see of its own does: it cannot rest on the journey's comparison, nor repeat it", () => {
   const broken = (readChange: (binding: Raw) => void, journeyChange?: (binding: Raw) => void) => {
     const theJourney = journeyChange === undefined ? journey : BindingV2.parse(pair.journeyRaw(journeyChange));

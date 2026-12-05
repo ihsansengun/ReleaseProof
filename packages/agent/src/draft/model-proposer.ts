@@ -65,7 +65,9 @@ export const MODEL_PROPOSER_REPAIR_INSTRUCTIONS = `${MODEL_PROPOSER_INSTRUCTIONS
  * required application state. The read must not depend on another check producing its expected value."). So the
  * sentences of the other instructions that ask every check to see a value first are not in these. The model is not
  * told which journey it is, and chooses none: code writes what a check is carried out after, from the inventory and
- * the journey's binding, and holds each check to the rules of the two together.
+ * the journey's binding, and holds each check to the rules of the two together. Nothing of the journey is in these
+ * words: they say that the model is not told which element the journey's own check reads, that the engine refuses a
+ * check that would rest on that check or repeat it, and that the one repair names the rule, in fixed words.
  */
 export const MODEL_PROPOSER_STRICT_INSTRUCTIONS = `You draft checks for a release-verification engine. You are given the lines of an approved criteria text and an inventory of the pages of a web application: for each page, a key standing for it ("page-1", ...) and its title, and the elements it shows that can be read, each with a locator, a kind and the words drawn near it (no number of a page is shown at all).
 
@@ -74,13 +76,14 @@ The input says "strict": true: its pages were read after an approved journey, in
 For each line that states a number a page should show, propose one check:
 - "line": the line's number. "number": which number of that line is the expected value, counted from 1 (leave it out where the line states one).
 - "observation": the page's key as "path", and the locator of the ONE listed element that shows that value, exactly as the inventory lists it.
-- "steps": "open" the page the value is read on (its key as "path"). A check that only opens pages and reads is carried out after the approved journey, in its browser: the journey's steps and conditions establish the state the page is in, so the check needs no "see" step of its own. If it has one, a "see" step (with the page's key as "path") reads another listed element of the same page, never the element the journey's own check reads, and its "value" is {"from":"quote","number":n}: n is another number the checked line itself states, never the number the check reads. A value another line of the criteria text states is that statement's expected answer, never this check's: a check that sees one, or a value of your own ({"from":"literal","value":...}), is not proposed, it waits for a person.
+- "steps": "open" the page the value is read on (its key as "path"). A check that only opens pages and reads is carried out after the approved journey, in its browser: the journey's steps and conditions establish the state the page is in, so the check needs no "see" step of its own. If it has one, a "see" step (with the page's key as "path") reads another listed element of the same page, and its "value" is {"from":"quote","number":n}: n is another number the checked line itself states, never the number the check reads. A value another line of the criteria text states is that statement's expected answer, never this check's: a check that sees one, or a value of your own ({"from":"literal","value":...}), is not proposed, it waits for a person.
 - "setup": {"kind":"fresh-browser"}. "id": a short name of letters, digits, "-" and "_". "rationale": one or two sentences on why that element, in plain words, with no number in them.
 
 A check that types into a field or presses something ("fill" a listed field with {"from":"literal","text":...}, never a password, a key or another secret; "act" on a listed button or link, with "expects" {"write":"none"} or {"write":"one","method":...,"path":<the key of the page it is sent to>}) is a journey of its own: it is not carried out after the approved journey, and it is never proposed as you write it. A person is shown it as an unapproved suggestion, and approves each step, each text it types and each write it expects, or does not.
-Do not repeat the journey's own check: a check that reads the element the journey's check reads, or sees the value it expects, is refused by the engine.
+The approved journey has a check of its own, and you are not told which element that check reads or which value it expects. The engine refuses a check that reads that element, or sees it or that value, as it refuses one that breaks any other rule of a check and the journey it is carried out after: where it refuses one for such a rule, the one repair names the rule, in fixed words.
 Never invent a value: a check's expected value is a number the checked line states. Never choose an element the inventory does not list.
 For a line you cannot propose a check for, say so in "notProposed", with "reason" one of: "no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value", and a short "note".
+A check that only opens pages and reads needs no "see" step, so "no-condition-value" is never the reason not to propose one: whether the journey brings about the state its line's value holds under is for whoever approves it to affirm. "no-condition-value" is for a line whose value holds only under a condition that a check's own steps would have to bring about, by typing or pressing, where the line states no other number for that check to see: such a check is a journey of its own, and must see a value first.
 Answer with the JSON object only.`;
 
 /** The system text of the one repair of a strict input: its instructions, and what the repair is, in the same words. */
@@ -218,7 +221,8 @@ export function modelInputOf(input: DraftInput): { text: string; paths: Map<stri
   if (pageInventorySha256(input.inventory as Parameters<typeof pageInventorySha256>[0]) !== input.inventory.sha256) return undefined;
   const lines = criteriaLines(input.criteria).map((line) => ({ line: line.line, text: line.text }));
   const paths = new Map<string, string>();
-  // Pages read signed in, after an approved journey, are shown by the stricter filter (strict-view.ts, D1).
+  // Pages read signed in, after an approved journey, are shown by the stricter filter (strict-view.ts: the strict
+  // view, D1 of 4 December 2026).
   const strict = strictInput(input);
   const words = criteriaWords(input.criteria.text);
   const idWords: ReadonlySet<string> = new Set(input.testIdWords ?? []);
