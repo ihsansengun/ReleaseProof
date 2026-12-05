@@ -444,15 +444,16 @@ hash is sent.)
 
 The one part of a repair request the engine builds after the first reply
 (the drafts it did not keep, each with its id, its line and the engine's
-reasons) can reflect the journey, in the engine's fixed words. A draft that
-breaks a pair rule is told which, in the words of `PAIR_WORDS`
-(`src/remote/check-rules.ts`). A draft whose id is the journey's is told "it
-names itself as the journey it is carried out after", which confirms an id
-the model guessed. Which reasons are given shows whether a journey was given
-at all: without one, a draft with no `see` is not kept for having no
-condition. None of these is the journey's value, step, place or hash. That
-is judged low risk, and nothing is changed for it
-(READ-AFTER-JOURNEY.md, h).
+reasons) can reflect the journey. The words are fixed, but a reason read
+against the draft it is given for confirms or rules out a guess: the
+journey's observation element, the elements it sees before and after its
+write, its expected value, a number it types (even one in neither the
+criteria text nor the inventory, because the pair rules are asked of drafts
+that see a value of the model's own), whether a guessed id is the journey's,
+and whether a journey was given at all. READ-AFTER-JOURNEY.md, h, gives the
+probe and the bounds. Whether to accept this before a paid run, or to close
+the part that judges the model's own values, is put to the owner with the
+paid request.
 
 A path in the reply that is not a page key stands for no page, so a guessed
 path is never confirmed by the reasons the repair hands back.

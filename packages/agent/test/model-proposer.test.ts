@@ -161,7 +161,8 @@ test("the instructions for pages read after an approved journey say what the own
   assert.match(strict, /A check that only opens pages and reads is carried out after the approved journey, in its browser: the journey's steps and conditions establish the state the page is in, so the check needs no "see" step of its own\./);
   // (Since the follow-ups to stage 3, the model is no longer told to keep away from "the element the journey's own
   // check reads", which it is never shown: it is told plainly that it is not shown it, that the engine refuses such a
-  // check, and that the one repair names the rule, in fixed words. Approved by the owner with the new hash, below.)
+  // check, and that the one repair names the rule, in fixed words. The new hash, below, is shown to the owner with
+  // the paid request before any paid run; no approval of it is recorded.)
   assert.match(strict, /If it has one, a "see" step \(with the page's key as "path"\) reads another listed element of the same page, and its "value" is \{"from":"quote","number":n\}: n is another number the checked line itself states, never the number the check reads\./);
   assert.match(strict, /A value another line of the criteria text states is that statement's expected answer, never this check's: a check that sees one, or a value of your own \(\{"from":"literal","value":\.\.\.\}\), is not proposed, it waits for a person\./);
   assert.match(strict, /is a journey of its own: it is not carried out after the approved journey, and it is never proposed as you write it\. A person is shown it as an unapproved suggestion, and approves each step, each text it types and each write it expects, or does not\./);

@@ -447,16 +447,24 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
   it, through the strict view (DRAFTED-CHECKS.md). The inventory's hash, which an approval binds, and the draft
   input's hash each cover the journey's id and its binding's hash; neither hash is sent.
 - The one part of a repair request the engine builds after the first reply (the drafts it did not keep, each with
-  its id, its line and the engine's reasons) can reflect the journey, in the engine's fixed words:
-  - a draft that breaks a pair rule is told which, in the words of `PAIR_WORDS` (`src/remote/check-rules.ts`);
-  - a draft whose id is the journey's is told "it names itself as the journey it is carried out after", which
-    confirms an id the model guessed;
-  - which reasons are given shows whether a journey was given at all: without one, a draft with no `see` is not
-    kept for having no condition.
+  its id, its line and the engine's reasons) can reflect the journey. The words are fixed, but a reason read against
+  the draft it is given for confirms or rules out a guess about the journey, and so does a draft's absence from the
+  list. An independent review's probe, with a recorded proposer and a journey that types "order note 4321", showed
+  that the repair can confirm:
+  - the journey's observation element (pair rule 6), and an element it sees after its write (rule 2);
+  - which elements it sees, or does not see, before its write (rule 1);
+  - its expected value (rule 3, against a value the draft sees);
+  - **a number the journey types, though it is in neither the criteria text nor the inventory** (rule 4). Drafting
+    gives `after` to every draft that only opens and sees, those that see a value of the model's own among them, and
+    asks the pair rules of each, though such a draft can never be a proposal: the model's own values are judged
+    against what the journey types;
+  - that a guessed id is the journey's ("it names itself as the journey it is carried out after");
+  - that a journey was given at all (without one, a draft with no `see` is not kept for having no condition).
 
-  None of these is the journey's value, step, place or hash. A model could learn from them that a journey was given
-  (its instructions already say so), which rule a draft broke, and whether a guessed id is the journey's. That is
-  judged low risk, and nothing is changed for it.
+  The bounds: some 400 guesses in one reply (`replyEntries`), one repair a run, literal typed text only (not a
+  fixture's values), and synthetic targets only. Whether to accept this before a paid run, or to close the part
+  that judges the model's own values (a draft that sees a value of its own would wait for a person without the pair
+  rules being asked of it), is put to the owner with the paid request. It is not decided here.
 - The `rules` proposer is unchanged: its drafts take another line's figure and keep waiting.
 
 ## i. The demonstration on the synthetic shop
