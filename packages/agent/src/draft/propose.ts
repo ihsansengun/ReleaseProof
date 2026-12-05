@@ -26,11 +26,19 @@
  * apart, as one that still needs that value from someone who knows it. Everything else is listed with the reason, in fixed words
  * that repeat nothing a proposer or a page wrote.
  *
+ * Of an inventory taken after an approved check's journey, given that journey's binding (`journey`, held to the one
+ * the inventory names by its id and hash), a draft that only opens pages and reads is a check carried out after that
+ * journey: code writes `after` (the journey's id and hash) and the journey's language and time zone, and holds the
+ * draft to the rules of such a check and of the two together. It needs no condition of its own: the journey's are its
+ * conditions (the owner's decision D1, 5 December 2026, docs/design/READ-AFTER-JOURNEY.md). Nothing here affirms that
+ * the journey establishes the state the requirement is about: only its approver does.
+ *
  * No model is called from this file, nothing is sent anywhere, and nothing is written or said aloud.
  */
 import { z } from "zod";
-import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";
+import { AFFIRMED, BindingV2, bindingV2Sha256, FORMAT_2, interpretationOf, JOURNEY_ESTABLISHES_STATE, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";
 import { FIXTURE_KEY_PLACEHOLDER } from "../remote/binding.ts";
+import { PAIR_WORDS, pairProblems } from "../remote/check-rules.ts";
 import { checkProblems, criteriaProblems } from "../remote/check.ts";
 import { sha256Hex } from "../remote/request.ts";
 import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";
@@ -85,13 +93,33 @@ export const CONDITION_VALUES_THAT_STAND: readonly ConditionValueSource[] = Obje
 /** What is said of a value of the proposer's own, wherever one is listed. */
 export const PROPOSERS_OWN_VALUE = "unverified suggestion of the proposer, not from the criteria";
 /**
- * Said of every draft of an inventory taken after an approved check's journey (`afterJourney`): its pages were read
- * in that journey's browser, signed in, and the draft does not do that journey itself. So it is no proposal: it
- * would read those pages in a new browser, without the journey, and a check must never assume silently that its
- * starting state holds. A person decides what it is run after.
+ * Why a draft of an inventory taken after an approved check's journey waits for a person:
+ *   - "journey-not-given": that journey's binding was not given (`journey`), so nothing here holds the draft to it;
+ *   - "journey-steps": it has a setup of its own, or a step that types or presses: a journey of its own;
+ *   - "condition-value": it only opens pages and reads, but a condition of its own sees a value its own line does
+ *     not state (another line's figure, or the proposer's own).
  */
-export function afterJourneyNote(bindingId: string): string {
-  return `The pages it reads were read after the journey of the approved check "${bindingId}", in that journey's browser, signed in. It does not do that journey itself: as it stands it would read those pages in a new browser, without it. Nothing says it is run after that journey; a person decides what it is run after.`;
+export type AfterJourneyWait = "journey-not-given" | "journey-steps" | "condition-value";
+/**
+ * Said of every draft of an inventory taken after an approved check's journey (`afterJourney`) that is no proposal:
+ * its pages were read in that journey's browser, signed in, and why it waits. Without the journey's binding, no
+ * draft of such an inventory is a proposal: it would read those pages in a new browser, without the journey, and a
+ * check must never assume silently that its starting state holds. A person decides what it is run after. (The words
+ * for that case are the ones every such draft carried before the journey could be given.)
+ */
+export function afterJourneyNote(bindingId: string, why: AfterJourneyWait = "journey-not-given"): string {
+  const read = `The pages it reads were read after the journey of the approved check "${bindingId}", in that journey's browser, signed in.`;
+  if (why === "journey-steps") return `${read} It has a setup of its own, or a step that types or presses: it is a journey of its own, never a check carried out after that one, and as it stands it would read those pages in a new browser, without it. A person approves its journey, or replaces it.`;
+  if (why === "condition-value") return `${read} It only opens pages and reads, and would be carried out after that journey; but a condition of its own sees a value its own line of the criteria text does not state (another line's figure, or the proposer's own), and such a value is no basis for a condition. A person states each such value first.`;
+  return `${read} It does not do that journey itself: as it stands it would read those pages in a new browser, without it. Nothing says it is run after that journey; a person decides what it is run after.`;
+}
+/**
+ * Said of every proposal drafted with the approved journey its inventory was taken after: a check carried out after
+ * that journey (`after`), by the owner's decision D1 of 5 December 2026. What only its approver can affirm is named,
+ * and not affirmed.
+ */
+export function readAfterJourneyNote(bindingId: string, sha256: string, seesNothing: boolean): string {
+  return `It is carried out only after the journey of the approved check "${bindingId}" (binding ${sha256}), in that journey's browser, in the same run, and never by itself: the pages it reads were read there, signed in. It has no setup of its own and does nothing in the application; its language and time zone are the journey's.${seesNothing ? " It sees no value of its own before it reads: the conditions it rests on are the journey's." : ""} Whoever approves it affirms that the journey establishes the state its requirement is about (${JOURNEY_ESTABLISHES_STATE}); nothing here affirms it. A set holds at most one check carried out after one journey.`;
 }
 /** What is said of a value that is a figure another line of the criteria text states, wherever one is listed. */
 export const ANOTHER_LINES_FIGURE = "a figure another line of the criteria text states: another statement's answer, not a basis for a precondition";
@@ -150,8 +178,10 @@ const ListedPage = z.strictObject({
  * it comes from a file. Whether its hash is the hash of what it holds is asked by whoever reads the file.
  *
  * One taken after an approved check's journey says so (`afterJourney`: the run, and that check's id and hash),
- * and its hash covers that. It is carried into what is drafted, and no draft of it is a proposal: each rests on
- * that journey's starting state, which it does not reach itself, and says so (`afterJourneyNote`).
+ * and its hash covers that. It is carried into what is drafted. Without that check given (`journey`), no draft of it
+ * is a proposal: each rests on that journey's starting state, which it does not reach itself, and says so
+ * (`afterJourneyNote`). With it, a draft that only opens pages and reads may be one: a check carried out after that
+ * journey (`readAfterJourneyNote`).
  */
 export const DraftInventory = z.strictObject({
   origin: z.string().max(300),
@@ -189,6 +219,9 @@ const DraftInputShape = z.strictObject({
     .max(TEST_ID_WORDS_MOST)
     .refine((words) => new Set(words).size === words.length, { message: "a test-id word is given twice" })
     .optional(),
+  // The approved check whose journey the inventory was taken after (`--journey`), as it was approved: held to the
+  // inventory's `afterJourney` by its id and hash. Never handed to a proposer: it decides only what is kept.
+  journey: BindingV2.optional(),
 });
 export type DraftInput = z.infer<typeof DraftInputShape>;
 
@@ -380,11 +413,18 @@ export type DraftSet = {
   inputSha256: string;
   /**
    * Present when the inventory was taken after an approved check's journey: which run and which check, as the
-   * inventory says (its hash covers it). Then no draft is a proposal: each that would be one is listed in
-   * `needsJourneyApproval`, and each draft listed says, in its notes, what journey its pages were read after
-   * (`afterJourneyNote`).
+   * inventory says (its hash covers it). Then, without that check's binding (`journeyGiven` absent), no draft is a
+   * proposal: each that would be one is listed in `needsJourneyApproval`. Every draft listed apart says, in its
+   * notes, what journey its pages were read after and why it waits (`afterJourneyNote`).
    */
   inventoryTakenAfterJourney?: { runId: string; bindingId: string; bindingSha256: string };
+  /**
+   * Present when that check's binding was given (`journey`), and found to be the one the inventory names. Then a
+   * draft that only opens pages and reads is a check carried out after that journey (`after`), held to the rules of
+   * such a check and of the two together; one whose conditions are all of its own line, or that has none, is a
+   * proposal, and says what it is carried out after (`readAfterJourneyNote`).
+   */
+  journeyGiven?: true;
 };
 export type DraftRefused = { refused: "input-not-accepted"; problems: string[] };
 
@@ -403,18 +443,20 @@ export type CriteriaLine = {
 };
 
 const NOT_SCREENED = "the engine's rules could not be asked about it";
-type Screened = { ok: true; questions: ConfirmationCode[] } | { ok: false; reasons: string[] };
+type Screened = { ok: true; questions: ConfirmationCode[]; whole: BindingV2 } | { ok: false; reasons: string[] };
 
 /**
  * Whether the engine would take a draft: the very questions an approval screen asks of the engine's rules, in
  * their sequence, and then the two sets of rules the runner holds a check to before it carries it out (those
  * that need the criteria text, and those about the journey), so that nothing is kept here that the runner would
  * refuse outright. Both are asked of the binding and the text alone: no browser is had, and nothing is carried
- * out. What only an approver can say is put in as nothing (no marks, no answers), and is not kept.
+ * out. What only an approver can say is put in as nothing (no marks, no answers), and is not kept: of a check carried
+ * out after a journey, that includes its approver's word that the journey establishes the state (`after.affirmed`).
  */
 function screened(draft: Record<string, unknown>, criteria: string): Screened {
   try {
-    const shaped = BindingV2.safeParse({ ...draft, confirmations: [], affirmed: AFFIRMED, governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS }, interpretationSha256: "0".repeat(64) });
+    const after = draft.after as Record<string, unknown> | undefined;
+    const shaped = BindingV2.safeParse({ ...draft, confirmations: [], affirmed: AFFIRMED, governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS }, interpretationSha256: "0".repeat(64), ...(after === undefined ? {} : { after: { ...after, affirmed: JOURNEY_ESTABLISHES_STATE } }) });
     // Where it is wrong, and not the sentence of the shape's own: that can repeat what a proposer wrote.
     if (!shaped.success) return { ok: false, reasons: shaped.error.issues.slice(0, 5).map((issue) => `${issue.path.map((part) => String(part).replace(/[^A-Za-z0-9]/g, "?").slice(0, 40)).join(".") || "the draft"}: not what a binding holds there (${issue.code})`) };
     const asked = questionsOf(shaped.data, criteria);
@@ -428,7 +470,7 @@ function screened(draft: Record<string, unknown>, criteria: string): Screened {
     if (problems.length > 0) return { ok: false, reasons: problems };
     const whenCarriedOut = [...criteriaProblems(whole, criteria), ...checkProblems(whole)];
     if (whenCarriedOut.length > 0) return { ok: false, reasons: whenCarriedOut };
-    return { ok: true, questions: asked.questions.map((question) => question.code) };
+    return { ok: true, questions: asked.questions.map((question) => question.code), whole };
   } catch {
     return { ok: false, reasons: [NOT_SCREENED] };
   }
@@ -600,6 +642,8 @@ const WHY = {
   noField: (what: string) => `${what} types a value its setup is not said to give back`,
   conditionLine: (what: string) => `${what} takes its value from a line, or a number of a line, that the criteria text does not hold or the engine's rules do not take`,
   noCondition: "it has no condition whose element is in the inventory: no step sees a value before the final observation",
+  /** One for each rule of a check carried out after a journey taken with that journey (`pairProblems`), in its own words. */
+  pair: (problem: string) => `with the journey it would be carried out after, it breaks a rule of the two: ${problem}`,
   selfCondition: (what: string) => `${what} sees the element the observation reads, with nothing pressed after it: a check whose condition is its own observation can never fail`,
   overCap: "more proposals stood than the most that was asked for, and this one came after them",
 } as const;
@@ -609,8 +653,11 @@ const SECRET_WORDS = /pass(word|phrase)?|secret|token|api[-_]?key|credential/i;
 
 const locatorKey = (locator: ListedLocator) => JSON.stringify(locator.by === "testid" ? ["testid", locator.value] : ["role", locator.role, locator.name]);
 
-type Context = { input: DraftInput; lines: CriteriaLine[]; byLine: Map<number, CriteriaLine>; pages: Map<string, Map<string, Listed>> };
-type Kept = Drafted & { id: string; at: number; ownValues: NeedsConditionValue["conditions"]; journey: JourneyStep[] };
+/** The approved journey the inventory was taken after, where it was given: its binding and that binding's hash. */
+type GivenJourney = { binding: BindingV2; sha256: string };
+type Context = { input: DraftInput; journey?: GivenJourney; lines: CriteriaLine[]; byLine: Map<number, CriteriaLine>; pages: Map<string, Map<string, Listed>> };
+/** `read`: a check carried out after the given journey (it has `after`), and whether it sees nothing of its own. */
+type Kept = Drafted & { id: string; at: number; ownValues: NeedsConditionValue["conditions"]; journey: JourneyStep[]; read?: { seesNothing: boolean } };
 type Judged = { kept?: Kept; rejected?: Rejected };
 
 /** Builds the binding a proposal stands for, and keeps it or says why not. Every word of a reason is this file's or the engine's. */
@@ -634,6 +681,10 @@ function judged(entry: unknown, index: number, context: Context): Judged {
   const quoted = context.byLine.get(proposal.line);
   if (quoted === undefined) return rejected([WHY.noLine]);
   if (!quoted.standing.ok) return rejected([WHY.lineRefused]);
+  // With the approved journey the pages were read after: a draft that only opens pages and reads is a check carried
+  // out after that journey. Its conditions are the journey's: it is not asked for one of its own (D1). What a
+  // proposer says has no part in this: its reply has no field for it, and the journey is never handed to it.
+  const after = proposal.setup.kind === "fresh-browser" && proposal.steps.every((step) => step.kind === "open" || step.kind === "see") ? context.journey : undefined;
 
   const reasons: string[] = [];
   const notes: string[] = [];
@@ -731,7 +782,7 @@ function judged(entry: unknown, index: number, context: Context): Judged {
     }
   });
   const observation = reading("the observation", proposal.observation);
-  if (sees === 0) reasons.push(WHY.noCondition);
+  if (sees === 0 && after === undefined) reasons.push(WHY.noCondition);
   // A condition read in the observation's own element, with no press after it to change what that element shows,
   // asks the page the same question twice: the check could pass or say nothing, and never fail.
   const observed = locatorKey(proposal.observation.locator);
@@ -742,16 +793,25 @@ function judged(entry: unknown, index: number, context: Context): Judged {
 
   const binding: Record<string, unknown> = {
     ...fixedFields(context.input.criteria),
+    // Carried out in the journey's browser: its language and time zone are the journey's.
+    ...(after === undefined ? {} : { locale: after.binding.locale, timezone: after.binding.timezone }),
     id: proposal.id,
     quote: { start: quoted.start, end: quoted.end },
     setup,
     steps,
     observation,
     expected: { start: expected.start, end: expected.end, value: expected.value },
+    // What it is carried out after, written by code: the journey's id and its binding's hash. Its approver's word on it (`affirmed`) is never written here.
+    ...(after === undefined ? {} : { after: { bindingId: after.binding.id, bindingSha256: after.sha256 } }),
   };
   const found = screened(binding, context.input.criteria.text);
   if (!found.ok) return rejected(found.reasons);
-  return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions: found.questions, notes, ownValues, journey } };
+  // The rules of the two together: one reason for each rule it breaks, in the engine's words.
+  if (after !== undefined) {
+    const broken = pairProblems(found.whole, after.binding);
+    if (broken.length > 0) return rejected(broken.map((problem) => WHY.pair(Object.values(PAIR_WORDS).includes(problem as never) ? problem : NOT_SCREENED)));
+  }
+  return { kept: { id: proposal.id, at: expected.start, line: quoted.line, binding, rationale: proposal.rationale, questions: found.questions, notes, ownValues, journey, ...(after === undefined ? {} : { read: { seesNothing: !proposal.steps.some((step) => step.kind === "see") } }) } };
 }
 
 type Round = { kept: Kept[]; rejected: Rejected[]; said: Map<number, NotProposed>; problems: string[] };
@@ -799,7 +859,8 @@ const INPUT_DOMAIN = "releaseproof-draft-input-v1";
  * each setup in a fixed sequence, and the most proposals asked for, written as JSON after a first member that
  * says what is hashed. Two inputs with the same hash are the same input. (A page's two fields that only some pages
  * have, how many texts were left out for a journey's values and that it was never reached, are hashed only where
- * they are there, last: an input without them is hashed as it always was.)
+ * they are there, last: an input without them is hashed as it always was. So is the approved journey the inventory
+ * was taken after, by its id and its binding's hash, where it was given.)
  */
 export function draftInputSha256(input: DraftInput): string {
   const locator = (one: ListedLocator) => (one.by === "testid" ? ["testid", one.value] : ["role", one.role, one.name]);
@@ -814,6 +875,8 @@ export function draftInputSha256(input: DraftInput): string {
       ...(input.inventory.afterJourney === undefined ? [] : [[input.inventory.afterJourney.runId, input.inventory.afterJourney.bindingId, input.inventory.afterJourney.bindingSha256]]),
       // The application's test-id words, sorted, where they were given. Without them, nothing: hashed as it always was.
       ...(input.testIdWords === undefined ? [] : [["test-id-words", [...input.testIdWords].sort()]]),
+      // The approved journey, by its id and its binding's hash, where it was given. Without it, nothing: hashed as it always was.
+      ...(input.journey === undefined ? [] : [["journey", input.journey.id, journeySha256(input.journey)]]),
     ]),
   );
 }
@@ -824,6 +887,52 @@ function frozen<T>(value: T): T {
     for (const inner of Object.values(value)) frozen(inner);
   }
   return value;
+}
+
+/** Why the approved journey given with an inventory (`journey`, `--journey`) is not taken. Fixed words. */
+export const JOURNEY_REFUSALS = {
+  noJourney: "a journey is given (--journey), and the inventory was not taken after one",
+  notThatJourney: "the journey given (--journey) is not the approved check the inventory was taken after: its id, or the SHA-256 of its binding, is not the one the inventory records",
+  otherRevision: "the journey given (--journey) is an approved check of another revision of the criteria text: a check carried out after it is approved in one set with it, for one revision",
+  chained: "the journey given (--journey) is itself carried out after a journey, and nothing is carried out after such a check",
+  noFixture: "the journey given (--journey) has no fixture, and nothing is carried out after a journey without one",
+  noWrite: "the journey given (--journey) makes no write after its first condition, and nothing is carried out after such a journey",
+  notTaken: (problem: string) => `the journey given (--journey) is not a check the engine takes with this criteria text: ${problem}`,
+} as const;
+
+/**
+ * The SHA-256 of the approved journey given (`journey`), as the inventory records the check it was taken after. The
+ * one binding drafting hashes, and the one place it does: to hold the journey to that record, to name it in a read's
+ * `after` and in the input's hash.
+ */
+function journeySha256(journey: BindingV2): string {
+  return bindingV2Sha256(journey);
+}
+
+/**
+ * What is wrong with the approved journey given with an inventory, besides its shape: it is the check the inventory
+ * names, by id and hash; and it could have a check carried out after it at all, by the rules of a set (one revision,
+ * no `after` of its own, a fixture, a write after its first `see`) and the engine's own (its text renders as it was
+ * approved, with this criteria text). What decides it alone decides it for every draft, so it is asked once, here.
+ */
+function journeyProblems(journey: BindingV2, input: Pick<DraftInput, "criteria" | "inventory">): string[] {
+  const taken = input.inventory.afterJourney;
+  if (taken === undefined) return [JOURNEY_REFUSALS.noJourney];
+  if (journey.id !== taken.bindingId || journeySha256(journey) !== taken.bindingSha256) return [JOURNEY_REFUSALS.notThatJourney];
+  if (journey.snapshotId !== input.criteria.revisionId || journey.snapshotSha256 !== input.criteria.sha256) return [JOURNEY_REFUSALS.otherRevision];
+  const problems: string[] = [];
+  if (journey.after !== undefined) problems.push(JOURNEY_REFUSALS.chained);
+  if (journey.setup.kind !== "fixture") problems.push(JOURNEY_REFUSALS.noFixture);
+  const firstSee = journey.steps.findIndex((step) => step.kind === "see");
+  if (firstSee === -1 || !journey.steps.some((step, index) => index > firstSee && step.kind === "act" && step.expects.write === "one")) problems.push(JOURNEY_REFUSALS.noWrite);
+  if (problems.length > 0) return problems;
+  try {
+    return FORMAT_2.problems(journey, input.criteria.text)
+      .slice(0, 5)
+      .map((problem) => JOURNEY_REFUSALS.notTaken(problem));
+  } catch {
+    return [JOURNEY_REFUSALS.notTaken(NOT_SCREENED)];
+  }
 }
 
 /** What is wrong with what drafts were asked for, or the input as it is used: read by its shape, with nothing kept that the shape does not name. */
@@ -843,13 +952,18 @@ function admitted(input: unknown): { input: DraftInput; lines: CriteriaLine[] } 
   if (inventory.pages.some((page) => new Set(page.elements.map((element) => locatorKey(element.locator))).size !== page.elements.length)) problems.push("the inventory holds an element twice on one page");
   if (new Set(fixtures.map((fixture) => fixture.name)).size !== fixtures.length) problems.push("two setups have the same name");
   if (problems.length > 0) return { problems };
+  if (read.data.journey !== undefined) {
+    const refused = journeyProblems(read.data.journey, read.data);
+    if (refused.length > 0) return { problems: refused };
+  }
   if (criteria.text.split("\n").filter((line) => line.trim() !== "").length > DRAFT_LIMITS.lines) return { problems: [`the criteria text holds more lines with text than drafts are made for (${DRAFT_LIMITS.lines})`] };
   return { input: read.data, lines: criteriaLines(criteria) };
 }
 
 /**
  * What is wrong with what drafts are asked for, by the admission `draftChecks` makes of it (its shape, the revision's
- * form, the criteria text's hash and its lines with text, a page, an element or a setup given twice), with nothing
+ * form, the criteria text's hash and its lines with text, a page, an element or a setup given twice, a journey that
+ * is not the one the inventory was taken after or could have nothing carried out after it), with nothing
  * asked of anyone: for the command to refuse, before it prints anything for it or opens a paid run for it, an input
  * that would never be drafted.
  */
@@ -924,8 +1038,11 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   const words = criteriaWords(read.input.criteria.text);
   const idWords: ReadonlySet<string> = new Set(read.input.testIdWords ?? []);
   const shownTo = (element: { locator: ListedLocator; secretField: boolean }) => kind !== "model" || read.input.inventory.afterJourney === undefined || shownElement(element, words, idWords);
+  // The approved journey decides what is kept, and nothing else: it is held apart, and never handed to a proposer.
+  const { journey: given, ...forProposer } = read.input;
   const context: Context = {
-    input: frozen(read.input),
+    input: frozen(forProposer),
+    ...(given === undefined ? {} : { journey: frozen({ binding: given, sha256: journeySha256(given) }) }),
     lines: read.lines,
     byLine: new Map(read.lines.map((line) => [line.line, line])),
     pages: new Map(read.input.inventory.pages.filter((page) => page.notTaken === undefined).map((page) => [page.path, new Map(page.elements.filter(shownTo).map((element) => [locatorKey(element.locator), element]))])),
@@ -977,18 +1094,24 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
   kept.sort(inSequence);
   // What types or presses anything is no proposal, nor is what rests on a value of the proposer's own: each is
   // listed apart, a journey before anything else, and takes no place among the proposals.
-  // Nor is a draft of pages read after an approved check's journey: it rests on that journey's starting state,
-  // signed in, which it does not reach itself. Each such draft is listed apart, and says so.
+  // Nor, without the approved journey its pages were read after, is a draft of pages read after that journey: it
+  // rests on that journey's starting state, signed in, which it does not reach itself. Each such draft is listed
+  // apart, and says so. With that journey, a draft that only opens pages and reads is a check carried out after it
+  // (`after`), and is a proposal if its conditions, where it has any, are all of its own line; every other draft is
+  // listed apart, and says why.
   // The most proposals holds of what would be one either way: of such an inventory, past it a draft is not kept.
   const after = context.input.inventory.afterJourney;
-  const saysAfter = (one: (typeof kept)[number]) => (after === undefined ? one : { ...one, notes: [...one.notes, afterJourneyNote(after.bindingId)] });
-  const waiting = kept.filter((one) => one.journey.length === 0 && one.ownValues.length > 0).map(saysAfter);
+  const saysAfter = (why: AfterJourneyWait) => (one: (typeof kept)[number]) => (after === undefined ? one : { ...one, notes: [...one.notes, afterJourneyNote(after.bindingId, why)] });
+  const waiting = kept.filter((one) => one.journey.length === 0 && one.ownValues.length > 0).map(saysAfter(context.journey === undefined ? "journey-not-given" : "condition-value"));
   let outright = kept.filter((one) => one.journey.length === 0 && one.ownValues.length === 0);
   const most = Math.min(context.input.maxProposals, DRAFT_LIMITS.proposals);
   for (const over of outright.slice(most)) rejected.push({ id: over.id, line: over.line, reasons: [WHY.overCap] });
   outright = outright.slice(0, most);
-  const journeys = [...kept.filter((one) => one.journey.length > 0), ...(after === undefined ? [] : outright)].sort(inSequence).map(saysAfter);
-  kept = after === undefined ? outright : [];
+  const reads = after === undefined || context.journey === undefined ? [] : outright;
+  const journeys = [...kept.filter((one) => one.journey.length > 0), ...(after === undefined || context.journey !== undefined ? [] : outright)].sort(inSequence).map(saysAfter(context.journey === undefined ? "journey-not-given" : "journey-steps"));
+  // A read says what it is carried out after. (With the journey, every draft that is not listed apart is a read.)
+  const sayRead = (one: (typeof kept)[number]) => (context.journey === undefined || one.read === undefined ? one : { ...one, notes: [...one.notes, readAfterJourneyNote(context.journey.binding.id, context.journey.sha256, one.read.seesNothing)] });
+  kept = after === undefined ? outright : reads.map(sayRead);
   rejected.sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || byName(a.id, b.id));
 
   const drafted = new Set([...kept, ...waiting, ...journeys].map((one) => one.line));
@@ -1013,8 +1136,9 @@ export async function draftChecks(input: DraftInput, proposer: Proposer, options
     proposer: { kind: kind as Proposer["kind"], label, paid: paid === true },
     repairRounds,
     lines: context.lines.length,
-    inputSha256: draftInputSha256(context.input),
+    inputSha256: draftInputSha256(read.input),
     ...(context.input.inventory.afterJourney === undefined ? {} : { inventoryTakenAfterJourney: { ...context.input.inventory.afterJourney } }),
+    ...(context.journey === undefined ? {} : { journeyGiven: true as const }),
   };
 }
 

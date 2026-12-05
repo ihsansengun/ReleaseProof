@@ -524,15 +524,21 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   assert.deepEqual(files.filter((file) => !file.endsWith(path.join("remote", "binding.ts")) && !file.endsWith(path.join("remote", "binding-v2.ts")) && !file.endsWith(counting) && !file.endsWith(runner) && !file.endsWith(kit) && !file.endsWith(issuer) && !file.endsWith(drafting) && !file.endsWith(checkRules) && !handsSets(file) && second.test(readFileSync(file, "utf8"))).map((file) => path.relative(src, file)), []);
   const draftingText = readFileSync(path.join(src, drafting), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(draftingText.match(/^import .* from "\.\.\/remote\/binding(-v2)?\.ts";$/gm), [
-    'import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";',
+    'import { AFFIRMED, BindingV2, bindingV2Sha256, FORMAT_2, interpretationOf, JOURNEY_ESTABLISHES_STATE, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";',
     'import { FIXTURE_KEY_PLACEHOLDER } from "../remote/binding.ts";',
   ]);
   assert.equal((draftingText.match(/binding(-v2)?\.ts/g) ?? []).length, 2, "the binding modules are named in drafting's two imports, and nowhere else in its code");
   // Since E1 drafting reads, from an inventory taken after an approved journey, the field `bindingSha256` that
   // says which check it was taken after, and carries it on as information: as a field (a key, or read from an
-  // entry), and nothing else of what is listed here.
-  for (const match of draftingText.matchAll(/.?bindingSha256.?/g)) assert.match(match[0], /^[ .]bindingSha256[:\]]$/, match[0]);
-  assert.doesNotMatch(draftingText.replaceAll("bindingSha256", ""), /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
+  // entry), and nothing else of what is listed here. Since stage 3 of the read after a journey (the owner's
+  // decision D1, 5 December 2026) it also holds the approved journey it is given (--journey) to that field: it
+  // hashes that one binding, in one place (`journeySha256`), and compares the hash with the field once.
+  const comparedOnce = "journeySha256(journey) !== taken.bindingSha256)";
+  assert.equal(draftingText.split(comparedOnce).length, 2);
+  for (const match of draftingText.replace(comparedOnce, "").matchAll(/.?bindingSha256.?/g)) assert.match(match[0], /^[ .]bindingSha256[:\]]$/, match[0]);
+  assert.deepEqual(draftingText.match(/\S*bindingV2Sha256\S*/g), ["bindingV2Sha256,", "bindingV2Sha256(journey);"]);
+  assert.match(draftingText, /\nfunction journeySha256\(journey: BindingV2\): string \{\n  return bindingV2Sha256\(journey\);\n\}\n/);
+  assert.doesNotMatch(draftingText.replaceAll("bindingSha256", "").replace("BindingV2, bindingV2Sha256, FORMAT_2", "").replace("return bindingV2Sha256(journey);", ""), /authorise|SignedSetOf|isSignedSetFor|BindingFormat\b|bindingV2Sha256|bindingsV2Sha256|bindingSha256|bindingsSha256|signedBindingStatement|BindingApproval|BindingEvidence|encodedV2|encodedFields|trusted|\bsign\b|node:crypto/i);
   const rulesCode = readFileSync(path.join(src, checkRules), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert.deepEqual(rulesCode.match(/^import .*$/gm), ['import { Binding, bindingProblems } from "./binding.ts";', 'import { BindingV2 } from "./binding-v2.ts";']);
   assert.equal((rulesCode.match(/binding(-v2)?\.ts/g) ?? []).length, 2, "the binding modules are named in the rules' two imports, and nowhere else in their code");
@@ -566,12 +572,18 @@ test("bindings are used by a run in the lines held here and nowhere else: the co
   const either = new RegExp(`${second.source}|${refers.source}|isSignedSetFor|heldSets`);
   const named = (name: string) => code(path.join(src, name)).split("\n").map((line) => line.trim()).filter((line) => either.test(line));
   assert.deepEqual(named("cli.ts"), [
-    'import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";',
+    // (Since stage 3 of docs/design/READ-AFTER-JOURNEY.md it also reads the shape of one approved binding, the journey
+    // given to draft-checks with --journey, and hands it to drafting, which holds it to the inventory's record.)
+    'import { authoriseBindingsOfEitherVersion, BindingV2 } from "./remote/binding-v2.ts";',
     // (Kept since E1, to ask of them, before the run is claimed, whether the check an inventory is to be taken after is one of them.)
     "const checkedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(authoriseRemoteRun(admitted, evidence, trusted, now), checksEvidence, trusted, now);",
     "const approvedSets = checksEvidence === undefined ? undefined : authoriseBindingsOfEitherVersion(startable, checksEvidence, trusted, now);",
-    // (And since E1 it prints, of a set of drafts from an inventory taken after a journey, the hash that inventory names the check by: a field read, and printed.)
-    "if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): so no draft of it is a proposal: each that would be one waits for a person, and every draft says which journey its pages were read after.`);",
+    "let journey: BindingV2 | undefined;",
+    "const shaped = BindingV2.safeParse(listed.value);",
+    // (And since E1 it prints, of a set of drafts from an inventory taken after a journey, the hash that inventory
+    // names the check by: a field read, and printed; since stage 3, in other words where that check was given.)
+    "if (set.inventoryTakenAfterJourney !== undefined && set.journeyGiven !== true) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): so no draft of it is a proposal: each that would be one waits for a person, and every draft says which journey its pages were read after.`);",
+    "if (set.inventoryTakenAfterJourney !== undefined && set.journeyGiven === true) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}), and that check was given (--journey): a draft that only opens pages and reads, and sees no value but one its own line states, is suggested as a check carried out after it, whose approver affirms that the journey establishes the state; nothing here affirms it. Every other draft that is kept waits for a person, and every draft says which journey its pages were read after.`);",
   ]);
   assert.deepEqual(named(path.join("remote", "approved-run.ts")), [
     'import { isSignedSetFor, type Binding, type SignedSetOf } from "./binding.ts";',

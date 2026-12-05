@@ -2,6 +2,7 @@
 // No model is called: the API is a stand-in on this machine. All data is synthetic (the synthetic shop's two
 // approved statements and an inventory written by hand in the inventory's own shape).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
@@ -9,12 +10,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, ModelProposer, modelInputOf, NOT_A_PAGE_KEY, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
+import { ApiAsker, askBody, firstAskOf, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_MAX_OUTPUT_TOKENS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, MODEL_PROPOSER_STRICT_INSTRUCTIONS, MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS, ModelProposer, modelInputOf, NOT_A_PAGE_KEY, NOT_KEPT_STANDS_FOR, repairAskOf, withPaths, type ApprovedAsks, type Asker } from "../src/draft/model-proposer.ts";
 import { CONDITION_VALUES_THAT_STAND, draftChecks, FixtureProposer, JOURNEY_NOT_APPROVED, PROPOSER_REPLY_SHAPE, PROPOSERS_OWN_VALUE, type DraftInput, type DraftSet } from "../src/draft/propose.ts";
-import { assembled, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
+import { assembled, INVENTORY_LIMITS, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { requestFingerprint } from "../src/draft/paid-request/rules.mjs";
 import { sha256Hex } from "../src/remote/request.ts";
 import { sendingTo } from "./paid-sending.ts";
+import { pairOf } from "./read-after-journey-pair.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -144,6 +146,61 @@ test("a journey a model proposes across pages is put before a person as an unapp
   assert.deepEqual(waiting!.journey[1]!.kind === "act" && waiting!.journey[1]!.expects, { write: "one", method: "POST", path: "/cart" });
   // The values the model gave of its own wait for a person, as conditions of the journey.
   assert.ok(waiting!.conditions.length >= 2);
+});
+
+// ---- pages read after an approved journey: the strict input (stage 3 of docs/design/READ-AFTER-JOURNEY.md) ----------
+
+const AFTER = { runId: "a0000000-0000-4000-8000-000000000461", bindingId: "checkout-journey", bindingSha256: "b".repeat(64) };
+const strictInput: DraftInput = { ...input, inventory: assembled("http://localhost:3101", inventory.pages as InventoryPage[], INVENTORY_LIMITS.totalBytes, AFTER) };
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+
+test("the instructions for pages read after an approved journey say what the owner decided (D1, 5 December 2026): a check that only opens and reads is carried out after that journey and needs no condition of its own; one that types or presses waits; the journey's own check is not repeated", () => {
+  const strict = MODEL_PROPOSER_STRICT_INSTRUCTIONS;
+  assert.match(strict, /The input says "strict": true: its pages were read after an approved journey, in that journey's browser, signed in\./);
+  assert.match(strict, /You are not shown the journey, and you do not choose it\./);
+  assert.match(strict, /A check that only opens pages and reads is carried out after the approved journey, in its browser: the journey's steps and conditions establish the state the page is in, so the check needs no "see" step of its own\./);
+  assert.match(strict, /If it has one, a "see" step \(with the page's key as "path"\) reads another listed element of the same page, never the element the journey's own check reads, and its "value" is \{"from":"quote","number":n\}: n is another number the checked line itself states, never the number the check reads\./);
+  assert.match(strict, /A value another line of the criteria text states is that statement's expected answer, never this check's: a check that sees one, or a value of your own \(\{"from":"literal","value":\.\.\.\}\), is not proposed, it waits for a person\./);
+  assert.match(strict, /is a journey of its own: it is not carried out after the approved journey, and it is never proposed as you write it\. A person is shown it as an unapproved suggestion, and approves each step, each text it types and each write it expects, or does not\./);
+  assert.match(strict, /Do not repeat the journey's own check: a check that reads the element the journey's check reads, or sees the value it expects, is refused by the engine\./);
+  assert.match(strict, /never a password, a key or another secret/);
+  assert.match(strict, /Never invent a value: a check's expected value is a number the checked line states\. Never choose an element the inventory does not list\./);
+  assert.match(strict, /Only what the owner allows is shown of them: elements found by a test id, or by a role named only with words of the criteria text; and of the words near an element and of a page's title, only words of the criteria text\. Every other element is left out, and every other word is left out\. Do not guess at what is left out\./);
+  for (const reason of ["no-number", "not-an-equality", "no-element", "ambiguous-element", "unsupported-step", "no-condition-value"]) assert.ok(strict.includes(`"${reason}"`), reason);
+  assert.ok(strict.endsWith("Answer with the JSON object only."));
+  // What the other instructions say that the decision changes is not said here: no condition is asked of every check,
+  // and no journey before the read is invited.
+  for (const words of ["A check must see the state the page is in", "Only such a check can be proposed", "Where nothing in the checked line or the steps fixes the starting state", "You may propose the journey a user would take", "starting state", "masked as #", 'Where the input says "strict": true']) assert.ok(!strict.includes(words), words);
+  // The repair of a strict input: these instructions, and what a repair is, in the words of the other repair.
+  assert.equal(MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS, `${strict}${MODEL_PROPOSER_REPAIR_INSTRUCTIONS.slice(MODEL_PROPOSER_INSTRUCTIONS.length)}`);
+  // The instructions for every other input are, byte for byte, what they were before the decision.
+  assert.deepEqual([sha(MODEL_PROPOSER_INSTRUCTIONS), sha(MODEL_PROPOSER_REPAIR_INSTRUCTIONS)], ["29860e1bf5705a6707ff82cd717e827b1400ebdb1e8df7d81f4ac42a39b03630", "f78dbc0ea7e8d766c28e8c03df600193cb05b3c9c4970520587f72f7782c5de9"]);
+});
+
+test("a strict input is asked with the strict instructions, first and in its repair, and any other input as before; the journey is sent in neither, and changes neither fingerprint", async () => {
+  const [first, repair] = [firstAskOf("a-model", strictInput)!, repairAskOf("a-model", strictInput, NOT_KEPT_STANDS_FOR)!];
+  assert.deepEqual([first.system, repair.system], [MODEL_PROPOSER_STRICT_INSTRUCTIONS, MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS]);
+  assert.equal(first.user, modelInputOf(strictInput)!.text);
+  assert.equal((JSON.parse(first.user) as { strict?: unknown }).strict, true);
+  assert.deepEqual([firstAskOf("a-model", input)!.system, repairAskOf("a-model", input, NOT_KEPT_STANDS_FOR)!.system], [MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS]);
+  // The fingerprint an owner approves is of the strict instructions: not the one the other instructions would give.
+  assert.equal(first.sha256, requestFingerprint(askBody("a-model", MODEL_PROPOSER_STRICT_INSTRUCTIONS, first.user)));
+  assert.notEqual(first.sha256, requestFingerprint(askBody("a-model", MODEL_PROPOSER_INSTRUCTIONS, first.user)));
+  // The journey's binding is never part of what a model is sent: given or not, the asks are the same bytes.
+  const { journey } = pairOf();
+  const withJourney: DraftInput = { ...strictInput, journey };
+  assert.deepEqual(firstAskOf("a-model", withJourney), first);
+  assert.deepEqual(repairAskOf("a-model", withJourney, NOT_KEPT_STANDS_FOR), repair);
+  for (const ask of [first, repair]) for (const word of [journey.id, "pair-journey", AFTER.bindingId, AFTER.bindingSha256, AFTER.runId]) assert.ok(!ask.request.includes(word), word);
+  // The proposer asks what was approved, with those instructions.
+  const systems: string[] = [];
+  const asker: Asker = { model: "a-model", ask: (system) => (systems.push(system), Promise.resolve({ proposals: [], notProposed: [] })) };
+  const proposer = new ModelProposer(asker, approvedFor("a-model", strictInput));
+  await proposer.propose(strictInput);
+  await proposer.repair(strictInput, [{ id: "one", line: 1, reasons: ["a reason"] }]);
+  assert.deepEqual(systems, [MODEL_PROPOSER_STRICT_INSTRUCTIONS, MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS]);
+  // One approved for the other instructions is not asked.
+  await assert.rejects(new ModelProposer(asker, approvedFor("a-model", input)).propose(strictInput), /the first ask is not the approved one/);
 });
 
 // ---- nothing asks it ----------------------------------------------------------------

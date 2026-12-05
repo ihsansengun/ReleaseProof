@@ -20,7 +20,7 @@ import { RecordedDriver } from "./drivers/recorded.ts";
 import { headline } from "./report/readiness.ts";
 import { coverage } from "./report/run.ts";
 import { authoriseForExecution, authoriseRemoteRun, directoryLedger, loadTrustedKeys, unexpected } from "./remote/authority.ts";
-import { authoriseBindingsOfEitherVersion } from "./remote/binding-v2.ts";
+import { authoriseBindingsOfEitherVersion, BindingV2 } from "./remote/binding-v2.ts";
 import { draftChecks, DraftFixture, draftInputProblems, DraftInventory, DRAFT_LIMITS, FixtureProposer, RulesProposer, type DraftInput, type Proposer } from "./draft/propose.ts";
 import { approvalRequest, isLocalOrigin, PAID_DRAFTING_CEILINGS } from "./draft/paid-approval.ts";
 import { asksOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_CLIENT_ENVIRONMENT, openPaidDrafting, PAID_RUN_ENVIRONMENT, paidRunOf } from "./draft/paid-run.ts";
@@ -125,7 +125,7 @@ const USAGE = `Usage:
         taken say why in it); 2 when it was refused or could not be written
   releaseproof draft-checks --criteria <file> --revision <id> --inventory <file>
         --proposer fixture|rules|model [--fixture <file>] [--setups <file>]
-        [--test-id-words <file>]
+        [--test-id-words <file>] [--journey <file>]
         [--model <id> (--paid-approval <file> | --print-approval-request
         --max-usd <usd> --max-runs <n> --max-usd-total <usd>
         | --print-model-input)]
@@ -188,6 +188,18 @@ const USAGE = `Usage:
         criteria text. The owner approves an application's list for that
         application; the filter is no guarantee that what it shows of any
         application is safe to send
+        --journey <file> is the approved check (a binding of format version
+        2, as approved) whose journey an inventory taken after one was taken
+        after. Its id and the SHA-256 of its binding must be the ones the
+        inventory records, or nothing is drafted. With it, a suggestion that
+        only opens pages and reads is a check carried out after that journey,
+        in its browser: the engine writes what it is carried out after and
+        holds it to the rules of the two together, and it needs no condition
+        of its own (the owner's decision of 5 December 2026); its approver
+        affirms that the journey establishes the state. Without it, no
+        suggestion of such an inventory is one: each waits for a person. It
+        is not sent to a model, and not taken with --print-approval-request
+        or --print-model-input
         The file must not exist yet: nothing is written over
         Exit status: 0 when a set was written (it may hold no suggestion),
         or a request or what the model would be sent was printed; 2 when it
@@ -346,6 +358,7 @@ async function main(): Promise<number> {
       fixture: { type: "string" },
       setups: { type: "string" },
       "test-id-words": { type: "string" },
+      journey: { type: "string" },
       "max-proposals": { type: "string" },
       "inventory-after": { type: "string" },
       "inventory-paths": { type: "string" },
@@ -644,6 +657,10 @@ async function main(): Promise<number> {
         console.error("--print-approval-request prints a request and drafts nothing: --out, --max-proposals and --fixture are not taken with it.");
         return 2;
       }
+      if (printOnly && values.journey !== undefined) {
+        console.error("--journey decides only what is kept of a reply: it is not sent to the model, and an approval does not name it. It is not taken with --print-approval-request or --print-model-input.");
+        return 2;
+      }
       if (printOnly && !Object.hasOwn(MODEL_PRICES, values.model)) {
         console.error("That model is not in the engine's price list, so what a call to it costs is not known, and no approval of it is asked for.");
         return 2;
@@ -741,7 +758,20 @@ async function main(): Promise<number> {
       }
       testIdWords = (value as { words: string[] }).words;
     }
-    const input: DraftInput = { criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as DraftFixture[], maxProposals: most, ...(testIdWords === undefined ? {} : { testIdWords }) };
+    // The approved check whose journey the inventory was taken after: held to the inventory by drafting's admission.
+    let journey: BindingV2 | undefined;
+    if (values.journey !== undefined) {
+      const text = await read("journey", values.journey);
+      const listed = text === undefined ? undefined : json("journey", text);
+      if (listed === undefined) return 2;
+      const shaped = BindingV2.safeParse(listed.value);
+      if (!shaped.success) {
+        console.error("The journey (--journey) is not an approved check of format version 2: its shape does not hold.");
+        return 2;
+      }
+      journey = shaped.data;
+    }
+    const input: DraftInput = { criteria: { revisionId: values.revision!, sha256: sha256Hex(criteria), text: criteria }, inventory: inventory.data, fixtures: fixtures as DraftFixture[], maxProposals: most, ...(testIdWords === undefined ? {} : { testIdWords }), ...(journey === undefined ? {} : { journey }) };
     // Admitted as drafting would admit it, before anything is printed for it or a paid run is opened for it: an input
     // that would never be drafted is given no request, nothing to approve and no entry in the ledger.
     const inputProblems = draftInputProblems(input);
@@ -854,7 +884,8 @@ async function main(): Promise<number> {
     console.log(`inventory sha256 ${inventory.data.sha256}`);
     console.log(`input sha256     ${set.inputSha256}`);
     // Information only: what was suggested does not depend on it.
-    if (set.inventoryTakenAfterJourney !== undefined) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): so no draft of it is a proposal: each that would be one waits for a person, and every draft says which journey its pages were read after.`);
+    if (set.inventoryTakenAfterJourney !== undefined && set.journeyGiven !== true) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}): so no draft of it is a proposal: each that would be one waits for a person, and every draft says which journey its pages were read after.`);
+    if (set.inventoryTakenAfterJourney !== undefined && set.journeyGiven === true) console.log(`The inventory was taken after an approved check's journey (that check's sha256 ${set.inventoryTakenAfterJourney.bindingSha256}), and that check was given (--journey): a draft that only opens pages and reads, and sees no value but one its own line states, is suggested as a check carried out after it, whose approver affirms that the journey establishes the state; nothing here affirms it. Every other draft that is kept waits for a person, and every draft says which journey its pages were read after.`);
     console.log(`Written to ${out}.`);
     return 0;
   }

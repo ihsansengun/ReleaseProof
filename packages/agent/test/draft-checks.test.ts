@@ -11,10 +11,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { afterJourneyNote, CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputSha256, DraftInventory, FixtureProposer, NOT_PROPOSED_REASONS, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
-import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, questionsOf } from "../src/remote/binding-v2.ts";
+import { afterJourneyNote, ANOTHER_LINES_FIGURE, CONDITION_VALUES_THAT_STAND, criteriaLines, DRAFT_DEFAULTS, DRAFT_LIMITS, draftChecks, draftInputProblems, draftInputSha256, DraftInventory, FixtureProposer, JOURNEY_REFUSALS, NOT_PROPOSED_REASONS, PROPOSERS_OWN_VALUE, readAfterJourneyNote, RulesProposer, type ConditionValueSource, type DraftInput, type DraftOptions, type DraftSet, type Proposer } from "../src/draft/propose.ts";
+import { AFFIRMED, afterJourneySetProblems, BindingV2, bindingV2Sha256, FORMAT_2, interpretationOf, JOURNEY_ESTABLISHES_STATE, NOTHING_ELSE_GOVERNS, questionsOf, TEMPLATE_VERSION } from "../src/remote/binding-v2.ts";
+import { checkProblems, PAIR_WORDS } from "../src/remote/check-rules.ts";
 import { assembled, INVENTORY_LIMITS, type InventoryElement, type InventoryPage } from "../src/remote/inventory.ts";
 import { sha256Hex } from "../src/remote/request.ts";
+import { SAFEGUARD_VERSION } from "../src/remote/safeguard.ts";
+import { JOURNEY_QUOTE, pairOf, READ_QUOTE, sealed, type Raw } from "./read-after-journey-pair.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(here, "..", "src");
@@ -854,8 +857,9 @@ test("drafting imports the engine's rules and nothing that opens a browser, sign
   const code = withoutNotes(source);
   assert.deepEqual(code.match(/^import .*$/gm), [
     'import { z } from "zod";',
-    'import { AFFIRMED, BindingV2, FORMAT_2, interpretationOf, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";',
+    'import { AFFIRMED, BindingV2, bindingV2Sha256, FORMAT_2, interpretationOf, JOURNEY_ESTABLISHES_STATE, NOTHING_ELSE_GOVERNS, QUESTION_REFUSALS, questionsOf, TEMPLATE_VERSION, type ConfirmationCode } from "../remote/binding-v2.ts";',
     'import { FIXTURE_KEY_PLACEHOLDER } from "../remote/binding.ts";',
+    'import { PAIR_WORDS, pairProblems } from "../remote/check-rules.ts";',
     'import { checkProblems, criteriaProblems } from "../remote/check.ts";',
     'import { sha256Hex } from "../remote/request.ts";',
     'import { SAFEGUARD_VERSION } from "../remote/safeguard.ts";',
@@ -894,9 +898,12 @@ test("drafting imports the engine's rules and nothing that opens a browser, sign
   // It reads no file, asks no address and no setting of the machine, runs nothing it is handed, and says nothing aloud.
   assert.doesNotMatch(code, /console\.|process\.|writeFile|readFile|appendFile|createWriteStream|\bfetch\(|XMLHttpRequest|WebSocket|node:(?:http|https|net|tls|dgram|dns|child_process|fs)|\beval\(|new Function|Date\.now|Math\.random/);
   assert.doesNotMatch(code, /playwright|chromium|anthropic|api[_-]?key/i);
-  // It produces nothing of an approver's own: the two affirmations and the empty lists stand in one place, where the
-  // engine's rules are asked, and what is asked there is not what is kept.
-  assert.equal((code.match(/\baffirmed:/g) ?? []).length, 1);
+  // It produces nothing of an approver's own: the affirmations (the comparison's and, for a check carried out after a
+  // journey, the association's) and the empty lists stand in one place, where the engine's rules are asked, and what
+  // is asked there is not what is kept.
+  assert.equal((code.match(/\baffirmed:/g) ?? []).length, 2);
+  const screening = /\nfunction screened\([\s\S]*?\n\}\n/.exec(code)?.[0] ?? "";
+  assert.equal((screening.match(/\baffirmed:/g) ?? []).length, 2);
   assert.equal((code.match(/\bgoverning:/g) ?? []).length, 1);
   assert.equal((code.match(/\bconfirmations:/g) ?? []).length, 2);
   assert.equal((code.match(/interpretationSha256:/g) ?? []).length, 2);
@@ -1052,6 +1059,373 @@ test("the command drafts from an inventory taken after an approved journey, says
       assert.equal(refused.status, 2, name);
       assert.match(refused.stderr, /its shape or its hash does not hold/, name);
       assert.ok(!existsSync(third), name);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// ---- checks carried out after an approved journey (stage 3 of docs/design/READ-AFTER-JOURNEY.md) ----------------
+// With the approved journey an inventory was taken after (`journey`, the command's --journey), a draft that only opens
+// pages and reads is a check carried out after that journey ("a read"). By the owner's decision D1 of 5 December
+// 2026 it needs no condition of its own: "An approved journey can serve as a condition for a subsequent read,
+// provided it independently establishes the required application state. The read must not depend on another check
+// producing its expected value. Preserve the previous ruling against reciprocal preconditions."
+
+const READ_LINE_3 = "129 is the value read after the journey, beside 7.";
+const READ_LINE_5 = "129 is the value read after the journey, beside 100.";
+// The pair's own read (READ_QUOTE) is line 7: the pair is sealed with it.
+const READ_LINES = `${JOURNEY_QUOTE}\n\n${READ_LINE_3}\n\n${READ_LINE_5}\n\n${READ_QUOTE}\n`;
+const RUN_ID = "a0000000-0000-4000-8000-000000000451";
+const at = (id: string) => ({ path: "/account", locator: shown(id) });
+const ACCOUNT = page("/account", "Account", [...["count", "balance", "stars", "level"].map((id) => element(shown(id), "number", id)), element(role("button", "Show"), "button", "Show")]);
+const NEW_CUSTOMER = { name: "new-customer", method: "POST" as const, path: "/fixture", body: '{"key":"{{key}}"}', fields: [] };
+/** The pair's journey (read-after-journey-pair.ts), changed by `change`, approved for READ_LINES; an inventory taken after it; and what drafts are asked from, with that journey. */
+function afterApproved(change?: (binding: Raw) => void, options: { snapshotId?: string; criteria?: string } = {}) {
+  const pair = pairOf({ snapshotId: options.snapshotId ?? "read-r1", criteria: options.criteria ?? READ_LINES });
+  const journey = change === undefined ? pair.journey : sealed(pair.journeyRaw(change), pair.criteria);
+  const inventory = assembled("https://app.example", [ACCOUNT], INVENTORY_LIMITS.totalBytes, { runId: RUN_ID, bindingId: journey.id, bindingSha256: bindingV2Sha256(journey) });
+  const input: DraftInput = { criteria: { revisionId: "read-r1", sha256: sha256Hex(READ_LINES), text: READ_LINES }, inventory, fixtures: [NEW_CUSTOMER], maxProposals: 50, journey };
+  return { pair, journey, inventory, input };
+}
+/** A draft that opens /account and reads `observed`, for `line`, expecting the line's first number. */
+const readOf = (line: number, id: string, observed: string, change: Record<string, unknown> = {}) => ({ line, id, number: 1, setup: { kind: "fresh-browser" }, steps: [{ kind: "open", path: "/account" }], observation: at(observed), rationale: "The value read after the journey.", ...change });
+const seeing = (id: string, value: unknown) => ({ kind: "see", ...at(id), value });
+const NO_CONDITION_WHY = "it has no condition whose element is in the inventory: no step sees a value before the final observation";
+const pairWhy = (problem: string) => `with the journey it would be carried out after, it breaks a rule of the two: ${problem}`;
+
+/** What an approver's screen asks of a read before it is shown, and the rules of the set it would be signed in with its journey: nothing refused. The approver's word on the association is put in here, as an approver would give it; drafting never writes it. */
+function approvableRead(binding: Record<string, unknown>, journey: BindingV2, criteria: string): BindingV2 {
+  for (const key of ["affirmed", "governing", "confirmations", "interpretationSha256"]) assert.ok(!(key in binding), `a draft carries ${key}`);
+  const after = binding.after as Record<string, unknown>;
+  assert.deepEqual(after, { bindingId: journey.id, bindingSha256: bindingV2Sha256(journey) });
+  const approved = sealed({ ...binding, after: { ...after, affirmed: JOURNEY_ESTABLISHES_STATE }, confirmations: [], affirmed: AFFIRMED, governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS }, interpretationSha256: "0".repeat(64) }, criteria);
+  assert.deepEqual(FORMAT_2.problems(approved, criteria), []);
+  assert.deepEqual(checkProblems(approved), []);
+  assert.deepEqual(afterJourneySetProblems([journey, approved]), []);
+  return approved;
+}
+
+test("the words said of a draft of pages read after a journey: without the journey, as they always were; with it, why each that is no proposal waits, and what a read is carried out after", () => {
+  // Without the journey's binding, every such draft carries the words it carried before the journey could be given, to the letter.
+  assert.equal(afterJourneyNote("first-journey"), `The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in. It does not do that journey itself: as it stands it would read those pages in a new browser, without it. Nothing says it is run after that journey; a person decides what it is run after.`);
+  assert.equal(afterJourneyNote("first-journey", "journey-not-given"), afterJourneyNote("first-journey"));
+  assert.equal(afterJourneyNote("first-journey", "journey-steps"), `The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in. It has a setup of its own, or a step that types or presses: it is a journey of its own, never a check carried out after that one, and as it stands it would read those pages in a new browser, without it. A person approves its journey, or replaces it.`);
+  assert.equal(afterJourneyNote("first-journey", "condition-value"), `The pages it reads were read after the journey of the approved check "first-journey", in that journey's browser, signed in. It only opens pages and reads, and would be carried out after that journey; but a condition of its own sees a value its own line of the criteria text does not state (another line's figure, or the proposer's own), and such a value is no basis for a condition. A person states each such value first.`);
+  const sha = "c".repeat(64);
+  assert.equal(readAfterJourneyNote("first-journey", sha, true), `It is carried out only after the journey of the approved check "first-journey" (binding ${sha}), in that journey's browser, in the same run, and never by itself: the pages it reads were read there, signed in. It has no setup of its own and does nothing in the application; its language and time zone are the journey's. It sees no value of its own before it reads: the conditions it rests on are the journey's. Whoever approves it affirms that the journey establishes the state its requirement is about (journey-establishes-state); nothing here affirms it. A set holds at most one check carried out after one journey.`);
+  assert.equal(readAfterJourneyNote("first-journey", sha, false), readAfterJourneyNote("first-journey", sha, true).replace(" It sees no value of its own before it reads: the conditions it rests on are the journey's.", ""));
+});
+
+test("with the approved journey its inventory was taken after, a draft that only opens a page and reads is proposed as a check carried out after it: `after` and the browser are code's, `affirmed` is never written, and nothing of its own need be seen (D1)", async () => {
+  const { journey, inventory, input } = afterApproved();
+  const sha = bindingV2Sha256(journey);
+  assert.deepEqual(inventory.afterJourney, { runId: RUN_ID, bindingId: journey.id, bindingSha256: sha });
+  // One that sees nothing of its own, and one that sees a value its own line states (7), of another element.
+  const reply = [readOf(3, "stars-after", "stars"), readOf(3, "stars-beside", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("level", { from: "quote", number: 2 })] })];
+  const set = await drafted(input, recorded(reply, [{ line: 5, reason: "no-element", note: "None." }]));
+  assert.deepEqual([set.needsConditionValue, set.needsJourneyApproval, set.rejected], [[], [], []]);
+  assert.deepEqual(set.proposals.map((one) => [one.line, (one.binding as { id: string }).id]), [[3, "stars-after"], [3, "stars-beside"]]);
+  for (const [index, one] of set.proposals.entries()) {
+    // What it is carried out after is the inventory's record, written by code; its approver's word is not written.
+    assert.deepEqual(one.binding.after, { bindingId: inventory.afterJourney!.bindingId, bindingSha256: inventory.afterJourney!.bindingSha256 });
+    // Its browser is the journey's: language and time zone, not drafting's own.
+    assert.deepEqual([one.binding.locale, one.binding.timezone], [journey.locale, journey.timezone]);
+    assert.notDeepEqual([one.binding.locale, one.binding.timezone], [DRAFT_DEFAULTS.locale, DRAFT_DEFAULTS.timezone]);
+    assert.deepEqual(one.binding.setup, { kind: "fresh-browser" });
+    assert.equal(one.notes.at(-1), readAfterJourneyNote(journey.id, sha, index === 0));
+    approvableRead(one.binding, journey, READ_LINES);
+  }
+  assert.deepEqual(set.proposals[0]!.binding.steps, [{ kind: "open", path: "/account" }]);
+  assert.ok(!JSON.stringify(set).includes('"affirmed"'));
+  assert.equal(set.journeyGiven, true);
+  assert.deepEqual(set.inventoryTakenAfterJourney, inventory.afterJourney);
+  // The journey is in the input's hash, by its id and its binding's hash; without it, the input is hashed as it always was.
+  const { journey: _given, ...without } = input;
+  assert.equal(set.inputSha256, draftInputSha256(input));
+  assert.notEqual(draftInputSha256(input), draftInputSha256(without));
+  assert.notEqual(draftInputSha256(input), draftInputSha256({ ...input, journey: afterApproved((binding) => (binding.drawing = { within: 2 })).journey }));
+  // Without the journey, every draft of the inventory waits as it did, in the words it did; and one that sees nothing is no check.
+  const waiting = await drafted(without, recorded(reply));
+  assert.deepEqual(waiting.proposals, []);
+  assert.equal("journeyGiven" in waiting, false);
+  assert.deepEqual(waiting.needsJourneyApproval.map((one) => [one.id, one.notes.at(-1)]), [["stars-beside", afterJourneyNote(journey.id)]]);
+  assert.equal("after" in waiting.needsJourneyApproval[0]!.bindingIfApproved, false);
+  assert.deepEqual(waiting.rejected, [{ id: "stars-after", line: 3, reasons: [NO_CONDITION_WHY] }]);
+});
+
+test("a reply cannot say what a check is carried out after, nor affirm anything, nor set its browser: one that does is not kept, and nothing of it is repeated", async () => {
+  const { journey, input } = afterApproved();
+  const sha = bindingV2Sha256(journey);
+  const smuggled: [string, Record<string, unknown>][] = [
+    ["after", { after: { bindingId: journey.id, bindingSha256: sha } }],
+    ["after with the approver's word", { after: { bindingId: journey.id, bindingSha256: sha, affirmed: "journey-establishes-state" } }],
+    ["after of another journey", { after: { bindingId: "smuggled-journey", bindingSha256: "d".repeat(64) } }],
+    ["affirmed", { affirmed: "journey-establishes-state" }],
+    ["affirmed of the comparison", { affirmed: "equals-not-bound-not-change" }],
+    ["a language", { locale: "de-DE" }],
+    ["a time zone", { timezone: "Europe/Berlin" }],
+  ];
+  const set = await drafted(input, recorded(smuggled.map(([what, change], index) => readOf(3, `smuggled-${index}`, "stars", change)).concat([readOf(3, "plain", "stars")])));
+  assert.deepEqual(set.proposals.map((one) => (one.binding as { id: string }).id), ["plain"]);
+  assert.equal(set.rejected.length, smuggled.length);
+  for (const one of set.rejected) assert.deepEqual(one.reasons, ["the proposal: not what a proposal holds there (unrecognized_keys)"], one.id);
+  for (const word of ["smuggled-journey", "d".repeat(64), "de-DE", "Europe/Berlin"]) assert.ok(!JSON.stringify(set).includes(word), word);
+  // Inside an element, a step or an observation, as well.
+  const deeper = await drafted(input, recorded([readOf(3, "in-a-step", "stars", { steps: [{ kind: "open", path: "/account", after: journey.id }] }), readOf(3, "in-the-observation", "stars", { observation: { ...at("stars"), after: { bindingId: journey.id } } })]));
+  assert.deepEqual([deeper.proposals, deeper.rejected.map((one) => one.id)], [[], ["in-a-step", "in-the-observation"]]);
+});
+
+test("with the journey, a draft that types, presses or has a setup still waits for a person, and one whose condition is another line's figure or the proposer's own waits for its value; each says why, and one that is no read is still asked for a condition", async () => {
+  const { journey, input } = afterApproved();
+  const sha = bindingV2Sha256(journey);
+  const pressed = readOf(3, "pressed", "stars", { steps: [{ kind: "open", path: "/account" }, { kind: "act", path: "/account", locator: role("button", "Show"), expects: { write: "none" } }, { kind: "open", path: "/account" }, seeing("level", { from: "quote", number: 2 })] });
+  const setUp = readOf(3, "set-up", "stars", { setup: { kind: "fixture", name: NEW_CUSTOMER.name }, steps: [{ kind: "open", path: "/account" }, seeing("level", { from: "quote", number: 2 })] });
+  const anotherLine = readOf(5, "another-line", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("level", { from: "line", line: 3, number: 2 })] });
+  const ownValue = readOf(3, "own-value", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("level", { from: "literal", value: "7" })] });
+  // A draft that is no read and sees nothing: no condition of its own, and no journey's either.
+  const pressedBlind = readOf(3, "pressed-blind", "stars", { steps: [{ kind: "open", path: "/account" }, { kind: "act", path: "/account", locator: role("button", "Show"), expects: { write: "none" } }, { kind: "open", path: "/account" }] });
+  const setUpBlind = readOf(3, "set-up-blind", "stars", { setup: { kind: "fixture", name: NEW_CUSTOMER.name } });
+  const set = await drafted(input, recorded([pressed, setUp, anotherLine, ownValue, pressedBlind, setUpBlind]));
+  assert.deepEqual(set.proposals, []);
+  // A journey of its own: not carried out after the approved one, and drafted as any check of its own is.
+  assert.deepEqual(set.needsJourneyApproval.map((one) => [one.id, one.journey.map((step) => step.kind), one.notes.at(-1)]), [
+    ["pressed", ["act"], afterJourneyNote(journey.id, "journey-steps")],
+    ["set-up", ["setup"], afterJourneyNote(journey.id, "journey-steps")],
+  ]);
+  for (const one of set.needsJourneyApproval) {
+    assert.equal("after" in one.bindingIfApproved, false);
+    assert.deepEqual([one.bindingIfApproved.locale, one.bindingIfApproved.timezone], [DRAFT_DEFAULTS.locale, DRAFT_DEFAULTS.timezone]);
+  }
+  // A read whose condition does not stand: it waits for the value, and would be carried out after the journey once it is stated.
+  assert.deepEqual(set.needsConditionValue.map((one) => [one.id, one.conditions.map((condition) => [condition.suggestedValue, condition.standing]), one.notes.at(-1)]), [
+    ["own-value", [["7", PROPOSERS_OWN_VALUE]], afterJourneyNote(journey.id, "condition-value")],
+    ["another-line", [["7", ANOTHER_LINES_FIGURE]], afterJourneyNote(journey.id, "condition-value")],
+  ]);
+  for (const one of set.needsConditionValue) assert.deepEqual(one.bindingIfConfirmed.after, { bindingId: journey.id, bindingSha256: sha });
+  // No check that is not carried out after the journey is let off its condition.
+  assert.deepEqual(set.rejected.map((one) => [one.id, one.reasons]), [
+    ["pressed-blind", [NO_CONDITION_WHY]],
+    ["set-up-blind", [NO_CONDITION_WHY]],
+  ]);
+});
+
+test("a read that breaks a rule of the two with its journey is not kept, in the engine's words, one reason for each rule; a read whose only sight is the journey's element is one", async () => {
+  const BUY_AT = 3;
+  const cases: [string, ((binding: Raw) => void) | undefined, unknown, string[]][] = [
+    // 1. Its element is not seen by the journey before its write.
+    ["not seen before", undefined, readOf(3, "rule-1", "level"), [PAIR_WORDS.notSeenBefore]],
+    // 2. Its element is seen by the journey after its write.
+    ["seen after", undefined, readOf(3, "rule-2", "count"), [PAIR_WORDS.seenAfter]],
+    // 3. Its value is a condition of the journey.
+    ["the journey sees its value", (binding) => (binding.steps as Raw[]).push(pairOf().see("level", "129")), readOf(3, "rule-3", "stars"), [PAIR_WORDS.journeySeesValue]],
+    // 4. The journey types its value.
+    ["the journey types its value", (binding) => (binding.steps as Raw[]).splice(BUY_AT + 1, 0, { kind: "fill", path: "/buy", locator: { by: "testid", value: "note" }, value: { from: "literal", text: "129" } }), readOf(3, "rule-4", "stars"), [PAIR_WORDS.typed]],
+    // 5. It sees the journey's element, or the journey's value.
+    ["it sees the journey's element", undefined, readOf(3, "rule-5a", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("balance", { from: "quote", number: 2 })] }), [PAIR_WORDS.seesJourneyPlace]],
+    ["it sees the journey's value", undefined, readOf(5, "rule-5b", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("level", { from: "quote", number: 2 })] }), [PAIR_WORDS.seesJourneyValue]],
+    ["its only sight is the journey's element, with the journey's value", undefined, readOf(5, "only-the-journeys", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("balance", { from: "quote", number: 2 })] }), [PAIR_WORDS.seesJourneyPlace, PAIR_WORDS.seesJourneyValue]],
+    // 6. It reads the journey's own element: the journey's comparison made again.
+    ["it reads the journey's element", undefined, readOf(3, "rule-6", "balance"), [PAIR_WORDS.readsJourneyPlace]],
+  ];
+  assert.equal(new Set(cases.flatMap(([, , , words]) => words)).size, Object.keys(PAIR_WORDS).length);
+  for (const [what, change, draft, words] of cases) {
+    const { input } = afterApproved(change);
+    const set = await drafted(input, recorded([draft]));
+    assert.deepEqual([set.proposals, set.needsConditionValue, set.needsJourneyApproval], [[], [], []], what);
+    assert.deepEqual(set.rejected.map((one) => one.reasons), [words.map(pairWhy)], what);
+  }
+  // The same drafts without the journey are not judged against it: each that sees nothing is no check, and every other waits.
+  const { input } = afterApproved();
+  const { journey: _given, ...without } = input;
+  const unjudged = await drafted(without, recorded([readOf(3, "rule-6", "balance"), readOf(3, "rule-5a", "stars", { steps: [{ kind: "open", path: "/account" }, seeing("balance", { from: "quote", number: 2 })] })]));
+  assert.deepEqual([unjudged.rejected.map((one) => [one.id, one.reasons]), unjudged.needsJourneyApproval.map((one) => one.id)], [[["rule-6", [NO_CONDITION_WHY]]], ["rule-5a"]]);
+});
+
+test("the journey given must be the one the inventory was taken after, and one a check can be carried out after: anything else is refused before a proposer is asked", async () => {
+  let asked = 0;
+  const counting: Proposer = { kind: "fixture", label: "counts", paid: false, propose: () => ((asked += 1), Promise.resolve({ proposals: [], notProposed: [] })) };
+  const { journey, input, pair } = afterApproved();
+  const refusedWith = async (odd: unknown, words: string[], what: string) => {
+    const refused = await draftChecks(odd as DraftInput, counting);
+    assert.ok("refused" in refused, what);
+    assert.deepEqual(refused.problems, words, what);
+    assert.deepEqual(draftInputProblems(odd), words, what);
+  };
+  // Another binding under the id the inventory records; another id; and an inventory that records none.
+  await refusedWith({ ...input, journey: afterApproved((binding) => (binding.drawing = { within: 2 })).journey }, [JOURNEY_REFUSALS.notThatJourney], "another hash");
+  await refusedWith({ ...input, journey: sealed(pairOf({ snapshotId: "read-r1", criteria: READ_LINES, journeyId: "other-journey" }).journeyRaw(), READ_LINES) }, [JOURNEY_REFUSALS.notThatJourney], "another id");
+  await refusedWith({ ...input, inventory: inventoryOf([ACCOUNT]) }, [JOURNEY_REFUSALS.noJourney], "an inventory taken after none");
+  // The one the inventory records, but of another revision: the two are never approved in one set.
+  const elsewhere = afterApproved(undefined, { snapshotId: "read-r0" });
+  await refusedWith(elsewhere.input, [JOURNEY_REFUSALS.otherRevision], "another revision");
+  const otherText = afterApproved(undefined, { criteria: `${READ_LINES}\n` });
+  await refusedWith(otherText.input, [JOURNEY_REFUSALS.otherRevision], "another criteria text");
+  // One nothing can be carried out after: a read itself, one with no fixture, one with no write after its first condition.
+  assert.deepEqual(FORMAT_2.problems(pair.read, READ_LINES), []);
+  const aRead = pair.read;
+  const asJourney = (binding: BindingV2) => ({ ...input, journey: binding, inventory: assembled("https://app.example", [ACCOUNT], INVENTORY_LIMITS.totalBytes, { runId: RUN_ID, bindingId: binding.id, bindingSha256: bindingV2Sha256(binding) }) });
+  await refusedWith(asJourney(aRead), [JOURNEY_REFUSALS.chained, JOURNEY_REFUSALS.noFixture, JOURNEY_REFUSALS.noWrite], "a read");
+  await refusedWith(afterApproved((binding) => (binding.setup = { kind: "fresh-browser" })).input, [JOURNEY_REFUSALS.noFixture], "no fixture");
+  await refusedWith(afterApproved((binding) => ((binding.steps as Raw[])[4]!.expects = { write: "none" })).input, [JOURNEY_REFUSALS.noWrite], "no write");
+  // One whose text is not the one this engine renders for it: not an approved check as this engine takes one.
+  const unsealed = BindingV2.parse({ ...journey, interpretationSha256: "e".repeat(64) });
+  await refusedWith(asJourney(unsealed), [JOURNEY_REFUSALS.notTaken("the text its approver was shown is not the text this engine renders for it")], "another text");
+  // Not a binding: by its shape.
+  const shapeless = await draftChecks({ ...input, journey: { id: journey.id } } as unknown as DraftInput, counting);
+  assert.ok("refused" in shapeless && shapeless.problems.every((problem) => problem.startsWith("journey")));
+  assert.equal(asked, 0);
+  // None of the words names the journey, its hash or anything of the inventory.
+  for (const words of Object.values(JOURNEY_REFUSALS)) assert.ok(!String(typeof words === "function" ? words("x") : words).includes(journey.id));
+});
+
+test("the proposer is never handed the journey, and nothing it says chooses one; a model is held to what the stricter filter shows of pages read signed in", async () => {
+  const { journey, input } = afterApproved();
+  const handed: unknown[] = [];
+  const watching: Proposer = {
+    kind: "fixture",
+    label: "watches",
+    paid: false,
+    propose: (given) => (handed.push(given), Promise.resolve({ proposals: [readOf(3, "kept", "stars", { rationale: "Read after the journey other-journey, whose hash is 0000." }), readOf(3, "not-kept", "level")], notProposed: [] })),
+    repair: (given) => (handed.push(given), Promise.resolve({ proposals: [readOf(3, "not-kept", "level")], notProposed: [] })),
+  };
+  const set = await drafted(input, watching);
+  assert.equal(handed.length, 2);
+  for (const given of handed) {
+    assert.equal("journey" in (given as object), false);
+    assert.ok(!JSON.stringify(given).includes(`"formatVersion"`));
+  }
+  // What it is carried out after is the inventory's record, whatever the reply's words say.
+  assert.deepEqual(set.proposals.map((one) => one.binding.after), [{ bindingId: journey.id, bindingSha256: bindingV2Sha256(journey) }]);
+  // A model is shown, of pages read signed in, only what the stricter filter shows (strict-view.ts): an element found
+  // by a role that is not on the list is not there to it, and one found by a test id of the criteria's words is.
+  const signedIn = assembled("https://app.example", [page("/account", "Account", [element(shown("value"), "number", "value"), element(role("img", "Stars"), "number", "Stars"), element(shown("balance"), "number", "balance"), element(shown("stars"), "number", "stars")])], INVENTORY_LIMITS.totalBytes, input.inventory.afterJourney);
+  const model = (answer: unknown): Proposer => ({ kind: "model", label: "a model stand-in", paid: false, propose: () => Promise.resolve(answer) });
+  const strictInput = { ...input, inventory: signedIn };
+  const withheld = await drafted(strictInput, model({ proposals: [readOf(3, "withheld", "stars", { observation: { path: "/account", locator: role("img", "Stars") } })], notProposed: [] }));
+  assert.deepEqual(withheld.rejected.map((one) => one.reasons), [["the observation names an element that is not in the inventory for its page"]]);
+  const shownToIt = await drafted(strictInput, model({ proposals: [readOf(3, "shown", "value")], notProposed: [] }));
+  // (It is shown; the journey never saw it before its write, so it is no read after this journey: rule 1.)
+  assert.deepEqual(shownToIt.rejected.map((one) => one.reasons), [[pairWhy(PAIR_WORDS.notSeenBefore)]]);
+});
+
+// The synthetic shop's demonstration (docs/design/READ-AFTER-JOURNEY.md, i): one checkout journey, the owner's, and
+// the model's read of the blanket's points after it. Every value is synthetic.
+const SHOP_WELCOME = "A first paid order earns a welcome bonus of 100 points.";
+const SHOP_BLANKET = "An order of the Wool Throw Blanket alone earns 129 points.";
+const SHOP_TEXT = `${SHOP_WELCOME}\n\n${SHOP_BLANKET}\n`;
+const sight = (id: string, value: string) => ({ kind: "see", reading: { path: "/account", locator: shown(id), valueKind: "number", unit: "plain" }, expected: { from: "literal", value } });
+/** The checkout journey: sign in, put the blanket alone in the cart, see the 0s, pay, see the order and its contents; it reads the welcome bonus, 100. */
+const CHECKOUT = sealed(
+  {
+    formatVersion: 2,
+    id: "shop-checkout",
+    snapshotId: "shop-r1",
+    snapshotSha256: sha256Hex(SHOP_TEXT),
+    quote: { start: 0, end: SHOP_WELCOME.length },
+    locale: "en-US",
+    timezone: "UTC",
+    background: [],
+    tolerated: [],
+    settling: { within: 2, readings: 3 },
+    setup: { kind: "fixture", method: "POST", path: "/api/test/customers", body: '{"key":"{{key}}"}' },
+    steps: [
+      { kind: "open", path: "/login" },
+      { kind: "fill", path: "/login", locator: role("textbox", "Email"), value: { from: "fixture", field: "email" } },
+      { kind: "fill", path: "/login", locator: role("textbox", "Password"), value: { from: "fixture", field: "password" } },
+      { kind: "act", path: "/login", locator: role("button", "Sign in"), expects: { write: "one", method: "POST", path: "/login" } },
+      { kind: "open", path: "/" },
+      { kind: "act", path: "/", locator: role("button", "Add Wool Throw Blanket to cart"), expects: { write: "one", method: "POST", path: "/" } },
+      sight("paid-orders-count", "0"),
+      sight("purchase-points-credited", "0"),
+      sight("welcome-points-credited", "0"),
+      { kind: "open", path: "/checkout" },
+      { kind: "fill", path: "/checkout", locator: role("textbox", "Card number"), value: { from: "literal", text: "4242 4242 4242 4242" } },
+      { kind: "act", path: "/checkout", locator: role("button", "Pay now"), expects: { write: "one", method: "POST", path: "/checkout" } },
+      sight("paid-orders-count", "1"),
+      sight("latest-order-line-count", "1"),
+      sight("latest-order-quantity-wool-throw-blanket", "1"),
+    ],
+    observation: { path: "/account", locator: shown("welcome-points-credited"), valueKind: "number", unit: "plain" },
+    expected: { start: SHOP_WELCOME.indexOf("100"), end: SHOP_WELCOME.indexOf("100") + 3, value: "100" },
+    comparison: { operator: "equals" },
+    affirmed: AFFIRMED,
+    governing: { spans: [], nothingElse: NOTHING_ELSE_GOVERNS },
+    confirmations: [],
+    safeguardVersion: SAFEGUARD_VERSION,
+    drawing: { within: 2 },
+    templateVersion: TEMPLATE_VERSION,
+    interpretationSha256: "0".repeat(64),
+  },
+  SHOP_TEXT,
+);
+
+test("the shop's demonstration: after the owner's checkout journey, a read of the blanket's points, 129, with nothing of its own seen, is proposed; a read of the welcome bonus repeats the journey's own check and is not kept, nor is one of an element the journey did not see before paying", async () => {
+  assert.deepEqual([FORMAT_2.problems(CHECKOUT, SHOP_TEXT), checkProblems(CHECKOUT)], [[], []]);
+  const accountIds = ["paid-orders-count", "purchase-points-credited", "welcome-points-credited", "latest-order-purchase-points", "latest-order-line-count", "latest-order-quantity-wool-throw-blanket", "loyalty-balance"];
+  const inventory = assembled("http://localhost:3101", [page("/account", "Account", accountIds.map((id) => element(shown(id), "number", id.replaceAll("-", " "))))], INVENTORY_LIMITS.totalBytes, { runId: RUN_ID, bindingId: CHECKOUT.id, bindingSha256: bindingV2Sha256(CHECKOUT) });
+  const input: DraftInput = { criteria: { revisionId: "shop-r1", sha256: sha256Hex(SHOP_TEXT), text: SHOP_TEXT }, inventory, fixtures: [], maxProposals: 10, journey: CHECKOUT };
+  const reply = [readOf(3, "blanket-points-after-checkout", "purchase-points-credited"), readOf(1, "welcome-again", "welcome-points-credited"), readOf(3, "latest-order-points", "latest-order-purchase-points")];
+  const set = await drafted(input, recorded(reply));
+  assert.deepEqual(set.proposals.map((one) => [one.line, (one.binding as { id: string }).id, (one.binding as { expected: { value: string } }).expected.value]), [[3, "blanket-points-after-checkout", "129"]]);
+  const [blanket] = set.proposals;
+  assert.deepEqual([blanket!.binding.steps, blanket!.binding.observation], [[{ kind: "open", path: "/account" }], { path: "/account", locator: shown("purchase-points-credited"), valueKind: "number", unit: "plain" }]);
+  assert.equal(blanket!.notes.at(-1), readAfterJourneyNote(CHECKOUT.id, bindingV2Sha256(CHECKOUT), true));
+  approvableRead(blanket!.binding, CHECKOUT, SHOP_TEXT);
+  // The welcome bonus is the journey's own observation (rule 6); the latest order's points are not seen before paying (rule 1).
+  assert.deepEqual(set.rejected.map((one) => [one.id, one.reasons]), [
+    ["welcome-again", [pairWhy(PAIR_WORDS.readsJourneyPlace)]],
+    ["latest-order-points", [pairWhy(PAIR_WORDS.notSeenBefore)]],
+  ]);
+  assert.deepEqual([set.needsConditionValue, set.needsJourneyApproval], [[], []]);
+});
+
+test("the command drafts reads with the journey given (--journey), says so by the check's hash alone, and refuses a journey that is not the one the inventory was taken after, before anything is written", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "rp-draft-journey-"));
+  try {
+    const { journey, inventory } = afterApproved();
+    const file = (name: string, content: string) => (writeFileSync(path.join(directory, name), content), path.join(directory, name));
+    const common = ["--criteria", file("criteria.md", READ_LINES), "--revision", "read-r1", "--inventory", file("inventory.json", JSON.stringify(inventory)), "--proposer", "fixture", "--fixture", file("fixture.json", JSON.stringify({ proposals: [readOf(3, "stars-after", "stars"), readOf(3, "pressed", "stars", { steps: [{ kind: "open", path: "/account" }, { kind: "act", path: "/account", locator: role("button", "Show"), expects: { write: "none" } }, { kind: "open", path: "/account" }, seeing("level", { from: "quote", number: 2 })] })], notProposed: [] }))];
+    const out = path.join(directory, "set.json");
+    const done = cli(...common, "--journey", file("journey.json", JSON.stringify(journey)), "--out", out);
+    assert.equal(done.status, 0, done.stderr);
+    const set = JSON.parse(readFileSync(out, "utf8")) as DraftSet;
+    assert.deepEqual(set.proposals.map((one) => [(one.binding as { id: string }).id, one.binding.after]), [["stars-after", { bindingId: journey.id, bindingSha256: bindingV2Sha256(journey) }]]);
+    assert.deepEqual(set.needsJourneyApproval.map((one) => one.id), ["pressed"]);
+    assert.equal(set.journeyGiven, true);
+    assert.ok(!readFileSync(out, "utf8").includes('"affirmed"'));
+    assert.match(done.stdout, new RegExp(`^The inventory was taken after an approved check's journey \\(that check's sha256 ${bindingV2Sha256(journey)}\\), and that check was given \\(--journey\\): a draft that only opens pages and reads, and sees no value but one its own line states, is suggested as a check carried out after it, whose approver affirms that the journey establishes the state; nothing here affirms it\\. Every other draft that is kept waits for a person, and every draft says which journey its pages were read after\\.$`, "m"));
+    assert.doesNotMatch(done.stdout, /so no draft of it is a proposal/);
+    assert.ok(!`${done.stdout}${done.stderr}`.includes(journey.id));
+    // Without it, as it was.
+    const without = path.join(directory, "without.json");
+    const plain = cli(...common, "--out", without);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout, /so no draft of it is a proposal/);
+    assert.deepEqual((JSON.parse(readFileSync(without, "utf8")) as DraftSet).proposals, []);
+    // Refused, and nothing written: another journey's binding, another revision's, no journey in the inventory, not JSON, not a binding, no file.
+    const other = afterApproved((binding) => (binding.drawing = { within: 2 })).journey;
+    const refusals: [string, string[], RegExp][] = [
+      ["another binding", ["--journey", file("other.json", JSON.stringify(other))], new RegExp(`^Nothing was drafted:\\n  - ${JOURNEY_REFUSALS.notThatJourney.replace(/[()]/g, "\\$&")}\\n$`)],
+      ["an inventory taken after none", ["--journey", path.join(directory, "journey.json"), "--inventory", file("plain-inventory.json", JSON.stringify(inventoryOf([ACCOUNT])))], new RegExp(`^Nothing was drafted:\\n  - ${JOURNEY_REFUSALS.noJourney.replace(/[()]/g, "\\$&")}\\n$`)],
+      ["not JSON", ["--journey", file("not.json", "{")], /^The journey is not JSON\.\n$/],
+      ["not a binding", ["--journey", file("shapeless.json", JSON.stringify({ id: journey.id }))], /^The journey \(--journey\) is not an approved check of format version 2: its shape does not hold\.\n$/],
+      ["no file", ["--journey", path.join(directory, "missing.json")], /^The journey could not be read: it is not a file that is there, or it is too large\.\n$/],
+    ];
+    for (const [what, args, words] of refusals) {
+      const third = path.join(directory, `third-${what.replaceAll(" ", "-")}.json`);
+      const refused = cli(...common, ...args, "--out", third);
+      assert.equal(refused.status, 2, what);
+      assert.match(refused.stderr, words, what);
+      assert.ok(!existsSync(third), what);
+      assert.ok(!`${refused.stdout}${refused.stderr}`.includes(journey.id), what);
+    }
+    // A journey is no part of what a model is sent, nor of an approval: it is not taken where only those are printed.
+    for (const printing of ["--print-model-input", "--print-approval-request"]) {
+      const refused = cli("--criteria", path.join(directory, "criteria.md"), "--revision", "read-r1", "--inventory", path.join(directory, "inventory.json"), "--proposer", "model", "--model", "a-model", printing, ...(printing === "--print-approval-request" ? ["--max-usd", "0.5", "--max-runs", "1", "--max-usd-total", "1"] : []), "--journey", path.join(directory, "journey.json"));
+      assert.equal(refused.status, 2, printing);
+      assert.equal(refused.stdout, "", printing);
+      assert.equal(refused.stderr, "--journey decides only what is kept of a reply: it is not sent to the model, and an approval does not name it. It is not taken with --print-approval-request or --print-model-input.\n", printing);
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

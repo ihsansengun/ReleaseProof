@@ -15,7 +15,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import tls from "node:tls";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
-import { ApiAsker, askBody, firstAskOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, requestOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
+import { ApiAsker, askBody, firstAskOf, KEY_STANDS_FOR, MODEL_API_URL, MODEL_API_VERSION, MODEL_CLIENT_ENVIRONMENT, MODEL_PROPOSER_INSTRUCTIONS, MODEL_PROPOSER_REPAIR_INSTRUCTIONS, MODEL_PROPOSER_STRICT_INSTRUCTIONS, MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS, modelInputOf, ModelProposer, NOT_KEPT_STANDS_FOR, NOT_SENT, NotSent, repairAskOf, requestOf, type Asker, type Transport } from "../src/draft/model-proposer.ts";
 import { BODY_LIMIT_BYTES, checkRequest, requestFingerprint, requestText } from "../src/draft/paid-request/rules.mjs";
 import { connectToApi, REFUSED, serve, startedAsSender } from "../src/draft/paid-request/sender.mjs";
 import { ENDED_BEFORE_SENDING, isolatedTransport, RefusedBeforeSending, responseFrom, SENDER_SCRIPT } from "../src/draft/paid-request/transport.ts";
@@ -534,6 +534,47 @@ test("--print-model-input prints the first ask's exact request and its fingerpri
   } finally {
     api.close();
   }
+}));
+
+test("--print-model-input of an inventory taken after an approved journey prints the strict instructions (D1, 5 December 2026), and the fingerprint an approval of it binds; the journey's binding is taken with neither print", inDirectory((directory) => {
+  home = path.join(directory, "home");
+  const ledgerBefore = realLedger();
+  const after = { runId: "a0000000-0000-4000-8000-000000000471", bindingId: "checkout-journey", bindingSha256: "b".repeat(64) };
+  const strictInput: DraftInput = { ...input, inventory: assembled(inventory.origin, inventory.pages, INVENTORY_LIMITS.totalBytes, after) };
+  const criteria = path.join(directory, "criteria.md");
+  writeFileSync(criteria, SHOP);
+  const [plainTaken, taken] = [path.join(directory, "inventory.json"), path.join(directory, "after.json")];
+  writeFileSync(plainTaken, JSON.stringify(inventory));
+  writeFileSync(taken, JSON.stringify(strictInput.inventory));
+  const common = ["--criteria", criteria, "--revision", "revision-1", "--inventory", taken, "--proposer", "model", "--model", MODEL];
+  const printed = cli(...common, "--print-model-input");
+  assert.equal(printed.status, 0, printed.stderr);
+  const { sha256, body, repairSha256, repairTemplate } = printedRequests(printed.stdout);
+  const sent = JSON.parse(body) as { system: unknown; messages: unknown };
+  assert.deepEqual([sent.system, sent.messages], [MODEL_PROPOSER_STRICT_INSTRUCTIONS, [{ role: "user", content: modelInputOf(strictInput)!.text }]]);
+  assert.equal((JSON.parse(repairTemplate) as { system: unknown }).system, MODEL_PROPOSER_STRICT_REPAIR_INSTRUCTIONS);
+  assert.deepEqual([sha256, repairSha256], [firstAskOf(MODEL, strictInput)!.sha256, repairAskOf(MODEL, strictInput, NOT_KEPT_STANDS_FOR)!.sha256]);
+  assert.notEqual(sha256, requestFingerprint(askBody(MODEL, MODEL_PROPOSER_INSTRUCTIONS, modelInputOf(strictInput)!.text)));
+  // The same command over the inventory taken without a journey prints the other instructions, as it did.
+  const plain = printedRequests(cli(...common.map((one) => (one === taken ? plainTaken : one)), "--print-model-input").stdout);
+  assert.equal((JSON.parse(plain.body) as { system: unknown }).system, MODEL_PROPOSER_INSTRUCTIONS);
+  assert.equal(plain.sha256, firstAskOf(MODEL, input)!.sha256);
+  // An approval of it would bind the strict fingerprint.
+  const budget = ["--max-usd", "0.50", "--max-runs", "2", "--max-usd-total", "1.00"];
+  const request = cli(...common, "--print-approval-request", ...budget);
+  assert.equal(request.status, 0, request.stderr);
+  assert.deepEqual([(JSON.parse(request.stdout) as { modelInputSha256: unknown }).modelInputSha256, (JSON.parse(request.stdout) as { modelRepairTemplateSha256: unknown }).modelRepairTemplateSha256], [sha256, repairSha256]);
+  // The journey's binding decides only what is kept of a reply: it is not sent and not approved, and not taken where only those are printed.
+  const journey = path.join(directory, "journey.json");
+  writeFileSync(journey, "{}");
+  for (const printing of [["--print-model-input"], ["--print-approval-request", ...budget]]) {
+    const refused = cli(...common, ...printing, "--journey", journey);
+    assert.equal(refused.status, 2, printing[0]);
+    assert.equal(refused.stdout, "", printing[0]);
+    assert.match(refused.stderr, /^--journey decides only what is kept of a reply: it is not sent to the model, and an approval does not name it\. It is not taken with --print-approval-request or --print-model-input\.\n$/, printing[0]);
+  }
+  assert.ok(!existsSync(home));
+  assert.equal(realLedger(), ledgerBefore);
 }));
 
 test("a change to the criteria text, the inventory, the setups, the model or the system text changes what is bound, and the run is refused before any request, any entry in the ledger or any charge", inDirectory(async (directory) => {

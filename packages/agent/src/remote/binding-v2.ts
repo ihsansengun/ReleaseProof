@@ -41,7 +41,9 @@ export const BINDING_FORMAT_VERSION_2 = 2;
 // the byte (test/vectors/interpretation-v1.txt, approval-t1-s1.json), and a test pins each file's bytes.
 // The words rendered only for a binding with `after` may still change without a new number until a control plane
 // carries a kit that knows `after` (the dashboard's stage of the design, docs/design/READ-AFTER-JOURNEY.md): none
-// can approve such a binding before then. From then on, a change of those words is a new number too.
+// can approve such a binding before then. From then on, a change of those words is a new number too. The words for a
+// binding with `after` that sees no value of its own (the owner's decision D1, 5 December 2026) are such words: no
+// engine before it took such a binding, and none rendered them.
 export const TEMPLATE_VERSION = 1;
 /** The questions an approver can be asked about a quote. Part of the format version. */
 export const CONFIRMATION_CODES = ["not-a-rate", "condition-established", "whole-statement"] as const;
@@ -134,12 +136,16 @@ const byCodeUnit = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
  * its own, its steps open pages and see values and do nothing else, it lists no request the application sends by
  * itself (so that no write is let go while it is carried out), it accepts an error answer only to a `GET` or a
  * `HEAD`, and it does not name itself. Its own quote, observation, expected value, settling, readings, drawing
- * time, marks, confirmations and affirmations are held to every rule any binding is held to. The rule of
- * version 1 that a binding sees a value before its observation holds for it too, until the owner decides
- * otherwise. What it must be with its journey are rules of its set (`afterJourneySetProblems`).
+ * time, marks, confirmations and affirmations are held to every rule any binding is held to, but one: the rule of
+ * version 1 that a binding sees a value before its observation. Its condition is the journey's, observed in the
+ * run before it starts, so it need see nothing of its own (the owner's decision D1, 5 December 2026: "An approved
+ * journey can serve as a condition for a subsequent read, provided it independently establishes the required
+ * application state. The read must not depend on another check producing its expected value."). A `see` of its own,
+ * where it has one, is held to every rule. What it must be with its journey are rules of its set
+ * (`afterJourneySetProblems`), and the pair rules among them keep it from resting on the journey's comparison.
  */
 export function bindingV2Problems(binding: BindingV2): string[] {
-  const problems = bindingProblems(binding);
+  const problems = bindingProblems(binding, { afterJourney: binding.after !== undefined });
   if (binding.after !== undefined) {
     if (binding.after.bindingId === binding.id) problems.push(AFTER_REFUSALS.itself);
     if (binding.setup.kind !== "fresh-browser") problems.push(AFTER_REFUSALS.setup);
@@ -415,10 +421,21 @@ const AFFIRMATION_AFTER = (n: string) =>
   `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that neither the steps of the journey named above nor this check's own make true. If this is wrong, a page that shows another permitted value will be reported as failed.`;
 /** The question about a marked condition, of a check carried out after a journey: the journey's steps make it true. */
 const CONDITION_ESTABLISHED_AFTER = "The steps of the journey named above, with this check's own (shown), make the marked condition true. If they do not, a correct page can be reported as failed.";
+/**
+ * The affirmation and the question about a marked condition, of a check carried out after a journey that sees no
+ * value of its own (the owner's decision D1, 5 December 2026): its own steps only open pages, so what makes a
+ * condition true is the journey's steps alone, and the words say so rather than name conditions of its own that it
+ * does not have. Rendered only for a binding with `after` and no `see`.
+ */
+const AFFIRMATION_AFTER_SEEING_NOTHING = (n: string) =>
+  `The requirement says the value is exactly ${n}. It does not say at least ${n}, at most ${n}, about ${n}, or that something changes by ${n}, or that it is ${n} only under a condition that the steps of the journey named above do not make true: this check's own steps only open pages. If this is wrong, a page that shows another permitted value will be reported as failed.`;
+const CONDITION_ESTABLISHED_AFTER_SEEING_NOTHING = "The steps of the journey named above make the marked condition true: this check's own steps (shown) only open pages. If they do not, a correct page can be reported as failed.";
+/** Whether a binding is a check carried out after a journey that sees no value of its own before it reads. */
+const seesNothingAfterJourney = (binding: BindingV2) => binding.after !== undefined && !binding.steps.some((step) => step.kind === "see");
 /** The words of a question as the approver of this binding is asked it. */
 const questionOf = (binding: BindingV2, code: ConfirmationCode, n: string) =>
-  binding.after !== undefined && code === "condition-established" ? CONDITION_ESTABLISHED_AFTER : QUESTIONS[code](n);
-const affirmationOf = (binding: BindingV2, n: string) => (binding.after === undefined ? AFFIRMATION(n) : AFFIRMATION_AFTER(n));
+  binding.after !== undefined && code === "condition-established" ? (seesNothingAfterJourney(binding) ? CONDITION_ESTABLISHED_AFTER_SEEING_NOTHING : CONDITION_ESTABLISHED_AFTER) : QUESTIONS[code](n);
+const affirmationOf = (binding: BindingV2, n: string) => (binding.after === undefined ? AFFIRMATION(n) : seesNothingAfterJourney(binding) ? AFFIRMATION_AFTER_SEEING_NOTHING(n) : AFFIRMATION_AFTER(n));
 /**
  * What a check carried out after a journey is, in the text its approver is shown: the journey by its id and its
  * binding's hash, both in full, and what the engine does with the two. True of what the engine does from the first
@@ -429,6 +446,13 @@ const AFTER_A_JOURNEY = (journey: string, sha256: string) => [
   `This check has no setup of its own and does nothing in the application. It is carried out only after the journey of the approved check ${journey} (binding ${sha256}), in the browser that journey ran in, in the same run. It is never carried out by itself or in a new browser.`,
   "It is Unverified, with the reason, and never failed, if the journey does not do every one of its steps; if the browser the journey leaves is not known to be at rest, or the journey's own final reading did not settle; if what the journey or this check sent is not all accounted for; if a value the journey typed or was given is one this check expects to read; or for any reason a check of its own would be. If the run's time does not reach it, it is not carried out. This check is carried out whether or not the journey's own value is the one it expects. That can change only whether the journey reads its own value once more before this check starts, or leave this check Unverified.",
 ];
+/**
+ * Said of a check carried out after a journey that sees no value of its own (D1), after what it is: what conditions
+ * it rests on. True of what the engine does: it is carried out only once the journey has done every one of its
+ * steps, and a condition of the journey that is not met stops the journey at that step.
+ */
+const AFTER_A_JOURNEY_SEEING_NOTHING =
+  "This check sees no value of its own before it reads: the conditions it rests on are the journey's, each seen to hold in this run before this check starts.";
 /** The approver's word about the association of a check with the journey it is carried out after. */
 const ASSOCIATION =
   "You affirm that once that journey has done every one of its steps, with every condition it sees met, the application is in the state this requirement is about. The engine observes the journey's steps and conditions; it does not observe that they are what this requirement needs. If they are not, a correct page can be reported as failed, or a wrong one as verified.";
@@ -673,7 +697,10 @@ function render(binding: BindingV2, criteria: string): string {
 
   // Only for a check carried out after a journey: a binding without `after` is rendered as it always was.
   const after = binding.after;
-  if (after !== undefined) section("AFTER A JOURNEY", [...AFTER_A_JOURNEY(after.bindingId, after.bindingSha256), `(${after.affirmed})`, ASSOCIATION]);
+  if (after !== undefined) {
+    const [what, unverified] = AFTER_A_JOURNEY(after.bindingId, after.bindingSha256);
+    section("AFTER A JOURNEY", [what!, ...(seesNothingAfterJourney(binding) ? [AFTER_A_JOURNEY_SEEING_NOTHING] : []), unverified!, `(${after.affirmed})`, ASSOCIATION]);
+  }
 
   section(
     "SETUP",

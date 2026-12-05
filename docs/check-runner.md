@@ -967,8 +967,12 @@ experiment only), roles named only with words of the criteria text, each
 such element's kind (which the engine decides), and words of the criteria
 text; nothing is counted (docs/design/DRAFTED-CHECKS.md). The best-effort
 filter above is not what decides what reaches the model. And no check
-drafted from such a file is a proposal: each waits for a person, and says
-which approved check's journey its pages were read after.
+drafted from such a file is a proposal unless the approved check whose
+journey it was taken after is given (`--journey`): then a draft that only
+opens pages and reads is proposed as a check carried out after that
+journey (stage 3 of design/READ-AFTER-JOURNEY.md), and every other waits for
+a person. Each says which approved check's journey its pages were read
+after.
 
 **What it changes of the check.** Each page is held as above (a write is
 held and not sent and ends that page; other hosts are blocked; nothing is
@@ -1016,9 +1020,11 @@ Nothing reaches the application that the engine did not let go, either way.
 member of its own, `releaseproof-page-inventory-v2`, with the run, the
 check's id and the check's hash; an inventory without `afterJourney` is
 hashed as before, byte for byte. `draft-checks` carries `afterJourney` into
-its set (`inventoryTakenAfterJourney`), and no draft of such an inventory
-is a proposal: each waits for a person and says which approved check's
-journey its pages were read after (docs/design/DRAFTED-CHECKS.md). It reads a page that was never reached
+its set (`inventoryTakenAfterJourney`). Without that check given
+(`--journey`), no draft of such an inventory is a proposal: each waits for a
+person and says which approved check's journey its pages were read after;
+with it, a draft that only opens pages and reads may be proposed as a check
+carried out after that journey (docs/design/DRAFTED-CHECKS.md). It reads a page that was never reached
 (`notReached: true`, with `notTaken: "time-ran-out"`) as the inventory
 writes it, plain or after a journey; no draft names such a page, and the
 draft input's hash covers the field only where it is there. An approval of paid drafting binds the
@@ -1051,6 +1057,11 @@ before.
 
 One limit to know here, since it is the runner's rule that makes it: a check
 must have a condition, a `see` step, and a `see` states the number that must
-be shown. An inventory holds no number a page shows. So a suggestion made
+be shown. A check carried out after an approved journey (a read, above) is
+the one exception: the journey's conditions, each seen to hold in the run
+before the read starts, are its conditions, so it needs no `see` of its own
+(the owner's decision D1 of 5 December 2026,
+[design/READ-AFTER-JOURNEY.md](design/READ-AFTER-JOURNEY.md)); handed to the
+runner by itself it is refused, as every read is. An inventory holds no number a page shows. So a suggestion made
 from an inventory alone can only take a condition's value from the criteria
 text; the design note says what follows from that.
