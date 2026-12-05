@@ -82,6 +82,7 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
 | Chromium 159 | Playwright 1.65.2 (Chromium 159): a read the page finished is reported finished, where Chromium 153 reported a `no-store` read as given up. Chromium 159 drops `unload` listeners by default; the isolated browser turns that back off (`--disable-features=DeprecateUnload`) and a run that sees the deprecation counts leave-time scripts as unaccounted (fails closed). The dashboard pins this engine and image (dashboard #44) | merged (#103, commit bd55847) |
 | The first ReleaseProof-on-ReleaseProof run, in GitHub Actions | See "The first dogfooding run (3 December 2026)" below. The engine drafted checks with its rules for the owner's approved dogfooding statements 1 and 2 and none for 8; its isolated Chromium 159 carried them out against the dashboard's preview and against a copy with one planted fault; six scenarios agreed with the rules. Approvals were TEST-ONLY fixtures; nothing is trusted | dashboard #45 (commit 4575ea9); run 47086898265 |
 | Observed values in the signed result | The owner's decision of 3 December (point 5): each approved check that is verified or failed carries, in the signed result, the number it read from its own approved element, in one plain spelling (`observedValue`; approved checks block version 2). Nothing for a check that says nothing; no other page text; a number is read only while legible (at most 40 letters drawn), and one longer than the 64 characters a result carries would make its check say nothing, never an error of the run. The dashboard reads block version 1 only until its own counterpart is merged, so it keeps its engine pin until then | in review (#116) |
+| Option F: a model-drafted read after an approved journey | The format of a read, its text and its rules (stage 1, #128); the engine carries a read out in its journey's isolated browser, after the journey's own verdict and only if the journey ended clean (stage 2, #129); drafting proposes reads with no `see` of their own, held to the pair and set rules, with the owner's D1 of 5 December (stage 3, #131; follow-ups #132: the journey given to drafting is held to the runner's rules too, and the strict instructions are pinned by hash). In the dashboard: the inventory after an approved journey through the local worker (#62, held for the owner's answer on recording it on the run), and import, approval, issuing and results of reads (stage 4, built and under independent review, behind #62). Not built: D4 (held until the first executable check, as decided), and importing a drafted set that gives its journey and also lists waiting drafts (refused whole for now; the engine writes such sets) | stages 1 to 3 merged; stage 4 under review |
 | Customer workflow | Jira ticket to GitHub Check to dashboard, on the protected path | not started |
 
 ## Open items (to close before customer use)
@@ -292,16 +293,21 @@ request's successive revisions, with the same outcomes.
 
 ## Remaining plan, in order
 
-**Now (the owner's priority, 5 December 2026):** finish Option F stage 2 (#129) through independent review and CI.
-Then the remaining Option F integration, with the first executable model-generated check first. First what it
-needs: Option F's D1 change and the drafting of reads (stage 3), then the dashboard's import, approval, inventory
-job and checkout journey (stage 4). Then the check is to be run against the synthetic shop as it is and with its
+**Now (the owner's priority, 5 December 2026):** finish Option F stage 2 (#129) through independent review and CI
+(done, merged). Then the remaining Option F integration, with the first executable model-generated check first.
+First what it needs: Option F's D1 change and the drafting of reads (stage 3: done, #131, with its review's
+follow-ups in #132), then the dashboard's import, approval, inventory job and checkout journey (stage 4: the
+inventory job is dashboard #62, held for the owner's answer on recording on the run that an inventory was asked
+for; import, approval, issuing and results of reads are built and under independent review, behind it).
+Then the check is to be run against the synthetic shop as it is and with its
 planted points fault (`points-rounding`). What it does not need, D4 among it (as decided, in the owner's decision
 record below), waits for it. It also waits on PRECONDITION-SUPPORT open point 1 (the basis for values seen after
 approved setup actions, which the checkout journey's starting values need), still the owner's and put to the owner
 on 5 December. The paid request it needs is printed again (D1 changes the model's instructions, and so
-`modelInputSha256`) and shown to the owner first: the exact request, approval file and command. No spending or
-hosted deployment is authorised yet, and trusted verdicts stay disabled.
+`modelInputSha256`) and shown to the owner first: the exact request, approval file and command. Two questions go
+with it (READ-AFTER-JOURNEY.md, "For the owner"; not decided here): whether to accept what a repair request can
+confirm of the journey, or to close the part that judges the model's own values; and whether a strict paid run
+must be given `--journey`. No spending or hosted deployment is authorised yet, and trusted verdicts stay disabled.
 
 **Earlier (the owner's priority, 3 December 2026, night; superseded, see the decision record for those since):**
 "a working product I can operate myself, followed by a convincing autonomous QA demonstration for the Dubai AI Agents Championship." First, RPAI-45 step 6

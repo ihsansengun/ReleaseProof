@@ -468,8 +468,9 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
   synthetic targets only. A reply is held by the model's output limit (`MODEL_PROPOSER_MAX_OUTPUT_TOKENS`, 8,000
   tokens, thinking included), not by the 400 entries the engine takes (`replyEntries`): by the review's estimate,
   some 100 short drafts or about 200 values. Guesses can be grouped: rule 4 answers every value a draft sees with
-  one reason, so a draft that sees many numbers learns whether the journey types any of them, and the next can
-  narrow the group. Whether to accept this before a paid run, or to close the part
+  one reason, so a draft that sees many numbers learns whether the journey types any of them. The reasons come back
+  once, in the one repair, so no draft can be shaped by another's answer; but drafts whose groups overlap, in the one
+  reply, can together pin a typed number down. Whether to accept this before a paid run, or to close the part
   that judges the model's own values (a draft that sees a value of its own would wait for a person without the pair
   rules being asked of it), is put to the owner with the paid request. It is not decided here.
 - The `rules` proposer is unchanged: its drafts take another line's figure and keep waiting.
