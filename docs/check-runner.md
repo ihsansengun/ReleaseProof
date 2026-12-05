@@ -970,9 +970,12 @@ filter above is not what decides what reaches the model. And no check
 drafted from such a file is a proposal unless the approved check whose
 journey it was taken after is given (`--journey`): then a draft that only
 opens pages and reads is proposed as a check carried out after that
-journey (stage 3 of design/READ-AFTER-JOURNEY.md), and every other waits for
-a person. Each says which approved check's journey its pages were read
-after.
+journey (stage 3 of design/READ-AFTER-JOURNEY.md), unless it breaks a rule
+of the two together, and every other waits for a person. Each says which
+approved check's journey its pages were read after. For the current
+milestone, the initial Option F experiment, a paid model run of such a file
+is made only with that check given (the owner's decision of 5 December 2026;
+docs/design/DRAFTED-CHECKS.md).
 
 **What it changes of the check.** Each page is held as above (a write is
 held and not sent and ends that page; other hosts are blocked; nothing is
