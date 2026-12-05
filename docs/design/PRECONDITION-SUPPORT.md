@@ -6,6 +6,10 @@ signed configuration or independent runtime evidence. Do not invent precondition
 require no special initial state." Building it is staged below; each stage is independently reviewed. The
 dashboard's specific refusals (`borrowed.ts`) stay until the structural rule replaces them after that review.
 
+Open point 1 **decided** by the owner, 5 December 2026: option A, `approved-setup-state` (see "The open points that
+remain"). The engine's side is built: the basis is on the closed list, and `preconditionsSettled` in `check-rules.ts`,
+handed on in the approval kit, checks what a person records. The dashboard's side is stage 2.
+
 ## The rule it serves
 
 The owner, 3 December 2026: "every precondition must be independently supported by approved setup actions or
@@ -39,9 +43,10 @@ on the list, and cannot be.
 | --- | --- | --- |
 | `witnessed` | The reading is seen **after** an approved write of the check, with a value other than the one it was seen with **before** that write (the engine's witness windows in `checkProblems`), and the value before is itself supported (a `fixture-start`, an earlier `witnessed`, or a basis the approver recorded). It supports only the value after the write. | Worked out in code. |
 | `fixture-start` (a **synthetic starting state**) | The reading is seen after the check's setup, which is a fixture **action the owner approves as a journey item**, and **before any write the check declares** (an `act` step that expects one write): runtime evidence of the state that fixture created, as far as the check's declared writes go. An `act` that declares no write, or a request the binding lists as background, may still come before it (see "The open points that remain"). It is never evidence that the application did anything for its users. | Worked out in code. |
-| `follows-from-steps` | The value is fixed by what named approved steps of the check do (how many things were added or paid), not by a rule of the application that a statement states (for the blanket journey: "one product, one blanket" is fixed by steps 5 and 6, the one add-to-cart, and step 11, the one payment; a welcome bonus of 100 is not: that is the application's rule, which a statement states). | The approver records it, naming the steps. |
-| `own-quote-condition` | The quoted statement itself states the value as a **starting condition** ("a first paid order" → one paid order), not as another answer it expects. | The approver records it, with the words of the quote that state the condition. |
-| `signed-configuration` | A value from signed configuration. | Later, when there is any. |
+| `follows-from-steps` | The value is fixed by what named approved steps of the check do (how many things were added or paid), not by a rule of the application that a statement states (for the blanket journey: "one product, one blanket" is fixed by steps 5 and 6, the one add-to-cart, and step 11, the one payment; a welcome bonus of 100 is not: that is the application's rule, which a statement states). The named steps come before the value's step, none is a `see`, and at least one is an `act`. | The approver records it, naming the steps. |
+| `own-quote-condition` | The quoted statement itself states the value as a **starting condition** ("a first paid order" → one paid order), not as another answer it expects. The words are the quote's own, at their place in it, and do not take in the value the check expects. | The approver records it, with the words of the quote that state the condition. |
+| `approved-setup-state` (the owner, 5 December 2026) | The value is what named approved **setup steps** of the check leave: each a write (an `act` that expects one write) that comes before the check's first `see`. Only for a value seen `after-setup-actions`, and **never for a flagged value**. The approver confirms the value as written in the step. It is not a synthetic starting state, not a journey result, and not evidence that the application did anything for its users; the engine still sees the value at every run before the check relies on it. | The approver records it, naming the setup steps and confirming the value. |
+| `signed-configuration` | A value from signed configuration. | Later, when there is any: until then it is refused. |
 
 **When a basis worked out in code is not enough.** A value that **equals a figure another line of the criteria
 text states, or the check's own expected value**, is flagged (a comparison of numbers, as the dashboard's
@@ -54,7 +59,8 @@ value carries the unit of its observation: it is met by the same figure in whate
 and 24.99 units). A plain number is a count, no amount: it meets the expected value only as the same figure (a
 count of 1 is not 100 hundredths).
 For a flagged precondition, `witnessed` and `fixture-start` do not settle it by themselves: the approver must
-record a basis from the list, and the page shows which line's figure it equals. This is what stops a witnessed
+record a basis from the list, other than `approved-setup-state` (see "Approved setup state does not settle a flagged
+value"), and the page shows which line's figure it equals. This is what stops a witnessed
 pair (welcome 0 → 100 seen before reading purchase points, and the reverse) and a mirror element (a balance
 going 0 → 100 as a precondition of the 100-point check, which would turn a real failure into "unverified").
 
@@ -92,37 +98,121 @@ setup actions and state produced by the actual customer journey."). Every `see` 
   `fixture-start`, labelled a synthetic starting state. Without a fixture, nothing is worked out for it.
 - `after-setup-actions`: after writes that come before the check's first `see` (signing in, adding an item), and
   before the check's first write after that. What it shows may have been produced by those approved actions, so it
-  is not a synthetic starting state, and code does not settle it: a person records a basis.
+  is not a synthetic starting state, and code does not settle it: a person records a basis. Where the value is not
+  flagged, `approved-setup-state` is offered: **approved setup state**, a value the person confirms as what named
+  setup steps leave.
 - `after-journey-actions`: after a write that follows the check's first `see`: state the journey produced,
   `witnessed` where the same reading is seen to change across that write.
 
 (A check cannot hold both of the first two, by the definitions alone: if any `see` comes before every write, the
 first one does, so no write comes before the check's first `see`, and there are no setup actions in this sense.)
 
+The three stay apart in the engine's types and in the words an approver is shown: `seenAt` says where a step
+stands; `fixture-start` (worked out in code) is offered only at `starting-state`, `approved-setup-state` (recorded by a
+person) only at `after-setup-actions`, and `witnessed` (worked out in code) is always `after-journey-actions`. A value
+the journey produced is never approved setup state (refused: "approved-setup-state is recorded only for a value seen
+after the setup actions ..."), and approved setup state is never called a synthetic starting state or a result of the
+journey. The words for an offered `approved-setup-state` say so: "Approved setup state is a value a person confirms as
+what named approved setup steps leave. It is not a synthetic starting state, not a result of the journey, and not
+evidence that the application did anything for its users."
+
 **What a fixture can set up.** The engine's runner calls the fixture outside any browser, then opens a browser with
 nothing stored (`check.ts`, step 1 and 2): a fixture can set state up in the application, but cannot sign a browser
 in or fill its cart. So a journey that must sign in sees its starting values only after its sign-in, a declared
 write, and they are never `fixture-start`. Under the cutoff as approved, **every journey that needs a signed-in
-browser** has its starting values `after-setup-actions`, and the open point below governs all of them, not only
-how the shop's two are written. A starting state is `fixture-start` only where a page shows it without signing in
-(the vectors' journeys "without sign-in": a public page after a fixture that sets the state up, and a guest's
-purchase in one write).
+browser** has its starting values `after-setup-actions`, and open point 1 (decided: `approved-setup-state`) governs
+all of them, not only how the shop's two are written. A starting state is `fixture-start` only where a page shows it
+without signing in (the vectors' journeys "without sign-in": a public page after a fixture that sets the state up,
+and a guest's purchase in one write).
+
+## Approved setup state does not settle a flagged value
+
+`approved-setup-state` is **refused outright** for a flagged value (the engine's problem: "approved-setup-state does
+not settle a flagged value: one equal to a figure another line states, the check's own expected value or another
+figure of its own quote"), and it is not offered for one. Why a refusal, and not a choice with a warning:
+
+- What a person confirms setup steps leave is open-ended: the setup steps are whatever writes the journey approves
+  before its first `see` (signing in, adding to the cart, and in another journey a payment). Confirmed for a value
+  equal to **another line's figure**, it is another requirement's expected answer standing as a precondition: the
+  reciprocal pattern the owner rejected (3 December 2026: "Another requirement's expected answer alone is not proof
+  that a precondition holds"; the shop checks and dogfooding statements 1 and 2). The decision says: "Do not
+  reintroduce reciprocal preconditions."
+- For the check's **own expected value**, it is the mirror element, which turns a real failure into Unverified. For
+  **another figure of its own quote**, it is the circularity within one statement (see "What else it changes").
+- `follows-from-steps` and `own-quote-condition` may still settle a flagged value, as before this decision: each has a
+  source apart from the value (what named steps do, the check's own words), and the page shows which line's figure it
+  equals. The decision adds a basis; it takes none away.
+- One basis per step, recorded with the approval: a stored record that settles nothing would read as a reason it is
+  not.
+
+The earlier ruling that an unrelated figure (a heading's number, a version label) "only flags, it never refuses a
+check by itself" still holds for the check: a flag takes `approved-setup-state` away from that step only. The cost is
+plain: a starting 0 flagged by an unrelated "0" elsewhere in the text needs `follows-from-steps` or
+`own-quote-condition`, or the check stays out (the safe side). The vectors hold such a case.
 
 ## The shop journeys under this rule
 
-- `paid-orders-count` 0 and the points credited 0, seen after the fixture and after signing in and adding to the
-  cart (steps 4 and 6), before paying: `after-setup-actions`, not `fixture-start` (the stricter cutoff the owner
-  approved). Matching no figure of another line (the statements state 100 and 129) and not the check's own (100,
-  129), but settled by nothing in code: **a person records a basis** for each (see "The open points that remain").
-- `paid-orders-count` 1 after paying: `witnessed` (0 before), and it waits on the basis recorded for step 7.
+The shop's three journeys (welcome bonus, blanket, and the checkout journey READ-AFTER-JOURNEY.md proposes) sign in
+at step 4 and add to the cart at step 6, both writes, before their first `see`; each pays once after its starting
+values. The vectors (`precondition-bases-v1.json`, `precondition-recorded-v1.json`) hold them as the engine works them
+out.
+
+- `paid-orders-count` 0 and the points credited 0 (steps 7 and 8; the checkout journey sees three such values, steps 7
+  to 9), seen after the fixture and after signing in and adding to the cart, before paying: `after-setup-actions`,
+  not `fixture-start` (the stricter cutoff the owner approved). Matching no figure of another line (the statements
+  state 100 and 129) and not the check's own (100, 129), they are not flagged, and code settles none of them. **The
+  approver records `approved-setup-state` for each, naming steps 4 and 6 and confirming 0.** (For the welcome
+  journey's paid orders, `own-quote-condition` with "A first paid order" fits as well; the vectors hold both.)
+- `paid-orders-count` 1 after paying: `witnessed` (0 before), and it waits on the basis recorded for step 7: it is
+  settled once that basis holds, and not before.
+- The blanket check's `latest-order-line-count` 1 and `latest-order-quantity-wool-throw-blanket` 1, after paying
+  (steps 13 and 14): `after-journey-actions`, not on the page before a paid order, so neither `witnessed` nor
+  `fixture-start`, and not approved setup state (a journey result). The approver records `follows-from-steps` (the
+  add-to-cart, step 6, and the payment, step 11) or `own-quote-condition` ("An order of the Wool Throw Blanket
+  alone"). The checkout journey's line count and quantity (steps 14 and 15) likewise, `follows-from-steps`.
+- With those recorded, each of the three is settled (`preconditionsSettled`); with any starting value left out, or
+  nothing recorded (an approval made before the bases existed), none is.
 - A journey that needs no sign-in, whose starting values a public page shows after the fixture, sees them before
   any write: `fixture-start`, settled in code, and so is a witnessed value that follows from them unless it is
   flagged (the vectors show it, with a reciprocal pair, a mirror element and several witness windows). The shop's
   journeys cannot be written that way: the runner cannot sign a browser in from a fixture.
-- The blanket check's `latest-order-line-count` 1 and `latest-order-quantity-wool-throw-blanket` 1, after paying:
-  not on the page before a paid order, so neither `witnessed` nor `fixture-start`. The approver records
-  `follows-from-steps` (one add-to-cart, one payment) or `own-quote-condition` ("an order of the Wool Throw Blanket
-  alone"). They stand once recorded.
+- The reciprocal pair and the mirror element stay refused: approved setup state settles their starting 0s, and
+  cannot settle the 129 or the balance of 100 seen after paying (flagged, and after the journey's actions).
+
+## What a person records, and how it is checked
+
+A person records one basis for each `see` step that `preconditionBases` says a person must record (`personMustRecord`),
+chosen from the bases it offers for that step (`offered`), and nothing for any other step. The recorded shape, stored
+with the approval as a list (`RecordedBasis` in `check-rules.ts`; steps counted from 1, as the approver is shown them;
+exactly these fields):
+
+```ts
+type RecordedBasis =
+  | { step: number; basis: "follows-from-steps"; steps: number[] }
+  | { step: number; basis: "own-quote-condition"; words: { start: number; end: number; text: string } }
+  | { step: number; basis: "approved-setup-state"; steps: number[]; value: string }
+  | { step: number; basis: "signed-configuration" };
+```
+
+Named steps are listed once each, lowest first. The words of `own-quote-condition` are given by their place in the
+quote (from its first character, as the binding's `expected` gives the value's place) and as written there.
+`approved-setup-state` names setup steps (each a write before the check's first `see`) and confirms the value exactly
+as the step states it.
+
+`preconditionsSettled(binding, criteria, recorded)` is pure: it reads what was recorded from whatever it is (nothing
+is taken for granted, and nothing thrown), and gives for each `see` step whether it is settled (`code`, `recorded`, or
+`witnessed` from a recorded value) and what is wrong, in fixed words (`RECORDED_BASIS_PROBLEMS`), and `settled` only
+when every precondition is settled and nothing is wrong. `signed-configuration` is refused while there is none.
+`witnessed` and `fixture-start` are not recorded by a person. Each basis `preconditionBases` offers for a step is
+one this function takes for it, and no other (a test holds the two to each other for every vector).
+
+**A recorded basis is a reason to rely on a value, never the value.** The engine's runner reads every `see` step at
+every run (`check.ts`): where the reading does not show the value, it is read again until the settling time after the
+last write, and then the run stops with `condition-not-met` and takes no final reading. The outcome is Unverified,
+never a pass and never a failure. A read after a journey is carried out only once the journey has carried out every
+step in the same run, its `see` steps included. Nothing in the runner reads a recorded basis, so no path relies on a
+recorded value without seeing it (checked for this change; pinned by `remote-check.test.ts`, "a condition that is not
+met is a precondition unmet: unverified, never failed").
 
 ## What else it changes, and does not
 
@@ -144,10 +234,21 @@ purchase in one write).
    each `see` step, the bases worked out in code and any flag (which line's figure, or the check's own value),
    with words; handed on in the approval kit (rebuilt, new pinned hash). `"line"` out of
    `CONDITION_VALUES_THAT_STAND`. Vectors for each case: the shop journeys, a witnessed reciprocal pair, a mirror
-   element, a read-only check, a quote's own second answer.
-2. **Dashboard:** under each verification item, its basis in words; where none is settled in code, a choice of
-   basis from the closed list (naming steps for `follows-from-steps`), recorded in the approval's answers and
-   checked by the database trigger, at import and by the backend re-check.
+   element, a read-only check, a quote's own second answer. Then, for open point 1 (5 December 2026):
+   `approved-setup-state` on the closed list, `offered` per step, and a pure `preconditionsSettled(binding, criteria,
+   recorded)` checking what a person records, handed on in the approval kit (rebuilt, new pinned hash), with
+   vectors of what is recorded (`precondition-recorded-v1.json`).
+2. **Dashboard:** under each verification item, its basis in words (`preconditionBases`'s `words`, as the engine
+   gives them). Where a person must record one (`personMustRecord`), a choice among the bases offered for that step
+   (`offered`), and no other: naming steps for `follows-from-steps`; naming setup steps (of `writesBefore`) and
+   confirming the value as written for `approved-setup-state`; the quote's words, by their place, for
+   `own-quote-condition`. The choices are stored with the approval as a `RecordedBasis[]` (in the approval's answers,
+   as the journey items are), as the approver gave them, and held to `preconditionsSettled` from the approval kit
+   at its pinned hash, not reimplemented: when the approval is recorded (refused unless `settled`), at import, and
+   by the backend's re-check at start, each refusal in the engine's fixed words. The database trigger checks what it
+   can of the structure (a list of records of exactly those fields); the meaning is the function's. An approval with
+   no list (the shop journeys approved so far) is refused at start until the check is approved again. `borrowed.ts`
+   stays until the structural rule replaces it after review.
 
 ## The open point, settled
 
@@ -173,10 +274,23 @@ independently observed precondition) is unchanged.
 
 ## The open points that remain
 
-For the owner. Until they are decided, code settles nothing for a value seen after setup actions (the stricter
-option as it was put), and the dashboard's stage 2 is not built.
+Point 1 is settled; point 2 is the owner's. Code still settles nothing for a value seen after setup actions (the
+stricter option as it was put): under point 1 as decided, a person records a basis for it. The dashboard's stage 2 is
+not built yet.
 
-1. **Which basis a person records for a value seen after approved setup actions.** This governs every journey that
+1. **Settled by the owner, 5 December 2026:** "PRECONDITION-SUPPORT open point 1: Approve option A, introducing
+   approved-setup-state. The owner confirms the starting value and identifies the approved setup steps that establish
+   it. The engine must independently observe the value before relying on it. Keep fixture-created state, approved
+   setup state and journey results distinct. Do not reintroduce reciprocal preconditions."
+
+   As built in the engine: `approved-setup-state` is on the closed list, offered and taken only for a value seen
+   `after-setup-actions` that is not flagged; the approver names setup steps, each a write before the check's first
+   `see`, and confirms the value as written in the step; the runner sees the value at every run, and where it is not
+   shown the check says nothing (see "What a person records, and how it is checked"); the three kinds of state stay
+   apart in types and words; a flagged value is refused ("Approved setup state does not settle a flagged value"). The
+   question as it was put, for the record:
+
+   **Which basis a person records for a value seen after approved setup actions.** This governs every journey that
    needs a signed-in browser (see "What a fixture can set up"), not only the shop's two. The closed list has no
    basis that names setup actions as such: `follows-from-steps` fits a value that named steps fix, such as one item
    in the order, and `own-quote-condition` fits the welcome journey's "a first paid order" (no paid order before),
@@ -194,8 +308,8 @@ option as it was put), and the dashboard's stage 2 is not built.
    - *C:* neither: the approver records one of the existing bases. The welcome journey fits `own-quote-condition`;
      the blanket journey's 0s fit none clearly, so the approver would have to stretch `follows-from-steps`, which
      sits uneasily with "Preserve legitimate approved setup journeys".
-2. **Whether an `act` that declares no write ends the starting state too.** A write, for the cutoff, is an `act`
-   step that expects one write. An `act` that expects none (a sign-in whose request the binding lists as
+2. **Still open: whether an `act` that declares no write ends the starting state too.** A write, for the cutoff, is
+   an `act` step that expects one write. An `act` that expects none (a sign-in whose request the binding lists as
    background) can come before a sight that is then still `fixture-start`. Ending the starting state at any `act`
    would be stricter still: such a sight would be `after-setup-actions`, and a person would rule on it. Until the
    owner decides, the words say "before any write the check declares", and no more.
