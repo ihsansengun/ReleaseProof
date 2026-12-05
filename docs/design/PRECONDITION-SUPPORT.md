@@ -10,6 +10,10 @@ Open point 1 **decided** by the owner, 5 December 2026: option A, `approved-setu
 remain"). The engine's side is built: the basis is on the closed list, and `preconditionsSettled` in `check-rules.ts`,
 handed on in the approval kit, checks what a person records. The dashboard's side is stage 2.
 
+A flagged precondition seen after setup actions **decided** by the owner, 5 December 2026 (second set): option (a),
+`follows-from-steps` refused for a flagged value (see "A flagged value: only the requirement's own words"). Built in
+the engine with `approved-setup-state` (#135).
+
 ## The rule it serves
 
 The owner, 3 December 2026: "every precondition must be independently supported by approved setup actions or
@@ -43,8 +47,8 @@ on the list, and cannot be.
 | --- | --- | --- |
 | `witnessed` | The reading is seen **after** an approved write of the check, with a value other than the one it was seen with **before** that write (the engine's witness windows in `checkProblems`), and the value before is itself supported (a `fixture-start`, an earlier `witnessed`, or a basis the approver recorded). It supports only the value after the write. | Worked out in code. |
 | `fixture-start` (a **synthetic starting state**) | The reading is seen after the check's setup, which is a fixture **action the owner approves as a journey item**, and **before any write the check declares** (an `act` step that expects one write): runtime evidence of the state that fixture created, as far as the check's declared writes go. An `act` that declares no write, or a request the binding lists as background, may still come before it (see "The open points that remain"). It is never evidence that the application did anything for its users. | Worked out in code. |
-| `follows-from-steps` | The value is fixed by what named approved steps of the check do (how many things were added or paid), not by a rule of the application that a statement states (for the blanket journey: "one product, one blanket" is fixed by steps 5 and 6, the one add-to-cart, and step 11, the one payment; a welcome bonus of 100 is not: that is the application's rule, which a statement states). The named steps come before the value's step, none is a `see`, and at least one is an `act`. | The approver records it, naming the steps. |
-| `own-quote-condition` | The quoted statement itself states the value as a **starting condition** ("a first paid order" → one paid order), not as another answer it expects. The words are the quote's own, at their place in it, and do not take in the value the check expects. | The approver records it, with the words of the quote that state the condition. |
+| `follows-from-steps` | The value is fixed by what named approved steps of the check do (how many things were added or paid), not by a rule of the application that a statement states (for the blanket journey: "one product, one blanket" is fixed by steps 5 and 6, the one add-to-cart, and step 11, the one payment; a welcome bonus of 100 is not: that is the application's rule, which a statement states). The named steps come before the value's step, none is a `see`, and at least one is a write (an `act` that expects one write). **Never for a flagged value** (the owner, 5 December 2026, option (a)). | The approver records it, naming the steps. |
+| `own-quote-condition` | The quoted statement itself states the value as a **starting condition** ("a first paid order" → one paid order), not as another answer it expects: only where the requirement's own words state it. The words are the quote's own, at their place in it, whole words (none begins or ends inside a word or a character, or with a space or a sign), with a letter (a figure alone states no condition), and do not take in the value the check expects. For a flagged value, the only basis a person can record. | The approver records it, with the words of the quote that state the condition. Code checks where the words are, not what they mean. |
 | `approved-setup-state` (the owner, 5 December 2026) | The value is what named approved **setup steps** of the check leave: each a write (an `act` that expects one write) that comes before the check's first `see`. Only for a value seen `after-setup-actions`, and **never for a flagged value**. The approver confirms the value as written in the step. It is not a synthetic starting state, not a journey result, and not evidence that the application did anything for its users; the engine still sees the value at every run before the check relies on it. | The approver records it, naming the setup steps and confirming the value. |
 | `signed-configuration` | A value from signed configuration. | Later, when there is any: until then it is refused. |
 
@@ -58,13 +62,24 @@ value carries the unit of its observation: it is met by the same figure in whate
 2499.00 units), and by the same amount where both are money (2499 hundredths and 24.99 units; not 2499.00 units
 and 24.99 units). A plain number is a count, no amount: it meets the expected value only as the same figure (a
 count of 1 is not 100 hundredths).
-For a flagged precondition, `witnessed` and `fixture-start` do not settle it by themselves: the approver must
-record a basis from the list, other than `approved-setup-state` (see "Approved setup state does not settle a flagged
-value"), and the page shows which line's figure it equals. This is what stops a witnessed
-pair (welcome 0 → 100 seen before reading purchase points, and the reverse) and a mirror element (a balance
-going 0 → 100 as a precondition of the 100-point check, which would turn a real failure into "unverified").
+For a flagged precondition, `witnessed` and `fixture-start` do not settle it by themselves, and neither
+`approved-setup-state` nor `follows-from-steps` can be recorded for it: the one basis a person can record is
+`own-quote-condition`, where the quote itself states the value as a starting condition, and the page shows which
+line's figure it equals. Where the quote does not state it, the check stays out and the statement Unverified (see
+"Approved setup state does not settle a flagged value" and "A flagged value: only the requirement's own words").
+This is what keeps code, and what named steps do, from settling a witnessed pair (welcome 0 → 100 seen before
+reading purchase points, and the reverse) and a mirror element (a balance going 0 → 100 as a precondition of the
+100-point check, which would turn a real failure into "unverified"). What it does not do is judge the words a
+person records: see "The reciprocal pair and the mirror, as they stand".
 
 **What the flag cannot catch.** A value derived from figures (a balance 0 → 229, which is 100 + 129) matches no stated figure, so a witness settles it. It can only turn a real failure into "unverified", never into a pass, and its literal value already went through a person (a literal never stands as a proposal). The page says so under such a step: "a witnessed value that depends on what this check reads can hide a failure as Unverified".
+The same holds for what a person records for an unflagged value. Setup steps can do what a journey does, paying
+included: a starting balance of 229 seen after setup steps that pay is not flagged, so `approved-setup-state` (or
+`follows-from-steps`) is offered for it, and a person may confirm it. That too can only hide a failure as
+Unverified, never make a pass: the engine sees the value at every run, and where it is not shown the check says
+nothing. The words under an offered `approved-setup-state` say so: "Setup steps can do what a journey does, paying
+included, and a value worked out from figures (229, which is 100 and 129) equals no figure the text states, so
+nothing flags it: an approved setup state that depends on what this check reads can hide a failure as Unverified."
 
 **Known limits of the reader of figures.** Figures are read as written, each by itself (`statedFigures` in
 `check-rules.ts`): a number at the start of a line is read like any other, since a list's number and a figure that
@@ -102,7 +117,10 @@ setup actions and state produced by the actual customer journey."). Every `see` 
   flagged, `approved-setup-state` is offered: **approved setup state**, a value the person confirms as what named
   setup steps leave.
 - `after-journey-actions`: after a write that follows the check's first `see`: state the journey produced,
-  `witnessed` where the same reading is seen to change across that write.
+  `witnessed` where the same reading is seen to change across that write. Every `see` of a check carried out after a
+  journey (a read, `after`) is here too: it is seen in the journey's browser once the journey has done every one of
+  its steps, so what it shows is a result of the journey's actions, never a starting state, whatever the read's own
+  steps (it declares no write of its own). Only `own-quote-condition` can be recorded for it.
 
 (A check cannot hold both of the first two, by the definitions alone: if any `see` comes before every write, the
 first one does, so no write comes before the check's first `see`, and there are no setup actions in this sense.)
@@ -139,16 +157,66 @@ figure of its own quote"), and it is not offered for one. Why a refusal, and not
   reintroduce reciprocal preconditions."
 - For the check's **own expected value**, it is the mirror element, which turns a real failure into Unverified. For
   **another figure of its own quote**, it is the circularity within one statement (see "What else it changes").
-- `follows-from-steps` and `own-quote-condition` may still settle a flagged value, as before this decision: each has a
-  source apart from the value (what named steps do, the check's own words), and the page shows which line's figure it
-  equals. The decision adds a basis; it takes none away.
+- When this was decided, `follows-from-steps` and `own-quote-condition` still settled a flagged value. The owner's
+  decision on option (a), the same day, took `follows-from-steps` away from one too (next section): only
+  `own-quote-condition` remains.
 - One basis per step, recorded with the approval: a stored record that settles nothing would read as a reason it is
   not.
 
 The earlier ruling that an unrelated figure (a heading's number, a version label) "only flags, it never refuses a
-check by itself" still holds for the check: a flag takes `approved-setup-state` away from that step only. The cost is
-plain: a starting 0 flagged by an unrelated "0" elsewhere in the text needs `follows-from-steps` or
-`own-quote-condition`, or the check stays out (the safe side). The vectors hold such a case.
+check by itself" still holds for the check: a flag takes `approved-setup-state` and `follows-from-steps` away from
+that step only. The cost is plain: a starting 0 flagged by an unrelated figure elsewhere in the text (a heading
+"Release 0") can be settled only by `own-quote-condition`, where the quote states it as a starting condition, or the
+check stays out and the statement Unverified (the safe side). The vectors hold such a case.
+
+## A flagged value: only the requirement's own words
+
+The owner, 5 December 2026 (second set): "Approve option (a). Refuse follows-from-steps for a flagged precondition
+observed after setup actions. Keep own-quote-condition available only where the check's own approved requirement
+explicitly establishes that starting condition. Preserve the existing reciprocal-precondition refusals. Relabelling a
+condition must not bypass the restriction. Accept the conservative limitation that some legitimate conditions may
+remain Unverified when their independent basis cannot be established." And: "Since neither option affects the current
+shop journeys, keep the change narrowly scoped."
+
+The question it settles: the review of #135 found that `follows-from-steps` settled a flagged value seen after setup
+actions, so that the reciprocal pair and the mirror element were accepted with steps named for them, though this
+document said they stayed refused.
+
+As built (#135):
+
+- `follows-from-steps` is refused for a flagged value ("follows-from-steps does not settle a flagged value: what named
+  steps do is no basis for a value equal to a figure another line states, the check's own expected value or another
+  figure of its own quote"), and not offered for one. **Under any label:** `follows-from-steps` must name a write
+  before its step, so every step it could settle is seen after setup actions, whether `seenAt` says after the setup
+  actions or after the journey's. Moving a sight past one more write turns `after-setup-actions` into
+  `after-journey-actions`; the refusal does not depend on which.
+- `approved-setup-state` stays refused for a flagged value, and only at `after-setup-actions`. A read after a journey
+  is `after-journey-actions` (its sight is the journey's result), so neither can be recorded for it.
+- `signed-configuration` settles nothing while there is none; `witnessed` and `fixture-start` never settle a flagged
+  value; a witness whose root is refused stays unsettled.
+- `own-quote-condition` is what remains for a flagged value, and only as a structural check: the words are whole words
+  of the check's own quote, at their place, with a letter, apart from the value the check expects, and the criteria
+  text is the revision the check is for (by its hash). The words offered under such a step say: "Only the
+  requirement's own words can settle step N: where the quote itself states this starting condition, an approver
+  records those words; where it does not, the check stays out and the statement Unverified." No spelling-based or
+  stop-word rule is added (the owner's ruling of 3 December 2026 on spelling-based patches); whether the words state
+  the condition is the approver's word.
+- Some legitimate conditions stay Unverified, as the owner accepted: where an unrelated figure flags a starting value
+  (a heading "Release 0" and a starting 0 seen after signing in), `approved-setup-state` and `follows-from-steps` are
+  gone for it, and unless the quote's own words state that starting condition, there is nothing an approver can
+  rightly record, and the check stays out. The engine still offers `own-quote-condition` there (it cannot tell), and
+  the vectors pin the case.
+
+### The reciprocal pair and the mirror, as they stand
+
+The engine refuses `follows-from-steps` and `approved-setup-state` for their flagged values, and code settles none of
+them. It still takes `own-quote-condition` for them: whole words of the check's own quote, such as "A first paid
+order" or "An order" for the reciprocal pair and the mirror, "An order of the Wool Throw Blanket alone" for a check
+that takes another statement's answer as setup state, and "The" for dogfooding statements 1 and 8 (starting-state
+checks, where `follows-from-steps` never applied). The vectors pin each of these as taken. Code checks where the words
+are, not what they mean, so these rest on the approver's word that the words state the starting condition. That is
+why the dashboard's specific refusals (`borrowed.ts`) stay, as the owner said: "Preserve the existing
+reciprocal-precondition refusals." They cannot be retired while this holds.
 
 ## The shop journeys under this rule
 
@@ -176,8 +244,12 @@ out.
   any write: `fixture-start`, settled in code, and so is a witnessed value that follows from them unless it is
   flagged (the vectors show it, with a reciprocal pair, a mirror element and several witness windows). The shop's
   journeys cannot be written that way: the runner cannot sign a browser in from a fixture.
-- The reciprocal pair and the mirror element stay refused: approved setup state settles their starting 0s, and
-  cannot settle the 129 or the balance of 100 seen after paying (flagged, and after the journey's actions).
+- Under option (a) nothing changes for the three: none of their values is flagged, and the bases offered for each
+  step are as before (the vectors hold them).
+- The reciprocal pair and the mirror element: approved setup state settles their starting 0s, and neither it nor
+  `follows-from-steps` can be recorded for the 129 or the balance of 100 seen after paying (flagged). Only
+  `own-quote-condition` can, on the approver's word ("The reciprocal pair and the mirror, as they stand"); the
+  dashboard's refusals of these checks stay.
 
 ## What a person records, and how it is checked
 
@@ -194,15 +266,20 @@ type RecordedBasis =
   | { step: number; basis: "signed-configuration" };
 ```
 
-Named steps are listed once each, lowest first. The words of `own-quote-condition` are given by their place in the
-quote (from its first character, as the binding's `expected` gives the value's place) and as written there.
+Named steps are listed once each, lowest first, at most 100 of them. The words of `own-quote-condition` are given by
+their place in the quote (from its first character, as the binding's `expected` gives the value's place) and as
+written there; they are whole words (each end on a word boundary: a letter, a combining mark or a digit of any
+script inside, none just outside, read as whole characters), with a letter, apart from the value the check expects.
 `approved-setup-state` names setup steps (each a write before the check's first `see`) and confirms the value exactly
-as the step states it.
+as the step states it. `follows-from-steps` names steps before the value, none a `see`, at least one a write.
 
 `preconditionsSettled(binding, criteria, recorded)` is pure: it reads what was recorded from whatever it is (nothing
 is taken for granted, and nothing thrown), and gives for each `see` step whether it is settled (`code`, `recorded`, or
 `witnessed` from a recorded value) and what is wrong, in fixed words (`RECORDED_BASIS_PROBLEMS`), and `settled` only
 when every precondition is settled and nothing is wrong. `signed-configuration` is refused while there is none.
+The criteria text must be the revision the binding is for (its hash is the binding's `snapshotSha256`): against
+another text, nothing recorded is worked out and the answer is not settled (`otherText`). At most 100 bases are read;
+a longer list is refused whole (`tooMany`).
 `witnessed` and `fixture-start` are not recorded by a person. Each basis `preconditionBases` offers for a step is
 one this function takes for it, and no other (a test holds the two to each other for every vector).
 
@@ -226,7 +303,9 @@ met is a precondition unmet: unverified, never failed").
   started, not to the binding format (`FORMAT_2.problems`) or the issuer. The engine's runner does not enforce
   it; while the dashboard is the only way to approve, that is enough. Another control plane would have to apply
   it too.
-- **The specific refusals** stay (dashboard `borrowed.ts`: the shop statements, dogfooding statements 1, 2, 8).
+- **The specific refusals** stay (dashboard `borrowed.ts`: the shop statements, dogfooding statements 1, 2, 8), and
+  cannot be retired while `own-quote-condition` takes whole words such as "The" or "An order" for a flagged value on
+  the approver's word ("The reciprocal pair and the mirror, as they stand").
 
 ## Stages
 
@@ -241,8 +320,9 @@ met is a precondition unmet: unverified, never failed").
 2. **Dashboard:** under each verification item, its basis in words (`preconditionBases`'s `words`, as the engine
    gives them). Where a person must record one (`personMustRecord`), a choice among the bases offered for that step
    (`offered`), and no other: naming steps for `follows-from-steps`; naming setup steps (of `writesBefore`) and
-   confirming the value as written for `approved-setup-state`; the quote's words, by their place, for
-   `own-quote-condition`. The choices are stored with the approval as a `RecordedBasis[]` (in the approval's answers,
+   confirming the value as written for `approved-setup-state`; the quote's words, by their place, whole words with a
+   letter, for `own-quote-condition` (for a flagged value the only choice, with the engine's words that only the
+   requirement's own words can settle it, and that otherwise the check stays out). The choices are stored with the approval as a `RecordedBasis[]` (in the approval's answers,
    as the journey items are), as the approver gave them, and held to `preconditionsSettled` from the approval kit
    at its pinned hash, not reimplemented: when the approval is recorded (refused unless `settled`), at import, and
    by the backend's re-check at start, each refusal in the engine's fixed words. The database trigger checks what it
