@@ -447,7 +447,8 @@ The one part of a repair request the engine builds after the first reply
 reasons) can reflect the journey. The words are fixed, but a reason read
 against the draft it is given for confirms or rules out a guess: the
 journey's observation element, the elements it sees before and after its
-write, its expected value, a number it types (even one in neither the
+write, the values its own conditions expect among the numbers the criteria
+text states, its expected value, a number it types (even one in neither the
 criteria text nor the inventory, because the pair rules are asked of drafts
 that see a value of the model's own), whether a guessed id is the journey's,
 and whether a journey was given at all. READ-AFTER-JOURNEY.md, h, gives the

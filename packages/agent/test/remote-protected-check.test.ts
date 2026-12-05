@@ -1765,10 +1765,12 @@ describe("a check carried out after an approved journey, in the browser the jour
     const took = Date.now() - began;
     assert.ok((at.chain ?? 0) > 1, JSON.stringify(at));
     assert.deepEqual([journey.outcome, journey.reason], ["unverified", "page-not-at-rest"], JSON.stringify(journey));
-    // It did every step and took its final readings: its not being at rest is the closing's, not a step's (as on
-    // ReleaseProof#131, where a step that could not read its page would otherwise have been the reason).
+    // It did every step, took its three final readings and held the last for the approved time, each with a value:
+    // its not being at rest is the closing's, not a step's, a reading's or the hold's, which could each stop with the
+    // same reason. (On ReleaseProof#131 a step's stop was element-not-displayed, which the reason above holds.)
     assert.equal(journey.stepsDone, 6, JSON.stringify(journey));
-    assert.ok(journey.finalReadings.length >= 3, JSON.stringify(journey));
+    assert.equal(journey.finalReadings.length, 5, JSON.stringify(journey));
+    assert.ok(journey.finalReadings.every((reading) => reading.problem === undefined && reading.value !== undefined), JSON.stringify(journey));
     assert.ok(took < 90_000, `the journey and its check took ${took} ms`);
     assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
     assert.deepEqual(readAsked, []);

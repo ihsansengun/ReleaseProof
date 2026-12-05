@@ -452,8 +452,11 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
   list. An independent review's probe, with a recorded proposer and a journey that types "order note 4321", showed
   that the repair can confirm:
   - the journey's observation element (pair rule 6), and an element it sees after its write (rule 2);
-  - which elements it sees, or does not see, before its write (rule 1);
-  - its expected value (rule 3, against a value the draft sees);
+  - which elements it sees, or does not see, before its write, and whether its last sight of one shows a number the
+    criteria text states (rule 1);
+  - the values its own conditions expect, among the numbers the criteria text states (rule 3: it compares them with
+    the draft's expected value, which is always a number its quoted line states);
+  - its expected value (rule 5, against any value the draft sees, one of the model's own included);
   - **a number the journey types, though it is in neither the criteria text nor the inventory** (rule 4). Drafting
     gives `after` to every draft that only opens and sees, those that see a value of the model's own among them, and
     asks the pair rules of each, though such a draft can never be a proposal: the model's own values are judged
@@ -461,8 +464,12 @@ counts a read as one of its checks: "all N verified" holds only if the journey a
   - that a guessed id is the journey's ("it names itself as the journey it is carried out after");
   - that a journey was given at all (without one, a draft with no `see` is not kept for having no condition).
 
-  The bounds: some 400 guesses in one reply (`replyEntries`), one repair a run, literal typed text only (not a
-  fixture's values), and synthetic targets only. Whether to accept this before a paid run, or to close the part
+  The bounds: what one reply can hold, one repair a run, literal typed text only (not a fixture's values), and
+  synthetic targets only. A reply is held by the model's output limit (`MODEL_PROPOSER_MAX_OUTPUT_TOKENS`, 8,000
+  tokens, thinking included), not by the 400 entries the engine takes (`replyEntries`): by the review's estimate,
+  some 100 short drafts or about 200 values. Guesses can be grouped: rule 4 answers every value a draft sees with
+  one reason, so a draft that sees many numbers learns whether the journey types any of them, and the next can
+  narrow the group. Whether to accept this before a paid run, or to close the part
   that judges the model's own values (a draft that sees a value of its own would wait for a person without the pair
   rules being asked of it), is put to the owner with the paid request. It is not decided here.
 - The `rules` proposer is unchanged: its drafts take another line's figure and keep waiting.
@@ -654,6 +661,11 @@ that refusal.
 - **The spending approval for the changed model input.** The instructions change (h), so `modelInputSha256` changes.
   The request is printed again, and the owner approves the exact request, approval file and command before any paid
   run; an approval of the earlier input does not stand for it.
+- **What a repair can confirm of the journey (h), put to the owner with that request.** Whether to accept it before
+  a paid run, or to close the part that judges the model's own values (a draft that sees a value of its own would
+  then wait for a person, without the pair rules being asked of it). And whether a strict paid run must be given
+  `--journey`: without it, a draft with no `see` of its own is not kept, so such a run can draft only checks that
+  see values of their own. Neither is decided here.
 - **D4: may a read's unaccounted requests take away the journey's verdict?** **Decided by the owner on 5 December
   2026:** "Approved with a safeguard. Attribute unaccounted requests to the read alone when the engine can reliably
   establish that they belong to the read and cannot invalidate the journey's evidence. If attribution is uncertain, or
