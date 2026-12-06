@@ -22,6 +22,12 @@ Unverified accurately, with evidence, as a GitHub Check and in a dashboard.
   and dogfooding runs the owner chose GitHub Actions (3 December 2026: "Use GitHub Actions for the real
   Chromium 159 demonstration and dogfooding runs.", with among its requirements "Synthetic test data only." and
   "No paid services or hosted database changes.").
+  On 6 December 2026 the owner approved, each separately: one Fly.io isolation feasibility test (at most US$0.25,
+  run once: "Isolation worked", dashboard Actions run 47642965579); a staging dashboard on its own Supabase project,
+  promoted only through a two-run owner approval; and the design and building of a hosted Fly.io runner for the
+  synthetic shop with an integrated "Suggest checks" (see the decision record). "Each actual Fly.io experiment
+  requires separate spending approval." Production, real websites, paid model calls and trusted verdicts stay
+  unauthorised.
 - Synthetic applications, accounts and payments only.
 - Every pull request: tests, type-check, CI green, and an independent review by an agent that did not write it
   (security-focused where it matters). Blockers and high findings are fixed before merging; medium and low ones
@@ -299,7 +305,21 @@ request's successive revisions, with the same outcomes.
 
 ## Remaining plan, in order
 
-**Now (the owner's priority, 5 December 2026, second set):** the first executable model-generated check against
+**Now (the owner's priority, 6 December 2026, evening):** the model-free hosted workflow on the staging dashboard,
+through independently reviewed dashboard PRs merged on green CI, within US$2.00 of further GitHub Actions:
+1. A hosted Fly.io runner for the synthetic shop only: an isolated machine started for each job and removed after
+   it, no machine left running, keys held by Fly.io and never by the web deployment, and every existing security,
+   approval, network isolation and evidence requirement kept. Each actual Fly.io run needs the owner's separate
+   spending approval.
+2. "Suggest checks" in the dashboard: the rule-based proposals made from the shop's pages arrive as unapproved
+   suggestions, and they are reviewed, approved, run and their results inspected entirely in the browser, with
+   progress and clear errors while a job runs. Hand-written JSON and file import stay, as advanced options.
+3. Then (stage 3): integrated AI drafting of checks, and after it autonomous browser operation. Not yet authorised
+   to spend: each needs its own approval.
+
+The local paid experiment below (the 5 December priority) is paused (the owner, 6 December 2026).
+
+**Earlier priority (the owner's, 5 December 2026, second set):** the first executable model-generated check against
 the correct and defective synthetic shop, through independently reviewed PRs merged on green CI. In order:
 1. Done: dashboard #62, the inventory after an approved journey through the local worker, with recording on the run
    that an inventory was requested and whether it was completed or unsuccessful (never evidence, never improving a
@@ -553,6 +573,10 @@ on RPAI-32, the paid experiment's issue).
 
 | Date | Question | Decision |
 | --- | --- | --- |
+| 6 Dec 2026 (evening) | The hosted workflow: steps 1 and 2 of the working session's proposal (RPAI-34) | "I approve designing and implementing stages 1 and 2, with up to $2.00 of additional GitHub Actions spending for this work." Requirements: "Hosted Fly.io runner for the synthetic shop only." "Automatically start and clean up isolated machines for test jobs." "No permanently running machines or unnecessary recurring hosting costs." "Integrated Suggest checks functionality in the dashboard." "Review, approve, execute and inspect results entirely through the browser." "No manual JSON, file imports or Terminal commands required for the normal user journey." "Display meaningful progress and clear errors while jobs are running." "Preserve all existing security, approval, network isolation and evidence requirements." "Each actual Fly.io experiment requires separate spending approval." "Once the complete model-free hosted workflow is demonstrated, prioritise stage 3: integrated AI test generation and subsequently autonomous browser operation." "Keep JSON and file import as advanced options rather than the primary user experience." "Continue independently reviewed automatic merges with green CI." "No production changes, real website testing, paid AI calls or trusted verdict activation are authorised." |
+| 6 Dec 2026 | The staging database's plan run, and the limits of the two-run approval | "For the staging database, retain the current read-only transaction approach for now. Record separate read-only credentials as a future security improvement." (RPAI-53, not approved for building.) "Keep the limitations of the two-run approval mechanism explicitly documented." (Dashboard `docs/STAGING.md`, "Limits of the two-run approval".) "Do not apply migrations or change the production database without my explicit approval." The owner applied the first staging promotion on 6 December 2026 (dashboard Actions run 47665249614). |
+| 6 Dec 2026 | Approving staging migrations without GitHub's required reviewers (dashboard #67) | "I approve the two-run migration approval approach" (a plan run that only reads and prints a code, then an apply run with that code), keeping the dashboard repository private: "I don't want to upgrade GitHub solely for this feature." Its requirements: "The plan run is strictly read-only." "The approval code is tied to the exact commit, staging project and migration list." "The apply run verifies the authorised GitHub account that initiated it." "Stale or previously consumed approval codes are rejected." "Concurrent migration runs are prevented." "Production remains completely untouched." An AI agent never starts an apply run: a rule the agent keeps, which the workflow cannot enforce (stated in that document). |
+| 6 Dec 2026 | Stage 1 of hosted testing: a staging dashboard | Approved: "Stage 1 and the approval-gated migration workflow for staging". "Keep staging completely isolated from production." "Preserve all existing security and approval controls." "Prioritise a genuine customer experience rather than another prepared-data demonstration." "Minimise infrastructure costs and use existing services wherever possible." Then: "Vercel Authentication plus in-app authentication for staging." "Start with no proposed checks, so I can experience ReleaseProof as a new customer." "One Fly.io isolation feasibility test, with a maximum total cost of $0.25, including GitHub Actions. Do not weaken any browser isolation requirements to make Fly.io work." The test ran once: "Isolation worked" (dashboard `docs/fly-isolation-feasibility.md`). "The local paid experiment is paused for now." |
 | 5 Dec 2026 (evening) | Q1: what checks that a requirement's own words state a starting condition (`own-quote-condition`; `docs/design/PRECONDITION-SUPPORT.md`, open point 3) | "For Q1, accept the approver's declaration for now, but document the trust limitation explicitly." The limitation is stated in that document (point 3), and listed among the open items to close before customer use (item 10). |
 | 5 Dec 2026 (evening) | Q2: where refused model drafts are shown | "For Q2, I prefer refused drafts to be visible in the dashboard, including the refusal reason, clearly marked as not approvable. Schedule this after the first paid run." In the remaining plan (item 6). Until then they are in the drafted set's file only (the command's output gives their count). That settles where they are shown; it does not by itself confirm the two placements of refused and waiting reads put to the owner in `docs/design/READ-AFTER-JOURNEY.md`. |
 | 5 Dec 2026 (evening) | What waits until the first paid run | "Keep all changes that could affect the paid request fingerprint or execution code on hold." "Do not execute any paid requests without my explicit approval." |
