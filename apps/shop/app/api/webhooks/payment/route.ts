@@ -1,11 +1,19 @@
+import { paymentEventAccepted, SIGNATURE_HEADER } from "@/lib/payment-events";
 import { applyPaymentEvent } from "@/lib/shop";
 
-// Receives payment-provider events. In this demo the provider is simulated, so
-// there is no signature to verify.
+// Receives payment-provider events. The provider is simulated inside the shop, so outside test mode an event is
+// taken only with the signature only the running shop can make (lib/payment-events.ts).
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => null)) as
-    | { eventId?: unknown; orderId?: unknown; type?: unknown }
-    | null;
+  const raw = await request.text();
+  if (!paymentEventAccepted(raw, request.headers.get(SIGNATURE_HEADER))) {
+    return Response.json({ error: "the event is not signed by the payment provider" }, { status: 401 });
+  }
+  let body: { eventId?: unknown; orderId?: unknown; type?: unknown } | null;
+  try {
+    body = JSON.parse(raw) as typeof body;
+  } catch {
+    body = null;
+  }
   if (
     !body ||
     typeof body.eventId !== "string" ||

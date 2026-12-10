@@ -5,13 +5,15 @@ import { getCustomer, type Customer } from "./shop";
 
 // The cookie holds the customer id with a signature, so that nobody can be
 // signed in as another customer by writing a number into it. The key is made
-// when the server starts (or given as SHOP_SESSION_SECRET), so a restart signs
-// everyone out; the shop's data starts afresh then anyway.
+// when the server starts and is never read from outside, so a restart signs
+// everyone out; the shop's data starts afresh then anyway. The browser keeps
+// the cookie for 8 hours at most.
 const COOKIE = "sid";
+const MAX_AGE_SECONDS = 8 * 60 * 60;
 const held = globalThis as unknown as { shopSessionKey?: Buffer };
 
 function key(): Buffer {
-  held.shopSessionKey ??= process.env.SHOP_SESSION_SECRET ? Buffer.from(process.env.SHOP_SESSION_SECRET, "utf8") : randomBytes(32);
+  held.shopSessionKey ??= randomBytes(32);
   return held.shopSessionKey;
 }
 
@@ -37,6 +39,7 @@ export async function signIn(customerId: number) {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
+    maxAge: MAX_AGE_SECONDS,
     // Behind https (the public deployment) the cookie is sent over https only.
     secure: process.env.SHOP_SECURE_COOKIES === "1",
   });
