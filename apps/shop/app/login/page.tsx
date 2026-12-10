@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { loginAction } from "../actions";
 
 export default async function LoginPage({
@@ -23,6 +24,9 @@ export default async function LoginPage({
           <button type="submit">Sign in</button>
         </p>
       </form>
+      <p>
+        New here? <Link href="/register">Create an account</Link>
+      </p>
     </>
   );
 }

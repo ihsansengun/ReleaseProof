@@ -1,0 +1,21 @@
+# The image is built from the repository root (see Dockerfile). Everything is left out except what the shop needs to
+# install and build. FAULTS.md never goes in: nothing the shop serves, and nothing in its image, describes the faults.
+*
+!package.json
+!package-lock.json
+!packages/agent/package.json
+!apps/shop
+apps/shop/FAULTS.md
+apps/shop/DEPLOY.md
+apps/shop/README.md
+apps/shop/releaseproof.yml
+apps/shop/fly.toml
+apps/shop/Dockerfile
+apps/shop/Dockerfile.dockerignore
+apps/shop/node_modules
+apps/shop/.next
+apps/shop/.next-*
+apps/shop/*.db
+apps/shop/*.db-*
+apps/shop/*.tsbuildinfo
+apps/shop/next-env.d.ts

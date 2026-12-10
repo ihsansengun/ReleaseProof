@@ -1,5 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
+import { faultOn } from "./faults";
 
 export const WELCOME_POINTS = 100;
 const SUCCESS_CARD = "4242424242424242";
@@ -15,30 +16,11 @@ export type CartLine = {
 
 export const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-/**
- * One point per whole currency unit spent.
- *
- * A fault can be planted here for demonstrations, and only in test mode: with
- * `SHOP_PLANTED_FAULT=points-rounding` the points are rounded to the nearest
- * unit instead of counted in whole units, so $129.95 earns 130 points, not 129.
- * The fault is in the rule itself: the points credited for a paid order and the
- * points shown on the rewards page are both wrong.
- */
+/** One point per whole currency unit spent. */
 export const purchasePoints = (cents: number) =>
-  process.env.TEST_MODE === "1" && process.env.SHOP_PLANTED_FAULT === "points-rounding"
-    ? Math.round(cents / 100)
-    : Math.floor(cents / 100);
+  faultOn("points-rounding") ? Math.round(cents / 100) : Math.floor(cents / 100);
 
-/**
- * A second fault for demonstrations, only in test mode: with
- * `SHOP_PLANTED_FAULT=payment-not-settled` the card is accepted and the order
- * is placed, but the payment is never settled (as if the provider's event were
- * lost): the order stays pending, nothing is credited, and the customer has no
- * paid order. A check that needs a paid order finds its starting condition
- * unmet; it says nothing about how points are counted.
- */
-const paymentNotSettled = () =>
-  process.env.TEST_MODE === "1" && process.env.SHOP_PLANTED_FAULT === "payment-not-settled";
+const paymentNotSettled = () => faultOn("payment-not-settled");
 
 // ---- customers ------------------------------------------------------------
 
@@ -52,6 +34,9 @@ function verifyPassword(password: string, stored: string): boolean {
   const actual = scryptSync(password, Buffer.from(salt, "hex"), 32);
   return timingSafeEqual(actual, Buffer.from(hash, "hex"));
 }
+
+/** Emails are kept and compared in lower case. */
+const normalEmail = (email: string) => email.trim().toLowerCase();
 
 export function createCustomer(email: string, name: string, password: string): Customer {
   const res = db()
@@ -78,7 +63,7 @@ export function deleteCustomerByEmail(email: string): void {
 export function authenticate(email: string, password: string): Customer | null {
   const row = db()
     .prepare("SELECT id, email, name, password_hash FROM customers WHERE email = ?")
-    .get(email) as (Customer & { password_hash: string }) | undefined;
+    .get(normalEmail(email)) as (Customer & { password_hash: string }) | undefined;
   if (!row || !verifyPassword(password, row.password_hash)) return null;
   return { id: row.id, email: row.email, name: row.name };
 }
@@ -88,14 +73,85 @@ export function getCustomer(id: number): Customer | null {
   return (row as Customer | undefined) ?? null;
 }
 
+export type Registration = { name: string; email: string; password: string; confirm: string };
+export type RegistrationProblem = "name" | "email" | "password" | "confirm" | "taken";
+
+export const REGISTRATION_MESSAGES: Record<RegistrationProblem, string> = {
+  name: "Enter your name.",
+  email: "Enter a valid email address.",
+  password: "Password must be at least 8 characters.",
+  confirm: "Passwords do not match.",
+  taken: "An account with this email already exists.",
+};
+
+/** Checks a new customer's details and creates the account, or says what is wrong with them. */
+export function registerCustomer(form: Registration): { ok: true; customer: Customer } | { ok: false; problem: RegistrationProblem } {
+  const name = form.name.trim();
+  const email = normalEmail(form.email);
+  if (!name) return { ok: false, problem: "name" };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, problem: "email" };
+  if (form.password.length < 8) return { ok: false, problem: "password" };
+  if (form.password !== form.confirm) return { ok: false, problem: faultOn("register-mismatch-message") ? "password" : "confirm" };
+  if (db().prepare("SELECT 1 FROM customers WHERE email = ?").get(email)) return { ok: false, problem: "taken" };
+  return { ok: true, customer: createCustomer(email, name, form.password) };
+}
+
 // ---- catalogue and cart ---------------------------------------------------
 
-export function getProducts() {
-  return db().prepare("SELECT id, name, price_cents AS priceCents FROM products ORDER BY id").all() as {
-    id: number;
-    name: string;
-    priceCents: number;
-  }[];
+export type Product = { id: number; name: string; priceCents: number };
+
+/** What the catalogue says of each product beyond its name and price. */
+const DETAILS: Record<number, { description: string; wasPriceCents?: number }> = {
+  1: { description: "A sturdy cotton canvas tote with long handles and an inside pocket." },
+  2: { description: "A stoneware dripper and carafe for brewing filter coffee at home.", wasPriceCents: 6400 },
+  3: { description: "Dotted pages, stitched binding and a cover that lies flat when open." },
+  4: { description: "A soft lambswool throw for the sofa or the bed." },
+};
+
+export function getProducts(): Product[] {
+  return db().prepare("SELECT id, name, price_cents AS priceCents FROM products ORDER BY id").all() as Product[];
+}
+
+/** The price a product had before its latest change, if it was reduced. */
+export const wasPriceOf = (product: Product): number | undefined => {
+  const was = DETAILS[product.id]?.wasPriceCents;
+  return was !== undefined && was > product.priceCents ? was : undefined;
+};
+
+export const SORTS = { featured: "Featured", "price-asc": "Price: low to high", "price-desc": "Price: high to low", name: "Name: A to Z" } as const;
+export type Sort = keyof typeof SORTS;
+export const isSort = (value: unknown): value is Sort => typeof value === "string" && Object.hasOwn(SORTS, value);
+
+/** The catalogue in the order asked for. */
+export function sortedProducts(sort: Sort): Product[] {
+  const products = getProducts();
+  const byPrice = faultOn("price-sort-text")
+    ? (a: Product, b: Product) => (money(a.priceCents) < money(b.priceCents) ? -1 : money(a.priceCents) > money(b.priceCents) ? 1 : 0)
+    : (a: Product, b: Product) => a.priceCents - b.priceCents;
+  if (sort === "price-asc") return products.sort(byPrice);
+  if (sort === "price-desc") return products.sort((a, b) => byPrice(b, a));
+  if (sort === "name") return products.sort((a, b) => a.name.localeCompare(b.name, "en"));
+  return products;
+}
+
+/** Products whose name contains the words searched for, in any letter case. */
+export function searchProducts(query: string): Product[] {
+  const wanted = query.trim().replace(/\s+/g, " ");
+  if (!wanted) return [];
+  const matches = faultOn("search-letter-case")
+    ? (name: string) => name.includes(wanted)
+    : (name: string) => name.toLowerCase().includes(wanted.toLowerCase());
+  return getProducts().filter((p) => matches(p.name));
+}
+
+/** One product as its own page shows it: name, price, the price before a reduction, description. */
+export function getProductPage(id: number): (Product & { wasPriceCents?: number; description: string }) | null {
+  const product = getProducts().find((p) => p.id === id);
+  if (!product) return null;
+  const was = wasPriceOf(product);
+  const description = DETAILS[product.id]?.description ?? "";
+  if (faultOn("product-page-old-price") && was !== undefined) return { ...product, priceCents: was, description };
+  return { ...product, wasPriceCents: was, description };
 }
 
 export function getCart(customerId: number) {
@@ -107,7 +163,9 @@ export function getCart(customerId: number) {
        WHERE c.customer_id = ? ORDER BY p.id`,
     )
     .all(customerId) as CartLine[];
-  const subtotalCents = lines.reduce((sum, l) => sum + l.lineCents, 0);
+  const subtotalCents = faultOn("subtotal-quantity-cap")
+    ? lines.reduce((sum, l) => sum + l.priceCents * Math.min(l.quantity, 9), 0)
+    : lines.reduce((sum, l) => sum + l.lineCents, 0);
   return { lines, subtotalCents, potentialPoints: purchasePoints(subtotalCents) };
 }
 
@@ -121,7 +179,7 @@ export function addToCart(customerId: number, productId: number): void {
 }
 
 export function setQuantity(customerId: number, productId: number, quantity: number): void {
-  if (quantity <= 0) {
+  if (quantity < (faultOn("cart-quantity-one-removes") ? 2 : 1)) {
     db()
       .prepare("DELETE FROM cart_items WHERE customer_id = ? AND product_id = ?")
       .run(customerId, productId);
@@ -139,8 +197,7 @@ export type CheckoutResult =
   | { ok: false; reason: "empty_cart" | "payment_declined"; orderId?: number };
 
 /**
- * Creates the order, charges the (fake) card and, on success, settles it (except
- * with the test-only fault `payment-not-settled`, above, which leaves it pending).
+ * Creates the order, charges the (fake) card and, on success, settles it.
  */
 export function checkout(customerId: number, cardNumber: string): CheckoutResult {
   const cart = getCart(customerId);

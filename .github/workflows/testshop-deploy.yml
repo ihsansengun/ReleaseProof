@@ -1,0 +1,191 @@
+# Deploys the public test shop (apps/shop) to Fly.io, as the app releaseproof-testshop. Run by hand only; the
+# owner's one-time steps and the costs are in apps/shop/DEPLOY.md.
+#
+# TRUST: this workflow holds one secret, FLY_TESTSHOP_DEPLOY_TOKEN, a Fly deploy token that can change the test shop's
+# app and nothing else, and gives it only to the steps that talk to Fly. It runs only when started by hand
+# (workflow_dispatch, which needs write access to the repository) and only on the default branch, so it builds
+# reviewed code; no pull request can start it or change what it runs. The token is read-only for the repository.
+#
+# The repository is public and so are this workflow's logs. The inputs are read from the event file, not from the
+# workflow's text, so that they never appear in a step's script or environment; they are masked before anything is
+# printed. To keep even the choice of faults out of GitHub, set it with flyctl and run this with "keep" (DEPLOY.md).
+#
+# Do not add `pull_request`, `pull_request_target`, `push` or `workflow_run`, another secret, or a write permission.
+name: Test shop deploy
+run-name: Test shop deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      faults:
+        description: Planted faults, comma-separated names from apps/shop/FAULTS.md; "none" for none; "keep" to leave them as they are
+        type: string
+        required: true
+        default: keep
+      site_token:
+        description: The token served at /.well-known/releaseproof.txt; "none" to stop serving one; "keep" to leave it as it is
+        type: string
+        required: true
+        default: keep
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testshop-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APP: releaseproof-testshop
+      SHOP_URL: https://releaseproof-testshop.fly.dev
+      FLYCTL_VERSION: 0.5.16
+      FLYCTL_SHA256: 1bf25e16981d7b782b9db6ee499c1addd90046b3f977c5091382c078004cd5f6
+    steps:
+      - name: Only from the default branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "The test shop is deployed only from main." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # Writes what the later steps need into files under RUNNER_TEMP: the shop's fault names, the settings to stage
+      # (NAME=VALUE lines for `flyctl secrets import`) and what to do with the site token.
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          faults=$(jq -r '.inputs.faults // ""' "$GITHUB_EVENT_PATH" | tr -d '[:space:]')
+          token=$(jq -r '.inputs.site_token // ""' "$GITHUB_EVENT_PATH" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+          sed -n '/FAULT_NAMES = \[/,/\] as const/p' apps/shop/lib/faults.ts | grep -oE '"[a-z-]+"' | tr -d '"' > "$RUNNER_TEMP/fault-names.txt"
+          test -s "$RUNNER_TEMP/fault-names.txt"
+          : > "$RUNNER_TEMP/settings.env"
+          echo keep > "$RUNNER_TEMP/token-action"
+
+          case "$faults" in
+            keep) echo "The planted faults are left as they are." ;;
+            none | "") echo "SHOP_PLANTED_FAULTS=none" >> "$RUNNER_TEMP/settings.env"; echo "No planted faults." ;;
+            *)
+              if ! [[ "$faults" =~ ^[a-z-]+(,[a-z-]+)*$ ]]; then
+                echo "faults: give comma-separated fault names, none, or keep." >&2
+                exit 1
+              fi
+              echo "::add-mask::$faults"
+              IFS=, read -ra names <<< "$faults"
+              for name in "${names[@]}"; do
+                echo "::add-mask::$name"
+                if ! grep -qxF -- "$name" "$RUNNER_TEMP/fault-names.txt"; then
+                  echo "faults: a name given is not one of the shop's faults (apps/shop/FAULTS.md)." >&2
+                  exit 1
+                fi
+              done
+              echo "SHOP_PLANTED_FAULTS=$faults" >> "$RUNNER_TEMP/settings.env"
+              echo "${#names[@]} planted fault(s) will be on."
+              ;;
+          esac
+
+          case "$token" in
+            keep) echo "The site token is left as it is." ;;
+            none | "") echo remove > "$RUNNER_TEMP/token-action"; echo "No site token will be served." ;;
+            *)
+              if ! [[ "$token" =~ ^[A-Za-z0-9._~:=+/-]{16,256}$ ]]; then
+                echo "site_token: 16 to 256 letters, digits or . _ ~ : = + / -, none, or keep." >&2
+                exit 1
+              fi
+              echo "::add-mask::$token"
+              echo "RELEASEPROOF_SITE_TOKEN=$token" >> "$RUNNER_TEMP/settings.env"
+              echo set > "$RUNNER_TEMP/token-action"
+              echo "A new site token will be served."
+              ;;
+          esac
+
+      - name: Install flyctl ${{ env.FLYCTL_VERSION }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/flyctl.tgz" \
+            "https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}/flyctl_${FLYCTL_VERSION}_Linux_x86_64.tar.gz"
+          echo "${FLYCTL_SHA256}  $RUNNER_TEMP/flyctl.tgz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/flyctl"
+          tar -xzf "$RUNNER_TEMP/flyctl.tgz" -C "$RUNNER_TEMP/flyctl" flyctl
+          echo "$RUNNER_TEMP/flyctl" >> "$GITHUB_PATH"
+
+      - name: Build the image
+        run: docker build --file apps/shop/Dockerfile --build-arg GIT_SHA="$GITHUB_SHA" --tag "$APP:candidate" .
+
+      # The image runs with every fault on and no site token, and nothing it serves may name a fault.
+      - name: Check the image before it goes out
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint sh "$APP:candidate" -c '
+            test "$(id -u)" != 0 || { echo "the server would run as root" >&2; exit 1; }
+            for f in FAULTS.md DEPLOY.md README.md; do test ! -e "apps/shop/$f" || { echo "apps/shop/$f is in the image" >&2; exit 1; }; done
+            if find apps/shop/.next/static -name "*.map" | grep -q .; then echo "source maps in the image" >&2; exit 1; fi'
+
+          docker run -d --name candidate -p 127.0.0.1:8080:8080 \
+            -e SHOP_PLANTED_FAULTS="$(paste -sd, "$RUNNER_TEMP/fault-names.txt")" "$APP:candidate" > /dev/null
+          trap 'docker rm -f candidate > /dev/null' EXIT
+          for i in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:8080/api/version && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/api/version | jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .testMode == false' > /dev/null
+
+          status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(status -X POST -H 'content-type: application/json' -d '{"key":"x"}' http://127.0.0.1:8080/api/test/customers)" = 404
+          test "$(status http://127.0.0.1:8080/.well-known/releaseproof.txt)" = 404
+          if curl -sI http://127.0.0.1:8080/ | grep -qi '^x-powered-by'; then echo "the framework is named in a header" >&2; exit 1; fi
+
+          served="$RUNNER_TEMP/served"
+          : > "$served"
+          for path in / "/?sort=price-asc" "/?sort=price-desc" "/search?q=tote" "/search?q=Tote" /products/1 /products/2 \
+                      /register "/register?error=confirm" /login /rewards /cart /account /checkout /no-such-page; do
+            curl -sSL -D - "http://127.0.0.1:8080$path" >> "$served"
+          done
+          grep -oE '/_next/static/[^"\\ ]+' "$served" | sort -u > "$RUNNER_TEMP/assets.txt"
+          test -s "$RUNNER_TEMP/assets.txt"
+          while read -r asset; do
+            curl -sS "http://127.0.0.1:8080$asset" >> "$served"
+            case "$asset" in *.js | *.css) test "$(status "http://127.0.0.1:8080$asset.map")" = 404 ;; esac
+          done < "$RUNNER_TEMP/assets.txt"
+          if grep -qF -f "$RUNNER_TEMP/fault-names.txt" "$served" || grep -qE 'SHOP_PLANTED|sourceMappingURL' "$served"; then
+            echo "something the shop serves names a fault or points to its source" >&2
+            exit 1
+          fi
+          echo "Checked $(wc -l < "$RUNNER_TEMP/assets.txt") assets and the pages: nothing served names a fault."
+
+      - name: Stage the shop's settings
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_TESTSHOP_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -s "$RUNNER_TEMP/settings.env" ]; then
+            flyctl secrets import --stage --app "$APP" < "$RUNNER_TEMP/settings.env"
+          fi
+          if [ "$(cat "$RUNNER_TEMP/token-action")" = remove ] &&
+             flyctl secrets list --app "$APP" --json | jq -e 'any(.[]; .name == "RELEASEPROOF_SITE_TOKEN")' > /dev/null; then
+            flyctl secrets unset --stage --app "$APP" RELEASEPROOF_SITE_TOKEN
+          fi
+
+      # The image checked above is the one deployed: flyctl finds it in the local Docker and pushes it.
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_TESTSHOP_DEPLOY_TOKEN }}
+        run: |
+          flyctl deploy --config apps/shop/fly.toml --app "$APP" --image "$APP:candidate" --local-only \
+            --ha=false --wait-timeout 5m --yes
+
+      - name: Check the deployed shop
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do curl -fs -o /dev/null "$SHOP_URL/api/version" && break; sleep 2; done
+          curl -fsS "$SHOP_URL/api/version" | jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .testMode == false' > /dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"key":"x"}' "$SHOP_URL/api/test/customers")" = 404
+          case "$(cat "$RUNNER_TEMP/token-action")" in
+            set) grep -q '^RELEASEPROOF_SITE_TOKEN=' "$RUNNER_TEMP/settings.env"
+                 test "$(curl -fsS "$SHOP_URL/.well-known/releaseproof.txt")" = "$(sed -n 's/^RELEASEPROOF_SITE_TOKEN=//p' "$RUNNER_TEMP/settings.env")" ;;
+            remove) test "$(curl -s -o /dev/null -w '%{http_code}' "$SHOP_URL/.well-known/releaseproof.txt")" = 404 ;;
+          esac
+          echo "The test shop is up at $SHOP_URL, at commit $GITHUB_SHA, without test mode."

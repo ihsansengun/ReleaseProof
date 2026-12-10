@@ -2,12 +2,20 @@
 
 import { redirect } from "next/navigation";
 import { requireCustomer, signIn, signOut } from "@/lib/session";
-import { addToCart, authenticate, checkout, setQuantity } from "@/lib/shop";
+import { addToCart, authenticate, checkout, registerCustomer, setQuantity } from "@/lib/shop";
 
 export async function loginAction(form: FormData) {
   const customer = authenticate(String(form.get("email") ?? ""), String(form.get("password") ?? ""));
   if (!customer) redirect("/login?error=1");
   await signIn(customer.id);
+  redirect("/account");
+}
+
+export async function registerAction(form: FormData) {
+  const field = (name: string) => String(form.get(name) ?? "");
+  const result = registerCustomer({ name: field("name"), email: field("email"), password: field("password"), confirm: field("confirm") });
+  if (!result.ok) redirect(`/register?error=${result.problem}`);
+  await signIn(result.customer.id);
   redirect("/account");
 }
 
