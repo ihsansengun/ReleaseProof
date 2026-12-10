@@ -65,7 +65,7 @@ import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/pro
 import path from "node:path";
 import { z } from "zod";
 import { attribute } from "../analyse.ts";
-import { runScenario } from "../execute/run.ts";
+import { manifestPolicy, runScenario } from "../execute/run.ts";
 import { AnalysisDraft, Manifest, PlanDraft, Step, type Analysis, type Plan, type ScenarioResult } from "../schema.ts";
 import type { SourceRecord } from "../sources.ts";
 import { validatePlan } from "../validate.ts";
@@ -436,7 +436,10 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
       manifest,
       outDir: path.join(options.outDir, "scenarios", scenario.id),
       mode: { kind: "replay", steps },
-      // The target and the steps are not this engine's own: the page stays on the target.
+      // The operator's target manifest says which writes may be sent and what may be loaded from elsewhere (with
+      // none, every write and nothing from elsewhere, as before). The target and the steps are not this engine's
+      // own: the page stays on the target, whatever the manifest says.
+      ...manifestPolicy(manifest),
       confine: true,
       // And the plan is not this engine's own: values are read only from pages and answers as the application served them.
       untrustedPlan: true,

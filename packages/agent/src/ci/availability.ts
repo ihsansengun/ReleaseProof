@@ -27,6 +27,11 @@ export async function checkAvailability(manifest: Manifest, outDir: string): Pro
   // One visit without an account, then one fresh browser per declared account.
   for (const alias of [undefined, ...aliases]) {
     const scenario: Scenario = { id: `availability-${alias ?? "anonymous"}`, title: "availability", basis: "exploratory", requirementIds: [], intent: "", fixtures: {}, assertions: [] };
+    // Not held to the manifest's write policy, on purpose, and safe as it is: this runs only in the CI job that
+    // verifies an application (`ci/run.ts`, `--verify-only`, with the job's token removed first), against the
+    // throwaway container it started from the pull request's own image, and signing in is a write. So the
+    // defaults hold: every write to that container goes, no other request goes to another origin, and the page
+    // gets nothing the browser's environment allow-list does not give it.
     const open = await openSession({ scenario, manifest, outDir: path.join(outDir, scenario.id) });
     const { page } = open.session;
     try {

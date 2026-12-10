@@ -13,7 +13,8 @@ import { discover } from "../src/discover.ts";
 import type { Driver } from "../src/drivers/driver.ts";
 import { runTool, type Session } from "../src/execute/tools.ts";
 import type { AuthorityInputs } from "../src/ingest/context.ts";
-import { runPipeline } from "../src/pipeline.ts";
+import { retestRun, runPipeline } from "../src/pipeline.ts";
+import { renderRunReport } from "../src/report/run.ts";
 import { Manifest, type AnalysisDraft, type PlanDraft, type PullRequest, type Ticket } from "../src/schema.ts";
 import { Authority } from "../src/sources.ts";
 
@@ -187,6 +188,54 @@ test("writes none and confine reach the first attempt, both confirmations, the e
   assert.deepEqual(run.sockets, [], "no socket to another host was opened by any browser of the run");
 });
 
+test("the run report records the policy its browsers were held to, and a retest records its own", async () => {
+  const site = await servers();
+  const dir = await mkdtemp(path.join(tmpdir(), "rp-manifest-policy-"));
+  const manifestFile = path.join(dir, "releaseproof.yml");
+  await writeFile(manifestFile, "x");
+  const budget = () => new Budget({ maxUsd: 1, maxTokens: 1_000_000, maxMinutes: 10 }, DEFAULT_PRICES);
+  try {
+    const first = await runPipeline({
+      ticket,
+      pullRequest,
+      manifest: Manifest.parse({ baseUrl: site.baseUrl, writes: ["POST /submit"], thirdPartyAssets: true }),
+      manifestFile,
+      authority,
+      driver: standInModel([]),
+      budget: budget(),
+      outDir: path.join(dir, "out"),
+      maxScenarios: 5,
+      concurrency: 1,
+      allowShaMismatch: true,
+    });
+    assert.deepEqual(first.browserPolicy, { writes: ["POST /submit"], confine: false, thirdPartyAssets: true });
+    assert.match(
+      renderRunReport(first),
+      /The browser was held to: only these writes to the application: `POST \/submit`; the page not confined to the application; what pages render with, and GET reads, from public https hosts elsewhere/,
+    );
+    assert.ok(site.posts.length > 0, "the run's own writes were sent");
+
+    // The same scenarios again, under a stricter manifest: the retest's browsers are held to it, and say so.
+    const before = site.posts.length;
+    const retest = await retestRun({
+      previous: first,
+      pullRequest,
+      manifest: Manifest.parse({ baseUrl: site.baseUrl, writes: "none", confine: true }),
+      driver: standInModel([]),
+      budget: budget(),
+      outDir: path.join(dir, "retest"),
+      concurrency: 1,
+      allowShaMismatch: true,
+    });
+    assert.deepEqual(retest.browserPolicy, { writes: "none", confine: true, thirdPartyAssets: false });
+    assert.match(renderRunReport(retest), /The browser was held to: no write to the application; the page confined to the application; no request to other origins/);
+    assert.ok(site.loads.length > 2, "the retest opened the form again");
+    assert.equal(site.posts.length, before, "no write left a browser of the retest");
+  } finally {
+    site.close();
+  }
+});
+
 test("discovery, confined and with assets allowed, still skips links that could change state and signs in with placeholders only", async () => {
   const asked: string[] = [];
   const app = createServer((req, res) => {
@@ -215,9 +264,10 @@ test("discovery, confined and with assets allowed, still skips links that could 
     async close() {},
   };
   try {
+    // The sign-in request discovery may send has to be among the writes the manifest allows (see the schema).
     const manifest = Manifest.parse({
       baseUrl,
-      writes: "none",
+      writes: ["POST /sign-in"],
       confine: true,
       thirdPartyAssets: true,
       accounts: { member: { description: "a member", username: "member@example.test", password: PASSWORD } },

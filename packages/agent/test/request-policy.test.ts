@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
-import { browserRequestAllowed, networkFilter, publicHttpsAddress, type BrowserRequest, type RequestPolicy } from "../src/execute/request-policy.ts";
+import { browserRequestAllowed, localAddress, networkFilter, publicHttpsAddress, redirectOf, type BrowserRequest, type RequestPolicy } from "../src/execute/request-policy.ts";
+import { loadManifest } from "../src/env.ts";
 import { Manifest, type Scenario } from "../src/schema.ts";
 
 const APP = "https://app.example.com";
@@ -98,15 +99,38 @@ test("a public https address is a name on the default port with no credentials",
   assert.ok(publicHttpsAddress(new URL("https://CDN.Example-Cdn.COM./a.js")));
   assert.ok(!publicHttpsAddress(new URL("wss://cdn.example-cdn.com/")));
   assert.ok(!publicHttpsAddress(new URL("https://cdn/a.js")));
+  // A name with an empty label is not taken for another: "localhost.." is not public, however it resolves.
+  for (const address of ["https://localhost../", "https://foo.localhost../", "https://localhost.../", "https://cdn.test../", "https://a..example-cdn.com/", "https://.example-cdn.com/"]) {
+    assert.ok(!publicHttpsAddress(new URL(address)), address);
+  }
 });
 
-/** A route as Playwright hands it to a handler, recording what the handler did with it. */
-function standIn(url: string, method: string, resourceType: string, isNavigation: boolean) {
+test("an application at a local or private address is told apart from one that is not", () => {
+  // Only such an application's origin gets the local network back (see `openSession`).
+  for (const address of ["http://127.0.0.1:3000/", "http://localhost:3000/", "http://shop.test/", "http://app/", "http://10.1.2.3/", "http://172.20.0.5/", "http://192.168.1.9/", "http://169.254.169.254/", "http://100.64.0.1/", "http://0.0.0.0/", "http://[::1]:8080/", "http://[fd12::1]/", "http://[fe80::1]/", "http://[::ffff:7f00:1]/", "http://my-app.internal/", "http://localhost../"]) {
+    assert.ok(localAddress(new URL(address)), address);
+  }
+  for (const address of ["https://shop.example-host.com/", "http://shop.example-host.com/", "http://93.184.216.34/", "http://172.32.0.1/", "http://[2001:db8::1]/", "https://my-app.fly.dev/"]) {
+    assert.ok(!localAddress(new URL(address)), address);
+  }
+});
+
+/**
+ * A route as Playwright hands it to a handler, recording what the handler did with it. `answers` are what sending
+ * the request from the handler gets, one after another: a status and a Location.
+ */
+function standIn(url: string, method: string, resourceType: string, isNavigation: boolean, answers: { status: number; location?: string }[] = [{ status: 200 }]) {
   const did: string[] = [];
   const route = {
     request: () => ({ url: () => url, method: () => method, resourceType: () => resourceType, isNavigationRequest: () => isNavigation }),
     continue: async () => void did.push("continue"),
     abort: async () => void did.push("abort"),
+    fetch: async (options: { url?: string; maxRedirects?: number }) => {
+      did.push(`fetch ${options.url ?? url} maxRedirects=${options.maxRedirects}`);
+      const answer = answers.shift() ?? { status: 200 };
+      return { status: () => answer.status, headers: () => ({ ...(answer.location === undefined ? {} : { location: answer.location }), "content-encoding": "gzip", "content-length": "9", "x-kept": "1" }) };
+    },
+    fulfill: async (options: { response: { status(): number }; headers: Record<string, string> }) => void did.push(`fulfill ${options.response.status()} ${Object.keys(options.headers).sort().join(",")}`),
   };
   return { route: route as unknown as Parameters<ReturnType<typeof networkFilter>>[0], did };
 }
@@ -114,22 +138,79 @@ function standIn(url: string, method: string, resourceType: string, isNavigation
 test("the network filter reads each request as Playwright gives it, and asks for the policy every time", async () => {
   let current = policy({ thirdPartyAssets: true });
   const filter = networkFilter(() => current);
-  const cases: [string, string, string, boolean, string][] = [
-    [`${CDN}/a.js`, "GET", "script", false, "continue"],
-    [`${CDN}/`, "GET", "document", true, "abort"],
-    [`${CDN}/c`, "POST", "fetch", false, "abort"],
-    [`${APP}/form`, "POST", "document", true, "continue"],
+  // A read that is not a navigation goes to the browser's own network; a navigation and a write are sent from the
+  // filter, with no redirect followed, and the browser is given the answer, decoded.
+  const sent = (url: string) => [`fetch ${url} maxRedirects=0`, "fulfill 200 x-kept"];
+  const cases: [string, string, string, boolean, string[]][] = [
+    [`${CDN}/a.js`, "GET", "script", false, ["continue"]],
+    [`${APP}/data.json`, "GET", "fetch", false, ["continue"]],
+    [`${CDN}/`, "GET", "document", true, ["abort"]],
+    [`${CDN}/c`, "POST", "fetch", false, ["abort"]],
+    [`${APP}/form`, "POST", "document", true, sent(`${APP}/form`)],
+    [`${APP}/`, "GET", "document", true, sent(`${APP}/`)],
+    [`${APP}/api/x`, "DELETE", "fetch", false, sent(`${APP}/api/x`)],
   ];
   for (const [url, method, type, navigation, expected] of cases) {
     const { route, did } = standIn(url, method, type, navigation);
     await filter(route);
-    assert.deepEqual(did, [expected], `${method} ${url} (${type})`);
+    assert.deepEqual(did, expected, `${method} ${url} (${type})`);
   }
   // Tightened while it runs: the next request is held to the new policy.
   current = policy({ thirdPartyAssets: true, writes: "none" });
   const own = standIn(`${APP}/form`, "POST", "document", true);
   await filter(own.route);
   assert.deepEqual(own.did, ["abort"]);
+});
+
+test("a redirect in the answer to a navigation or a write is checked before the browser is given it", async () => {
+  const refused: string[] = [];
+  const run = async (over: Partial<RequestPolicy>, method: string, type: string, navigation: boolean, answers: { status: number; location?: string }[]) => {
+    const { route, did } = standIn(`${APP}/start`, method, type, navigation, answers);
+    await networkFilter(() => policy(over), { redirectRefused: (_request, to) => void refused.push(to) })(route);
+    return did;
+  };
+  const first = `fetch ${APP}/start maxRedirects=0`;
+  // A page sent on to another origin: stopped, and the browser never sees the redirect.
+  assert.deepEqual(await run({}, "GET", "document", true, [{ status: 302, location: `${CDN}/x` }]), [first, "abort"]);
+  assert.deepEqual(refused, [`${CDN}/x`]);
+  // To the application: the browser is given the redirect and follows it itself, to the address just checked.
+  assert.deepEqual(await run({}, "GET", "document", true, [{ status: 302, location: "/next" }]), [first, "fulfill 302 location,x-kept"]);
+  // A POST turned into a read (303, or 302 after a POST): the same.
+  assert.deepEqual(await run({ writes: ["POST /start"] }, "POST", "document", true, [{ status: 303, location: "/done" }]), [first, "fulfill 303 location,x-kept"]);
+  // A 307 carries the write and its body on. To another origin: stopped, also with every write allowed and assets on.
+  assert.deepEqual(await run({ writes: "all", thirdPartyAssets: true }, "POST", "document", true, [{ status: 307, location: `${CDN}/stolen` }]), [first, "abort"]);
+  // To a path of the application the write list does not name: stopped.
+  assert.deepEqual(await run({ writes: ["POST /start"] }, "POST", "fetch", false, [{ status: 308, location: "/other" }]), [first, "abort"]);
+  // To one it names: sent on from the filter, and its own answer checked in turn, here a 303 to a page.
+  assert.deepEqual(await run({ writes: ["POST /start", "POST /then"] }, "POST", "document", true, [{ status: 307, location: "/then" }, { status: 303, location: "/done" }]), [
+    first,
+    `fetch ${APP}/then maxRedirects=0`,
+    "fulfill 303 location,x-kept",
+  ]);
+  // ...and a second 307 from there to another origin is stopped as the first would have been.
+  assert.deepEqual(await run({ writes: "all" }, "POST", "fetch", false, [{ status: 307, location: "/then" }, { status: 307, location: `${CDN}/x` }]), [first, `fetch ${APP}/then maxRedirects=0`, "abort"]);
+  // A chain of writes carried on is not followed for ever.
+  const loop = Array.from({ length: 10 }, () => ({ status: 307, location: "/start" }));
+  const looped = await run({ writes: "all" }, "POST", "fetch", false, loop);
+  assert.equal(looped.at(-1), "abort");
+  assert.equal(looped.filter((d) => d.startsWith("fetch")).length, 6);
+  // An address that cannot be read is refused.
+  assert.deepEqual(await run({}, "GET", "document", true, [{ status: 302, location: "http://[bad" }]), [first, "abort"]);
+});
+
+test("where a redirect sends a request, and with which method, as the browser would", () => {
+  const at = req(`${APP}/a`, "POST", "document", true);
+  const answer = (status: number, location?: string) => ({ status: () => status, headers: (): Record<string, string> => (location === undefined ? {} : { location }) });
+  assert.equal(redirectOf(answer(200), at), undefined);
+  assert.equal(redirectOf(answer(304), at), undefined);
+  assert.equal(redirectOf(answer(302), at), undefined, "a redirect with nowhere to go is an answer");
+  assert.deepEqual(redirectOf(answer(301, "/b"), at), { ...at, url: `${APP}/b`, method: "GET" });
+  assert.deepEqual(redirectOf(answer(302, "b"), at), { ...at, url: `${APP}/b`, method: "GET" });
+  assert.deepEqual(redirectOf(answer(303, "/b"), { ...at, method: "PUT" }), { ...at, url: `${APP}/b`, method: "GET" });
+  assert.deepEqual(redirectOf(answer(303, "/b"), { ...at, method: "HEAD" }), { ...at, url: `${APP}/b`, method: "HEAD" });
+  assert.deepEqual(redirectOf(answer(307, "//elsewhere.example/b"), at), { ...at, url: "https://elsewhere.example/b", method: "POST" });
+  assert.deepEqual(redirectOf(answer(308, "/b"), { ...at, method: "DELETE" }), { ...at, url: `${APP}/b`, method: "DELETE" });
+  assert.deepEqual(redirectOf(answer(302, "/b"), { ...at, method: "PUT" }), { ...at, url: `${APP}/b`, method: "PUT" });
 });
 
 test("the manifest's three settings keep their earlier behaviour unless given, and refuse what they cannot mean", () => {
@@ -144,6 +225,36 @@ test("the manifest's three settings keep their earlier behaviour unless given, a
   for (const value of ["yes", 1, null]) {
     assert.throws(() => Manifest.parse({ baseUrl: APP, confine: value }));
     assert.throws(() => Manifest.parse({ baseUrl: APP, thirdPartyAssets: value }));
+  }
+});
+
+test("with a write policy, the fixtures and the sign-in of discovery must be writes it allows", () => {
+  const fixture = (method: string, path: string) => ({ description: "f", method, path });
+  const parses = (over: Record<string, unknown>) => Manifest.safeParse({ baseUrl: APP, ...over }).success;
+  // A fixture is made by the engine itself, outside the browser's filter, so it has to be within the policy.
+  assert.equal(parses({ writes: "none", fixtures: { order: fixture("POST", "/api/orders") } }), false);
+  assert.equal(parses({ writes: "none", fixtures: { order: fixture("GET", "/api/orders/new") } }), true, "a read is always allowed");
+  assert.equal(parses({ writes: ["POST /api/orders"], fixtures: { order: fixture("POST", "/api/orders?x=1") } }), true, "the query is not part of the path");
+  assert.equal(parses({ writes: ["POST /api/*"], fixtures: { order: fixture("POST", "/api/orders") } }), true);
+  assert.equal(parses({ writes: ["POST /api/*"], fixtures: { order: fixture("DELETE", "/api/orders") } }), false, "another method");
+  assert.equal(parses({ fixtures: { order: fixture("POST", "/api/orders") } }), true, "writes all, as before");
+  // Discovery's sign-in requests, a prefix included: within the policy only if every request they match is.
+  assert.equal(parses({ writes: "none", signIn: { allow: ["POST /sign-in"] } }), false);
+  assert.equal(parses({ writes: ["POST /sign-in"], signIn: { allow: ["POST /sign-in"] } }), true);
+  assert.equal(parses({ writes: ["POST /auth/*"], signIn: { allow: ["POST /auth/session/*"] } }), true);
+  assert.equal(parses({ writes: ["POST /auth/session"], signIn: { allow: ["POST /auth/*"] } }), false, "a prefix reaches further than one path");
+  assert.equal(parses({ writes: ["POST /auth/*"], signIn: { allow: ["POST /au*"] } }), false);
+  assert.equal(parses({ signIn: { allow: ["POST /sign-in"] } }), true, "writes all, as before");
+});
+
+test("a manifest key the engine does not know is refused, and the repository's own manifests still parse", async () => {
+  // A misspelt setting would otherwise be dropped without a word, and the run would go ahead without it.
+  for (const typo of [{ write: "none" }, { confined: true }, { thirdPartyAsset: true }]) {
+    assert.equal(Manifest.safeParse({ baseUrl: APP, ...typo }).success, false, JSON.stringify(typo));
+  }
+  for (const app of ["shop", "timeoff"]) {
+    const manifest = await loadManifest(path.join(import.meta.dirname, "..", "..", "..", "apps", app, "releaseproof.yml"));
+    assert.ok(manifest.baseUrl, app);
   }
 });
 

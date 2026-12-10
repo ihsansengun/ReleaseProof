@@ -224,6 +224,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     },
     driver: driver.label,
     executionMode: driver.live ? "autonomous" : "recorded",
+    browserPolicy: manifestPolicy(manifest),
     context: { docs: [], changedFiles: [], omitted: [] },
     analysis: { featureSummary: "", requirements: [], ambiguities: [], risks: [] },
     analysisNotes: [],
@@ -442,6 +443,8 @@ export async function retestRun(options: {
     environment: { baseUrl: manifest.baseUrl, deployedSha: results.find((r) => r.environment.deployedSha)?.environment.deployedSha },
     driver: driver.label,
     executionMode: driver.live ? "replay" : "recorded",
+    // This retest's own, not the earlier run's.
+    browserPolicy: manifestPolicy(manifest),
     results,
     confirmations: {},
     timings,
