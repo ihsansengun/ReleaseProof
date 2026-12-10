@@ -7,7 +7,7 @@ import { analyse } from "./analyse.ts";
 import type { Budget } from "./budget.ts";
 import { discover } from "./discover.ts";
 import type { Driver } from "./drivers/driver.ts";
-import { runScenario, type AppAccess } from "./execute/run.ts";
+import { manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
@@ -204,6 +204,10 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   const timings: RunReport["timings"] = [];
   const timed = stageTimer(budget, timings);
   const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
+  // Every scenario the run carries out, first attempts and repeats alike, is held to what the manifest says its
+  // browser may do: the writes it may send, whether its page stays on the application, what it may load from elsewhere.
+  const carryOut = (scenario: Scenario, dir: string, mode: RunOptions["mode"]) =>
+    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, ...manifestPolicy(manifest) });
 
   const report: RunReport = {
     ticketKey: options.ticket.key,
@@ -274,14 +278,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     pool(runnable, options.concurrency, async (scenario) => {
       const over = budget.exceeded();
       if (over) return notExecuted(scenario, manifest, `the run's ${over}.`);
-      return runScenario({
-        scenario,
-        manifest,
-        expectedSha,
-        app: options.app,
-        outDir: path.join(outDir, "scenarios", scenario.id),
-        mode: { kind: "agent", driver },
-      });
+      return carryOut(scenario, path.join(outDir, "scenarios", scenario.id), { kind: "agent", driver });
     }),
   );
   report.environment.deployedSha = report.results.find((r) => r.environment.deployedSha)?.environment.deployedSha;
@@ -292,14 +289,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   await timed("confirm", async () => {
     for (const result of report.results.filter((r) => r.verdict === "failed")) {
       const scenario = runnable.find((s) => s.id === result.scenarioId)!;
-      const replay = await runScenario({
-        scenario,
-        manifest,
-        expectedSha,
-        app: options.app,
-        outDir: path.join(outDir, "confirmations", scenario.id),
-        mode: { kind: "replay", steps: result.steps },
-      });
+      const replay = await carryOut(scenario, path.join(outDir, "confirmations", scenario.id), { kind: "replay", steps: result.steps });
       report.confirmations[scenario.id] =
         replay.verdict === "failed" ? "reproduced" : replay.verdict === "passed" ? "not reproduced" : "replay diverged";
     }
@@ -309,14 +299,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     // gap of the test. Seen once only, it stays on record and changes nothing.
     for (const result of report.results.filter((r) => (r.verdict === "blocked" || r.verdict === "unverified") && r.applicationErrors?.length)) {
       const scenario = runnable.find((s) => s.id === result.scenarioId)!;
-      const replay = await runScenario({
-        scenario,
-        manifest,
-        expectedSha,
-        app: options.app,
-        outDir: path.join(outDir, "confirmations", scenario.id),
-        mode: { kind: "replay", steps: result.steps },
-      });
+      const replay = await carryOut(scenario, path.join(outDir, "confirmations", scenario.id), { kind: "replay", steps: result.steps });
       const errored = erroredVerdict(result, replay);
       if (errored) {
         result.verdict = errored.verdict;
@@ -338,24 +321,10 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
         const why = needsEscalation(first, report.confirmations[first.scenarioId], scenario.assertions);
         if (!why) continue;
         if (budget.exceeded()) break;
-        let second = await runScenario({
-          scenario,
-          manifest,
-          expectedSha,
-          app: options.app,
-          outDir: path.join(outDir, "escalations", scenario.id),
-          mode: { kind: "agent", driver, stage: "escalate" },
-        });
+        let second = await carryOut(scenario, path.join(outDir, "escalations", scenario.id), { kind: "agent", driver, stage: "escalate" });
         let confirmation: string | undefined;
         if (second.verdict === "failed") {
-          const replay = await runScenario({
-            scenario,
-            manifest,
-            expectedSha,
-            app: options.app,
-            outDir: path.join(outDir, "escalations", `${scenario.id}-repeat`),
-            mode: { kind: "replay", steps: second.steps },
-          });
+          const replay = await carryOut(scenario, path.join(outDir, "escalations", `${scenario.id}-repeat`), { kind: "replay", steps: second.steps });
           confirmation = replay.verdict === "failed" ? "reproduced" : replay.verdict === "passed" ? "not reproduced" : "replay diverged";
         }
         const conclusive = escalatedRunSettles(scenario.assertions, first, second, confirmation);
@@ -431,7 +400,8 @@ export async function retestRun(options: {
   const results = await timed("retest", () =>
     pool(previous.results, options.concurrency, async (before) => {
       const scenario = previous.plan.scenarios.find((s) => s.scenario.id === before.scenarioId)!.scenario;
-      const base = { scenario, manifest, expectedSha, app: options.app };
+      // A retest is held to the manifest's policy as the run it repeats was.
+      const base = { scenario, manifest, expectedSha, app: options.app, ...manifestPolicy(manifest) };
       let how: "replay" | "model" = "replay";
       let after =
         before.steps.length > 0

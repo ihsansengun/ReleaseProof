@@ -12,7 +12,8 @@ import { briefing, SYSTEM } from "./briefing.ts";
 import { endCapture, startCapture } from "./capture.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
-import { ALL_TOOLS, noteResponse, requestAllowed, suppliedOf, type Session } from "./tools.ts";
+import { networkFilter } from "./request-policy.ts";
+import { ALL_TOOLS, noteResponse, suppliedOf, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
@@ -44,6 +45,12 @@ export type SessionOptions = {
    * the network the browser runs on.
    */
   confine?: boolean;
+  /**
+   * Lets a page load the scripts, styles, images, fonts and media it renders with, and make GET reads, from other
+   * origins: see `browserRequestAllowed`. Navigation stays on the application, and nothing but a GET or HEAD goes
+   * anywhere else. Off unless asked for.
+   */
+  thirdPartyAssets?: boolean;
   /** For a run whose plan is not the engine's own: see `Session.untrustedPlan`. */
   untrustedPlan?: boolean;
   /** Collect a picture and a time for each step, console errors and failed requests. Off unless asked for. */
@@ -69,6 +76,15 @@ export type OpenSession = {
   serverDate?: string;
   startedAt: Date;
 };
+
+/**
+ * What the manifest says a scenario's browser may do: which writes may leave it, whether its page is confined to
+ * the application, and whether it may load what it renders with from elsewhere. Given to every scenario a run,
+ * retest or single-scenario command carries out, repeats included.
+ */
+export function manifestPolicy(manifest: Manifest): Pick<SessionOptions, "writes" | "confine" | "thirdPartyAssets"> {
+  return { writes: manifest.writes, confine: manifest.confine, thirdPartyAssets: manifest.thirdPartyAssets };
+}
 
 /** The browser's environment: the engine-wide allow-list, never the engine's own environment. */
 export const browserEnv = hostEnv;
@@ -123,15 +139,11 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   };
 
   // The executor may only talk to the application under test, and only send
-  // what the session's write policy permits. The policy is read per request,
-  // so a session can be tightened while it runs.
-  await context.route("**/*", (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    return url.origin === origin && requestAllowed(session.writes, request.method(), url.pathname)
-      ? route.continue()
-      : route.abort();
-  });
+  // what the session's write policy permits; with `thirdPartyAssets`, a page may
+  // also load what it renders with from elsewhere, and nothing more. The write
+  // policy is read per request, so a session can be tightened while it runs.
+  const thirdPartyAssets = options.thirdPartyAssets === true;
+  await context.route("**/*", networkFilter(() => ({ origin, writes: session.writes, thirdPartyAssets })));
 
   if (options.confine) {
     // Every address the page commits to is seen here, also one it left again

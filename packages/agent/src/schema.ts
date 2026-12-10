@@ -208,6 +208,33 @@ export const Manifest = z.object({
   docs: z.array(z.string()).default([]),
   /** Requests allowed to leave the browser while signing in during discovery, e.g. "POST /sign-in". */
   signIn: z.object({ allow: z.array(z.string()).default([]) }).default({ allow: [] }),
+  /**
+   * Which state-changing requests (anything but GET and HEAD) a scenario's browser may send to the application:
+   * "all", "none", or only those matching patterns such as "POST /sign-in" ("*" at the end makes a prefix).
+   * Read by the run, retest and single-scenario commands for every scenario they carry out, repeats included.
+   * Discovery keeps its own rule (nothing but `signIn.allow`). A request to any other origin that is not a GET or
+   * HEAD is never sent, whatever this says. Default "all", as before this setting existed.
+   */
+  writes: z
+    .union([
+      z.literal("all"),
+      z.literal("none"),
+      z.array(z.string().regex(/^[A-Z]+ \/[^\s*]*\*?$/, 'a write pattern is "METHOD /path", with "*" only at the end')),
+    ])
+    .default("all"),
+  /**
+   * Keeps each scenario's page on the application's own origin: service workers off, a WebSocket to another host
+   * closed, and a scenario whose page was anywhere else at any moment never passes. For targets that are not the
+   * operator's own. Default false, as before this setting existed.
+   */
+  confine: z.boolean().default(false),
+  /**
+   * Lets a page load what it renders with from other origins: GET and HEAD of scripts, stylesheets, images, fonts
+   * and media, and GET by fetch or XMLHttpRequest, over https on its default port, from a host that is a name
+   * and not a local or private one. Navigation, and every other request to another origin, is still refused.
+   * Default false: nothing of another origin is loaded, as before this setting existed.
+   */
+  thirdPartyAssets: z.boolean().default(false),
   discovery: z
     .object({
       /** Extra link text or path fragments never to follow. */
