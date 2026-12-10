@@ -2,15 +2,22 @@
 # owner's one-time steps and the costs are in apps/shop/DEPLOY.md.
 #
 # TRUST: this workflow holds one secret, FLY_TESTSHOP_DEPLOY_TOKEN, a Fly deploy token that can change the test shop's
-# app and nothing else, and gives it only to the steps that talk to Fly. It runs only when started by hand
-# (workflow_dispatch, which needs write access to the repository) and only on the default branch, so it builds
-# reviewed code; no pull request can start it or change what it runs. The token is read-only for the repository.
+# app and nothing else, and gives it only to the two steps that talk to Fly. It runs only when started by hand
+# (workflow_dispatch, which needs write access to the repository); no pull request can start it. The repository
+# token it gets is read-only.
+#
+# What keeps the Fly token to reviewed code is not this file. Anyone with write access can push a branch that
+# carries a changed copy of this workflow and start that copy, and the branch check below is part of the copy. So
+# the token is kept in the GitHub environment `testshop`, which only `main` may use, and `main` needs branch
+# protection so that a change to this file reaches it only through review (DEPLOY.md). Kept as a repository secret
+# instead, or with no rule on the environment, the token is open to any branch.
 #
 # The repository is public and so are this workflow's logs. The inputs are read from the event file, not from the
 # workflow's text, so that they never appear in a step's script or environment; they are masked before anything is
 # printed. To keep even the choice of faults out of GitHub, set it with flyctl and run this with "keep" (DEPLOY.md).
 #
-# Do not add `pull_request`, `pull_request_target`, `push` or `workflow_run`, another secret, or a write permission.
+# Do not add `pull_request`, `pull_request_target`, `push` or `workflow_run`, another secret, or a write permission,
+# and do not take the job out of its environment.
 name: Test shop deploy
 run-name: Test shop deploy
 
@@ -38,6 +45,9 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    # Holds the Fly token, and only `main` may use it (DEPLOY.md). Make it, with that rule, before the first run:
+    # GitHub makes an environment named here that does not exist yet, with no rule at all.
+    environment: testshop
     timeout-minutes: 20
     env:
       APP: releaseproof-testshop
@@ -45,6 +55,8 @@ jobs:
       FLYCTL_VERSION: 0.5.16
       FLYCTL_SHA256: 1bf25e16981d7b782b9db6ee499c1addd90046b3f977c5091382c078004cd5f6
     steps:
+      # A second guard only: a copy of this file on another branch can drop it. The environment's rule is the one
+      # that holds.
       - name: Only from the default branch
         run: |
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
@@ -134,7 +146,11 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/version | jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .testMode == false' > /dev/null
 
           status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-          test "$(status -X POST -H 'content-type: application/json' -d '{"key":"x"}' http://127.0.0.1:8080/api/test/customers)" = 404
+          for method in GET POST PUT PATCH DELETE; do
+            test "$(status -X "$method" -H 'content-type: application/json' -d '{"key":"x"}' http://127.0.0.1:8080/api/test/customers)" = 404
+          done
+          # A payment event the shop did not sign is not taken: nobody outside it can mark an order paid.
+          test "$(status -X POST -H 'content-type: application/json' -d '{"eventId":"x","orderId":1,"type":"payment.succeeded"}' http://127.0.0.1:8080/api/webhooks/payment)" = 401
           test "$(status http://127.0.0.1:8080/.well-known/releaseproof.txt)" = 404
           if curl -sI http://127.0.0.1:8080/ | grep -qi '^x-powered-by'; then echo "the framework is named in a header" >&2; exit 1; fi
 
@@ -183,6 +199,7 @@ jobs:
           for i in $(seq 1 30); do curl -fs -o /dev/null "$SHOP_URL/api/version" && break; sleep 2; done
           curl -fsS "$SHOP_URL/api/version" | jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .testMode == false' > /dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"key":"x"}' "$SHOP_URL/api/test/customers")" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"eventId":"x","orderId":1,"type":"payment.succeeded"}' "$SHOP_URL/api/webhooks/payment")" = 401
           case "$(cat "$RUNNER_TEMP/token-action")" in
             set) grep -q '^RELEASEPROOF_SITE_TOKEN=' "$RUNNER_TEMP/settings.env"
                  test "$(curl -fsS "$SHOP_URL/.well-known/releaseproof.txt")" = "$(sed -n 's/^RELEASEPROOF_SITE_TOKEN=//p' "$RUNNER_TEMP/settings.env")" ;;

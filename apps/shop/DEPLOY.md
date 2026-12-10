@@ -8,7 +8,9 @@ out checks, and neither file goes into the shop's image.
 What is deployed:
 
 - the shop built for production (`next build`, then `next start`), run as an unprivileged user;
-- never in test mode: the test fixtures under `/api/test` answer 404, so nobody can make or reset accounts that way;
+- never in test mode: the test fixtures under `/api/test` answer 404, so nobody can make or reset accounts that way,
+  and the payment webhook takes only events signed with a key the running shop makes for itself, so nobody outside
+  it can mark an order paid;
 - a fresh database each time the machine starts, with the four products and no customers. Accounts and orders people
   make last until the machine stops, which it does by itself when nobody has used the shop for a few minutes;
 - the planted faults you choose (`FAULTS.md`), set as a Fly secret, so the choice is not in the image or the
@@ -38,22 +40,49 @@ You need `flyctl` signed in to the Fly organisation the hosted runner uses, and 
    ```
 
 3. **Make a deploy token** that can change this app and nothing else. Without `--expiry` it would last 20 years; this
-   one lasts 30 days, as the runner's tokens do, and steps 3 and 4 are repeated when it runs out.
+   one lasts 30 days, as the runner's tokens do, and is renewed when it runs out (Afterwards, below).
 
    ```bash
    fly tokens create deploy -a releaseproof-testshop --name "test shop deploy (GitHub Actions)" --expiry 720h
    ```
 
-4. **Store it in GitHub** as the repository secret the workflow reads. Paste the token when asked; it is not shown
-   or kept anywhere else.
+4. **Store it in GitHub, in the environment `testshop`**, which only `main` may use. The workflow's job runs in that
+   environment, so it gets the token only when it runs from `main`.
+
+   Why an environment, and not a repository secret: anyone with write access to the repository can push a branch
+   with a changed copy of the workflow and start it on that branch. The workflow's own "only from main" check is
+   part of the copy, so it does not stop that; a repository secret would be given to the copy. An environment
+   secret is not: GitHub gives it only to a job on a branch the environment allows.
+
+   Make the environment and its rule first, then store the token in it. (Do this before the first run: a run makes
+   an environment it names that does not exist yet, with no rule at all.) Paste the token when asked; it is not
+   shown or kept anywhere else.
 
    ```bash
-   gh secret set FLY_TESTSHOP_DEPLOY_TOKEN --repo ihsansengun/ReleaseProof
+   gh api -X PUT repos/ihsansengun/ReleaseProof/environments/testshop \
+     -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/ihsansengun/ReleaseProof/environments/testshop/deployment-branch-policies -f name=main -f type=branch
+   gh secret set FLY_TESTSHOP_DEPLOY_TOKEN --repo ihsansengun/ReleaseProof --env testshop
    ```
 
-   A stronger choice, which is yours to make: keep it as a secret of a GitHub environment that only `main` may use,
-   with you as its required reviewer, and add that environment to the workflow's job. Then even a change to the
-   workflow on another branch cannot reach the token, and every deploy waits for you.
+   Or on GitHub: Settings → Environments → New environment `testshop`; under Deployment branches and tags choose
+   Selected branches and tags and add `main`; then add the secret `FLY_TESTSHOP_DEPLOY_TOKEN` there.
+
+   Two more things hold it together:
+
+   - **`main` needs branch protection** (a pull request and a review before anything is merged), or someone with
+     write access can push a changed workflow to `main` itself.
+   - **No repository secret of the same name.** If you stored the token as a repository secret before, delete it
+     (`gh secret delete FLY_TESTSHOP_DEPLOY_TOKEN --repo ihsansengun/ReleaseProof`): a copy of the workflow on
+     another branch with the environment taken out would still get it.
+
+   You can also make yourself the environment's required reviewer, so that every deploy waits for you to approve
+   it. That is your choice; the branch rule is what keeps the token from other branches.
+
+   The weaker alternative, a repository secret (`gh secret set FLY_TESTSHOP_DEPLOY_TOKEN --repo
+   ihsansengun/ReleaseProof`, with the `environment:` line taken out of the workflow), gives the token to any branch
+   that carries a copy of the workflow. With a deploy token that can only change this app it puts the test shop, not
+   the rest of Fly, in the hands of anyone with write access. Use it only if you accept that.
 
 5. **Deploy.** On GitHub: Actions → **Test shop deploy** → Run workflow, on `main`, with:
 
@@ -63,7 +92,8 @@ You need `flyctl` signed in to the Fly organisation the hosted runner uses, and 
 
    The workflow checks both, builds the image, runs it once on GitHub's machine with every fault on to make sure
    nothing it serves names a fault or offers source maps, then sets the faults and token on Fly, deploys exactly
-   that image and checks the live shop: the right commit, not in test mode, the token served.
+   that image and checks the live shop: the right commit, not in test mode, no fixtures, no unsigned payment
+   events, the token served.
 
    The repository is public, and so are the workflow's logs. The workflow never prints the faults or the token.
    GitHub does keep a run's inputs with the run, and may show them to people who can see the run, so if even the
@@ -80,12 +110,12 @@ You need `flyctl` signed in to the Fly organisation the hosted runner uses, and 
 
 - **Change the faults or the token:** run the workflow again. A deploy restarts the machine, so the database starts
   afresh.
-- **Renew the token** every 30 days: steps 3 and 4. Revoke the old one with `fly tokens list` and
-  `fly tokens revoke <id>`.
+- **Renew the token** every 30 days: step 3, then `gh secret set FLY_TESTSHOP_DEPLOY_TOKEN --repo
+  ihsansengun/ReleaseProof --env testshop`. Revoke the old one with `fly tokens list` and `fly tokens revoke <id>`.
 - **Stop it for now:** `fly scale count 0 -a releaseproof-testshop --yes`. The address then answers with an error
   until the next deploy. Nothing is charged but the stored image (below).
-- **Remove it for good:** `fly apps destroy releaseproof-testshop`, then delete the `FLY_TESTSHOP_DEPLOY_TOKEN`
-  secret in GitHub.
+- **Remove it for good:** `fly apps destroy releaseproof-testshop`, then delete the `testshop` environment in GitHub
+  (Settings → Environments), and the token with it.
 
 ## What it costs
 
