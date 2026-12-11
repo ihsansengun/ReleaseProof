@@ -1,10 +1,15 @@
-# Checks, from outside, that the public test shop answers in time: one request for its site token, as ReleaseProof's
-# dispatcher makes before each run, timed against the 5 seconds the dispatcher allows. Run it by hand after the shop
-# has been idle, to see how long it takes to wake (apps/shop/DEPLOY.md).
+# Checks, from outside, that the public test shop answers in time: a request for its site token, like the one
+# ReleaseProof's dispatcher makes before each run, timed against the 5 seconds the dispatcher allows. Run it by hand
+# after the shop has been idle, to see how long it takes to wake (apps/shop/DEPLOY.md).
+#
+# It differs from the dispatcher's check: it runs from GitHub's network, not from the dispatcher's machine in London;
+# it follows no redirect (the dispatcher follows up to three within the same origin); it checks that the answer holds
+# a token of the right form, not that it is the site's token, which it does not know; and it skips the DNS record and
+# the check that the address is public. It cannot tell whether the shop was asleep: anyone can wake it first.
 #
 # TRUST: it holds no secret, checks out nothing and runs no code from this repository, and its token has no
-# permissions. The repository is public and so are this workflow's logs: it prints only the HTTP status, the size and
-# the time of each answer, never what was served.
+# permissions. The repository is public and so are this workflow's logs: it prints only the HTTP status, size and time
+# of each answer, curl's exit code and whether the answer held a token of the right form, never what was served.
 name: Test shop check
 run-name: Test shop check
 
@@ -25,36 +30,42 @@ jobs:
       SHOP_URL: https://releaseproof-testshop.fly.dev
       ALLOWED_SECONDS: "5"
     steps:
-      # The first request is the one that wakes the shop; it may take up to a minute, so the time is seen even when it
-      # is too long. The second shows the shop once awake.
+      # Asks twice: the first request is the one that wakes the shop if it is asleep, and may take up to a minute, so
+      # its time is seen even when it is too long; the second shows the shop awake.
       - name: Ask for the site token, as the dispatcher does
         run: |
           set -uo pipefail
+          answer="$RUNNER_TEMP/answer"
+          trap 'rm -f "$answer"' EXIT
+          # curl writes the -w line even when it fails, so its exit code is part of the line and nothing is added to it.
           ask() {
-            curl -sS -o /dev/null --max-time 60 --proto '=https' --max-redirs 0 \
-              -w '%{http_code} %{size_download} %{time_total}' "$SHOP_URL/.well-known/releaseproof.txt" || echo "000 0 60"
+            rm -f "$answer"
+            curl -sS -o "$answer" --max-time 60 --proto '=https' \
+              -w '%{http_code} %{size_download} %{time_total} %{exitcode}' "$SHOP_URL/.well-known/releaseproof.txt" || true
           }
-          read -r status size seconds <<< "$(ask)"
-          echo "First request (wakes the shop): HTTP $status, $size bytes, in $seconds s. The dispatcher allows $ALLOWED_SECONDS s."
-          read -r status2 size2 seconds2 <<< "$(ask)"
-          echo "Second request (awake): HTTP $status2, $size2 bytes, in $seconds2 s."
+          # Whether a line of the answer is a token of the right form (the dispatcher's own rule for the file); the
+          # answer itself is never printed.
+          holds() { [ -s "$answer" ] && tr -d '\r' < "$answer" | grep -qxE '[[:space:]]*rp_[0-9a-f]{32}[[:space:]]*' && echo yes || echo no; }
+
+          read -r status size seconds code <<< "$(ask)"
+          token=$(holds)
+          echo "First request (wakes the shop if it is asleep): HTTP $status, $size bytes, $seconds s, curl exit $code, a token of the right form: $token. The dispatcher allows $ALLOWED_SECONDS s."
+          read -r status2 size2 seconds2 code2 <<< "$(ask)"
+          token2=$(holds)
+          echo "Second request: HTTP $status2, $size2 bytes, $seconds2 s, curl exit $code2, a token of the right form: $token2."
           {
-            echo "| Request | HTTP | Bytes | Seconds |"
-            echo "| --- | --- | --- | --- |"
-            echo "| First (wakes the shop) | $status | $size | $seconds |"
-            echo "| Second (awake) | $status2 | $size2 | $seconds2 |"
+            echo "| Request | HTTP | Bytes | Seconds | curl exit | Token of the right form |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+            echo "| First (wakes the shop if it is asleep) | $status | $size | $seconds | $code | $token |"
+            echo "| Second | $status2 | $size2 | $seconds2 | $code2 | $token2 |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$status" != 200 ] || [ "$size" -eq 0 ] || [ "$size" -gt 4096 ]; then
-            echo "The shop did not serve a site token (HTTP 200, 1 to 4096 bytes) to the first request." >&2
+
+          if [ "$code" != 0 ] || [ "$status" != 200 ] || ! [[ "$size" =~ ^[0-9]+$ ]] || [ "$size" -eq 0 ] || [ "$size" -gt 4096 ] || [ "$token" != yes ]; then
+            echo "The shop did not answer the first request in full with a token of the right form (HTTP 200, 1 to 4096 bytes)." >&2
             exit 1
           fi
-          if ! awk -v s="$seconds" -v limit="$ALLOWED_SECONDS" 'BEGIN { exit !(s < limit) }'; then
+          if ! [[ "$seconds" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v s="$seconds" -v limit="$ALLOWED_SECONDS" 'BEGIN { exit !(s + 0 < limit + 0) }'; then
             echo "The first request took longer than the dispatcher allows." >&2
             exit 1
           fi
-          echo "The shop answered the first request in time."
-
-      - name: Which commit is deployed
-        run: |
-          set -euo pipefail
-          curl -fsS --max-time 30 --proto '=https' "$SHOP_URL/api/version" | jq -r '"Deployed commit: \(.sha)"'
+          echo "The shop answered the first request in time, with a token of the right form."
