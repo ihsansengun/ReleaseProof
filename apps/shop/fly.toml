@@ -1,0 +1,30 @@
+# The public test shop on Fly.io. Deployed only by the "Test shop deploy" workflow (DEPLOY.md), from an image built
+# with apps/shop/Dockerfile. One small machine that stops when nobody is using it and starts on the next request.
+app = "releaseproof-testshop"
+primary_region = "lhr"
+
+[env]
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 25
+    hard_limit = 50
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "60s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/version"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

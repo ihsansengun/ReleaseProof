@@ -3,7 +3,7 @@ import type { BrowserContext, Locator, Page } from "playwright";
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
-import { BlockedCause, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step } from "../schema.ts";
+import { BlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step } from "../schema.ts";
 import type { SecretVault } from "../secrets.ts";
 import { capturing, noteSecretField } from "./capture.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
@@ -66,6 +66,11 @@ export type Session = {
   leftTo?: string;
   /** Whether the page has been on the application at all, in a confined session. A blank page after that is somewhere else. */
   arrived?: boolean;
+  /**
+   * The first other origin the application sent the page itself to with a redirect, refused or not, in any
+   * session. A session with one does not pass.
+   */
+  sentAway?: string;
   vault: SecretVault;
   /**
    * Which state-changing requests may leave the browser: all of them, none,
@@ -76,13 +81,7 @@ export type Session = {
 
 /** Whether a request is permitted under a session's write policy. */
 export function requestAllowed(writes: Session["writes"], method: string, pathname: string): boolean {
-  if (["GET", "HEAD"].includes(method) || writes === "all") return true;
-  if (writes === "none") return false;
-  return writes.some((pattern) => {
-    const [m, p = ""] = pattern.trim().split(/\s+/);
-    if (m !== method) return false;
-    return p.endsWith("*") ? pathname.startsWith(p.slice(0, -1)) : pathname === p;
-  });
+  return writeAllowed(writes, method, pathname);
 }
 
 const ROLES = [

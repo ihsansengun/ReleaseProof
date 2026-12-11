@@ -11,7 +11,7 @@ import { BridgeDriver } from "./drivers/bridge.ts";
 import { ApiDriver, type Driver } from "./drivers/driver.ts";
 import { routingFromEnv } from "./routing.ts";
 import { loadManifest } from "./env.ts";
-import { runScenario } from "./execute/run.ts";
+import { manifestPolicy, runScenario } from "./execute/run.ts";
 import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadPullRequestFile } from "./ingest/github.ts";
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
 import { retestRun, runPipeline } from "./pipeline.ts";
@@ -1114,7 +1114,8 @@ async function main(): Promise<number> {
     return 2;
   }
   const scenario = Scenario.parse(JSON.parse(await readFile(scenarioFile, "utf8")));
-  const base = { scenario, manifest, expectedSha: values["expect-sha"] };
+  // One scenario is held to the manifest's policy as a whole run is.
+  const base = { scenario, manifest, expectedSha: values["expect-sha"], ...manifestPolicy(manifest) };
 
   if (command === "replay") {
     if (!values.steps) {

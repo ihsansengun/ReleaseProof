@@ -1,7 +1,7 @@
 import { hostEnv } from "../hostenv.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Request } from "playwright";
 import type { Driver } from "../drivers/driver.ts";
 import type { Stage } from "../routing.ts";
 import { createFixtures, deployedSha } from "../env.ts";
@@ -12,7 +12,8 @@ import { briefing, SYSTEM } from "./briefing.ts";
 import { endCapture, startCapture } from "./capture.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
-import { ALL_TOOLS, noteResponse, requestAllowed, suppliedOf, type Session } from "./tools.ts";
+import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
+import { ALL_TOOLS, noteResponse, suppliedOf, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
@@ -34,16 +35,28 @@ export type SessionOptions = {
   app?: AppAccess;
   /** If set, the environment must report this commit or nothing is executed. */
   expectedSha?: string;
-  /** State-changing requests allowed out of the browser. Default: all. */
+  /**
+   * State-changing requests allowed out of the browser. Default: all. With anything but "all", no WebSocket is
+   * opened, and the page is not given the ways of sending that the request filter cannot see (`UNSEEN_SENDS_REMOVED`).
+   */
   writes?: Session["writes"];
   /**
    * Keeps the page on the application's own origin: service workers are off,
-   * a WebSocket to any other host is closed, and a replay stops as soon as the
-   * page is found anywhere else. For runs whose target or steps are not the
-   * caller's own. It does not stop the request a redirect makes: that is for
-   * the network the browser runs on.
+   * a WebSocket to any other host is closed, the ways of sending the request
+   * filter cannot see are taken from the page, and a replay stops as soon as
+   * the page is found anywhere else. For runs whose target or steps are not
+   * the caller's own. A redirect elsewhere is refused or seen as the request
+   * filter says (`networkFilter`); what it cannot see is for the network the
+   * browser runs on.
    */
   confine?: boolean;
+  /**
+   * Lets a page load the scripts, styles, images, fonts and media it renders with, and make GET reads, from other
+   * origins: see `browserRequestAllowed`. Navigation stays on the application, and nothing but a GET or HEAD goes
+   * anywhere else. Off unless asked for. Either way a redirect in the answer to a read is followed by the browser
+   * unchecked (`networkFilter`).
+   */
+  thirdPartyAssets?: boolean;
   /** For a run whose plan is not the engine's own: see `Session.untrustedPlan`. */
   untrustedPlan?: boolean;
   /** Collect a picture and a time for each step, console errors and failed requests. Off unless asked for. */
@@ -70,6 +83,15 @@ export type OpenSession = {
   startedAt: Date;
 };
 
+/**
+ * What the manifest says a scenario's browser may do: which writes may leave it, whether its page is confined to
+ * the application, and whether it may load what it renders with from elsewhere. Given to every scenario a run,
+ * retest or single-scenario command carries out, repeats included.
+ */
+export function manifestPolicy(manifest: Manifest): Required<Pick<SessionOptions, "writes" | "confine" | "thirdPartyAssets">> {
+  return { writes: manifest.writes, confine: manifest.confine, thirdPartyAssets: manifest.thirdPartyAssets };
+}
+
 /** The browser's environment: the engine-wide allow-list, never the engine's own environment. */
 export const browserEnv = hostEnv;
 
@@ -89,20 +111,16 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   const browser = await chromium.launch({ env: browserEnv(process.env) });
   const context = await browser.newContext({ baseURL: manifest.baseUrl, ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}) });
   const origin = new URL(manifest.baseUrl).origin;
-  if (options.confine) {
-    // The request filter below does not see WebSockets. One to the application's own host goes through; any other is closed.
-    const host = new URL(manifest.baseUrl).host;
-    await context.routeWebSocket(/.*/, (socket) => {
-      let same = false;
-      try {
-        same = new URL(socket.url()).host === host;
-      } catch {
-        same = false;
-      }
-      if (same) socket.connectToServer();
-      else void socket.close({ code: 1008, reason: "not the application under test" });
-    });
-  }
+  // A page the request filter answers itself (a navigation: see `networkFilter`) comes from no network address, so
+  // Chromium counts it as public and keeps it from local and private addresses (Local Network Access), its own
+  // application's WebSocket among them. An application at a local or private address reached them before; its own
+  // origin is given them back. Any other is not: its page is public however it is answered.
+  if (localAddress(new URL(origin))) await context.grantPermissions(["local-network-access"], { origin });
+  // A worker shared between pages, a request put by for later, a beacon and a request kept alive past its page are
+  // sent where the request filter below does not see them, and so is anything a page sends as it is being left.
+  // Where the run limits what may be sent, the page is not given them, and is not told that it is being left: see
+  // `UNSEEN_SENDS_REMOVED`.
+  if ((options.writes ?? "all") !== "all" || options.confine) await context.addInitScript(UNSEEN_SENDS_REMOVED);
   // A browser trace holds pictures and copies of every page, with nothing covered. A run that collects what may
   // leave the machine does not record one, so that there is none to upload or expose by mistake.
   if (!options.capture) await context.tracing.start({ screenshots: true, snapshots: true });
@@ -122,15 +140,54 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     ...(options.untrustedPlan ? { untrustedPlan: true } : {}),
   };
 
+  // A redirect that sends the page itself to another origin: the scenario cannot pass. The filter refuses the first
+  // such redirect it sees; one the browser follows without asking it (after a first redirect to the application)
+  // is seen here.
+  const pageSentAway = (request: Request, to: string): void => {
+    if (session.sentAway !== undefined || !request.isNavigationRequest()) return;
+    try {
+      if (request.frame() !== session.page.mainFrame()) return;
+    } catch {
+      // A request with no frame (a service worker's) is not the page's.
+      return;
+    }
+    let there: string;
+    try {
+      there = new URL(to).origin;
+    } catch {
+      there = "an address that could not be read";
+    }
+    if (there !== origin) session.sentAway = there;
+  };
+  context.on("request", (request) => {
+    if (request.redirectedFrom()) pageSentAway(request, request.url());
+  });
+
   // The executor may only talk to the application under test, and only send
-  // what the session's write policy permits. The policy is read per request,
-  // so a session can be tightened while it runs.
-  await context.route("**/*", (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    return url.origin === origin && requestAllowed(session.writes, request.method(), url.pathname)
-      ? route.continue()
-      : route.abort();
+  // what the session's write policy permits; with `thirdPartyAssets`, a page may
+  // also load what it renders with from elsewhere, and nothing more. The write
+  // policy is read per request, so a session can be tightened while it runs.
+  // Navigations and writes are sent by the filter itself, so that a redirect in
+  // their answer is checked before the browser follows it (`networkFilter`).
+  const thirdPartyAssets = options.thirdPartyAssets === true;
+  await context.route("**/*", networkFilter(() => ({ origin, writes: session.writes, thirdPartyAssets }), { redirectRefused: pageSentAway }));
+
+  // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only
+  // where every write may go: with writes "all", to the application's own host when the page is confined, and
+  // anywhere when it is not (as before). With any other write policy none is opened, to the application or
+  // elsewhere. The policy is read as each socket opens, as the filter reads it per request.
+  // Not seen here: a WebSocket a worker opens, whose requests Playwright routes but whose sockets it does not.
+  // Closing those is for a filter on the network the browser runs on.
+  const host = new URL(manifest.baseUrl).host;
+  await context.routeWebSocket(/.*/, (socket) => {
+    let same = false;
+    try {
+      same = new URL(socket.url()).host === host;
+    } catch {
+      same = false;
+    }
+    if (session.writes === "all" && (same || !options.confine)) return void socket.connectToServer();
+    void socket.close({ code: 1008, reason: session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
   });
 
   if (options.confine) {
@@ -233,11 +290,13 @@ export async function closeSession(
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
   const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome);
   // A confined session whose page was somewhere else at any moment does not
-  // pass, also when every comparison had been made before it left. A recorded
-  // mismatch stays a failure.
+  // pass, also when every comparison had been made before it left; nor does a
+  // session whose page the application sent to another origin with a redirect.
+  // A recorded mismatch stays a failure.
+  const sentAway = session.sentAway === undefined ? "" : ` The application sent the page on to ${session.sentAway.slice(0, 200)} with a redirect.`;
   const { verdict, reason } =
-    session.leftTo !== undefined && computed.verdict === "passed"
-      ? { verdict: "blocked" as const, reason: `${outcome.reason} The comparisons made before that matched.` }
+    (session.leftTo !== undefined || session.sentAway !== undefined) && computed.verdict === "passed"
+      ? { verdict: "blocked" as const, reason: `${outcome.reason}${sentAway} The comparisons made before that matched.` }
       : computed;
   const result: ScenarioResult = {
     scenarioId: session.scenario.id,

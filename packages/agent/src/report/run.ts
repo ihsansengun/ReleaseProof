@@ -47,6 +47,7 @@ export function renderRunReport(run: RunReport): string {
     `- Clarification requests: ${run.analysis.ambiguities.length + run.plan.clarifications.length}`,
     `- Environment: ${run.environment.baseUrl}, commit \`${run.environment.deployedSha ?? "not reported by the application"}\`${!run.environment.deployedSha && run.environment.commitEstablished ? `; established otherwise: ${run.environment.commitEstablished}` : ""}`,
     ...(run.environment.instances === "per-scenario" ? ["- Every scenario, and every repeat of one, ran against its own freshly started application."] : []),
+    ...(run.browserPolicy ? [`- The browser was held to: ${policyWords(run.browserPolicy)}`] : []),
     `- Execution mode: ${MODES[run.executionMode ?? "recorded"]}`,
     `- Model work done by: ${run.driver}`,
   );
@@ -169,4 +170,12 @@ export function renderRunReport(run: RunReport): string {
     "",
   );
   return lines.join("\n");
+}
+
+/** The browser policy a run was held to, in words. */
+function policyWords(policy: NonNullable<RunReport["browserPolicy"]>): string {
+  const writes = policy.writes === "all" ? "every write to the application allowed" : policy.writes === "none" ? "no write to the application" : `only these writes to the application: ${policy.writes.map((w) => `\`${w}\``).join(", ")}`;
+  const confine = policy.confine ? "the page confined to the application" : "the page not confined to the application";
+  const assets = policy.thirdPartyAssets ? "what pages render with, and GET reads, from public https hosts elsewhere" : "no request to other origins";
+  return `${writes}; ${confine}; ${assets} (\`writes\`, \`confine\` and \`thirdPartyAssets\` in the manifest).`;
 }

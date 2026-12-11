@@ -105,7 +105,34 @@ export type Scenario = z.infer<typeof Scenario>;
 
 // ---- environment manifest ---------------------------------------------------
 
-export const Manifest = z.object({
+/** A write policy: every state-changing request, none, or those matching "METHOD /path" ("*" at the end makes a prefix). */
+export type Writes = "all" | "none" | readonly string[];
+
+/** Whether a write policy lets a request through: every GET and HEAD, and the writes it allows. */
+export function writeAllowed(writes: Writes, method: string, pathname: string): boolean {
+  if (["GET", "HEAD"].includes(method) || writes === "all") return true;
+  if (writes === "none") return false;
+  return writes.some((pattern) => {
+    const [m, p = ""] = pattern.trim().split(/\s+/);
+    if (m !== method) return false;
+    return p.endsWith("*") ? pathname.startsWith(p.slice(0, -1)) : pathname === p;
+  });
+}
+
+/** Whether every request a pattern ("METHOD /path" or "METHOD /prefix*") matches is one a write policy allows. */
+function patternWithin(writes: Writes, pattern: string): boolean {
+  const [method = "", path = ""] = pattern.trim().split(/\s+/);
+  if (!path.endsWith("*")) return writeAllowed(writes, method, path);
+  if (["GET", "HEAD"].includes(method) || writes === "all") return true;
+  if (writes === "none") return false;
+  const prefix = path.slice(0, -1);
+  return writes.some((allowed) => {
+    const [m, p = ""] = allowed.trim().split(/\s+/);
+    return m === method && p.endsWith("*") && prefix.startsWith(p.slice(0, -1));
+  });
+}
+
+export const Manifest = z.strictObject({
   baseUrl: z.string().url(),
   /**
    * Paths of the application that evidence from a run may name, each under an id. Read only by a run that
@@ -208,6 +235,44 @@ export const Manifest = z.object({
   docs: z.array(z.string()).default([]),
   /** Requests allowed to leave the browser while signing in during discovery, e.g. "POST /sign-in". */
   signIn: z.object({ allow: z.array(z.string()).default([]) }).default({ allow: [] }),
+  /**
+   * Which state-changing requests (anything but GET and HEAD) a scenario's browser may send to the application:
+   * "all", "none", or only those matching patterns such as "POST /sign-in" ("*" at the end makes a prefix).
+   * Read by the run, retest and single-scenario commands for every scenario they carry out, repeats included.
+   * Discovery keeps its own rule (nothing but `signIn.allow`, then nothing). With anything but "all", every
+   * fixture that writes and every `signIn.allow` entry must be within this too, or the manifest is refused.
+   * A request to any other origin that is not a GET or HEAD is never sent, whatever this says. With anything but
+   * "all", no WebSocket is opened either. Default "all", as before this setting existed.
+   *
+   * What holds it: the browser's request filter, and what the page is given (`networkFilter`, `openSession`).
+   * What does not, until a filter on the network the browser runs on exists: a WebSocket opened by a worker, and
+   * anything a page sends where neither the filter nor that script reaches.
+   */
+  writes: z
+    .union([
+      z.literal("all"),
+      z.literal("none"),
+      z.array(z.string().regex(/^[A-Z]+ \/[^\s*]*\*?$/, 'a write pattern is "METHOD /path", with "*" only at the end')),
+    ])
+    .default("all"),
+  /**
+   * Keeps each scenario's page on the application's own origin: service workers off, a WebSocket to another host
+   * closed, and a scenario whose page was anywhere else at any moment never passes. For targets that are not the
+   * operator's own. Default false, as before this setting existed. A redirect that would send the page elsewhere
+   * is refused whatever this says; one the browser follows after a first redirect to the application is seen and
+   * stops the scenario passing, but is not refused (`networkFilter`).
+   */
+  confine: z.boolean().default(false),
+  /**
+   * Lets a page load what it renders with from other origins: GET and HEAD of scripts, stylesheets, images, fonts
+   * and media, and GET by fetch or XMLHttpRequest, over https on its default port, from a host that is a name
+   * and not a local or private one. Navigation, and every other request to another origin, is still refused.
+   * Default false: the page asks nothing of another origin, as before this setting existed. Not checked in the
+   * browser, either way: where a name resolves to, and where a redirect in the answer to a read goes (one of the
+   * application's own images, say, sent on to another host). The browser follows those itself; refusing them is
+   * for a filter on the network it runs on.
+   */
+  thirdPartyAssets: z.boolean().default(false),
   discovery: z
     .object({
       /** Extra link text or path fragments never to follow. */
@@ -215,7 +280,29 @@ export const Manifest = z.object({
       maxPages: z.number().int().positive().default(12),
     })
     .default({ deny: [], maxPages: 12 }),
-});
+})
+  // Fixtures are made, and discovery signs in, with requests the write policy would refuse in a browser: a fixture
+  // is sent by the engine itself, outside the browser's filter. So with a write policy other than "all", a fixture
+  // or a sign-in request that writes must be one the policy allows, or the manifest says two things at once.
+  .superRefine((manifest, issues) => {
+    if (manifest.writes === "all") return;
+    for (const [name, fixture] of Object.entries(manifest.fixtures)) {
+      let pathname: string;
+      try {
+        pathname = new URL(fixture.path, "http://fixture.invalid").pathname;
+      } catch {
+        pathname = fixture.path;
+      }
+      if (!writeAllowed(manifest.writes, fixture.method, pathname)) {
+        issues.addIssue({ code: "custom", path: ["fixtures", name], message: `the fixture's ${fixture.method} ${pathname} is a write that "writes" does not allow` });
+      }
+    }
+    manifest.signIn.allow.forEach((pattern, index) => {
+      if (!patternWithin(manifest.writes, pattern)) {
+        issues.addIssue({ code: "custom", path: ["signIn", "allow", index], message: `"${pattern}" is a write that "writes" does not allow` });
+      }
+    });
+  });
 export type Manifest = z.infer<typeof Manifest>;
 
 // ---- execution records ------------------------------------------------------
@@ -730,6 +817,12 @@ export type RunReport = {
   }[];
   /** Fingerprint of every authoritative source, to tell whether requirements changed between runs. */
   ticketHash?: string;
+  /**
+   * What every scenario's browser in this run was held to, from the manifest: the writes it could send, whether
+   * its page was kept on the application, and whether it could load what it renders with from elsewhere. A retest
+   * records its own, which can differ from the run it repeats. Absent for runs made before it was recorded.
+   */
+  browserPolicy?: { writes: Writes; confine: boolean; thirdPartyAssets: boolean };
   /** Set when this run re-ran an earlier run's scenarios instead of planning afresh. */
   retestOf?: {
     headSha: string;

@@ -474,7 +474,13 @@ async function leaky(): Promise<{ baseUrl: string; close: () => void; elsewhere:
       response.setHeader("content-type", "text/html");
       return response.end(`<html><body><p>No balance here.</p><a target="_blank" rel="opener" href="/redirect-blank">Continue</a></body></html>`);
     }
+    // A first redirect to another origin is refused by the request filter, which sees it. One that follows a
+    // redirect within the application is not seen before the browser follows it: these get the page there.
     if (request.url === "/redirect-blank") {
+      response.writeHead(302, { location: "/redirect-blank-on" });
+      return response.end();
+    }
+    if (request.url === "/redirect-blank-on") {
       response.writeHead(302, { location: `http://${away}/landed?blank=1` });
       return response.end();
     }
@@ -482,7 +488,11 @@ async function leaky(): Promise<{ baseUrl: string; close: () => void; elsewhere:
       response.setHeader("content-type", "text/html");
       return response.end(`<html><body><span data-testid="loyalty-balance">160</span><a href="/redirect">Leave</a></body></html>`);
     }
-        if (request.url === "/bounce") {
+    if (request.url === "/bounce") {
+      response.writeHead(302, { location: "/bounce-on" });
+      return response.end();
+    }
+    if (request.url === "/bounce-on") {
       response.writeHead(302, { location: `http://${away}/landed?back=${encodeURIComponent(`http://${request.headers.host}/account`)}` });
       return response.end();
     }
@@ -513,6 +523,41 @@ test("a WebSocket opened by the target's page to another host does not get there
     const result = await runRemote({ run: startable(target.baseUrl), recording: recording(), outDir: out() });
     assert.equal(result.results[0]!.verdict, "passed");
     assert.deepEqual(target.elsewhere.filter((hit) => hit.startsWith("UPGRADE")), []);
+  } finally {
+    target.close();
+  }
+});
+
+test("the operator's target manifest holds the browser to its writes, and the page stays on the target whatever it says", async () => {
+  const hits: string[] = [];
+  const server = createServer((request, response) => {
+    hits.push(`${request.method} ${request.url}`);
+    response.setHeader("content-type", "text/html");
+    response.end(`<html><body><span data-testid="loyalty-balance">160</span><form method="post" action="/buy"><button>Buy</button></form></body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const buy = { tool: "click", input: { element: { by: "role", role: "button", value: "Buy" } }, ok: true, summary: "recorded" };
+  try {
+    // Without a manifest, and with writes "all", the form is sent as before; with less, it is not.
+    for (const [settings, sent] of [[undefined, true], [{ writes: "all" }, true], [{ writes: "none" }, false], [{ writes: ["POST /elsewhere"] }, false]] as const) {
+      hits.length = 0;
+      const manifest = settings ? { manifest: Manifest.parse({ baseUrl, ...settings }) } : {};
+      await runRemote({ run: startable(baseUrl), recording: recording({ steps: { S1: [STEPS[0]!, buy, STEPS[2]!] } }), outDir: out(), ...manifest });
+      assert.equal(hits.includes("POST /buy"), sent, `${JSON.stringify(settings)}: ${JSON.stringify(hits)}`);
+    }
+  } finally {
+    server.close();
+  }
+  // A manifest that says the page need not be confined does not lift it: the target and the steps are not the
+  // engine's own.
+  const target = await leaky();
+  try {
+    const manifest = Manifest.parse({ baseUrl: target.baseUrl, confine: false });
+    const away = await runRemote({ run: startable(target.baseUrl), recording: recording({ steps: { S1: [{ ...STEPS[0]!, input: { path: "/redirect" } }, STEPS[1]!, STEPS[2]!] } }), outDir: out(), manifest });
+    assert.equal(away.results[0]!.verdict, "blocked");
+    await runRemote({ run: startable(target.baseUrl), recording: recording(), outDir: out(), manifest });
+    assert.deepEqual(target.elsewhere.filter((hit) => hit.startsWith("UPGRADE")), [], "no socket to another host");
   } finally {
     target.close();
   }

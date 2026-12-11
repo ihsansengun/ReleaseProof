@@ -96,12 +96,16 @@ async function discoverView(
     assertions: [],
   };
   // Until sign-in is done, only the requests the manifest declares for it may
-  // leave the browser. With none declared, that is nothing.
+  // leave the browser. With none declared, that is nothing. Whether the page is
+  // confined, and what it may load from elsewhere, are the manifest's, as for
+  // every scenario.
   const open = await openSession({
     scenario,
     manifest,
     outDir: path.join(outDir, as),
     writes: account ? manifest.signIn.allow : "none",
+    confine: manifest.confine,
+    thirdPartyAssets: manifest.thirdPartyAssets,
   });
   const { session } = open;
   const view: View = { as, signedIn: false, pages: [], requests: [], skippedLinks: [] };

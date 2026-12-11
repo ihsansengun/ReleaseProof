@@ -175,7 +175,7 @@ test("the image is built by trusted code from the commit GitHub reports, in a jo
 });
 
 test("every third-party action is pinned to a full commit, and the engine to one as well", () => {
-  for (const file of ["releaseproof-request.yml", "releaseproof-qa.yml", "releaseproof-qa-reusable.yml"]) {
+  for (const file of ["releaseproof-request.yml", "releaseproof-qa.yml", "releaseproof-qa-reusable.yml", "testshop-deploy.yml"]) {
     const parsed = workflow(file);
     for (const [name, job] of Object.entries(parsed.jobs) as [string, Job & { uses?: string }][]) {
       if (job.uses) assert.match(job.uses, /^\.\/\.github\/workflows\//, `${file}/${name} calls a workflow outside this commit`);
@@ -220,6 +220,28 @@ test("only the QA job's test step is given the model key", () => {
   assert.deepEqual(Object.keys(caller.secrets).sort(), ["ANTHROPIC_API_KEY", "JIRA_API_TOKEN", "JIRA_EMAIL"]);
   assert.deepEqual(caller.permissions, { contents: "read", actions: "read", "pull-requests": "write", checks: "write" });
   assert.equal(caller.with.releaseproof_ref, "${{ github.sha }}");
+});
+
+test("the test shop's deploy is started by hand only, runs in an environment, and gives its token to the two Fly steps only", () => {
+  const deploy = workflow("testshop-deploy.yml");
+  assert.deepEqual(Object.keys(deploy.on), ["workflow_dispatch"], "no pull request, push or other workflow starts it");
+  assert.deepEqual(deploy.permissions, { contents: "read" });
+  assert.equal(deploy.env, undefined);
+  assert.deepEqual(Object.keys(deploy.jobs), ["deploy"]);
+  const job = deploy.jobs.deploy as Job & { environment?: unknown; env?: Record<string, string> };
+  // The environment is what limits the token to `main` (the workflow's own branch check can be edited away).
+  assert.equal(job.environment, "testshop");
+  assert.equal(job.permissions, undefined);
+  assert.doesNotMatch(JSON.stringify(job.env ?? {}), /secrets\./);
+  const holders = job.steps.filter((step) => JSON.stringify(step).includes("secrets.")).map((step) => step.name);
+  assert.deepEqual(holders, ["Stage the shop's settings", "Deploy"]);
+  for (const name of holders) {
+    const step = job.steps.find((s) => s.name === name)!;
+    assert.deepEqual(step.env, { FLY_API_TOKEN: "${{ secrets.FLY_TESTSHOP_DEPLOY_TOKEN }}" }, name);
+  }
+  assert.equal(JSON.stringify(deploy).match(/secrets\./g)?.length, 2, "the token is named nowhere else");
+  const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"))!;
+  assert.equal(checkout.with?.["persist-credentials"], false);
 });
 
 test("a request for an application in another repository is manual only, shares no group and posts nothing there", () => {
