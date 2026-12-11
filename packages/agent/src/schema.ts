@@ -273,6 +273,14 @@ export const Manifest = z.strictObject({
    * for a filter on the network it runs on.
    */
   thirdPartyAssets: z.boolean().default(false),
+  /**
+   * Test accounts the engine may create through the application's own sign-up: "none", or "sign-up". With
+   * "sign-up", discovery signs up one account and maps what it sees signed in, and a scenario may ask for a
+   * "new-account" fixture: a fresh synthetic identity the engine makes up, which the scenario registers through the
+   * application's interface. Only for an environment its operator has marked as a test environment, where writes
+   * are "all": the manifest is refused otherwise. Default "none", as before this setting existed.
+   */
+  testAccounts: z.enum(["none", "sign-up"]).default("none"),
   discovery: z
     .object({
       /** Extra link text or path fragments never to follow. */
@@ -285,6 +293,9 @@ export const Manifest = z.strictObject({
   // is sent by the engine itself, outside the browser's filter. So with a write policy other than "all", a fixture
   // or a sign-in request that writes must be one the policy allows, or the manifest says two things at once.
   .superRefine((manifest, issues) => {
+    if (manifest.testAccounts === "sign-up" && manifest.writes !== "all") {
+      issues.addIssue({ code: "custom", path: ["testAccounts"], message: 'creating test accounts through sign-up needs writes "all": a test environment' });
+    }
     if (manifest.writes === "all") return;
     for (const [name, fixture] of Object.entries(manifest.fixtures)) {
       let pathname: string;
@@ -568,6 +579,14 @@ export const AnalysisDraft = z.object({
       question: z.string(),
       why: z.string(),
       relatedRequirementIds: z.array(z.string()),
+      /**
+       * Autonomous runs only: the reading of the criteria the run goes on with, in one sentence. It may decide what a
+       * word of the criteria refers to, or where and when a value is read; it never supplies an expected value, and
+       * never takes one from what the application does or shows.
+       */
+      assumption: z.string().optional(),
+      /** Autonomous runs only: true when no reading is reasonable without the requirement owner's answer. */
+      needsAnswer: z.boolean().optional(),
     }),
   ),
   risks: z.array(
@@ -797,6 +816,12 @@ export type RunReport = {
    *   recorded    no live model; an earlier run's decisions were replayed
    */
   executionMode?: "autonomous" | "replay" | "recorded";
+  /**
+   * How open questions about the requirements were handled. "assume": nobody could answer before the run, so each
+   * was given a stated working assumption and only a question that needs the requirement owner blocked anything.
+   * "ask" (or absent, for runs made before this existed): every open question blocked what depended on it.
+   */
+  questions?: "assume" | "ask";
   /** Model spend and the limits it ran under. Absent for runs made before budgets existed. */
   usage?: UsageSummary;
   /** Why the run ended early, if it did. */

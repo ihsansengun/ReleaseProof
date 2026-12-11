@@ -24,6 +24,10 @@ export default async function CheckoutPage({
       <p>
         Order total: <strong data-testid="order-total">{money(cart.subtotalCents)}</strong>
       </p>
+      <p className="notice">
+        Payments in this shop are simulated: no card is charged. Card number 4242 4242 4242 4242 is accepted; any
+        other number is declined.
+      </p>
       <form action={payAction}>
         <label htmlFor="card">Card number</label>
         <input id="card" name="card" inputMode="numeric" autoComplete="off" required />

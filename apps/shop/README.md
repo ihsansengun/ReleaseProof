@@ -6,8 +6,12 @@ checkout and see their orders on the account overview.
 ## Behaviour
 
 - Prices are in dollars. A cart's subtotal is the sum of price × quantity.
-- Payment is simulated. An order is `paid` once its payment succeeds; a
-  declined payment leaves the order `payment_failed` and the cart unchanged.
+- Payment is simulated, and the checkout page says so: card number
+  4242 4242 4242 4242 (spaces optional) is accepted and any other number is
+  declined. No card is charged. An order is `paid` once its payment succeeds;
+  a declined payment leaves the order `payment_failed` and the cart unchanged.
+- Every page links to Products, Rewards, Cart and Account. Anyone can create
+  an account at `/register`.
 - The payment provider reports results to `POST /api/webhooks/payment` with
   `{ eventId, orderId, type }`. Each event id is processed at most once.
 - Purchase points are counted on an order's total: one point per whole

@@ -253,6 +253,12 @@ Options:
   --trust-local-docs    run: development mode. Treat the local ticket file and documents as
                         approved. The report says so; this never establishes trusted
                         requirements and is not available in CI
+  --questions ask|assume   run: what an open question about the requirements does (default ask).
+                        ask: a scenario that depends on one is blocked until someone answers.
+                        assume: for a run nobody attends. Each question gets a stated working
+                        assumption, shown in the report beside the results that rest on it,
+                        and only a question that needs the requirement owner blocks anything.
+                        Expected values still come from the approved requirements alone
   --steps <file>        replay: a step array, or a result.json containing steps
   --confirm             run-scenario: replay a failure once without the model
 
@@ -366,6 +372,7 @@ async function main(): Promise<number> {
       concurrency: { type: "string", default: "3" },
       "base-ref": { type: "string" },
       "trust-local-docs": { type: "boolean", default: false },
+      questions: { type: "string", default: "ask" },
       approvals: { type: "string" },
       "authority-keys": { type: "string" },
       "integrity-only": { type: "boolean", default: false },
@@ -1040,6 +1047,10 @@ async function main(): Promise<number> {
       console.error("run needs --ticket, and either --repo with --pr or --pr-file");
       return 2;
     }
+    if (values.questions !== "ask" && values.questions !== "assume") {
+      console.error(`--questions must be "ask" or "assume", not "${values.questions}"`);
+      return 2;
+    }
     const loaded = await loadTicketWithProvenance(values.ticket);
     const ticket = loaded.ticket;
     const pullRequest = values["pr-file"]
@@ -1068,6 +1079,7 @@ async function main(): Promise<number> {
         concurrency: Number(values.concurrency),
         allowShaMismatch: values["allow-sha-mismatch"],
         escalation: process.env.RELEASEPROOF_ESCALATION !== "off",
+        questions: values.questions,
       });
       const { documented, covered, assessment } = coverage(report);
       const count = (v: string) => report.results.filter((r) => r.verdict === v).length;

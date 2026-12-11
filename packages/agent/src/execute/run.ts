@@ -8,6 +8,7 @@ import { createFixtures, deployedSha } from "../env.ts";
 import { renderReport } from "../report/markdown.ts";
 import type { Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
 import { SecretVault } from "../secrets.ts";
+import { isNewAccount, NEW_ACCOUNT_NOTE, newIdentity } from "../test-accounts.ts";
 import { briefing, SYSTEM } from "./briefing.ts";
 import { endCapture, startCapture } from "./capture.ts";
 import type { EvidenceRoute } from "./kept.ts";
@@ -258,14 +259,22 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
           : `The application has no version endpoint and nothing else establishes that it runs commit ${options.expectedSha}. Nothing was executed.`,
       };
     } else {
-      // Accounts the application ships with need no request; the rest are created through its endpoints.
+      // Accounts the application ships with need no request; the rest are created through its endpoints, except a
+      // made-up identity (`testAccounts: "sign-up"`), which the scenario registers through the interface itself.
       const wanted = Object.entries(scenario.fixtures);
-      const created = Object.fromEntries(wanted.filter(([, type]) => !manifest.accounts[type]));
+      const madeUp = wanted.filter(([, type]) => isNewAccount(type, manifest.testAccounts));
+      const created = Object.fromEntries(wanted.filter(([, type]) => !manifest.accounts[type] && !isNewAccount(type, manifest.testAccounts)));
       const raw = await createFixtures(context.request, manifest, scenario.id, created);
       const extra = Object.fromEntries(
         Object.entries(created).map(([alias, type]) => [alias, manifest.fixtures[type]?.secretFields ?? []]),
       );
       fixtures = session.vault.maskFixtures(raw, extra);
+      // A fresh identity on every attempt, its address and password behind placeholders: a repeat of the same steps
+      // then signs up a new account of its own instead of the one the first attempt already registered.
+      for (const [alias] of madeUp) {
+        const masked = session.vault.maskFixtures({ [alias]: newIdentity() }, { [alias]: ["email"] })[alias] as Record<string, unknown>;
+        fixtures[alias] = { ...masked, note: NEW_ACCOUNT_NOTE };
+      }
       for (const [alias, type] of wanted) {
         const account = manifest.accounts[type];
         if (account) fixtures[alias] = { existingAccount: account.description, username: account.username, password: session.vault.declared(`${alias}.password`, account.password) };
