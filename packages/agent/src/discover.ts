@@ -1,6 +1,8 @@
 import path from "node:path";
 import type { Driver } from "./drivers/driver.ts";
+import { liveFrame } from "./execute/capture.ts";
 import { closeSession, openSession } from "./execute/run.ts";
+import { livePath, type LiveLog } from "./live.ts";
 import { describePage, partOfAPage, settle, type Session } from "./execute/tools.ts";
 import type { AppMap, Manifest, Outcome, Scenario } from "./schema.ts";
 import { isNewAccount, NEW_ACCOUNT } from "./test-accounts.ts";
@@ -116,9 +118,15 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
 
     // A piece the application loads into another page is mapped as that, so nobody plans to open it by its address.
     const text = `${part ? `${part}\n` : ""}${await describePage(session)}`;
+    const title = await session.page.title();
+    if (session.live) {
+      // What the discovery reads, as it reads it, for someone watching: the page's path and title, and a covered picture.
+      const frame = session.live.log.frame(await liveFrame(session));
+      session.live.log.emit({ kind: "visit", as: view.as, path: livePath(landed.toString(), origin) ?? "/", title: session.vault.scrub(title), ...(frame === undefined ? {} : { frame }) });
+    }
     view.pages.push({
       path: landedPath,
-      title: await session.page.title(),
+      title,
       snapshot:
         text.length > SNAPSHOT_LIMIT
           ? `${text.slice(0, SNAPSHOT_LIMIT)}\n[page description cut at ${SNAPSHOT_LIMIT} of ${text.length} characters]`
@@ -149,6 +157,7 @@ async function discoverView(
   driver: Driver,
   outDir: string,
   account?: { alias: string; type: string },
+  live?: LiveLog,
 ): Promise<View> {
   const as = account?.alias ?? "anonymous";
   const scenario: Scenario = {
@@ -174,6 +183,7 @@ async function discoverView(
     writes: signingUp ? "all" : account ? manifest.signIn.allow : "none",
     confine: manifest.confine,
     thirdPartyAssets: manifest.thirdPartyAssets,
+    ...(live ? { live: { log: live, attempt: "discovery" as const } } : {}),
   });
   const { session } = open;
   const view: View = { as, signedIn: false, pages: [], requests: [], skippedLinks: [] };
@@ -217,7 +227,7 @@ async function discoverView(
  * and what each kind of account sees after signing in. Read-only apart from
  * the sign-in requests the manifest allows.
  */
-export async function discover(manifest: Manifest, driver: Driver, outDir: string): Promise<AppMap> {
+export async function discover(manifest: Manifest, driver: Driver, outDir: string, live?: LiveLog): Promise<AppMap> {
   const accounts = Object.entries(manifest.fixtures)
     .filter(([, fixture]) => fixture.account)
     .map(([type]) => ({ alias: type, type }))
@@ -226,8 +236,8 @@ export async function discover(manifest: Manifest, driver: Driver, outDir: strin
   // newly signed-up user sees it, with an identity it made up and registered through the sign-up form.
   if (accounts.length === 0 && manifest.testAccounts === "sign-up") accounts.push({ alias: "newAccount", type: NEW_ACCOUNT });
   const views = await Promise.all([
-    discoverView(manifest, driver, outDir),
-    ...accounts.map((account) => discoverView(manifest, driver, outDir, account)),
+    discoverView(manifest, driver, outDir, undefined, live),
+    ...accounts.map((account) => discoverView(manifest, driver, outDir, account, live)),
   ]);
   return { views };
 }

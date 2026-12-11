@@ -5,7 +5,8 @@ import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
 import { BlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step } from "../schema.ts";
 import type { SecretVault } from "../secrets.ts";
-import { capturing, noteSecretField } from "./capture.ts";
+import { capturing, liveFrame, noteSecretField } from "./capture.ts";
+import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
 /** Everything one scenario execution accumulates. */
@@ -77,6 +78,12 @@ export type Session = {
    * or only those matching patterns such as "POST /sign-in" ("*" ends a prefix).
    */
   writes: "all" | "none" | string[];
+  /**
+   * Where the run reports what it does as it does it, and which attempt of the scenario this session is. `typed`: the
+   * values the executor typed or chose so far, as it wrote them and as they were entered, hidden wherever the live
+   * log's text repeats them.
+   */
+  live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
 };
 
 /** Whether a request is permitted under a session's write policy. */
@@ -1446,6 +1453,7 @@ export async function runTool(
 ): Promise<{ ok: boolean; output: string }> {
   let ok = true;
   let output: string;
+  const compared = session.assertionResults.length;
   try {
     if (!(name in schemas) || !allowed.includes(name as ToolName)) throw new Error(`Unknown tool "${name}".`);
     const tool = name as ToolName;
@@ -1508,5 +1516,84 @@ export async function runTool(
     summary: output.split("\n")[0]!.slice(0, 300),
     ...(typeof rationale === "string" ? { rationale } : {}),
   });
+  if (session.live) await reportLive(session, session.live, name, input, ok, output, compared);
   return { ok, output };
+}
+
+/**
+ * What a step acted on, for the live log: the element, the path or the kind of reading. Never a value the
+ * executor typed or chose, and never the address of another site.
+ */
+function liveTarget(session: Session, tool: string, input: unknown): string | undefined {
+  const given = (input ?? {}) as {
+    element?: { by?: unknown; role?: unknown; value?: unknown };
+    target?: { source?: unknown; by?: unknown; role?: unknown; value?: unknown };
+    path?: unknown;
+    method?: unknown;
+    outcome?: unknown;
+  };
+  const ref = (r: { by?: unknown; role?: unknown; value?: unknown } | undefined) =>
+    r && typeof r.by === "string" && typeof r.value === "string" ? describeRef({ by: r.by, value: r.value, ...(typeof r.role === "string" ? { role: r.role } : {}) }) : undefined;
+  switch (tool) {
+    case "navigate":
+      return typeof given.path === "string" ? livePath(given.path, session.baseUrl) : undefined;
+    case "api_request": {
+      const where = typeof given.path === "string" ? livePath(given.path, session.baseUrl) : undefined;
+      return where === undefined || typeof given.method !== "string" ? undefined : `${given.method.slice(0, 6)} ${where}`;
+    }
+    case "observe":
+    case "check":
+      return given.target?.source === "api" ? "an answer of the application's API" : ref(given.target);
+    case "finish":
+      return given.outcome === "completed" || given.outcome === "blocked" ? given.outcome : undefined;
+    default:
+      return ref(given.element);
+  }
+}
+
+/**
+ * Reports a step to the live log as it was taken: the tool, what it acted on, whether it worked, the executor's own
+ * reason, the page it ended on with a covered picture of it, and each comparison it made. Nothing it does can fail
+ * the step.
+ */
+async function reportLive(session: Session, live: NonNullable<Session["live"]>, tool: string, input: unknown, ok: boolean, output: string, compared: number): Promise<void> {
+  try {
+    const given = (input ?? {}) as { rationale?: unknown; reason?: unknown; text?: unknown; option?: unknown };
+    const entered = tool === "fill" ? given.text : tool === "select" ? given.option : undefined;
+    if (typeof entered === "string") (live.typed ??= []).push(entered.trim(), String(session.vault.resolve(entered)).trim());
+    const scrub = (text: string) => session.vault.scrub(typedHidden(text, live.typed ?? []));
+    const words = tool === "finish" ? given.reason : given.rationale;
+    const target = liveTarget(session, tool, input);
+    const where = livePath(session.page.url(), session.baseUrl);
+    // A picture only of a page on the application itself.
+    const frame = where === undefined ? undefined : live.log.frame(await liveFrame(session));
+    live.log.emit({
+      kind: "step",
+      scenario: session.scenario.id,
+      attempt: live.attempt,
+      step: session.steps.length,
+      tool,
+      ...(target === undefined ? {} : { target: scrub(target) }),
+      ok,
+      ...(ok ? {} : { note: output.split("\n")[0]! }),
+      ...(typeof words === "string" && words.trim() !== "" ? { rationale: scrub(words) } : {}),
+      ...(where === undefined ? {} : { path: where }),
+      ...(frame === undefined ? {} : { frame }),
+    });
+    for (const result of session.assertionResults.slice(compared)) {
+      const planned = session.scenario.assertions.find((a) => a.id === result.assertionId);
+      live.log.emit({
+        kind: "check",
+        scenario: session.scenario.id,
+        attempt: live.attempt,
+        check: result.assertionId,
+        description: scrub(planned?.description ?? result.assertionId),
+        matched: result.pass,
+        expected: scrub(String(result.expected)),
+        observed: scrub(String(result.actual)),
+      });
+    }
+  } catch {
+    // The live log is for watching. A step is never failed by it.
+  }
 }

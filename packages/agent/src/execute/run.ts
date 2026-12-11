@@ -10,7 +10,8 @@ import type { Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.
 import { SecretVault } from "../secrets.ts";
 import { isNewAccount, NEW_ACCOUNT_NOTE, newIdentity } from "../test-accounts.ts";
 import { briefing, SYSTEM } from "./briefing.ts";
-import { endCapture, startCapture } from "./capture.ts";
+import { endCapture, startCapture, startCovering } from "./capture.ts";
+import { typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
@@ -64,6 +65,8 @@ export type SessionOptions = {
   capture?: boolean;
   /** With `capture`: the trusted list of paths an endpoint may be named by. With none, no endpoint is named. */
   evidenceRoutes?: readonly EvidenceRoute[];
+  /** Reports each step to a live log as it is taken, with a covered picture of the page (`live.ts`). */
+  live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
   /** The size of the page. Left to the browser when absent. */
   viewport?: { width: number; height: number };
   /** Says whether the time allowed has run out. A replay asks before every step. */
@@ -219,6 +222,11 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   }
 
   if (options.capture) startCapture(session, startedAt.getTime(), options.evidenceRoutes ?? []);
+  if (options.live) {
+    session.live = options.live;
+    // Live pictures are covered as step pictures are, also where nothing else is collected.
+    startCovering(session);
+  }
 
   if (options.untrustedPlan) {
     // Another window can keep what was typed and hand it to a page opened later. There is one window.
@@ -377,6 +385,7 @@ export async function runScenario(options: RunOptions): Promise<ScenarioResult> 
       await started.release().catch(() => {});
     }
   }
+  options.live?.log.emit({ kind: "scenario", state: "started", scenario: options.scenario.id, title: options.scenario.title, attempt: options.live.attempt });
   const open = await openSession(options);
   let usage: Usage | undefined;
   if (!open.session.outcome) {
@@ -403,9 +412,12 @@ export async function runScenario(options: RunOptions): Promise<ScenarioResult> 
       };
     }
   }
-  return closeSession(open, {
+  const result = await closeSession(open, {
     mode: options.mode.kind,
     driver: options.mode.kind === "agent" ? options.mode.driver.label : undefined,
     usage,
   });
+  // The verdict of this attempt alone: a repeat or an escalation may still change what the run reports.
+  options.live?.log.emit({ kind: "scenario", state: "ended", scenario: options.scenario.id, attempt: options.live.attempt, verdict: result.verdict, reason: open.session.vault.scrub(typedHidden(result.reason, options.live.typed ?? [])) });
+  return result;
 }

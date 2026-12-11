@@ -1,0 +1,189 @@
+/**
+ * What a run is doing while it does it, for someone watching: a line for each
+ * thing that actually happened, and a picture of the browser after each step.
+ *
+ * Every event is written by code at the moment the thing it records
+ * happened. Nothing here is made up to show progress, and nothing here is a
+ * verdict: a scenario's end is reported with the verdict its own attempt got,
+ * which a repeat, a confirmation or an escalation may still change. The run's
+ * report stays the only record of results.
+ *
+ * It leaves the machine, so it is kept clean and small:
+ *
+ *   - no value the executor typed or chose is written, secret or not: a step
+ *     names the tool and the element it acted on, never the text it entered,
+ *     and where the executor's own words repeat a value it typed, the value
+ *     reads {{typed}};
+ *   - every text is passed through the session's vault, so a secret the page
+ *     or the executor repeated is replaced by its placeholder;
+ *   - a page is named by its path alone, without its query;
+ *   - a picture is covered as the run's step pictures are (`capture.ts`): every
+ *     password, card and one-time-code field, and every field a secret was
+ *     typed into. When a field cannot be covered, no picture is written;
+ *   - there are limits on events, on each line, on pictures and their bytes.
+ *     Past one, what is left out is counted, never written in part.
+ *
+ * Writing it never stops or fails the run: once a write fails, nothing more
+ * is written.
+ */
+import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+export const LIVE_LIMITS = {
+  /** Events written in one run. With the longest line, the file stays well under what a reader takes (8 MiB). */
+  events: 1_500,
+  /** The longest event line, in bytes. A longer one is left out. */
+  lineBytes: 4_000,
+  /** Scenarios named in the plan event. */
+  planned: 12,
+  /** The longest free text in an event: a rationale, a reason, a description. */
+  text: 300,
+  /** Pictures written in one run. */
+  frames: 400,
+  /** The largest picture, in bytes. */
+  frameBytes: 300_000,
+  /** All pictures of one run together, in bytes. */
+  frameBytesTotal: 60_000_000,
+} as const;
+
+/** What a value the executor typed or chose reads as, wherever its own words, or the page, repeat it. */
+export const TYPED = "{{typed}}";
+
+/** Values shorter than this are left as they are: they would be found inside ordinary words. */
+export const MIN_TYPED = 4;
+
+/** Text with each of `values` (longest first, in any case) replaced by TYPED. */
+export function typedHidden(text: string, values: readonly string[]): string {
+  let out = text;
+  for (const value of [...values].filter((v) => v.length >= MIN_TYPED).sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), TYPED);
+  }
+  return out;
+}
+
+/** Which attempt of a scenario a step belongs to. */
+export type LiveAttempt = "first" | "repeat" | "escalation" | "discovery";
+
+export type LiveEvent =
+  /** A stage of the run began or ended. `failed`: it ended with an error. */
+  | { kind: "stage"; stage: string; state: "started" | "ended"; seconds?: number; failed?: boolean }
+  /** A page the discovery read, as the view of `as` (an anonymous visitor or an account). */
+  | { kind: "visit"; as: string; path: string; title: string; frame?: string }
+  /** What the analysis found in the criteria. Counts only: the questions themselves are in the report. */
+  | { kind: "analysis"; requirements: number; questions: number; assumed: number; waiting: number }
+  /** The scenarios planned, each with whether it will run. */
+  | { kind: "plan"; scenarios: { id: string; title: string; status: "runnable" | "blocked" | "deferred"; why?: string; checks: number }[] }
+  /** An attempt of a scenario began. */
+  | { kind: "scenario"; state: "started"; scenario: string; title: string; attempt: LiveAttempt }
+  /** An attempt of a scenario ended, with the verdict that attempt got. Not final: see the file comment. */
+  | { kind: "scenario"; state: "ended"; scenario: string; attempt: LiveAttempt; verdict: string; reason: string }
+  /**
+   * One step the executor took. `target`: what it acted on, never what it typed. `note`: the first line of what the
+   * tool answered, for a step that failed. `rationale`: the executor's own words for why it took the step.
+   */
+  | { kind: "step"; scenario: string; attempt: LiveAttempt; step: number; tool: string; target?: string; ok: boolean; note?: string; rationale?: string; path?: string; frame?: string }
+  /** One planned comparison was made, by code, against the expectation fixed in the plan. */
+  | { kind: "check"; scenario: string; attempt: LiveAttempt; check: string; description: string; matched: boolean; expected: string; observed: string }
+  /** The run ended. `stopped`: why it ended early, when it did. */
+  | { kind: "ended"; stopped?: string };
+
+const clip = (text: string, max: number = LIVE_LIMITS.text) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+/** A path without its query or fragment, clipped. Never the address of another site. */
+export function livePath(address: string, origin?: string): string | undefined {
+  try {
+    const url = new URL(address, origin ?? "http://application.invalid");
+    if (origin !== undefined && url.origin !== new URL(origin).origin) return undefined;
+    return clip(url.pathname, 200);
+  } catch {
+    return undefined;
+  }
+}
+
+export class LiveLog {
+  readonly dir: string;
+  private seq = 0;
+  private frameCount = 0;
+  private frameBytes = 0;
+  private broken = false;
+  /** What the limits left out. */
+  readonly leftOut = { events: 0, frames: 0 };
+
+  constructor(dir: string) {
+    this.dir = dir;
+    try {
+      mkdirSync(path.join(dir, "frames"), { recursive: true });
+    } catch {
+      this.broken = true;
+    }
+  }
+
+  /** Writes one event. Clips its free text; leaves it out whole when it is still too long, or past the limit. */
+  emit(event: LiveEvent): void {
+    if (this.broken) return;
+    if (this.seq >= LIVE_LIMITS.events) {
+      this.leftOut.events += 1;
+      return;
+    }
+    const line = `${JSON.stringify({ seq: this.seq + 1, at: new Date().toISOString(), ...clipped(event) })}\n`;
+    if (Buffer.byteLength(line) > LIVE_LIMITS.lineBytes) {
+      this.leftOut.events += 1;
+      return;
+    }
+    try {
+      appendFileSync(path.join(this.dir, "events.jsonl"), line);
+      this.seq += 1;
+    } catch {
+      this.broken = true;
+    }
+  }
+
+  /**
+   * Keeps a picture and gives back its name, to be put in the event it belongs to. Written whole under a
+   * temporary name and then renamed, so that a reader never finds it half written.
+   */
+  frame(picture: Buffer | undefined): string | undefined {
+    if (this.broken || picture === undefined) return undefined;
+    if (this.frameCount >= LIVE_LIMITS.frames || picture.length > LIVE_LIMITS.frameBytes || this.frameBytes + picture.length > LIVE_LIMITS.frameBytesTotal) {
+      this.leftOut.frames += 1;
+      return undefined;
+    }
+    const name = `${this.frameCount + 1}.jpg`;
+    try {
+      const file = path.join(this.dir, "frames", name);
+      writeFileSync(`${file}.part`, picture);
+      renameSync(`${file}.part`, file);
+    } catch {
+      this.broken = true;
+      return undefined;
+    }
+    this.frameCount += 1;
+    this.frameBytes += picture.length;
+    return `frames/${name}`;
+  }
+}
+
+/** The event with each free text clipped. */
+function clipped(event: LiveEvent): LiveEvent {
+  switch (event.kind) {
+    case "visit":
+      return { ...event, title: clip(event.title, 120) };
+    case "plan":
+      return { ...event, scenarios: event.scenarios.slice(0, LIVE_LIMITS.planned).map((s) => ({ ...s, title: clip(s.title, 120), ...(s.why === undefined ? {} : { why: clip(s.why, 160) }) })) };
+    case "scenario":
+      return event.state === "started" ? { ...event, title: clip(event.title, 160) } : { ...event, reason: clip(event.reason) };
+    case "step":
+      return {
+        ...event,
+        ...(event.target === undefined ? {} : { target: clip(event.target, 160) }),
+        ...(event.note === undefined ? {} : { note: clip(event.note) }),
+        ...(event.rationale === undefined ? {} : { rationale: clip(event.rationale) }),
+      };
+    case "check":
+      return { ...event, description: clip(event.description), expected: clip(event.expected, 120), observed: clip(event.observed, 120) };
+    case "ended":
+      return event.stopped === undefined ? event : { ...event, stopped: clip(event.stopped) };
+    default:
+      return event;
+  }
+}
