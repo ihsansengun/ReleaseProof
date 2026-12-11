@@ -198,6 +198,7 @@ const REASON: Record<ApprovedCheckReason, string> = {
   "read-given-up": "every final reading showed another value than the approved one, but a page of the check had given up a read of its own, so what was shown may be what is shown without it: not reported as a failure",
   "browser-not-had": "the isolated browser could not be had; nothing was asked of the shop",
   "request-not-accounted": "something was sent that the engine did not see or did not let go",
+  "request-open-at-close": "something a page sent was still under way when the engine closed the page, and what became of it is not known",
   "page-error": "a page reported an error of its own",
   "time-ran-out": "the time ran out",
   "engine-error": "an error in the engine",

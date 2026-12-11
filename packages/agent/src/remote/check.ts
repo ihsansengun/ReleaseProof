@@ -117,6 +117,12 @@ export const UNVERIFIED_REASONS = [
   "browser-not-had",
   /** Something was sent for the check that the engine did not see or did not let go: what the application then held is not known. */
   "request-not-accounted",
+  /**
+   * Behind tickets: when the engine closed a page, a request of the page's that is not a read of its own script
+   * (a write, a page, anything of a page, a request to another host) was still under way. The browser library
+   * tells nothing more of a request of a page that is closed: what became of it is not known. Never a failure.
+   */
+  "request-open-at-close",
   "page-error",
   "time-ran-out",
   "engine-error",
@@ -570,7 +576,8 @@ export type CheckOptions = {
   /**
    * FOR THE PAGE INVENTORY AFTER AN APPROVED JOURNEY, and for nothing else (the part that gives this file a browser
    * that can reach nothing but the target gives it, for the one check a remote run is told to take an inventory after). Asked only when the check's record is final, its time
-   * limit is over and done with, and its journey ran to its end: every step done, and the check verified or failed.
+   * limit is over and done with, and its journey ran to its end: every step done, and the check verified or failed;
+   * and no page of the journey was closed with something of its still under way (`Watch.left`).
    * It is handed that record, and a way to open pages in the browser context the journey ran in (its cookies and
    * storage), each held to what `lookAtPage` holds a page to; the context itself is never handed out. Only behind
    * tickets (`released`): without them it is never asked. The context is closed when it is done.
@@ -1133,8 +1140,10 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
     clearTimeout(timer);
     // The page inventory after the journey, where one is asked for: only of a journey that ran to its end, in the
     // context it ran in, and only behind tickets. Whatever comes of it is not the check's: its record is made.
+    // Not of a journey that closed a page with something of its still under way, at any close (`Watch.left`): such
+    // a journey, before the engine accounted for that at the close, stopped `page-not-at-rest`, and had none.
     const journey = context;
-    if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === "verified" || made.outcome === "failed")) {
+    if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === "verified" || made.outcome === "failed") && watching?.leftUnderWay === 0) {
       const [hook, released] = [options.afterJourney, options.released];
       // Each page there is handed, with what it may be asked, a test of whether a text holds a value the journey
       // used (`PageLooked.journeyValueIn`): the answer is yes or no, and the values stay here. Values that cannot all
@@ -1186,7 +1195,7 @@ type JourneyLeft = {
  * closing checks find when they are run again (docs/design/READ-AFTER-JOURNEY.md, the table of c): a check after
  * such a journey is `journey-state-unknown`. Asked of the record's reason and of every final reading's problem.
  */
-const NOT_LEFT_AT_REST = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed"] as const satisfies readonly UnverifiedReason[];
+const NOT_LEFT_AT_REST = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed", "request-open-at-close"] as const satisfies readonly UnverifiedReason[];
 
 /** What a check carried out after a journey is handed in place of a browser. It is never asked for: the context is the journey's. */
 const NO_BROWSER = (): Promise<Browser> => Promise.reject(new Error("a check carried out after a journey has no browser of its own"));
@@ -1235,6 +1244,10 @@ async function gateAfter(journey: JourneyLeft, read: BindingV2, countsAtRest: (j
   // they did not pass in its body, under a limit of their own.
   if (journey.givenUp || left === undefined || !recordLeftAtRest(made)) return "journey-state-unknown";
   if (!journey.closedAtRest && !(await restAgain(left.context, left.watch))) return "journey-state-unknown";
+  // Nor if the journey closed a page with something of its still under way, at any close, a read of its own
+  // included: what became of it is not known when the check after the journey begins (see `Watch.left`). The
+  // journey's own record is as `left` made it.
+  if (left.watch.leftUnderWay > 0) return "journey-state-unknown";
   // 3. Its own final readings settled, whatever their value.
   if (!readingsSettled(made, binding.settling.readings, journey.holdStarted)) return "journey-state-unknown";
   // 4. What was counted of the browser's requests came to rest, and accounts for the journey: the caller's to ask.
@@ -1446,7 +1459,7 @@ async function lookedAt<T>(
         context = undefined;
         throw new Stop("time-ran-out");
       }
-      const watch = await watchRequests(context, origin, { background: [], tolerated: [] }, options.released, () => void (requestsSeen += 1), () => {});
+      const watch = await watchRequests(context, origin, { background: [], tolerated: [] }, options.released, () => void (requestsSeen += 1), undefined);
       watching = watch;
       const sound = () => {
         if (watch.wrong !== undefined) throw new Stop(watch.wrong);
@@ -1604,6 +1617,19 @@ type Watch = {
   readonly loaded: WeakMap<Page, number>;
   openWindow(page: Page): ActWindow;
   closeWindow(window: ActWindow): Written[];
+  /**
+   * Once the engine has closed `page`: every request of the page's that is still in flight is taken out of
+   * `inFlight` and accounted for here. The browser library tells nothing of what becomes of a request still under
+   * way when its page is closed (neither that it finished nor that it failed), so without this it would stay in
+   * flight for the rest of the check, and the next wait for rest would wait in vain for it.
+   */
+  left(page: Page): void;
+  /**
+   * How many requests `left` has taken out of `inFlight` still under way, at any close over the whole check, reads
+   * included. The check's own record is as `left` makes it; a check carried out after this one, in its browser, is
+   * not carried out if there was one (see `gateAfter`).
+   */
+  leftUnderWay: number;
 };
 
 /**
@@ -1613,7 +1639,7 @@ type Watch = {
  * way if there is one, something gone wrong if there is none, and passed over
  * only if the binding lists it as background.
  */
-async function watchRequests(context: BrowserContext, origin: string, binding: Pick<Binding, "background" | "tolerated">, released: CheckOptions["released"], seen: () => void, givenUp: () => void): Promise<Watch> {
+async function watchRequests(context: BrowserContext, origin: string, binding: Pick<Binding, "background" | "tolerated">, released: CheckOptions["released"], seen: () => void, givenUp: (() => void) | undefined): Promise<Watch> {
   let window: ActWindow | undefined;
   const writes = new Map<Request, Written>();
   const watch: Watch = {
@@ -1626,6 +1652,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
     sent: 0,
     closing: new Set(),
     loaded: new WeakMap(),
+    leftUnderWay: 0,
     openWindow(page) {
       const opened: ActWindow = { page, written: [], aborted: 0, navigated: false, onNavigated: (frame) => void (frame === page.mainFrame() && (opened.navigated = true)) };
       page.on("framenavigated", opened.onNavigated);
@@ -1638,6 +1665,30 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
       // Requests cancelled by a navigation the act itself made are not failures. Cancelled with no navigation, they are.
       if (closed.aborted > 0 && !closed.navigated) watch.wrong ??= "request-failed";
       return closed.written;
+    },
+    left(page) {
+      for (const request of [...watch.inFlight]) {
+        // Of another page; or one whose failure the browser library has told of, which is being found out below.
+        if (pageOf(request) !== page || request.failure() !== null) continue;
+        watch.inFlight.delete(request);
+        watch.held.delete(request);
+        watch.leftUnderWay += 1;
+        // Without tickets, a request of the page's still under way when the engine closed it says the page was not
+        // at rest, as one the browser library tells of as cancelled by that closing does (below). So it does for a
+        // page looked at for an inventory (no `givenUp`): it counts no read given up, and its page is not taken.
+        if (!watch.behindTickets || givenUp === undefined) {
+          watch.wrong ??= "page-not-at-rest";
+          continue;
+        }
+        // Behind tickets, a read of the page's own script counts as a read given up: what reached the application
+        // of it is counted where the tickets are read, it changed nothing there, and a check whose final readings
+        // contradict the expected value after it does not end failed (see where the verdict is reached).
+        // Anything else is not known to have changed nothing: a write above all, which is never passed over,
+        // whether or not the approver listed it as background, and whatever the counts where the tickets are read
+        // say. The check says nothing.
+        if (toTarget(request) && aRead(request)) givenUp();
+        else watch.wrong ??= "request-open-at-close";
+      }
     },
   };
   const toTarget = (request: Request): URL | undefined => {
@@ -1656,6 +1707,8 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
       return undefined;
     }
   };
+  /** A plain read the page asked for by its own script: not a page, a frame's page, a picture, a stream or a write. */
+  const aRead = (request: Request): boolean => (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest();
 
   // One ticket for each request the engine lets go. A request the browser is sent on to by an answer is not let
   // go by the engine a second time (the browser sends it with the first one's header): it is told of here as a
@@ -1788,7 +1841,8 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
     // Cancelled because the engine itself closed the page it had finished with. The engine closes a page it took
     // to be at rest: a request of the page's to the application that was still under way then says it was not,
     // and what became of that request at the application is not known. (Behind tickets, and for what the
-    // approver listed as sent by the application itself, as above.)
+    // approver listed as sent by the application itself, as above.) A request still under way when the page is
+    // closed is not told of here at all: it is accounted for once the page is closed, by `Watch.left`.
     if (cancelled && page && watch.closing.has(page)) {
       const aimed = toTarget(request);
       if (aimed && !watch.behindTickets && !listed(binding.background, request.method(), aimed)) watch.wrong ??= "page-not-at-rest";
@@ -1807,7 +1861,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
     // Only where the page it came from is known and open: of a request whose page cannot be told, it cannot be
     // said that the page gave it up. (Behind tickets as it was: there, what reached the application is counted
     // where the tickets are read.)
-    if (cancelled && page && (watch.behindTickets || !page.isClosed()) && (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest()) return void givenUp();
+    if (cancelled && page && (watch.behindTickets || !page.isClosed()) && aRead(request)) return void givenUp?.();
     // A request that fails because its answer sent the browser to a host the engine blocks is that, and not a
     // failure of the application's. The browser may tell of the failure before it tells of the answer: the answer
     // is asked for, and until it is known the request counts as in flight, so that no step goes on without it.
@@ -1881,6 +1935,8 @@ async function closeByEngine(watch: Watch, page: Page): Promise<void> {
     await page.close().catch(() => {});
     // What the page sent as it was left is given a moment to be told of.
     await sleep(CHECK_LIMITS.leftMs);
+    // Then what of the page's is still under way is accounted for (see `Watch.left`).
+    if (page.isClosed()) watch.left(page);
     return;
   }
   const off = (async () => {
@@ -1907,6 +1963,7 @@ async function closeByEngine(watch: Watch, page: Page): Promise<void> {
   })().catch(() => false);
   if (!(await Promise.race([off, sleep(CHECK_LIMITS.leaveMs).then(() => false)])) && !page.isClosed()) watch.wrong ??= "page-not-at-rest";
   await page.close().catch(() => {});
+  if (page.isClosed()) watch.left(page);
 }
 
 /**

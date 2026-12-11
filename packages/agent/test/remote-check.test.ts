@@ -13,7 +13,7 @@ import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
 import { afterJourneySetProblems, BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
 import { OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
-import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readingsSettled, readStrictNumber, recordLeftAtRest, UNVERIFIED_REASONS, type CheckRecord, type FinalReading, type UnverifiedReason } from "../src/remote/check.ts";
+import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, lookAtPage, readingsSettled, readStrictNumber, recordLeftAtRest, UNVERIFIED_REASONS, type CheckOptions, type CheckRecord, type FinalReading, type UnverifiedReason } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
 import { pairOf, sealed } from "./read-after-journey-pair.ts";
@@ -163,10 +163,10 @@ after(async () => {
 });
 
 let runs = 0;
-async function check(routes: Routes, bound: BindingV2 = binding(), options: { limitMs?: number; runId?: string } = {}): Promise<{ record: CheckRecord; ledger: Ledger; baseUrl: string; tookMs: number }> {
+async function check(routes: Routes, bound: BindingV2 = binding(), options: { limitMs?: number; runId?: string; released?: CheckOptions["released"] } = {}): Promise<{ record: CheckRecord; ledger: Ledger; baseUrl: string; tookMs: number }> {
   const { baseUrl, server, ledger } = await app(routes);
   try {
-    const { record, tookMs } = await carryTimed({ browser, baseUrl, runId: options.runId ?? `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`, binding: bound, ...(options.limitMs === undefined ? {} : { limitMs: options.limitMs }) });
+    const { record, tookMs } = await carryTimed({ browser, baseUrl, runId: options.runId ?? `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`, binding: bound, ...(options.limitMs === undefined ? {} : { limitMs: options.limitMs }), ...(options.released === undefined ? {} : { released: options.released }) });
     return { record, ledger, baseUrl, tookMs };
   } finally {
     server.closeAllConnections();
@@ -1304,6 +1304,185 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     }
   });
 
+  // ---- a request still under way when the engine closes its page ----
+
+  /**
+   * Tickets as a stand-in gives them, in an ordinary browser: each request the engine lets go bears the header,
+   * which the application here does not read. Enough for the engine to leave its pages as a person leaves them.
+   */
+  const standIn: NonNullable<CheckOptions["released"]> = { header: "x-test-released", mark: () => "m".repeat(64), followed: () => {} };
+  /**
+   * The first page of the check, the account as it stands before the purchase, with its numbers below the fold:
+   * the engine scrolls to them as it reads them, and the page, hearing that, sends `request` and is never
+   * answered. So what is sent is sent while the engine reads, after the page came to rest and before it is closed,
+   * however fast or slow the machine is, and it is still under way when the engine closes the page.
+   */
+  const sendsAsRead = (request: string): Route => {
+    let opened = 0;
+    return (ledger) =>
+      ++opened === 1
+        ? html(`<div style="height:2000px"></div><p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p><script>addEventListener("scroll", () => fetch(${JSON.stringify(request.split(" ")[1])}, { method: ${JSON.stringify(request.split(" ")[0])} }).catch(() => {}), { once: true })</script>`)
+        : account(ledger);
+  };
+
+  test("a read of the page's own still under way when the engine closes the page is a read given up: the check is not held up by it", async () => {
+    const holds: Routes = { "GET /account": sendsAsRead("GET /held"), "GET /held": () => "hang" };
+    // Behind tickets: verified, and the record says the read was given up. (The browser library never tells of a
+    // request still under way when its page is closed: before it was accounted for at the closing, it was waited
+    // for at the next page, in vain, for the whole of `restMs`, and the check ended `page-not-at-rest`.)
+    const behind = await check(holds, binding(), { released: standIn });
+    assert.ok(behind.ledger.requests.includes("GET /held"), "the application was asked");
+    assert.deepEqual([behind.record.outcome, behind.record.readsGivenUp], ["verified", 1], JSON.stringify(behind.record));
+    // With the same consequence as any read given up: final readings that contradict the expected value do not
+    // make the check failed.
+    const short: Routes = { ...holds, "GET /account": sendsAsRead("GET /held"), "POST /purchase": (ledger) => ((ledger.balance += 50), (ledger.count += 1), json({ ok: true })) };
+    const contradicted = await check(short, binding(), { released: standIn });
+    assert.deepEqual([contradicted.record.outcome, contradicted.record.reason, contradicted.record.contradictionSeen], ["unverified", "read-given-up", true], JSON.stringify(contradicted.record));
+    // Without tickets the rule is as it was: a page closed with a request of its own under way was not at rest.
+    unverified((await check({ ...holds, "GET /account": sendsAsRead("GET /held") })).record, "page-not-at-rest");
+  });
+
+  test("a write still under way when the engine closes its page is never passed over: no verdict, whatever the binding lists", async () => {
+    // A write the approver listed as sent by the application itself, sent as the engine reads, never answered.
+    const pings = (): Routes => ({ "GET /account": sendsAsRead("POST /ping"), "POST /ping": () => "hang" });
+    const listed = binding({ background: [{ method: "POST", path: "/ping" }] });
+    const behind = await check(pings(), listed, { released: standIn });
+    assert.ok(behind.ledger.requests.includes("POST /ping"), "the application was asked");
+    unverified(behind.record, "request-open-at-close");
+    // A page closed by the engine with a write of its own under way, without tickets: not at rest, as before.
+    unverified((await check(pings(), listed)).record, "page-not-at-rest");
+  });
+
+  /**
+   * A journey and the check carried out after it, behind tickets as a stand-in gives them, with every count the
+   * caller asks of the browser's requests at rest: the journey buys, and its purchase makes 129 stars, which the
+   * check after it reads. `more` puts routes of its own in, handed the stars as they stand.
+   */
+  async function pairCarried(more: (stars: () => number) => Routes = () => ({})): Promise<{ journey: CheckRecord; read: CheckRecord | undefined; ledger: Ledger }> {
+    const { journey, read, criteria } = pairOf();
+    let stars = 0;
+    const { baseUrl, server, ledger } = await app({
+      "POST /fixture": () => json({ ready: "yes" }),
+      "GET /account": (held) => account(held, `<p data-testid="stars">${stars}</p>`),
+      "POST /purchase": (held) => ((held.balance += 100), (held.count += 1), (stars = 129), json({ ok: true })),
+      ...more(() => stars),
+    });
+    let after: CheckRecord | undefined;
+    try {
+      const runId = `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`;
+      const done = await inTurn(() => carryOutCheck({ browser, released: standIn, baseUrl, runId, binding: journey, criteria, readAfter: { binding: read, limitMs: () => 60_000, countsAtRest: async () => true, recorded: (record) => void (after = record) } }));
+      return { journey: done, read: after, ledger };
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  test("a journey that closed a page with something of its still under way, at any close, is not followed by the check after it: its own record stands", async () => {
+    // As it is: the journey is verified, and so is the check after it.
+    const plain = await pairCarried();
+    assert.deepEqual([plain.journey.outcome, plain.journey.readsGivenUp], ["verified", 0], JSON.stringify(plain.journey));
+    assert.deepEqual([plain.read?.outcome, plain.read?.observedValue], ["verified", "129"], JSON.stringify(plain.read));
+    // The account with its numbers below the fold: as the engine reads them, the page sends a read that is never
+    // answered, and is closed with it under way.
+    const below = (held: Ledger, stars: number) => html(`<div style="height:2000px"></div><p data-testid="balance">${held.balance}</p><p data-testid="count">${held.count}</p><p data-testid="stars">${stars}</p><script>addEventListener("scroll", () => fetch("/held").catch(() => {}), { once: true })</script>`);
+    const shown = (held: Ledger, stars: number) => account(held, `<p data-testid="stars">${stars}</p>`);
+    // On the journey's first page, closed as its step is done; and on every page read after the purchase, the
+    // journey's final readings among them. Neither is closed by the closing checks.
+    let opened = 0;
+    const cases: [string, (stars: () => number) => Routes][] = [
+      ["the first page", (stars) => ({ "GET /account": (held) => (++opened === 1 ? below(held, stars()) : shown(held, stars())), "GET /held": () => "hang" })],
+      ["every page after the purchase", (stars) => ({ "GET /account": (held) => (stars() === 129 ? below(held, stars()) : shown(held, stars())), "GET /held": () => "hang" })],
+    ];
+    for (const [where, routes] of cases) {
+      const { journey, read, ledger } = await pairCarried(routes);
+      assert.ok(ledger.requests.includes("GET /held"), `${where}: the application was asked`);
+      // The journey's own record is as the closing made it: a read given up, and nothing contradicted.
+      assert.equal(journey.outcome, "verified", `${where}: ${JSON.stringify(journey)}`);
+      assert.ok(journey.readsGivenUp > 0, `${where}: ${JSON.stringify(journey)}`);
+      // The check after it is not carried out: what became of that read is not known when it would begin. (Before
+      // the closing accounted for it, the journey stopped `page-not-at-rest`, and the check after it was not
+      // carried out either.)
+      assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], `${where}: ${JSON.stringify(read)}`);
+      assert.deepEqual([read?.stepsDone, read?.finalReadings.length], [0, 0], `${where}: ${JSON.stringify(read)}`);
+    }
+  });
+
+  test("a journey whose last closing closes a page with a read of its own under way is verified, and the check after it is not carried out", async () => {
+    // Two windows opened as the engine presses to buy, which the engine never reads, and so closes only at the
+    // closing checks: the first, as it is closed, tells the second, which sends a read that is never answered and
+    // is closed with it under way.
+    const { journey, read, ledger } = await pairCarried(() => ({
+      "GET /buy": () => html(`<button onclick="window.open('/w1'); fetch('/purchase', { method: 'POST' })">Buy</button>`),
+      "GET /w1": () => html(`<p>w1</p><script>window.open('/w2'); addEventListener('pagehide', () => localStorage.setItem('go', String(Date.now())))</script>`),
+      "GET /w2": () => html(`<p>w2</p><script>addEventListener('storage', (e) => { if (e.key === 'go') fetch('/held').catch(() => {}) })</script>`),
+      "GET /held": () => "hang",
+    }));
+    assert.ok(ledger.requests.includes("GET /held"), "the window sent nothing");
+    assert.deepEqual([journey.outcome, journey.readsGivenUp], ["verified", 1], JSON.stringify(journey));
+    assert.deepEqual([read?.outcome, read?.reason], ["unverified", "journey-state-unknown"], JSON.stringify(read));
+  });
+
+  test("a page looked at for an inventory, closed with a read of its own still under way, is not taken: not at rest, as before, and not waited for", async () => {
+    const { baseUrl, server, ledger } = await app({
+      // The page sends a read, never answered, when it hears it is looked at: after it came to rest, before it is closed.
+      "GET /account": (held) => account(held, `<script>document.addEventListener("look", () => fetch("/held").catch(() => {}))</script>`),
+      "GET /held": () => "hang",
+    });
+    const look = (heard: boolean) =>
+      inTurn(async () => {
+        const started = Date.now();
+        const looked = await lookAtPage({ browser, released: standIn, baseUrl, path: "/account", limitMs: 60_000 }, async (page) => {
+          await page.ask(`function () { ${heard ? "this.dispatchEvent(new Event('look'));" : ""} return 1; }`);
+          return "taken";
+        });
+        return { looked, tookMs: Date.now() - started };
+      });
+    try {
+      // As it is: taken.
+      const quiet = await look(false);
+      assert.deepEqual([quiet.looked.taken, quiet.looked.stopped], ["taken", undefined], JSON.stringify(quiet.looked));
+      assert.ok(!ledger.requests.includes("GET /held"));
+      // With the read under way at the closing: not taken, and not at rest, as before the closing accounted for
+      // it; but without waiting the whole of `restMs` in vain for it first.
+      const sent = await look(true);
+      assert.ok(ledger.requests.includes("GET /held"), "the application was asked");
+      assert.equal(sent.looked.stopped, "page-not-at-rest", JSON.stringify(sent.looked));
+      assert.equal("taken" in sent.looked, false);
+      assert.ok(sent.tookMs < CHECK_LIMITS.restMs, `${sent.tookMs} ms`);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  test("a journey that closed a page with a read of its own still under way is verified, and no inventory is taken after it", async () => {
+    // What the hook for the inventory after the journey is handed, each time it is asked.
+    const inventoried = async (routes: Routes) => {
+      const { baseUrl, server, ledger } = await app(routes);
+      const asked: CheckRecord[] = [];
+      try {
+        const runId = `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`;
+        const record = await inTurn(() => carryOutCheck({ browser, released: standIn, baseUrl, runId, ...forText(binding()), afterJourney: async (made) => void asked.push(made) }));
+        return { record, asked, ledger };
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    };
+    // As it is: the journey ran to its end, and the hook is asked.
+    const plain = await inventoried({});
+    assert.equal(plain.record.outcome, "verified", JSON.stringify(plain.record));
+    assert.deepEqual(plain.asked.map((made) => made.outcome), ["verified"]);
+    // Its first page closed with a read never answered: verified, with the read given up, and the hook is not asked.
+    // (Before the closing accounted for that read, the journey stopped `page-not-at-rest`, and the hook was not asked
+    // either.)
+    const held = await inventoried({ "GET /account": sendsAsRead("GET /held"), "GET /held": () => "hang" });
+    assert.ok(held.ledger.requests.includes("GET /held"), "the application was asked");
+    assert.deepEqual([held.record.outcome, held.record.readsGivenUp], ["verified", 1], JSON.stringify(held.record));
+    assert.deepEqual(held.asked, []);
+  });
+
   test("a write is the page's own by what the browser says of it, not by when it was heard of", async () => {
     const buys = (onclick: string, extra = ""): Routes => ({ "GET /buy": () => html(`<button onclick="${onclick}">Buy</button>${extra}`) });
     const post = `fetch('/purchase', { method: 'POST' })`;
@@ -1802,7 +1981,7 @@ const journeyRecord = (reason: UnverifiedReason | undefined, finalReadings: Fina
 const at = (afterMs: number, value: string): FinalReading => ({ afterMs, value });
 const wrong = (afterMs: number, problem: UnverifiedReason): FinalReading => ({ afterMs, problem });
 /** The reasons that say the browser a journey left is not known to be at rest (READ-AFTER-JOURNEY.md, the table of c). */
-const NOT_AT_REST: readonly UnverifiedReason[] = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed"];
+const NOT_AT_REST: readonly UnverifiedReason[] = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed", "request-open-at-close"];
 
 test("a journey's record leaves its browser not known to be at rest by exactly these reasons, as its own reason or at any final reading", () => {
   assert.equal(recordLeftAtRest(journeyRecord(undefined, [at(1, "0"), at(2, "100"), at(3, "100")])), true);
@@ -1996,7 +2175,9 @@ test("the runner is called by one part of the engine and by no run directly, and
     // a check carried out in a journey's context never closes it; and a check after a journey is not carried out
     // where an inventory is taken after it.)
     "if (options.afterJourney === undefined && options.readAfter === undefined && opened === undefined) {",
-    "if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === \"verified\" || made.outcome === \"failed\")) {",
+    // (Since the engine accounts at the close for what a page still had under way: not of a journey that closed a
+    // page so, which before that stopped `page-not-at-rest`.)
+    "if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === \"verified\" || made.outcome === \"failed\") && watching?.leftUnderWay === 0) {",
     "const [hook, released] = [options.afterJourney, options.released];",
     // (Each page there is handed a test of whether a text holds a value the journey used, and not the values; where
     // the values cannot all be held against a page's text, the hook is handed why, and no way to open a page.)
