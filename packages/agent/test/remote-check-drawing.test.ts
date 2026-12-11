@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type CDPSession, type Locator } from "playwright";
 import { Binding, bindingSha256 } from "../src/remote/binding.ts";
 import { BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
 import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, fixtureKey, lookedAway, sampledTooSeldom, stayedNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
@@ -503,66 +503,188 @@ test("a reading that is not clean only because the engine could not sample it of
   // Sampling that began too late to meet the rule however fast the engine was: the page came to rest late.
   assert.equal(seldom(901, [901, 980, "100"], [1000, 1080, "100"]), false);
   assert.equal(seldom(900, [900, 1250, "100"], [1250, 1280, "100"]), true, "began exactly 300 into the moment, and then a read took 350");
+  // A sample whose first look found the element not displayed, and which was taken again after scrolling to it
+  // moved the view: the expected number, but a look in the reading did not find it displayed. Never this.
+  const retaken = [{ begun: 600, read: 680, value: "100" }, { begun: 700, read: 720, value: "100", retaken: true as const }, { begun: 981, read: 1001, value: "100" }, { begun: 1001, read: 1080, value: "100" }];
+  assert.equal(sampledTooSeldom(retaken, 600, 1000, "100", 400, 300), false);
+  assert.equal(sampledTooSeldom(retaken.map(({ begun, read, value }) => ({ begun, read, value })), 600, 1000, "100", 400, 300), true, "the same samples, none taken again");
   // No sample, no expected number, a time that is no time: never.
   assert.equal(seldom(600), false);
   assert.equal(sampledTooSeldom(usual.slice(0, 4).map(([begun, read, value]) => ({ begun, read, value })), 600, 1000, undefined, 400, 300), false);
   assert.equal(seldom(Number.NaN, [600, 680, "100"], [700, 720, "100"], [981, 1001, "100"], [1001, 1080, "100"]), false);
+  assert.equal(seldom(-Infinity, [600, 680, "100"], [700, 720, "100"], [981, 1001, "100"], [1001, 1080, "100"]), false);
+  assert.equal(seldom(600, [600, 680, "100"], [700, Number.NaN, "100"], [981, 1001, "100"], [1001, 1080, "100"]), false, "a sample read at no time");
+  assert.equal(seldom(600, [600, 680, "100"], [Number.NaN, 720, "100"], [981, 1001, "100"], [1001, 1080, "100"]), false, "a sample begun at no time");
+  assert.equal(seldom(600, [600, 680, "100"], [700, 720, "100"], [981, 1001, "100"], [1001, Infinity, "100"]), false, "a last read that never came");
 });
 
 test("a page that keeps the browser busy while its expected value is read, and nothing else, ends sampled too seldom: never a verdict", async () => {
   // The pages of the final readings show the expected balance from the start, and keep the browser busy from
-  // 1300 ms after they load until past the end of the drawing time: the engine reads the same number before and
-  // after, and cannot read it in between.
+  // 2300 ms after they load until past the end of the drawing time of three seconds: the engine reads the same
+  // number before and after, and cannot read it in between. (The engine begins to sample when the page has come
+  // to rest, a few tenths of a second after it loads. Only one that began later than 2900 ms, a machine many
+  // times slower than usual, would have begun too late for this: then the reading would be not drawn in time.)
   const busyFrom = (shown: string) => {
     let opened = 0;
-    return (shop: Shop) => (++opened >= 2 ? drawn(shown, `addEventListener("load", () => setTimeout(() => ${busy(800)}, 1300))`)(shop) : plain(shop));
+    return (shop: Shop) => (++opened >= 2 ? drawn(shown, `addEventListener("load", () => setTimeout(() => ${busy(800)}, 2300))`)(shop) : plain(shop));
   };
-  const { record } = await check({ account: busyFrom("100") });
+  const { record } = await check({ account: busyFrom("100") }, second({ drawing: 3 }));
   unverified(record, "sampled-too-seldom");
   assert.equal(record.contradictionSeen, false, said(record));
   // The same page with another number than the expected one says what it said before: not drawn in time.
-  unverified((await check({ account: busyFrom("150") })).record, "not-drawn-in-time");
+  unverified((await check({ account: busyFrom("150") }, second({ drawing: 3 }))).record, "not-drawn-in-time");
 });
+
+test("a condition after a write whose reading was sampled too seldom is tried again while the settling time lasts, as one not drawn in time is", async () => {
+  // The first page that shows the count after the purchase shows the expected count throughout, and keeps the
+  // browser busy from 1300 ms after it loads until past the end of its drawing time of two seconds, as the pages
+  // above do: that try is sampled too seldom. The next try's page does not, and the condition is met then.
+  let after = 0;
+  const { record } = await check(
+    { account: (shop) => (shop.count === 1 && ++after === 1 ? `${plain(shop)}<script>addEventListener("load", () => setTimeout(() => ${busy(800)}, 1300))</script>` : plain(shop)) },
+    second({ settling: 4, steps: [see("count", "0"), see("balance", "0"), ...BUY, see("count", "1")] }),
+    { start: { balance: 0, count: 0 } },
+  );
+  assert.equal(record.outcome, "verified", said(record));
+  assert.equal(record.stepsDone, 5, said(record));
+});
+
+test("a reading in which any look found the element not displayed is never sampled too seldom, though that sample was taken again and read the expected number", async () => {
+  // As above, with the balance below the fold, so the engine scrolls to it at its first sample. Three tenths of
+  // a second after that scroll, the page scrolls back to the top. The engine's next look, which does not scroll,
+  // finds the balance out of view; scrolling to it then moves the view, so the sample is taken again, as every
+  // sample was once taken, and reads the expected number. Every sample read the expected number, and the reads
+  // were too far apart; but one look did not find the balance displayed, so the reading is not drawn in time.
+  let opened = 0;
+  const away = (shop: Shop) =>
+    ++opened >= 2
+      ? `<p data-testid="count">${shop.count}</p><div style="height:1500px"></div><p data-testid="balance">${shop.balance}</p><script>addEventListener("scroll", () => setTimeout(() => scrollTo(0, 0), 300), { once: true }); addEventListener("load", () => setTimeout(() => ${busy(800)}, 2300))</script>`
+      : plain(shop);
+  unverified((await check({ account: away }, second({ drawing: 3 }))).record, "not-drawn-in-time");
+});
+
+// ---- what the engine did at each look -------------------------------------------------
+//
+// Some tests below must know that the engine looked at the element without choosing its node again from its box
+// (at the place it kept from the sample before), and when: before or after the page made its change. While one
+// check is carried out, two methods of the browser library are wrapped, and do what they did: each look that
+// reaches the element's node (`DOM.describeNode`, once a look) is recorded, with whether the element's box was
+// asked for since the look before, and whether the page had set its own `changed` by then, asked of the page's
+// own world; and each world the engine makes in a page, the same.
+type Looked = { kind: "look" | "world"; box: boolean; changed: boolean };
+async function looking<T>(body: () => Promise<T>): Promise<{ result: T; looks: Looked[] }> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const sessions = Object.getPrototypeOf(await context.newCDPSession(page)) as { send: (this: CDPSession, method: string, params?: object) => Promise<unknown> };
+  const locators = Object.getPrototypeOf(page.locator("p")) as { boundingBox: (this: Locator, ...rest: unknown[]) => Promise<unknown> };
+  await context.close();
+  const { send } = sessions;
+  const { boundingBox } = locators;
+  const looks: Looked[] = [];
+  let box = false;
+  const changed = async (session: CDPSession) => ((await send.call(session, "Runtime.evaluate", { expression: "globalThis.changed === true", returnByValue: true }).catch(() => undefined)) as { result?: { value?: unknown } } | undefined)?.result?.value === true;
+  sessions.send = async function (method, params) {
+    if (method === "DOM.describeNode") looks.push({ kind: "look", box, changed: await changed(this) }), (box = false);
+    if (method === "Page.createIsolatedWorld") looks.push({ kind: "world", box: false, changed: await changed(this) });
+    return send.call(this, method, params);
+  };
+  locators.boundingBox = function (...rest) {
+    box = true;
+    return boundingBox.apply(this, rest);
+  };
+  try {
+    return { result: await body(), looks };
+  } finally {
+    sessions.send = send;
+    locators.boundingBox = boundingBox;
+  }
+}
+/** A look at the place kept from the sample before, after the page made its change; and one before. */
+const keptAfter = (looks: Looked[]) => looks.some((one) => one.kind === "look" && one.changed && !one.box);
+const keptBefore = (looks: Looked[]) => looks.some((one) => one.kind === "look" && !one.changed && !one.box);
 
 test("a sampled element that is no longer displayed at a later sample is not read there: covered, of no size, hidden, or out of view", async () => {
   // On the pages of the final readings, the balance is below the fold, so the engine scrolls to it at its first
-  // sample. A second after its page loads, well after that and a second before the end of the drawing time, the
-  // page does something to it, and it stays so. The balance shown is the expected one throughout: a sample that
-  // read it where it was not displayed would make the check verified.
+  // sample. Four tenths of a second after that scroll, so after the engine's first sample has begun however slow
+  // the machine, and well before the end of the drawing time, the page does something to it, and it stays so.
+  // The balance shown is the expected one throughout: a sample that read it where it was not displayed would make
+  // the check verified. Each case must have had a look at the place kept from the sample before, after the page
+  // made its change: what is asked here is asked of such a look.
   const below = (change: string) => {
     let opened = 0;
     return (shop: Shop) =>
       ++opened >= 2
-        ? `<p data-testid="count">${shop.count}</p><div style="height:1500px"></div><p data-testid="balance" id="b">${shop.balance}</p><script>const b = document.getElementById("b"); addEventListener("load", () => setTimeout(() => { ${change} }, 1000))</script>`
+        ? `<p data-testid="count">${shop.count}</p><div style="height:1500px"></div><p data-testid="balance" id="b">${shop.balance}</p><script>const b = document.getElementById("b"); addEventListener("scroll", () => setTimeout(() => { ${change}; globalThis.changed = true; }, 400), { once: true })</script>`
         : plain(shop);
   };
+  // Where scrolling to it does not move the view: the look found it not displayed, and that is the sample.
   for (const [what, change] of [
     ["covered", `const cover = document.createElement("div"); cover.style.cssText = "position:fixed;inset:0;background:white"; document.body.append(cover)`],
     ["of no size", `b.style.cssText = "height:0;overflow:hidden;margin:0"`],
     ["hidden", `b.style.visibility = "hidden"`],
     ["no longer laid out", `b.style.display = "none"`],
   ]) {
-    const { record } = await check({ account: below(change!) });
+    const { result: { record }, looks } = await looking(() => check({ account: below(change!) }));
     assert.equal(record.outcome, "unverified", `${what}: ${said(record)}`);
     assert.equal(record.reason, "element-not-displayed", `${what}: ${said(record)}`);
+    assert.ok(keptAfter(looks), `${what}: no look at the kept place after the change`);
   }
-  // Out of view, the page scrolled away from it or the element moved off the screen: a later sample finds it not
-  // displayed, and is taken again as the first was, scrolled to; as every sample was before the engine kept
-  // anything of a page between samples. The page shows another number once it is scrolled again, and that is
-  // what is read: nothing was read where it was not displayed.
+  // Out of view, the page scrolled away from it or the element moved off the screen: a later look finds it not
+  // displayed, and scrolling to it moves the view. Every sample once began with that scroll, so the sample is
+  // the look taken after it, as it was then. The page shows another number once it is scrolled again, and that
+  // is what is read: nothing was read where it was not displayed. (The outcome on the engine before it kept
+  // anything of a page between samples.)
   for (const [what, change] of [
     ["scrolled out of view", `scrollTo(0, 0); addEventListener("scroll", () => { if (scrollY > 0) b.textContent = "150"; })`],
     ["moved out of view", `b.style.cssText = "position:absolute;top:4000px"; addEventListener("scroll", () => { b.textContent = "150"; }, { once: true })`],
   ]) {
-    const { record } = await check({ account: below(change!) });
+    const { result: { record }, looks } = await looking(() => check({ account: below(change!) }));
     assert.deepEqual([record.outcome, record.observedValue], ["failed", "150"], `${what}: ${said(record)}`);
+    assert.ok(keptAfter(looks), `${what}: no look at the kept place after the change`);
   }
-  // Moved to another place in the document where it is still displayed: found there again, and read.
-  const elsewhere = await check({ account: below(`const holder = document.createElement("div"); b.before(holder); holder.append(b)`) });
-  assert.equal(elsewhere.record.outcome, "verified", said(elsewhere.record));
-  // And with nothing done to it, below the fold as it is: read.
-  const nothing = await check({ account: below(``) });
-  assert.equal(nothing.record.outcome, "verified", said(nothing.record));
+  // Moved to another place in the document where it is still displayed: not looked for at the place kept, but
+  // found again from its box, and read.
+  const elsewhere = await looking(() => check({ account: below(`const holder = document.createElement("div"); b.before(holder); holder.append(b)`) }));
+  assert.equal(elsewhere.result.record.outcome, "verified", said(elsewhere.result.record));
+  assert.ok(keptBefore(elsewhere.looks) && elsewhere.looks.some((one) => one.kind === "look" && one.changed && one.box), JSON.stringify(elsewhere.looks));
+  // And with nothing done to it, below the fold as it is: read, at the place kept.
+  const nothing = await looking(() => check({ account: below(``) }));
+  assert.equal(nothing.result.record.outcome, "verified", said(nothing.result.record));
+  assert.ok(keptBefore(nothing.looks));
+});
+
+test("an element in view that is hidden for a moment, again and again, is not displayed at a sample that finds it so: never a verdict", async () => {
+  // On the pages of the final readings and the hold, the balance stays where it is, in view, and shows the
+  // expected number throughout; but it is hidden (`visibility: hidden`) for 25 ms at a time, at random every 70
+  // to 130 ms: about a quarter of the time. A look that finds it hidden finds it not displayed, and scrolling to
+  // it does not move the view, so that is the sample: the reading is not clean. On the engine that scrolled and
+  // made everything anew at every sample, this page was unverified in eight runs of eight, and it may not be
+  // verified now. (Found by review: when a sample that found it hidden was always looked at again a moment
+  // later, this page came out verified in six runs of eight.) Over the readings and a hold of four seconds, a
+  // verdict would need some sixty looks all to fall where the balance is shown; a busy machine only makes looks
+  // slower and fewer clean.
+  let opened = 0;
+  const flickering = (shop: Shop) =>
+    ++opened >= 2
+      ? `<p data-testid="count">${shop.count}</p><p data-testid="balance" id="b">${shop.balance}</p><script>const b = document.getElementById("b"); const hide = () => { b.style.visibility = "hidden"; setTimeout(() => { b.style.visibility = "visible"; setTimeout(hide, 45 + Math.random() * 60); }, 25); }; addEventListener("load", () => setTimeout(hide, 50))</script>`
+      : plain(shop);
+  const { record } = await check({ account: flickering }, second({ settling: 4 }));
+  assert.equal(record.outcome, "unverified", said(record));
+  assert.equal("observedValue" in record, false, said(record));
+  assert.equal(record.contradictionSeen, false, said(record));
+});
+
+test("a page whose main frame navigates while it is sampled has its element found anew, in a world made anew", async () => {
+  // A second after it loads, the page replaces its own entry in the history with the address it is at, as
+  // frameworks do as they start: it is still the bound page, and the reading goes on. The engine lets go of the
+  // world it kept in the page and of the place it kept, and makes both again at the next sample.
+  let opened = 0;
+  const replacing = (shop: Shop) => (++opened >= 2 ? `${plain(shop)}<script>addEventListener("load", () => setTimeout(() => { history.replaceState(null, "", location.href); globalThis.changed = true; }, 1000))</script>` : plain(shop));
+  const { result: { record }, looks } = await looking(() => check({ account: replacing }));
+  assert.equal(record.outcome, "verified", said(record));
+  assert.ok(keptBefore(looks), "before it, a look at the place kept");
+  assert.ok(looks.some((one) => one.kind === "world" && one.changed), "a world made after the page navigated");
+  assert.ok(looks.some((one) => one.kind === "look" && one.changed && one.box), "a look after it that found the element from its box");
 });
 
 test("the engine's interval, moment and limit for one sample are constants, and the moment holds several samples", () => {

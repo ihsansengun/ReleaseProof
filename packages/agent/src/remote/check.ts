@@ -2193,10 +2193,12 @@ type Shown = { found: Locator; facts: Facts; bound?: Bound; asked: number; answe
 /**
  * Version 2: what the engine keeps of a page it samples a reading on, from one sample to the next, so that a sample
  * does no more than it must. Nothing it keeps stands in for anything a sample proves (see `displayed`).
- * - `scrolled`: the element has been scrolled to on this page. It is not scrolled to again.
+ * - `scrolled`: the element has been scrolled to on this page. A later sample scrolls to it only where its look
+ *   does not find the element displayed (see `sampleOf`).
  * - `session` and `world`: the debugging session, and the engine's world in the page with its document there. Made
  *   once, and made again, both, when the page's main frame navigates (`stale`) or the world is found gone.
- * - `place`: where in the document the locator's element was at the last sample that found it displayed.
+ * - `place`: where in the document the locator's element was at the last sample that found it displayed. Let go
+ *   when the page's main frame navigates, and at a sample whose scrolling moved the view.
  */
 type Reader = { scrolled: boolean; stale: boolean; session?: CDPSession; world?: { contextId: number; document: string }; place?: string; onNavigated: (frame: unknown) => void };
 const READERS = new WeakMap<Page, Reader>();
@@ -2247,6 +2249,36 @@ async function worldOf(page: Page, reader: Reader): Promise<{ cdp: CDPSession; c
 }
 
 /**
+ * Version 2, after a look of a sample that did not scroll and did not find the element displayed: scrolls to the
+ * element as every sample began before the reader was kept (counted first, as then: more than one is
+ * `element-not-single`), and says whether that moved the view, by where the browser puts the visual viewport in
+ * the document just before and just after. Where the element is not there to scroll to, cannot be scrolled to, or
+ * the browser cannot say where the view is, it did not: the look stands as what the sample found. (Where only a box
+ * inside the page scrolls, and not the view, the look stands too: that is the unverified way.)
+ */
+async function scrollMovedView(page: Page, locator: BoundLocator, reader: Reader): Promise<boolean> {
+  const found = find(page, locator);
+  const count = await found.count().catch(() => undefined);
+  if (count !== undefined && count > 1) throw new Stop("element-not-single");
+  if (count !== 1) return false;
+  try {
+    const { cdp } = await worldOf(page, reader);
+    const view = async () => {
+      const { cssVisualViewport } = await cdp.send("Page.getLayoutMetrics");
+      return [cssVisualViewport.pageX, cssVisualViewport.pageY];
+    };
+    const before = await view();
+    if (!(await found.scrollIntoViewIfNeeded({ timeout: 2_000 }).then(() => true, () => false))) return false;
+    const after = await view();
+    return [...before, ...after].every((at) => Number.isFinite(at)) && (before[0] !== after[0] || before[1] !== after[1]);
+  } catch {
+    // The browser could not answer: the reader's session and world are not trusted to be there for the next sample.
+    reader.stale = true;
+    return false;
+  }
+}
+
+/**
  * The one element a locator names, displayed: exactly one match in the main
  * document counting hidden ones; a box of non-zero size; visible, and not
  * made unseen by anything about it or its ancestors; in the viewport after
@@ -2259,14 +2291,15 @@ async function worldOf(page: Page, reader: Reader): Promise<{ cdp: CDPSession; c
  * between two questions.
  *
  * With a `reader` (a sample of a version 2 reading, on a page sampled again and again), the element is scrolled
- * to at the first sample only, and the session and world are the reader's. Where the locator's element is still
+ * to at the first sample only (a later sample may scroll to it after this, see `sampleOf`); and the session and
+ * world are the reader's. Where the locator's element is still
  * at the place the reader kept, it is not found again from its box: the browser library is not asked for the
  * box, nor the browser for what is at its centre. What proves it displayed is asked at every sample all the same,
  * of the element at that place: it has a box of non-zero size, is visible, its centre and every piece of its text
  * are in the viewport, and the browser's own hit test at its centre and at three places across every letter finds
  * it or its text (`FACTS_OF`, and `holds` below). An element scrolled out of view, covered, of no size, hidden or
- * moved since the sample before is not displayed so; and the sample is then taken again as the first one was, as
- * every sample was before the reader (see `sampleOf`).
+ * moved since the sample before is not displayed so. Whether the sample then looks once more, after scrolling to
+ * it, is `sampleOf`'s to say: only where that scrolling moves the view.
  */
 async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadline: number, wantText = false, keep = false, rest = true, reader?: Reader): Promise<Shown> {
   const found = find(page, locator);
@@ -2503,19 +2536,35 @@ const LOADED = new WeakMap<Page, number>();
  * One full reading under all the rules: one element, displayed, a place a value is shown, a number by the strict
  * grammar. With `rest`, the page is waited for to be at rest first, as version 1 reads; without, it is read as it is.
  */
-async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, rest: boolean, when?: { asked: number; answered: number }): Promise<string> {
+async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, rest: boolean, when?: { asked: number; answered: number; retaken?: true }): Promise<string> {
   // A sample of version 2 is one of many on its page: what the engine keeps of the page between them is its reader.
   const reader = rest ? undefined : readerOf(page);
-  // A sample that did less than the first (no scrolling, the element found at its kept place) and did not find it
-  // displayed is taken again as the first was taken: scrolled to, and found from its box. What a sample finds is
-  // then what it found before the reader was kept; only a sample that finds it displayed is spared the rest.
-  const lessened = reader !== undefined && (reader.scrolled || reader.place !== undefined);
-  const { facts, asked, answered } = await displayed(page, watch, reading.locator, deadline, true, false, rest, reader).catch((error: unknown) => {
-    if (reader === undefined || !lessened || !(error instanceof Stop) || error.reason !== "element-not-displayed") throw error;
-    reader.scrolled = false;
-    reader.place = undefined;
-    return displayed(page, watch, reading.locator, deadline, true, false, rest, reader);
-  });
+  const look = () => displayed(page, watch, reading.locator, deadline, true, false, rest, reader);
+  let shown: Shown;
+  if (reader === undefined || !reader.scrolled) shown = await look();
+  else {
+    // Before the reader, every sample began by scrolling to the element if that was needed, and then looked once.
+    // This look did not scroll. Where it finds the element displayed, that scroll would have been needed for
+    // nothing, and the look is the sample. Where it does not, the element is scrolled to now as it was then:
+    // if that does not move the view, it would not have moved it then either, and this look is the sample, not
+    // displayed. If it moves the view, this look was taken where that sample would not have looked: the one
+    // look that sample took, after its scroll, is taken now, and is the sample. Never more than one more.
+    try {
+      shown = await look();
+    } catch (error) {
+      if (!(error instanceof Stop) || error.reason !== "element-not-displayed" || !(await scrollMovedView(page, reading.locator, reader))) throw error;
+      // Taken again: its first look found the element not displayed (see `sampledTooSeldom`). The place is chosen
+      // anew from the element's box now, and again at the next sample.
+      if (when) when.retaken = true;
+      reader.place = undefined;
+      try {
+        shown = await look();
+      } finally {
+        reader.place = undefined;
+      }
+    }
+  }
+  const { facts, asked, answered } = shown;
   // When the text was read, for what counts the time between two reads of it.
   if (when) (when.asked = asked), (when.answered = answered);
   if (!facts.value) throw new Stop("element-not-a-value");
@@ -2569,7 +2618,7 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
     // A sample is more than the reading of the text (the element is found, and looked for under what covers it).
     // What counts between two reads is when the text itself was read: from just before it was asked for to just
     // after it was answered. A sample that found no number has no such instants, and counts as a whole.
-    const when = { asked: started, answered: Number.NaN };
+    const when: { asked: number; answered: number; retaken?: true } = { asked: started, answered: Number.NaN };
     try {
       value = await sampleOf(page, watch, origin, reading, deadline, false, when);
     } catch (stop) {
@@ -2585,7 +2634,7 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
       if (lookedAway(looked, read, CHECK_LIMITS.slowMs)) throw new Differs("page-not-at-rest");
       looked = begun;
     } else {
-      samples.push(value === undefined ? { begun, read } : { begun, read, value });
+      samples.push({ begun, read, ...(value === undefined ? {} : { value }), ...(when.retaken ? { retaken: true as const } : {}) });
     }
     if (started >= end) break;
     // The next at the interval, and the one that would begin just short of the end at the end.
@@ -2600,8 +2649,8 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   // that had not stayed, the page did not draw in time. (A sample in which the browser gave an error, or did not
   // place the element within two seconds, is itself reported as an element that is not displayed: under load that
   // reason can stand for an engine that could not keep reading. It is unverified either way.) Where every sample
-  // found the expected number, from early enough, and only the engine's reads were too far apart or too late, the
-  // reading says that instead.
+  // found the expected number, from early enough, no look found the element not displayed, and only the engine's
+  // reads were too far apart or too late, the reading says that instead.
   if (value === undefined) throw new Stop(lastFound ?? (sampledTooSeldom(samples, began ?? Number.NaN, end, want, CHECK_LIMITS.stableMs, CHECK_LIMITS.slowMs) ? "sampled-too-seldom" : "not-drawn-in-time"));
   if (lastRead) lastRead.begun = samples[samples.length - 1]!.begun;
   return value;
@@ -2617,9 +2666,11 @@ export function lookedAway(previousBegun: number, read: number, gapMs: number): 
 
 /**
  * One sample of a value: the instants just before and just after its text was read, and the number it found; or,
- * if it found no number, when the sample began and was over.
+ * if it found no number, when the sample began and was over. `retaken`: the sample's first look, which did not
+ * scroll, did not find the element displayed, and scrolling to it then moved the view, so the sample is the look
+ * taken after that scroll (see `sampleOf`).
  */
-export type DrawnSample = { readonly begun: number; readonly read: number; readonly value?: string };
+export type DrawnSample = { readonly begun: number; readonly read: number; readonly value?: string; readonly retaken?: true };
 
 /**
  * Version 2: the number a run of samples ends on, if it was the number at every read the engine made over the
@@ -2659,11 +2710,15 @@ export function stayedNumber(samples: readonly DrawnSample[], end: number, momen
  * and that number is `want`, the one expected; and the first sample began (`began`) early enough that a sample
  * taken every `CHECK_LIMITS.sampleMs` from then, each in no time at all, would have met the rule: no later than
  * `gapMs` into the moment before `end`. What fails then is a stretch between two reads, a read that took too long,
- * or a last read that began too late. A sample that found another number, or none, or a first sample that began
- * too late (the page came to rest late), is not this. With no `want`, never.
+ * or a last read that began too late. A sample that found another number, or none (the element missing, not
+ * displayed, or not a number), or one whose first look found the element not displayed though it was then taken
+ * again (`retaken`), or a first sample that began too late (the page came to rest late), is not this: wherever any
+ * look in the reading found the element not displayed, the engine's own pace is not all that failed. With no
+ * `want`, or a time that is no time (`began`, or when any sample began or was read), never.
  */
 export function sampledTooSeldom(samples: readonly DrawnSample[], began: number, end: number, want: string | undefined, momentMs: number, gapMs: number): boolean {
-  if (want === undefined || samples.length === 0 || !samples.every((sample) => sample.value === want)) return false;
+  if (want === undefined || samples.length === 0 || !samples.every((sample) => sample.value === want && sample.retaken !== true)) return false;
+  if (!Number.isFinite(began) || !samples.every((sample) => Number.isFinite(sample.begun) && Number.isFinite(sample.read))) return false;
   if (!(began <= end - momentMs + gapMs)) return false;
   return stayedNumber(samples, end, momentMs, gapMs) === undefined;
 }

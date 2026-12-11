@@ -1845,6 +1845,12 @@ test("a journey's final readings settled: the last two scheduled both found a va
   assert.equal(readingsSettled(journeyRecord("not-drawn-in-time", [at(1, "0"), at(2, "100"), at(3, "100")]), 3, false), false);
   assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "not-drawn-in-time"), at(3, "100"), at(4, "100")]), 4, false), false);
   assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "100"), at(2, "100"), at(3, "100"), at(4, "100"), wrong(5, "not-drawn-in-time")]), 3, true), false);
+  // Sampled too seldom, the same: as the record's reason, at an earlier reading behind two equal values, or at the hold.
+  assert.equal(readingsSettled(journeyRecord("sampled-too-seldom", [at(1, "0"), at(2, "100"), at(3, "100")]), 3, false), false);
+  assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "sampled-too-seldom"), at(3, "100"), at(4, "100")]), 4, false), false);
+  assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "100"), at(2, "100"), at(3, "100"), at(4, "100"), wrong(5, "sampled-too-seldom")]), 3, true), false);
+  // (And with another reason that says nothing of the drawing time in its place, the same readings are settled.)
+  assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "element-missing"), at(3, "100"), at(4, "100")]), 4, false), true);
 });
 
 test("no check leaves a browser context open", () => {

@@ -28,13 +28,17 @@ time. Sampling shows what was read at particular moments; it does not show
 that the number was displayed without interruption between them. A reading
 that is not clean is `not-drawn-in-time`, or, where its last sample found no
 number, what that sample found; or `sampled-too-seldom`, where every sample
-found the element displayed and the expected number and only the engine's
-reads were too far apart or too late (a busy machine, or a page that keeps
-the browser busy). On a page that is sampled, the element is scrolled to
-at the first sample, and a later sample scrolls to it again only if it does
-not find it displayed (the page scrolled or moved it out of view, say): it
-is then taken again as the first one was. Every sample still asks
-everything below that says the element is displayed.
+found the element displayed and the expected number, no look found it not
+displayed, and only the engine's reads were too far apart or too late (a
+busy machine, or a page that keeps the browser busy). On a page that is
+sampled, the element is scrolled to at the first sample, not at every one
+(approved by the owner on 11 December 2026), and each sample is still one
+look: a look that finds the element displayed is the sample, and one that
+does not is followed by the scroll every sample once began with. If that
+scroll does not move the view, the look is the sample, not displayed; if it
+does (the page scrolled or moved the element out of view, say), the sample
+is the one look taken after it, as every sample was taken before. Every
+look still asks everything below that says the element is displayed.
 
 A binding of version 2 with `after` (a "read": a check carried out only
 after an approved journey, in the browser that journey ran in) is carried
