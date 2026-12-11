@@ -35,6 +35,13 @@ export type PipelineOptions = {
   app?: AppAccess;
   /** Re-run scenarios that ended without a trustworthy verdict on the escalation model. */
   escalation?: boolean;
+  /**
+   * How open questions about the requirements are handled. "ask" (the default): a scenario whose outcome depends on
+   * one is blocked until someone answers it. "assume": for a run nobody attends, each question is given a stated
+   * working assumption, scenarios go on under it, and only a question that needs the requirement owner blocks
+   * anything. Either way an expected value comes from the approved requirements alone, never from the application.
+   */
+  questions?: "ask" | "assume";
 };
 
 /**
@@ -204,6 +211,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   const timings: RunReport["timings"] = [];
   const timed = stageTimer(budget, timings);
   const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
+  const assume = options.questions === "assume";
   // Every scenario the run carries out, first attempts and repeats alike, is held to what the manifest says its
   // browser may do: the writes it may send, whether its page stays on the application, what it may load from elsewhere.
   const carryOut = (scenario: Scenario, dir: string, mode: RunOptions["mode"]) =>
@@ -224,6 +232,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     },
     driver: driver.label,
     executionMode: driver.live ? "autonomous" : "recorded",
+    questions: options.questions ?? "ask",
     browserPolicy: manifestPolicy(manifest),
     context: { docs: [], changedFiles: [], omitted: [] },
     analysis: { featureSummary: "", requirements: [], ambiguities: [], risks: [] },
@@ -260,13 +269,13 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     const appMap = await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery")));
     await save("appmap.json", appMap);
 
-    const analysed = await timed("analyse", () => analyse(context, appMap, manifest, driver));
+    const analysed = await timed("analyse", () => analyse(context, appMap, manifest, driver, { assume }));
     report.analysis = analysed.analysis;
     report.analysisNotes = analysed.notes;
     await save("analysis.json", analysed);
 
     report.plan = await timed("plan", () =>
-      makePlan(context, report.analysis, appMap, manifest, driver, options.maxScenarios),
+      makePlan(context, report.analysis, appMap, manifest, driver, options.maxScenarios, { assume }),
     );
     await save("plan.json", report.plan);
     runnable = report.plan.scenarios.filter((s) => s.status === "runnable").map((s) => s.scenario);

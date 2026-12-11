@@ -129,7 +129,15 @@ export function renderRunReport(run: RunReport): string {
 
   lines.push("## Clarification requests", "");
   if (run.analysis.ambiguities.length + run.plan.clarifications.length === 0) lines.push("None.", "");
-  for (const q of run.analysis.ambiguities) lines.push(`- **${q.id}** ${q.question}`, `  - ${q.why}`);
+  for (const q of run.analysis.ambiguities) {
+    lines.push(`- **${q.id}** ${q.question}`, `  - ${q.why}`);
+    if (run.questions !== "assume") continue;
+    lines.push(
+      q.needsAnswer || !q.assumption?.trim()
+        ? "  - Needs an answer from the requirement owner. No working assumption was made."
+        : `  - Working assumption, not confirmed by the requirement owner: ${q.assumption.trim()}`,
+    );
+  }
   for (const q of run.plan.clarifications) lines.push(`- (from planning ${q.scenarioId}) ${q.question}`);
   lines.push("");
 

@@ -48,6 +48,20 @@ Risks:
 
 Use short ids: R1, R2… for requirements, Q1… for ambiguities, K1… for risks.`;
 
+/** The line of INSTRUCTIONS a run that assumes replaces, and what replaces it. */
+const ASK_RULE = "- Do not resolve an ambiguity yourself, however obvious the answer seems.";
+const ASSUME_RULES = `- Nobody can answer a question before this run ends. Raise every ambiguity all the same, and give each one:
+  - "assumption": the reading of the approved sources the run goes on with, in one sentence: the plainest reading of their own words. An assumption may settle what a word of the sources refers to, or where and when a value is read. It never states an expected value the sources do not state, and it is never taken from what the application does or shows: the application is what is being tested, and its behaviour is not evidence of what is intended.
+  - "needsAnswer": true when no reading is plainly the better one: two readings are about equally plausible and predict different outcomes, or the sources leave the rule out altogether. Otherwise false. The report shows every assumption beside the results that rest on it, and every question whose needsAnswer is true to the requirement owner.
+- Do not raise an ambiguity about where something is in the application: which page, link or menu leads to it. The executor explores the application and finds it; that is not a question for the requirement owner.`;
+
+/** The analyst's instructions: a run that assumes states working assumptions where one that asks only asks. */
+export function analystInstructions(assume: boolean): string {
+  if (!assume) return INSTRUCTIONS;
+  if (!INSTRUCTIONS.includes(ASK_RULE)) throw new Error("The analyst's instructions no longer contain the rule a run that assumes replaces.");
+  return INSTRUCTIONS.replace(ASK_RULE, ASSUME_RULES);
+}
+
 /**
  * Decides, in code, what every requirement the model returned is worth.
  *
@@ -257,6 +271,8 @@ export async function analyse(
   appMap: AppMap,
   manifest: Manifest,
   driver: Driver,
+  /** Open questions get stated working assumptions, and only those that need an answer block anything (`--questions assume`). */
+  options: { assume?: boolean } = {},
 ): Promise<{ analysis: Analysis; notes: string[] }> {
   const input = [
     "=== APPROVED SOURCES ===",
@@ -268,7 +284,7 @@ export async function analyse(
     renderEnvironment(manifest),
     renderAppMap(appMap),
   ].join("\n\n");
-  const raw = await driver.task({ name: "analyse", instructions: INSTRUCTIONS, input, schema: AnalysisDraft });
+  const raw = await driver.task({ name: "analyse", instructions: analystInstructions(options.assume === true), input, schema: AnalysisDraft });
   const { analysis, notes, conflicts: found } = attribute(raw, context.sources, { locateUnnamed: !driver.live });
   const conflicts = findConflicts(analysis.requirements, context.sources, context.docChanges, context.headDocs);
   for (const c of found) conflicts.push({ ...c, id: `C${conflicts.length + 1}` });

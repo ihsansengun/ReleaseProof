@@ -16,6 +16,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <strong>Northwind Goods</strong>
           <nav style={{ display: "flex", gap: "1rem" }}>
             <Link href="/">Products</Link>
+            <Link href="/rewards">Rewards</Link>
             <Link href="/cart">Cart</Link>
             <Link href="/account">Account</Link>
           </nav>

@@ -1,6 +1,7 @@
 import { evaluateFormula, formulaVariables } from "./formula.ts";
 import { poolSize, selectScenarios } from "./select.ts";
 import type { Analysis, Assertion, Manifest, Observation, Plan, PlanDraft, PlannedScenario } from "./schema.ts";
+import { isNewAccount } from "./test-accounts.ts";
 
 /** Blocked scenarios are not executed, so the allowance for them is generous. */
 const MAX_BLOCKED = 20;
@@ -17,7 +18,8 @@ export function validatePlan(
   maxScenarios: number,
   /** `declared`: formulas may only use observations the plan declares. Set for a live model; off for plans recorded before that rule. */
   /** `quoted`: an expected value must itself be stated by the approved text it cites. Set where the plan is not the engine's own. */
-  options: { declared?: boolean; quoted?: boolean } = {},
+  /** `assume`: open questions carry working assumptions; a runnable scenario may rest on one, never on one that needs an answer. */
+  options: { declared?: boolean; quoted?: boolean; assume?: boolean } = {},
 ): { plan: Plan; problems: string[] } {
   const problems: string[] = [];
   const trimmed: string[] = [];
@@ -62,7 +64,7 @@ export function validatePlan(
 
     const fixtures: Record<string, string> = {};
     for (const f of d.fixtures) {
-      if (!manifest.fixtures[f.type] && !manifest.accounts[f.type]) {
+      if (!manifest.fixtures[f.type] && !manifest.accounts[f.type] && !isNewAccount(f.type, manifest.testAccounts)) {
         problems.push(`Scenario ${d.id} needs a "${f.type}" fixture, which this environment does not declare.`);
         block(`Needs test data of type "${f.type}", which the environment cannot prepare.`);
       } else if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(f.alias) || fixtures[f.alias]) {
@@ -262,6 +264,15 @@ export function validatePlan(
           ? "The approved requirements this scenario rests on contradict each other; a requirement owner must say which holds."
           : "No approved requirement states the expected outcome of this scenario.",
       );
+    }
+    // In a run that assumes, a scenario may go on under the working assumption of an open question, but not past one
+    // that needs the requirement owner's answer: code holds that, whatever the plan says about the scenario.
+    if (options.assume && status === "runnable") {
+      const unanswerable = d.ambiguityIds.filter((id) => analysis.ambiguities.some((a) => a.id === id && (a.needsAnswer || !a.assumption?.trim())));
+      if (unanswerable.length > 0) {
+        problems.push(`Scenario ${d.id} is runnable but rests on ${unanswerable.join(", ")}, which needs the requirement owner's answer; it is blocked.`);
+        block(`It depends on ${unanswerable.join(", ")}, which needs an answer before it can be tested.`);
+      }
     }
     if (status === "blocked" && !blockedReason) blockedReason = "The plan gave no reason.";
 

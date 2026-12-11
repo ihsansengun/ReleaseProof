@@ -3,6 +3,7 @@ import path from "node:path";
 import { verifyApprovals, type PullRequestComment } from "../approval.ts";
 import type { AppMap, Doc, Manifest, PullRequest, RunContext, Ticket } from "../schema.ts";
 import { applyApprovals, buildSources, NO_AUTHORITY, type Authority, type TicketProvenance } from "../sources.ts";
+import { NEW_ACCOUNT, NEW_ACCOUNT_DESCRIPTION } from "../test-accounts.ts";
 
 const DOC_BUDGET = 60_000;
 const DIFF_BUDGET = 80_000;
@@ -186,12 +187,13 @@ export function renderEnvironment(manifest: Manifest): string {
   const accounts = Object.entries(manifest.accounts)
     .map(([type, a]) => `- ${type}: ${a.description} (an account that already exists; request it like a fixture, with this name as its type)`)
     .join("\n");
+  const madeUp = manifest.testAccounts === "sign-up" ? `- ${NEW_ACCOUNT}: ${NEW_ACCOUNT_DESCRIPTION}` : "";
   const instances =
     manifest.start?.instances === "per-scenario"
       ? "Every scenario runs against its own freshly started application: nothing one scenario creates exists in another, and anything a scenario needs beyond the accounts above must be created within it."
       : "All scenarios share one running application.";
   return [
-    section("TEST DATA FIXTURES AVAILABLE", [fixtures, accounts].filter(Boolean).join("\n") || "(none)"),
+    section("TEST DATA FIXTURES AVAILABLE", [fixtures, accounts, madeUp].filter(Boolean).join("\n") || "(none)"),
     section("APPLICATION STATE", instances),
     section("EXTERNAL SYSTEMS", JSON.stringify(manifest.integrations, null, 2)),
   ].join("\n\n");
