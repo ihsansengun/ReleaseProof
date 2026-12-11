@@ -499,6 +499,30 @@ counted there as failed on the way. That is no longer so: the checkpoint does no
 whose browser went away before any answer, as "A request the browser gives up before any answer" above sets
 out, so such a read is passed over as any other given-up read is.)
 
+**A request still under way when the engine closes its page (part c2b, approved by the owner on 11 December
+2026).** The browser library tells nothing more of a request that is still under way when its page is closed:
+neither that it finished nor that it failed (measured: a read of the page's own, held open by the application,
+was never told of again in thirty runs of thirty). The engine kept such a request in flight to the end of the
+check, the next wait for rest waited for it in vain for the whole of `CHECK_LIMITS.restMs`, and the check ended
+`page-not-at-rest`. The synthetic shop loads ahead after a write about three tenths of a second after it (from
+269 to 313 ms in forty runs), which is the engine's quiet time; so on a slow machine a page was now and then
+closed with those reads under way, and the check said nothing for it. Now, once the engine has closed a page,
+it takes every request of that page still in flight out of its count and accounts for it there and then:
+
+- a read the page asked for by its own script (GET or HEAD, as the rule above tells one) counts as a read given
+  up, in the same field and with the same consequence: the check can be verified with it, never failed;
+- anything else still under way makes the check say nothing (`request-open-at-close`): a write, whether or not
+  the binding lists it as background, a page or a part of one, a request to another host. What became of it is
+  not known, and a write is never passed over.
+
+What reached the application is counted at the checkpoint as before, and the counts are held against what the
+engine saw as before: this changes neither, nor the engine's quiet time or any other time. Outside this part,
+a request still under way when the engine closes its page leaves the check `page-not-at-rest`, as it did, and
+now without the wait. And where a check is carried out after a journey, a request still under way when the
+journey's closing checks close its page (`closeEveryPage`), a read included, leaves the browser not known to be at
+rest, as it did when such a request stayed in flight: the check after the journey is `journey-state-unknown`
+(docs/design/READ-AFTER-JOURNEY.md, c, item 2). The journey's own record is as above.
+
 **Which request is the pressed element's own: not built here.** An act that is to cause a write is told, as
 before, by method and address, by there being exactly one write while the act is under way, and by the
 runner's rules about which document sent it. Two versions of a further rule were built and withdrawn: reading

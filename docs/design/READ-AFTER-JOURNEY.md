@@ -216,9 +216,11 @@ these hold, asked in this order:
    not if one fails, if they run out of time, if the journey was given up, or if its record says one of the reasons
    that the browser is not known to be at rest (`NOT_LEFT_AT_REST`: `time-ran-out`, `engine-error`,
    `page-not-at-rest`, `uncounted-write`, `request-failed`, `error-answer`, `page-error`, `redirect-to-other-host`,
-   `leave-script-suppressed`), as its reason or as the problem of any of its final readings. (A record's reason is
+   `leave-script-suppressed`, `request-open-at-close`), as its reason or as the problem of any of its final readings. (A record's reason is
    only the first that stopped it; a page found not at rest at a later reading is not hidden behind an element
-   missing at an earlier one.)
+   missing at an earlier one.) Nor is it at rest if the closing checks closed a page with a request of its still
+   under way, a read of its own included (`Watch.underWayAtClosing`): the browser library tells nothing more of
+   such a request, and what became of it is not known when the check begins (NETWORK-CHECKPOINT.md, part c2b).
 3. **The journey's own final readings settled, whatever their value.** Of the journey's scheduled final readings
    (step 4 of `carryOutCheck`: the first `settling.readings` entries of its `finalReadings`, the last not before the
    approved settling time after its last write), the last two both found a value, and the same value; and the
@@ -258,7 +260,7 @@ journey. The approver's text says this in its own words.
 | No record (the run's time was over, the run threw, the set was not the run's) | Not carried out (`not-carried-out`, as today) |
 | `browser-not-had` | `browser-not-had`: nothing was asked of the application |
 | Fewer steps done than it has, whatever the reason (`condition-not-met`, `write-not-as-expected`, `setup-failed`, a journey given up part way, and every other reason that stops a step) | `journey-not-completed` |
-| Every step done, and 2 does not hold: given up; `time-ran-out`; `engine-error`; `page-not-at-rest`, `uncounted-write`, `request-failed`, `error-answer`, `page-error`, `redirect-to-other-host`, `leave-script-suppressed`; any reason with something still open, in flight or wrong; or the closing checks out of time | `journey-state-unknown` |
+| Every step done, and 2 does not hold: given up; `time-ran-out`; `engine-error`; `page-not-at-rest`, `uncounted-write`, `request-failed`, `error-answer`, `page-error`, `redirect-to-other-host`, `leave-script-suppressed`, `request-open-at-close`; any reason with something still open, in flight or wrong; or the closing checks out of time | `journey-state-unknown` |
 | Every step done, at rest, but 3 does not hold: either of the last two scheduled readings found no value, the two differ, or `not-drawn-in-time` | `journey-state-unknown` |
 | Every step done, at rest, settled, but the counts did not rest or `notAccounted` finds something | `journey-state-unknown` |
 | All of 1 to 4 hold, 5 does not | `typed-value-is-expected`, or `journey-state-unknown` where the values could not all be held |

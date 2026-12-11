@@ -13,7 +13,7 @@ import { chromium, type Browser } from "playwright";
 import { Binding } from "../src/remote/binding.ts";
 import { afterJourneySetProblems, BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
 import { OBSERVED_VALUE_LENGTH } from "../src/remote/approved-verdict.ts";
-import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readingsSettled, readStrictNumber, recordLeftAtRest, UNVERIFIED_REASONS, type CheckRecord, type FinalReading, type UnverifiedReason } from "../src/remote/check.ts";
+import { CHECK_LIMITS, carryOutCheck, checkProblems, criteriaProblems, expectedInUnit, fixtureKey, readingsSettled, readStrictNumber, recordLeftAtRest, UNVERIFIED_REASONS, type CheckOptions, type CheckRecord, type FinalReading, type UnverifiedReason } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 import { notQuoted, quotedNumbers } from "../src/validate.ts";
 import { pairOf, sealed } from "./read-after-journey-pair.ts";
@@ -163,10 +163,10 @@ after(async () => {
 });
 
 let runs = 0;
-async function check(routes: Routes, bound: BindingV2 = binding(), options: { limitMs?: number; runId?: string } = {}): Promise<{ record: CheckRecord; ledger: Ledger; baseUrl: string; tookMs: number }> {
+async function check(routes: Routes, bound: BindingV2 = binding(), options: { limitMs?: number; runId?: string; released?: CheckOptions["released"] } = {}): Promise<{ record: CheckRecord; ledger: Ledger; baseUrl: string; tookMs: number }> {
   const { baseUrl, server, ledger } = await app(routes);
   try {
-    const { record, tookMs } = await carryTimed({ browser, baseUrl, runId: options.runId ?? `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`, binding: bound, ...(options.limitMs === undefined ? {} : { limitMs: options.limitMs }) });
+    const { record, tookMs } = await carryTimed({ browser, baseUrl, runId: options.runId ?? `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`, binding: bound, ...(options.limitMs === undefined ? {} : { limitMs: options.limitMs }), ...(options.released === undefined ? {} : { released: options.released }) });
     return { record, ledger, baseUrl, tookMs };
   } finally {
     server.closeAllConnections();
@@ -1304,6 +1304,55 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     }
   });
 
+  // ---- a request still under way when the engine closes its page ----
+
+  /**
+   * Tickets as a stand-in gives them, in an ordinary browser: each request the engine lets go bears the header,
+   * which the application here does not read. Enough for the engine to leave its pages as a person leaves them.
+   */
+  const standIn: NonNullable<CheckOptions["released"]> = { header: "x-test-released", mark: () => "m".repeat(64), followed: () => {} };
+  /**
+   * The first page of the check, the account as it stands before the purchase, with its numbers below the fold:
+   * the engine scrolls to them as it reads them, and the page, hearing that, sends `request` and is never
+   * answered. So what is sent is sent while the engine reads, after the page came to rest and before it is closed,
+   * however fast or slow the machine is, and it is still under way when the engine closes the page.
+   */
+  const sendsAsRead = (request: string): Route => {
+    let opened = 0;
+    return (ledger) =>
+      ++opened === 1
+        ? html(`<div style="height:2000px"></div><p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p><script>addEventListener("scroll", () => fetch(${JSON.stringify(request.split(" ")[1])}, { method: ${JSON.stringify(request.split(" ")[0])} }).catch(() => {}), { once: true })</script>`)
+        : account(ledger);
+  };
+
+  test("a read of the page's own still under way when the engine closes the page is a read given up: the check is not held up by it", async () => {
+    const holds: Routes = { "GET /account": sendsAsRead("GET /held"), "GET /held": () => "hang" };
+    // Behind tickets: verified, and the record says the read was given up. (The browser library never tells of a
+    // request still under way when its page is closed: before it was accounted for at the closing, it was waited
+    // for at the next page, in vain, for the whole of `restMs`, and the check ended `page-not-at-rest`.)
+    const behind = await check(holds, binding(), { released: standIn });
+    assert.ok(behind.ledger.requests.includes("GET /held"), "the application was asked");
+    assert.deepEqual([behind.record.outcome, behind.record.readsGivenUp], ["verified", 1], JSON.stringify(behind.record));
+    // With the same consequence as any read given up: final readings that contradict the expected value do not
+    // make the check failed.
+    const short: Routes = { ...holds, "GET /account": sendsAsRead("GET /held"), "POST /purchase": (ledger) => ((ledger.balance += 50), (ledger.count += 1), json({ ok: true })) };
+    const contradicted = await check(short, binding(), { released: standIn });
+    assert.deepEqual([contradicted.record.outcome, contradicted.record.reason, contradicted.record.contradictionSeen], ["unverified", "read-given-up", true], JSON.stringify(contradicted.record));
+    // Without tickets the rule is as it was: a page closed with a request of its own under way was not at rest.
+    unverified((await check({ ...holds, "GET /account": sendsAsRead("GET /held") })).record, "page-not-at-rest");
+  });
+
+  test("a write still under way when the engine closes its page is never passed over: no verdict, whatever the binding lists", async () => {
+    // A write the approver listed as sent by the application itself, sent as the engine reads, never answered.
+    const pings = (): Routes => ({ "GET /account": sendsAsRead("POST /ping"), "POST /ping": () => "hang" });
+    const listed = binding({ background: [{ method: "POST", path: "/ping" }] });
+    const behind = await check(pings(), listed, { released: standIn });
+    assert.ok(behind.ledger.requests.includes("POST /ping"), "the application was asked");
+    unverified(behind.record, "request-open-at-close");
+    // A page closed by the engine with a write of its own under way, without tickets: not at rest, as before.
+    unverified((await check(pings(), listed)).record, "page-not-at-rest");
+  });
+
   test("a write is the page's own by what the browser says of it, not by when it was heard of", async () => {
     const buys = (onclick: string, extra = ""): Routes => ({ "GET /buy": () => html(`<button onclick="${onclick}">Buy</button>${extra}`) });
     const post = `fetch('/purchase', { method: 'POST' })`;
@@ -1802,7 +1851,7 @@ const journeyRecord = (reason: UnverifiedReason | undefined, finalReadings: Fina
 const at = (afterMs: number, value: string): FinalReading => ({ afterMs, value });
 const wrong = (afterMs: number, problem: UnverifiedReason): FinalReading => ({ afterMs, problem });
 /** The reasons that say the browser a journey left is not known to be at rest (READ-AFTER-JOURNEY.md, the table of c). */
-const NOT_AT_REST: readonly UnverifiedReason[] = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed"];
+const NOT_AT_REST: readonly UnverifiedReason[] = ["time-ran-out", "engine-error", "page-not-at-rest", "uncounted-write", "request-failed", "error-answer", "page-error", "redirect-to-other-host", "leave-script-suppressed", "request-open-at-close"];
 
 test("a journey's record leaves its browser not known to be at rest by exactly these reasons, as its own reason or at any final reading", () => {
   assert.equal(recordLeftAtRest(journeyRecord(undefined, [at(1, "0"), at(2, "100"), at(3, "100")])), true);

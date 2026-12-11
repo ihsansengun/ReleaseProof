@@ -282,6 +282,25 @@ be a general way to ignore application activity that may matter. It has to
 be explicitly approved, narrowly scoped, and fail closed whenever ignoring
 the activity could invalidate the check. No such setting exists yet.
 
+**What is still under way when a page is closed.** The browser library
+tells nothing more of a request that is still under way when its page is
+closed: neither that it finished nor that it failed. So once the engine has
+closed a page, it takes each request of that page still in flight out of
+its count and accounts for it there and then (`Watch.left`), instead of
+waiting for it, in vain, at the next wait for rest. Without tickets, any
+such request leaves the check `page-not-at-rest`, as before. Behind tickets
+(docs/design/NETWORK-CHECKPOINT.md, part c2b), a read the page asked for by
+its own script counts as a read given up, with the same consequence as any
+other: the check can be verified with it, never failed. Anything else still
+under way (a write, whether or not the binding lists it as background; a
+page or a part of one; a request to another host) makes the check say
+nothing (`request-open-at-close`). One thing is kept as it was: where a
+check is carried out after a journey, a request still under way when the
+journey's closing checks close its page (`closeEveryPage`), a read
+included, leaves its browser not known to be at rest, and the check after
+it is `journey-state-unknown`, as when such a request stayed in flight. No
+time of the engine's is changed by this.
+
 ## A check carried out after an approved journey
 
 Since stage 2 of [design/READ-AFTER-JOURNEY.md](design/READ-AFTER-JOURNEY.md)
@@ -307,7 +326,8 @@ journey expected or whether it saw it.
 2. The browser it left is known to be at rest: not given up, its record not
    `time-ran-out`, `engine-error`, `page-not-at-rest`, `uncounted-write`,
    `request-failed`, `error-answer`, `page-error`,
-   `redirect-to-other-host` or `leave-script-suppressed`; and the closing
+   `redirect-to-other-host`, `leave-script-suppressed` or
+   `request-open-at-close`; and the closing
    checks (every page closed as the engine closes its own, until none is
    left, everything sent accounted for, a round trip to the browser,
    nothing in flight, nothing gone wrong, no leave script kept from

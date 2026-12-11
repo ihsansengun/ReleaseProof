@@ -619,6 +619,53 @@ describe("a check in the browser that can reach nothing but the target", { skip:
     });
   }
 
+  test("a request still under way when the engine closes its page is accounted for there: a read is given up and counted at the checkpoint as forwarded, and a write makes the check say nothing", async () => {
+    // The first page of the check has its numbers below the fold: the engine scrolls to them as it reads them, and
+    // the page, hearing that, sends `send`, which the application holds open for good. It is sent after the page
+    // came to rest, and it is still under way when the engine closes the page. The browser library never tells
+    // of it again.
+    const holding = (send: string) => {
+      let opened = 0;
+      return app({
+        more: (key, _request, response, ledger) => {
+          if (key === `GET /${TOKEN}/account` && ++opened === 1) {
+            response.writeHead(200, { "content-type": "text/html" }).end(`<html><body style="margin:0"><div style="height:2000px"></div><p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p><script>addEventListener("scroll", () => { ${send} }, { once: true })</script></body></html>`);
+            return true;
+          }
+          // Never answered.
+          return key.endsWith(`/${TOKEN}/held`);
+        },
+      });
+    };
+    {
+      const { baseUrl, server, ledger } = await holding(`fetch('/${TOKEN}/held').catch(() => {})`);
+      try {
+        const record = await carry(baseUrl);
+        assert.ok(ledger.requests.includes(`GET /${TOKEN}/held`), "the application was asked");
+        assert.deepEqual([record.outcome, record.readsGivenUp], ["verified", 1], JSON.stringify(record));
+        // What reached the application is counted at the checkpoint as before: forwarded, and nothing the engine did not see.
+        assert.deepEqual(butOrdinary(record.network!), NONE);
+        assert.ok(record.network!.forwarded <= record.requestsSeen, JSON.stringify(record));
+        holdsNothingOfARequest(record, baseUrl);
+      } finally {
+        await close(server);
+      }
+    }
+    {
+      // A write the approver listed as sent by the application itself: it is let go, reaches the application, and
+      // what became of it there is not known. Never passed over.
+      const { baseUrl, server, ledger } = await holding(`fetch('/${TOKEN}/held', { method: 'POST', body: 'x' }).catch(() => {})`);
+      try {
+        const record = await carry(baseUrl, { background: [{ method: "POST", path: `/${TOKEN}/held` }] });
+        assert.ok(ledger.requests.includes(`POST /${TOKEN}/held`), "the application was asked");
+        assert.deepEqual([record.outcome, record.reason, record.observedValue], ["unverified", "request-open-at-close", undefined], JSON.stringify(record));
+        holdsNothingOfARequest(record, baseUrl);
+      } finally {
+        await close(server);
+      }
+    }
+  });
+
   // ---- over https: the three parts together ----
 
   test("over https it is carried out and verified: the browser speaks to the checkpoint, and the checkpoint verifies the application", async () => {
