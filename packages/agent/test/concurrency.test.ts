@@ -175,7 +175,7 @@ test("the image is built by trusted code from the commit GitHub reports, in a jo
 });
 
 test("every third-party action is pinned to a full commit, and the engine to one as well", () => {
-  for (const file of ["releaseproof-request.yml", "releaseproof-qa.yml", "releaseproof-qa-reusable.yml", "testshop-deploy.yml"]) {
+  for (const file of ["releaseproof-request.yml", "releaseproof-qa.yml", "releaseproof-qa-reusable.yml", "testshop-deploy.yml", "testshop-check.yml"]) {
     const parsed = workflow(file);
     for (const [name, job] of Object.entries(parsed.jobs) as [string, Job & { uses?: string }][]) {
       if (job.uses) assert.match(job.uses, /^\.\/\.github\/workflows\//, `${file}/${name} calls a workflow outside this commit`);

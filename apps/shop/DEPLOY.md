@@ -108,6 +108,10 @@ You need `flyctl` signed in to the Fly organisation the hosted runner uses, and 
 
 ## Afterwards
 
+- **Check that it answers in time:** run the **Test shop check** workflow (`.github/workflows/testshop-check.yml`)
+  after the shop has been idle. It asks for the site token once, as ReleaseProof's dispatcher does before a run, and
+  reports how long the answer took against the 5 seconds the dispatcher allows. It holds no secret and prints only
+  the status, size and time of each answer.
 - **Change the faults or the token:** run the workflow again. A deploy restarts the machine, so the database starts
   afresh.
 - **Renew the token** every 30 days: step 3, then `gh secret set FLY_TESTSHOP_DEPLOY_TOKEN --repo

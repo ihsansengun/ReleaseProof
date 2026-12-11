@@ -1,0 +1,60 @@
+# Checks, from outside, that the public test shop answers in time: one request for its site token, as ReleaseProof's
+# dispatcher makes before each run, timed against the 5 seconds the dispatcher allows. Run it by hand after the shop
+# has been idle, to see how long it takes to wake (apps/shop/DEPLOY.md).
+#
+# TRUST: it holds no secret, checks out nothing and runs no code from this repository, and its token has no
+# permissions. The repository is public and so are this workflow's logs: it prints only the HTTP status, the size and
+# the time of each answer, never what was served.
+name: Test shop check
+run-name: Test shop check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: testshop-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SHOP_URL: https://releaseproof-testshop.fly.dev
+      ALLOWED_SECONDS: "5"
+    steps:
+      # The first request is the one that wakes the shop; it may take up to a minute, so the time is seen even when it
+      # is too long. The second shows the shop once awake.
+      - name: Ask for the site token, as the dispatcher does
+        run: |
+          set -uo pipefail
+          ask() {
+            curl -sS -o /dev/null --max-time 60 --proto '=https' --max-redirs 0 \
+              -w '%{http_code} %{size_download} %{time_total}' "$SHOP_URL/.well-known/releaseproof.txt" || echo "000 0 60"
+          }
+          read -r status size seconds <<< "$(ask)"
+          echo "First request (wakes the shop): HTTP $status, $size bytes, in $seconds s. The dispatcher allows $ALLOWED_SECONDS s."
+          read -r status2 size2 seconds2 <<< "$(ask)"
+          echo "Second request (awake): HTTP $status2, $size2 bytes, in $seconds2 s."
+          {
+            echo "| Request | HTTP | Bytes | Seconds |"
+            echo "| --- | --- | --- | --- |"
+            echo "| First (wakes the shop) | $status | $size | $seconds |"
+            echo "| Second (awake) | $status2 | $size2 | $seconds2 |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != 200 ] || [ "$size" -eq 0 ] || [ "$size" -gt 4096 ]; then
+            echo "The shop did not serve a site token (HTTP 200, 1 to 4096 bytes) to the first request." >&2
+            exit 1
+          fi
+          if ! awk -v s="$seconds" -v limit="$ALLOWED_SECONDS" 'BEGIN { exit !(s < limit) }'; then
+            echo "The first request took longer than the dispatcher allows." >&2
+            exit 1
+          fi
+          echo "The shop answered the first request in time."
+
+      - name: Which commit is deployed
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 30 --proto '=https' "$SHOP_URL/api/version" | jq -r '"Deployed commit: \(.sha)"'
