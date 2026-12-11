@@ -12,14 +12,28 @@ What is deployed:
   and the payment webhook takes only events signed with a key the running shop makes for itself, so nobody outside
   it can mark an order paid;
 - a fresh database each time the machine starts, with the four products and no customers. Accounts and orders people
-  make last until the machine stops, which it does by itself when nobody has used the shop for a few minutes;
+  make last until the machine is deployed again or starts afresh. When nobody has used the shop for a few minutes it
+  is suspended, not stopped, so they usually outlast that too (below);
 - the planted faults you choose (`FAULTS.md`), set as a Fly secret, so the choice is not in the image or the
   repository;
 - the site token you choose, served at `/.well-known/releaseproof.txt` (404 when there is none).
 
-It runs in London (`lhr`) on one small machine (shared CPU, 256 MB) that stops when idle and starts on the next
-request. Settings: `fly.toml`. Image: `Dockerfile`. Deployment: the **Test shop deploy** workflow
+It runs in London (`lhr`) on one small machine (shared CPU, 256 MB) that is suspended when idle and resumes on the
+next request. Settings: `fly.toml`. Image: `Dockerfile`. Deployment: the **Test shop deploy** workflow
 (`.github/workflows/testshop-deploy.yml`), which you start by hand.
+
+**Suspended, not stopped** (since 11 December 2026). Before each run, ReleaseProof's dispatcher looks for the site's
+token at `/.well-known/releaseproof.txt` and gives the site 5 seconds to answer; a site that does not answer has its
+verification withdrawn. A stopped machine boots the whole server on the next request, which can take longer than that
+on this small machine. A suspended machine resumes from memory, typically in well under a second. Fly bills a
+suspended machine as a stopped one: its stored disk only. Fly does not promise that a suspended machine resumes rather
+than boots afresh (for example after a host move or maintenance); when it boots afresh, the database starts afresh
+too, and a run can still find the shop booting. Patience in the dispatcher with a site that is waking up is proposed
+in the dashboard, not yet deployed. Accounts and orders made by runs now usually outlast idle periods; each run signs
+up its own new account, and the shop keeps no stock, so one run's data does not change another's. The keys the shop
+makes for itself at start (sign-in sessions, payment events) also last until the next deploy or fresh start, not
+just a few idle minutes. A sign-in cookie's value carries no expiry of its own (the 8 hours is the browser's limit),
+so a copy of one is accepted until then too; the accounts are throwaway test accounts with nothing of worth in them.
 
 ## Once: set it up
 
@@ -126,8 +140,8 @@ from here, so compare with it, and with the usage Fly's dashboard shows, after t
 | Item | Estimate |
 | --- | --- |
 | The machine (shared CPU, 256 MB) while it runs | about $2.45 a month if it ran all month, so about $0.003 an hour. |
-| A Quick test against it | The machine wakes for the test and stops a few minutes after the last request: about 10 to 30 minutes, so about $0.001 to $0.002 a test. |
-| The machine, stopped | Its stored disk (the image, about 0.7 GB) at about $0.15 to $0.20 per GB a month: about $0.10 to $0.14 a month. |
+| A Quick test against it | The machine wakes for the test and is suspended a few minutes after the last request: about 10 to 30 minutes, so about $0.001 to $0.002 a test. |
+| The machine, suspended or stopped | Its stored disk (the image, about 0.7 GB) at about $0.15 to $0.20 per GB a month: about $0.10 to $0.14 a month. Fly bills a suspended machine as a stopped one. |
 | Addresses and certificate | A shared IPv4 address, an IPv6 address and the `fly.dev` certificate: nothing. |
 | Network | A few hundred KB a test: well under $0.01 a month. |
 | Fly's registry | Not known whether Fly charges for it: from nothing to well under $1 a month for the images kept. |
