@@ -518,10 +518,11 @@ it takes every request of that page still in flight out of its count and account
 What reached the application is counted at the checkpoint as before, and the counts are held against what the
 engine saw as before: this changes neither, nor the engine's quiet time or any other time. Outside this part,
 a request still under way when the engine closes its page leaves the check `page-not-at-rest`, as it did, and
-now without the wait. And where a check is carried out after a journey, a request still under way when the
-journey's closing checks close its page (`closeEveryPage`), a read included, leaves the browser not known to be at
-rest, as it did when such a request stayed in flight: the check after the journey is `journey-state-unknown`
-(docs/design/READ-AFTER-JOURNEY.md, c, item 2). The journey's own record is as above.
+now without the wait; so does a page looked at for an inventory, which is then not taken and counts no read
+given up. And where a check is carried out after a journey, a request still under way when any page of the
+journey's is closed, at any step or at the closing checks, a read included (`Watch.leftUnderWay`), leaves the
+browser not known to be at rest, as it did when such a request stayed in flight: the check after the journey is
+`journey-state-unknown` (docs/design/READ-AFTER-JOURNEY.md, c, item 2). The journey's own record is as above.
 
 **Which request is the pressed element's own: not built here.** An act that is to cause a write is told, as
 before, by method and address, by there being exactly one write while the act is under way, and by the

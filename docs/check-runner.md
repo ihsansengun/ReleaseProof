@@ -294,12 +294,16 @@ its own script counts as a read given up, with the same consequence as any
 other: the check can be verified with it, never failed. Anything else still
 under way (a write, whether or not the binding lists it as background; a
 page or a part of one; a request to another host) makes the check say
-nothing (`request-open-at-close`). One thing is kept as it was: where a
-check is carried out after a journey, a request still under way when the
-journey's closing checks close its page (`closeEveryPage`), a read
-included, leaves its browser not known to be at rest, and the check after
-it is `journey-state-unknown`, as when such a request stayed in flight. No
-time of the engine's is changed by this.
+nothing (`request-open-at-close`). Two things are kept as they were. A
+page looked at for an inventory is not taken if a request of its is still
+under way when it is closed: the look ends `page-not-at-rest`, now without
+the wait, and counts no read given up. And where a check is carried out
+after a journey, a request still under way when any page of the journey's
+is closed, at any step or at the closing checks, a read included
+(`Watch.leftUnderWay`), leaves its browser not known to be at rest, and the
+check after it is `journey-state-unknown`, as when such a request stayed in
+flight; the journey's own record is as above. No time of the engine's is
+changed by this.
 
 ## A check carried out after an approved journey
 

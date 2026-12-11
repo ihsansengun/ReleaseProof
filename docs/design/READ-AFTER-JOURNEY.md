@@ -218,9 +218,11 @@ these hold, asked in this order:
    `page-not-at-rest`, `uncounted-write`, `request-failed`, `error-answer`, `page-error`, `redirect-to-other-host`,
    `leave-script-suppressed`, `request-open-at-close`), as its reason or as the problem of any of its final readings. (A record's reason is
    only the first that stopped it; a page found not at rest at a later reading is not hidden behind an element
-   missing at an earlier one.) Nor is it at rest if the closing checks closed a page with a request of its still
-   under way, a read of its own included (`Watch.underWayAtClosing`): the browser library tells nothing more of
-   such a request, and what became of it is not known when the check begins (NETWORK-CHECKPOINT.md, part c2b).
+   missing at an earlier one.) Nor is it at rest if the journey closed a page with a request of its still under
+   way, at any step or at the closing checks, a read of its own included (`Watch.leftUnderWay`): the browser
+   library tells nothing more of such a request, and what became of it is not known when the check begins
+   (NETWORK-CHECKPOINT.md, part c2b). On the engine before that part, such a request stayed in flight, and the
+   journey itself ended `page-not-at-rest`.
 3. **The journey's own final readings settled, whatever their value.** Of the journey's scheduled final readings
    (step 4 of `carryOutCheck`: the first `settling.readings` entries of its `finalReadings`, the last not before the
    approved settling time after its last write), the last two both found a value, and the same value; and the
