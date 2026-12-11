@@ -103,6 +103,11 @@ type Collector = {
   easel?: Page;
   /** Set when a field that holds a secret could not be kept hold of: no picture is kept from then on. */
   uncoverable?: boolean;
+  /**
+   * Set when the session only covers secrets in live pictures (`startCovering`) and collects nothing else: no
+   * step pictures, console or network entries. The session then counts as not capturing.
+   */
+  coverOnly?: boolean;
   stop: () => void;
 };
 
@@ -113,6 +118,19 @@ const collectors = new WeakMap<Session, Collector>();
  * list of paths that may be named; with none, no endpoint is named at all.
  */
 export function startCapture(session: Session, startedAt: number, routes: readonly EvidenceRoute[] = []): Capture {
+  return collect(session, startedAt, routes, false);
+}
+
+/**
+ * Starts covering secrets for a session that does not capture, so that live pictures (`liveFrame`) are covered as
+ * step pictures are. Nothing else is collected, and the session still counts as not capturing: its check pictures
+ * are kept as before. Does nothing for a session that already captures.
+ */
+export function startCovering(session: Session): void {
+  if (!collectors.has(session)) collect(session, Date.now(), [], true);
+}
+
+function collect(session: Session, startedAt: number, routes: readonly EvidenceRoute[], coverOnly: boolean): Capture {
   const capture: Capture = { steps: [], console: [], network: [], leftOut: { screenshots: 0, console: 0, network: 0 } };
   const origin = new URL(session.baseUrl).origin;
   const page: Page = session.page;
@@ -164,10 +182,12 @@ export function startCapture(session: Session, startedAt: number, routes: readon
     failed(status, response.request().resourceType(), endpointOf(routes, response.url(), origin));
   });
 
-  page.on("console", onConsole);
-  page.on("pageerror", onPageError);
-  page.on("requestfailed", onRequestFailed);
-  page.on("response", onResponse);
+  if (!coverOnly) {
+    page.on("console", onConsole);
+    page.on("pageerror", onPageError);
+    page.on("requestfailed", onRequestFailed);
+    page.on("response", onResponse);
+  }
   collectors.set(session, {
     capture,
     startedAt,
@@ -175,6 +195,7 @@ export function startCapture(session: Session, startedAt: number, routes: readon
     secretFields: [],
     typed: [],
     documents: undefined,
+    ...(coverOnly ? { coverOnly: true } : {}),
     stop: () => {
       page.off("console", onConsole);
       page.off("pageerror", onPageError);
@@ -202,8 +223,11 @@ export function startCapture(session: Session, startedAt: number, routes: readon
   return capture;
 }
 
-/** Whether a session is collecting. */
-export const capturing = (session: Session): boolean => collectors.has(session);
+/** Whether a session is collecting. A session that only covers secrets in live pictures is not. */
+export const capturing = (session: Session): boolean => {
+  const collector = collectors.get(session);
+  return collector !== undefined && !collector.coverOnly;
+};
 
 /**
  * Notes a field the executor is about to type a secret into, and the secret, so that it is covered in every later
@@ -236,7 +260,7 @@ export async function noteSecretField(session: Session, field: Locator, typed?: 
  */
 export async function captureStep(session: Session, began: number, mayPicture: { ok: true } | { ok: false; why: string }): Promise<void> {
   const collector = collectors.get(session);
-  if (!collector) return;
+  if (!collector || collector.coverOnly) return;
   const index = session.steps.length;
   const entry: CapturedStep = { step: index, atMs: Math.max(0, began - collector.startedAt), durationMs: Math.max(0, Date.now() - began) };
   collector.capture.steps.push(entry);
@@ -402,7 +426,7 @@ async function findSecretAreas(session: Session, collector: Collector): Promise<
  * a JPEG. Done in a page of the engine's own, in a browser context apart from
  * the application's, so that nothing is done to the page under test.
  */
-async function redraw(session: Session, collector: Collector, raw: Buffer, areas: Area[], jpeg: boolean): Promise<{ picture: Buffer; jpeg: boolean }> {
+async function redraw(session: Session, collector: Collector, raw: Buffer, areas: Area[], jpeg: boolean, taken: "png" | "jpeg" = "png"): Promise<{ picture: Buffer; jpeg: boolean }> {
   if (!collector.easel) {
     const browser = session.context.browser();
     if (!browser) throw new Error("no browser to draw in");
@@ -410,9 +434,9 @@ async function redraw(session: Session, collector: Collector, raw: Buffer, areas
   }
   const easel = collector.easel;
   const drawn = await within(easel.evaluate(
-    async ({ data, areas, jpeg }) => {
+    async ({ data, areas, jpeg, taken }) => {
       const image = new Image();
-      image.src = `data:image/png;base64,${data}`;
+      image.src = `data:image/${taken};base64,${data}`;
       await image.decode();
       const canvas = document.createElement("canvas");
       canvas.width = image.width;
@@ -425,7 +449,7 @@ async function redraw(session: Session, collector: Collector, raw: Buffer, areas
       for (const [x, y, width, height] of areas) context.fillRect(Math.floor(x) - 2, Math.floor(y) - 2, Math.ceil(width) + 4, Math.ceil(height) + 4);
       return canvas.toDataURL(jpeg ? "image/jpeg" : "image/png", 0.6).split(",")[1] ?? "";
     },
-    { data: raw.toString("base64"), areas, jpeg },
+    { data: raw.toString("base64"), areas, jpeg, taken },
   ), COVER_TIMEOUT_MS).catch((error: unknown) => {
     // A page that hung or failed once is not drawn in again: the next picture gets a new one.
     collector.easel = undefined;
@@ -436,7 +460,26 @@ async function redraw(session: Session, collector: Collector, raw: Buffer, areas
   return { picture: Buffer.from(drawn, "base64"), jpeg };
 }
 
-/** Stops collecting and gives back what was collected. */
+/**
+ * A picture of the page as it is now, for the live log: a JPEG of the window, with every field that holds a secret
+ * covered as in a step picture. Undefined when the session does not cover secrets, when a field could not be
+ * covered, or when the picture could not be taken: no picture is better than one that shows a secret.
+ */
+export async function liveFrame(session: Session): Promise<Buffer | undefined> {
+  const collector = collectors.get(session);
+  if (!collector) return undefined;
+  try {
+    const before = await secretAreas(session, collector);
+    const raw = await session.page.screenshot({ type: "jpeg", quality: 55, caret: "initial", scale: "css", timeout: 5_000 });
+    const areas = [...before, ...(await secretAreas(session, collector))];
+    if (areas.length === 0) return raw;
+    return (await redraw(session, collector, raw, areas, true, "jpeg")).picture;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Stops collecting and gives back what was collected. Undefined for a session that only covered secrets. */
 export function endCapture(session: Session): Capture | undefined {
   const collector = collectors.get(session);
   if (!collector) return undefined;
@@ -446,5 +489,5 @@ export function endCapture(session: Session): Capture | undefined {
   void collector.easel?.context().close().catch(() => undefined);
   collector.easel = undefined;
   collectors.delete(session);
-  return collector.capture;
+  return collector.coverOnly ? undefined : collector.capture;
 }

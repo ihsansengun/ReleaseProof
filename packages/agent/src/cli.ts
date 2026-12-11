@@ -15,6 +15,7 @@ import { manifestPolicy, runScenario } from "./execute/run.ts";
 import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadPullRequestFile } from "./ingest/github.ts";
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
 import { retestRun, runPipeline } from "./pipeline.ts";
+import { LiveLog } from "./live.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES, MODEL_PRICES } from "./budget.ts";
 import { RecordedDriver } from "./drivers/recorded.ts";
 import { headline } from "./report/readiness.ts";
@@ -259,6 +260,9 @@ Options:
                         assumption, shown in the report beside the results that rest on it,
                         and only a question that needs the requirement owner blocks anything.
                         Expected values still come from the approved requirements alone
+  --live <dir>          run: also write what the run does as it does it to <dir>/events.jsonl,
+                        one event a line, with a covered picture of the browser after each
+                        step in <dir>/frames. For someone watching; the report is the record
   --steps <file>        replay: a step array, or a result.json containing steps
   --confirm             run-scenario: replay a failure once without the model
 
@@ -373,6 +377,7 @@ async function main(): Promise<number> {
       "base-ref": { type: "string" },
       "trust-local-docs": { type: "boolean", default: false },
       questions: { type: "string", default: "ask" },
+      live: { type: "string" },
       approvals: { type: "string" },
       "authority-keys": { type: "string" },
       "integrity-only": { type: "boolean", default: false },
@@ -1080,6 +1085,7 @@ async function main(): Promise<number> {
         allowShaMismatch: values["allow-sha-mismatch"],
         escalation: process.env.RELEASEPROOF_ESCALATION !== "off",
         questions: values.questions,
+        ...(values.live ? { live: new LiveLog(values.live) } : {}),
       });
       const { documented, covered, assessment } = coverage(report);
       const count = (v: string) => report.results.filter((r) => r.verdict === v).length;
