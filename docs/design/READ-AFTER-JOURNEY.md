@@ -222,7 +222,9 @@ these hold, asked in this order:
    way, at any step or at the closing checks, a read of its own included (`Watch.leftUnderWay`): the browser
    library tells nothing more of such a request, and what became of it is not known when the check begins
    (NETWORK-CHECKPOINT.md, part c2b). On the engine before that part, such a request stayed in flight, and the
-   journey itself ended `page-not-at-rest`.
+   journey itself ended `page-not-at-rest`: the check after it was refused then too, as `journey-not-completed`
+   where the journey stopped part way and `journey-state-unknown` where it did not. The same checks are refused;
+   only that reason can differ.
 3. **The journey's own final readings settled, whatever their value.** Of the journey's scheduled final readings
    (step 4 of `carryOutCheck`: the first `settling.readings` entries of its `finalReadings`, the last not before the
    approved settling time after its last write), the last two both found a value, and the same value; and the

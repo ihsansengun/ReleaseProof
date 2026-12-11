@@ -522,7 +522,10 @@ now without the wait; so does a page looked at for an inventory, which is then n
 given up. And where a check is carried out after a journey, a request still under way when any page of the
 journey's is closed, at any step or at the closing checks, a read included (`Watch.leftUnderWay`), leaves the
 browser not known to be at rest, as it did when such a request stayed in flight: the check after the journey is
-`journey-state-unknown` (docs/design/READ-AFTER-JOURNEY.md, c, item 2). The journey's own record is as above.
+`journey-state-unknown` (docs/design/READ-AFTER-JOURNEY.md, c, item 2), and no inventory is taken after the
+journey (`journey-not-completed`). The journey's own record is as above. The check after the journey is refused in
+every case it was refused before; only the reason can differ, since a journey that stopped part way for such a
+request gave `journey-not-completed`.
 
 **Which request is the pressed element's own: not built here.** An act that is to cause a write is told, as
 before, by method and address, by there being exactly one write while the act is under way, and by the

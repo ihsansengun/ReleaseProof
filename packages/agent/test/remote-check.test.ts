@@ -1456,6 +1456,33 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
     }
   });
 
+  test("a journey that closed a page with a read of its own still under way is verified, and no inventory is taken after it", async () => {
+    // What the hook for the inventory after the journey is handed, each time it is asked.
+    const inventoried = async (routes: Routes) => {
+      const { baseUrl, server, ledger } = await app(routes);
+      const asked: CheckRecord[] = [];
+      try {
+        const runId = `00000000-0000-4000-8000-${String(++runs).padStart(12, "0")}`;
+        const record = await inTurn(() => carryOutCheck({ browser, released: standIn, baseUrl, runId, ...forText(binding()), afterJourney: async (made) => void asked.push(made) }));
+        return { record, asked, ledger };
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    };
+    // As it is: the journey ran to its end, and the hook is asked.
+    const plain = await inventoried({});
+    assert.equal(plain.record.outcome, "verified", JSON.stringify(plain.record));
+    assert.deepEqual(plain.asked.map((made) => made.outcome), ["verified"]);
+    // Its first page closed with a read never answered: verified, with the read given up, and the hook is not asked.
+    // (Before the closing accounted for that read, the journey stopped `page-not-at-rest`, and the hook was not asked
+    // either.)
+    const held = await inventoried({ "GET /account": sendsAsRead("GET /held"), "GET /held": () => "hang" });
+    assert.ok(held.ledger.requests.includes("GET /held"), "the application was asked");
+    assert.deepEqual([held.record.outcome, held.record.readsGivenUp], ["verified", 1], JSON.stringify(held.record));
+    assert.deepEqual(held.asked, []);
+  });
+
   test("a write is the page's own by what the browser says of it, not by when it was heard of", async () => {
     const buys = (onclick: string, extra = ""): Routes => ({ "GET /buy": () => html(`<button onclick="${onclick}">Buy</button>${extra}`) });
     const post = `fetch('/purchase', { method: 'POST' })`;
@@ -2141,7 +2168,9 @@ test("the runner is called by one part of the engine and by no run directly, and
     // a check carried out in a journey's context never closes it; and a check after a journey is not carried out
     // where an inventory is taken after it.)
     "if (options.afterJourney === undefined && options.readAfter === undefined && opened === undefined) {",
-    "if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === \"verified\" || made.outcome === \"failed\")) {",
+    // (Since the engine accounts at the close for what a page still had under way: not of a journey that closed a
+    // page so, which before that stopped `page-not-at-rest`.)
+    "if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === \"verified\" || made.outcome === \"failed\") && watching?.leftUnderWay === 0) {",
     "const [hook, released] = [options.afterJourney, options.released];",
     // (Each page there is handed a test of whether a text holds a value the journey used, and not the values; where
     // the values cannot all be held against a page's text, the hook is handed why, and no way to open a page.)

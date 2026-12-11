@@ -652,6 +652,20 @@ describe("a check in the browser that can reach nothing but the target", { skip:
       }
     }
     {
+      // With an inventory asked for after the journey: none is taken, as none was when such a journey stopped
+      // `page-not-at-rest`, and nothing of one is asked of the application.
+      const { baseUrl, server, ledger } = await holding(`fetch('/${TOKEN}/held').catch(() => {})`);
+      try {
+        const { record, answers, taken } = await carryWithInventory(baseUrl, [`/${TOKEN}/receipt`]);
+        assert.deepEqual([record.outcome, record.readsGivenUp], ["verified", 1], JSON.stringify(record));
+        assert.deepEqual(answers, [{ notTaken: "journey-not-completed" }]);
+        assert.equal(taken, undefined);
+        assert.deepEqual(ledger.requests.filter((line) => line.includes("/receipt")), []);
+      } finally {
+        await close(server);
+      }
+    }
+    {
       // A write the approver listed as sent by the application itself: it is let go, reaches the application, and
       // what became of it there is not known. Never passed over.
       const { baseUrl, server, ledger } = await holding(`fetch('/${TOKEN}/held', { method: 'POST', body: 'x' }).catch(() => {})`);

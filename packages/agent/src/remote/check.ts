@@ -568,7 +568,8 @@ export type CheckOptions = {
   /**
    * FOR THE PAGE INVENTORY AFTER AN APPROVED JOURNEY, and for nothing else (the part that gives this file a browser
    * that can reach nothing but the target gives it, for the one check a remote run is told to take an inventory after). Asked only when the check's record is final, its time
-   * limit is over and done with, and its journey ran to its end: every step done, and the check verified or failed.
+   * limit is over and done with, and its journey ran to its end: every step done, and the check verified or failed;
+   * and no page of the journey was closed with something of its still under way (`Watch.left`).
    * It is handed that record, and a way to open pages in the browser context the journey ran in (its cookies and
    * storage), each held to what `lookAtPage` holds a page to; the context itself is never handed out. Only behind
    * tickets (`released`): without them it is never asked. The context is closed when it is done.
@@ -1131,8 +1132,10 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
     clearTimeout(timer);
     // The page inventory after the journey, where one is asked for: only of a journey that ran to its end, in the
     // context it ran in, and only behind tickets. Whatever comes of it is not the check's: its record is made.
+    // Not of a journey that closed a page with something of its still under way, at any close (`Watch.left`): such
+    // a journey, before the engine accounted for that at the close, stopped `page-not-at-rest`, and had none.
     const journey = context;
-    if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === "verified" || made.outcome === "failed")) {
+    if (options.afterJourney !== undefined && options.released !== undefined && journey !== undefined && !givenUp && made.stepsDone === binding.steps.length && (made.outcome === "verified" || made.outcome === "failed") && watching?.leftUnderWay === 0) {
       const [hook, released] = [options.afterJourney, options.released];
       // Each page there is handed, with what it may be asked, a test of whether a text holds a value the journey
       // used (`PageLooked.journeyValueIn`): the answer is yes or no, and the values stay here. Values that cannot all

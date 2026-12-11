@@ -294,16 +294,19 @@ its own script counts as a read given up, with the same consequence as any
 other: the check can be verified with it, never failed. Anything else still
 under way (a write, whether or not the binding lists it as background; a
 page or a part of one; a request to another host) makes the check say
-nothing (`request-open-at-close`). Two things are kept as they were. A
-page looked at for an inventory is not taken if a request of its is still
-under way when it is closed: the look ends `page-not-at-rest`, now without
-the wait, and counts no read given up. And where a check is carried out
-after a journey, a request still under way when any page of the journey's
-is closed, at any step or at the closing checks, a read included
-(`Watch.leftUnderWay`), leaves its browser not known to be at rest, and the
-check after it is `journey-state-unknown`, as when such a request stayed in
-flight; the journey's own record is as above. No time of the engine's is
-changed by this.
+nothing (`request-open-at-close`). What follows a journey is kept as it
+was. A page looked at for an inventory is not taken if a request of its is
+still under way when it is closed: the look ends `page-not-at-rest`, now
+without the wait, and counts no read given up. Where a request is still
+under way when any page of a journey's is closed, at any step or at the
+closing checks, a read included (`Watch.leftUnderWay`), the journey's own
+record is as above, but its browser is not known to be at rest: no
+inventory is taken after it (`journey-not-completed`, as when that journey
+stopped `page-not-at-rest`), and a check after it is not carried out. That
+check is refused in every case it was refused before; only its reason can
+differ: `journey-state-unknown` where the journey now runs to its end,
+where before it was `journey-not-completed` (the journey stopped part way)
+or `journey-state-unknown`. No time of the engine's is changed by this.
 
 ## A check carried out after an approved journey
 
@@ -894,12 +897,16 @@ file that is there already) refuses the run before it is claimed.
 **What it is.** The same inventory of the given pages, taken after one
 approved check's journey **in the isolated browser context that check ran
 in**, with its cookies and storage, and **only if the journey ran to its
-end**: every step done, and the check verified or failed. The file (new,
+end**: every step done, and the check verified or failed, and no page of
+the journey closed with a request of its still under way (such a journey
+stopped `page-not-at-rest` before the engine accounted for that request at
+the close, and had no inventory then either). The file (new,
 mode 0600) is a page inventory with `afterJourney: { runId, bindingId,
 bindingSha256 }` added. Nothing of what the check came to (outcome,
 observed or expected value) is in it. Where no page was opened, no file is
 written and one line says why, in fixed words: the journey did not run to
-its end (`journey-not-completed`), the browser could not be had
+its end, or closed a page with a request still under way
+(`journey-not-completed`), the browser could not be had
 (`browser-not-had`), too little of the run's time was left
 (`no-time-left`), the checkpoint's counts for the check did not come to
 rest or did not account for it (`journey-not-accounted-for`), the check
