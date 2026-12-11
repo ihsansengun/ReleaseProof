@@ -1861,8 +1861,9 @@ test("the runner is called by one part of the engine and by no run directly, and
   // (How a journey's values are compared for the inventory after it is not the runner's to hand out: it is
   // journey-values.ts, which the runner takes its test from. The values are never handed out.)
   // (`readingsSettled` and `recordLeftAtRest` are pure: each reads a record the runner made and nothing else, and
-  // starts nothing. They are handed out for their tests, which hold each by itself.)
-  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "readingsSettled", "recordLeftAtRest", "staticPathProblems", "stayedNumber"]);
+  // starts nothing. They are handed out for their tests, which hold each by itself. So is `sampledTooSeldom`, as
+  // `stayedNumber` is: it reads the samples it is handed.)
+  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "readingsSettled", "recordLeftAtRest", "sampledTooSeldom", "staticPathProblems", "stayedNumber"]);
   assert.doesNotMatch(await readFile(runner, "utf8"), /^export \{|^export \*|^export default/m, "the runner hands nothing out under another name");
   const refers = new RegExp(`/check(\\.[cm]?[jt]s)?["'\`]|\\b(?:${exported.join("|")})\\b`);
   // Every place code lives, not only the engine's own source: nothing anywhere calls the runner but its tests.

@@ -79,6 +79,14 @@ export const UNVERIFIED_REASONS = [
    * number at all says what that sample found instead.)
    */
   "not-drawn-in-time",
+  /**
+   * Format version 2 only. Every sample the engine took of the reading found the element displayed and the
+   * expected number, from early enough in the drawing time, but the engine could not take them often enough to
+   * say the number stayed: two reads too far apart, a read that took too long, or the last too late. The machine
+   * was too busy, or the page kept the browser busy. What the page showed between the reads was not seen. Never
+   * a failure, and never a pass.
+   */
+  "sampled-too-seldom",
   "secret-field-literal",
   "write-not-as-expected",
   /** A write was sent, and the browser does not say it came from the document the engine opened, at its bound address. */
@@ -979,7 +987,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
           let problem: UnverifiedReason | undefined;
           let value: string | undefined;
           try {
-            value = await readOnce(context, watch, origin, step.reading, deadline, drawMs);
+            value = await readOnce(context, watch, origin, step.reading, deadline, drawMs, want);
           } catch (stop) {
             if (!(stop instanceof Stop)) throw stop;
             problem = stop.reason;
@@ -988,7 +996,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
           if (value === want) break;
           // After a write the application may take the approved time to show it. Before any write, there is nothing to wait for.
           const until = lastWriteAt === undefined ? 0 : lastWriteAt + binding.settling.within * 1_000;
-          const waitable = problem === undefined || problem === "element-missing" || problem === "element-not-displayed" || problem === "reading-not-a-number" || problem === "not-drawn-in-time";
+          const waitable = problem === undefined || problem === "element-missing" || problem === "element-not-displayed" || problem === "reading-not-a-number" || problem === "not-drawn-in-time" || problem === "sampled-too-seldom";
           if (!waitable) throw new Stop(problem!);
           if (now() >= until) throw new Stop(problem ?? "condition-not-met");
           await sleep(Math.min(CHECK_LIMITS.retryMs, until - now(), deadline - now()));
@@ -1012,7 +1020,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
       sound();
       const afterMs = Math.floor(now() - began);
       try {
-        const value = await readOnce(context, watch, origin, binding.observation, deadline, drawMs);
+        const value = await readOnce(context, watch, origin, binding.observation, deadline, drawMs, expected);
         progress.finalReadings.push({ afterMs, value });
         if (value !== expected) progress.contradictionSeen = true;
       } catch (stop) {
@@ -1049,7 +1057,7 @@ async function carriedOut(options: CheckOptions, inJourney: InJourney | undefine
       const held: [string, string | UnverifiedReason] =
         drawMs === undefined
           ? await readHeld(context, watch, origin, binding.observation, settleMs, deadline)
-          : await readHeldDrawn(context, watch, origin, binding.observation, drawMs, settleMs, lastWriteAt, deadline);
+          : await readHeldDrawn(context, watch, origin, binding.observation, drawMs, settleMs, lastWriteAt, deadline, expected);
       const endMs = Math.floor(now() - began);
       // In the hold of version 2 a sample that found no number ends it: recorded with what it found instead, and as no value.
       const other = (UNVERIFIED_REASONS as readonly string[]).includes(held[1]);
@@ -1277,7 +1285,7 @@ export function recordLeftAtRest(made: CheckRecord): boolean {
  * Whether a journey's own final readings settled, whatever their value: of its scheduled final readings (the first
  * `readings` of them), the last two both found a value, and the same one; where the hold after them was taken (only
  * on the way to a verdict), each of its readings found that value too; and its record does not say a value was not
- * drawn in time, as its reason or at any reading. Two equal values before a reading that found none are not
+ * drawn in time, or not sampled often enough, as its reason or at any reading. Two equal values before a reading that found none are not
  * settled: the element may have gone; nor is a value the hold found moving. A hold that was started (`holdStarted`)
  * and has not both its readings in the record stopped before it read twice, and is not settled either: a hold that
  * stops records only its reason. Asking the hold only where it was taken can only keep a check after the journey
@@ -1286,7 +1294,8 @@ export function recordLeftAtRest(made: CheckRecord): boolean {
  * for its tests only.
  */
 export function readingsSettled(made: CheckRecord, readings: number, holdStarted: boolean): boolean {
-  if (made.reason === "not-drawn-in-time" || made.finalReadings.some((reading) => reading.problem === "not-drawn-in-time")) return false;
+  const notDrawn = (reason: UnverifiedReason | undefined) => reason === "not-drawn-in-time" || reason === "sampled-too-seldom";
+  if (notDrawn(made.reason) || made.finalReadings.some((reading) => notDrawn(reading.problem))) return false;
   const scheduled = made.finalReadings.slice(0, readings);
   const [before, last] = [scheduled[readings - 2], scheduled[readings - 1]];
   if (!(readings >= 2 && scheduled.length === readings && before?.value !== undefined && last?.value !== undefined && before.value === last.value)) return false;
@@ -2182,6 +2191,62 @@ type Bound = { act(functionDeclaration: string, ...values: (string | null)[]): P
 type Shown = { found: Locator; facts: Facts; bound?: Bound; asked: number; answered: number };
 
 /**
+ * Version 2: what the engine keeps of a page it samples a reading on, from one sample to the next, so that a sample
+ * does no more than it must. Nothing it keeps stands in for anything a sample proves (see `displayed`).
+ * - `scrolled`: the element has been scrolled to on this page. It is not scrolled to again.
+ * - `session` and `world`: the debugging session, and the engine's world in the page with its document there. Made
+ *   once, and made again, both, when the page's main frame navigates (`stale`) or the world is found gone.
+ * - `place`: where in the document the locator's element was at the last sample that found it displayed.
+ */
+type Reader = { scrolled: boolean; stale: boolean; session?: CDPSession; world?: { contextId: number; document: string }; place?: string; onNavigated: (frame: unknown) => void };
+const READERS = new WeakMap<Page, Reader>();
+
+/** The reader of `page`, made at its first sample. */
+function readerOf(page: Page): Reader {
+  const kept = READERS.get(page);
+  if (kept) return kept;
+  const reader: Reader = { scrolled: false, stale: false, onNavigated: (frame) => void (frame === page.mainFrame() && ((reader.stale = true), (reader.place = undefined))) };
+  page.on("framenavigated", reader.onNavigated);
+  READERS.set(page, reader);
+  return reader;
+}
+
+/** Lets go of what the reader of `page` holds, if it has one: before the page is closed. */
+async function letReaderGo(page: Page): Promise<void> {
+  const reader = READERS.get(page);
+  if (!reader) return;
+  READERS.delete(page);
+  page.off("framenavigated", reader.onNavigated);
+  await reader.session?.detach().catch(() => {});
+}
+
+/**
+ * The reader's session, and its world with the document there: as kept, if the world is still there and the page
+ * has not navigated since they were made; otherwise both made anew. The world is asked whether it is there through
+ * the document held in it, which no other world can answer for.
+ */
+async function worldOf(page: Page, reader: Reader): Promise<{ cdp: CDPSession; contextId: number; document: string }> {
+  if (reader.session && reader.world && !reader.stale) {
+    const cdp = reader.session;
+    const world = reader.world;
+    const there = await cdp.send("Runtime.callFunctionOn", { objectId: world.document, functionDeclaration: "function () { return true; }", returnByValue: true }).then((answer) => answer.result.value === true, () => false);
+    if (there) return { cdp, ...world };
+  }
+  await reader.session?.detach().catch(() => {});
+  reader.session = undefined;
+  reader.world = undefined;
+  reader.stale = false;
+  const cdp = await page.context().newCDPSession(page);
+  reader.session = cdp;
+  const { frameTree } = await cdp.send("Page.getFrameTree");
+  const { executionContextId } = await cdp.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id });
+  const document = (await cdp.send("Runtime.evaluate", { expression: "document", contextId: executionContextId })).result.objectId;
+  if (!document) throw new Stop("element-not-displayed");
+  reader.world = { contextId: executionContextId, document };
+  return { cdp, contextId: executionContextId, document };
+}
+
+/**
  * The one element a locator names, displayed: exactly one match in the main
  * document counting hidden ones; a box of non-zero size; visible, and not
  * made unseen by anything about it or its ancestors; in the viewport after
@@ -2192,8 +2257,18 @@ type Shown = { found: Locator; facts: Facts; bound?: Bound; asked: number; answe
  * Everything is asked of ONE node, in an isolated world of the engine's own:
  * the node the locator found, and no other the page might put in its place
  * between two questions.
+ *
+ * With a `reader` (a sample of a version 2 reading, on a page sampled again and again), the element is scrolled
+ * to at the first sample only, and the session and world are the reader's. Where the locator's element is still
+ * at the place the reader kept, it is not found again from its box: the browser library is not asked for the
+ * box, nor the browser for what is at its centre. What proves it displayed is asked at every sample all the same,
+ * of the element at that place: it has a box of non-zero size, is visible, its centre and every piece of its text
+ * are in the viewport, and the browser's own hit test at its centre and at three places across every letter finds
+ * it or its text (`FACTS_OF`, and `holds` below). An element scrolled out of view, covered, of no size, hidden or
+ * moved since the sample before is not displayed so; and the sample is then taken again as the first one was, as
+ * every sample was before the reader (see `sampleOf`).
  */
-async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadline: number, wantText = false, keep = false, rest = true): Promise<Shown> {
+async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadline: number, wantText = false, keep = false, rest = true, reader?: Reader): Promise<Shown> {
   const found = find(page, locator);
   const single = async () => {
     const count = await found.count();
@@ -2201,22 +2276,36 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
     if (count > 1) throw new Stop("element-not-single");
   };
   await single();
-  await found.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => {
-    throw new Stop("element-not-displayed");
-  });
+  const scrolling = reader === undefined || !reader.scrolled;
+  if (scrolling) {
+    await found.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => {
+      throw new Stop("element-not-displayed");
+    });
+    if (reader) reader.scrolled = true;
+  }
   // (A sample of a version 2 reading does not wait: its page was brought to rest when it was opened, and how
   // long a sample takes is not left to the page.)
   if (rest) await atRest(page, watch, deadline);
-  await single();
-  const box = await found.boundingBox({ timeout: 2_000 }).catch(() => null);
-  if (!box) throw new Stop("element-not-displayed");
+  // Counted again after anything that took time: the scrolling, the wait.
+  if (scrolling || rest) await single();
+  // The reader's place, if the locator's one element is the node there: it is the element, found as before.
+  let place = reader?.place !== undefined && (await found.locator(`${ENGINE}=is:${reader.place}`).count().catch(() => 0)) === 1 ? reader.place : undefined;
+  const box = place !== undefined ? undefined : await found.boundingBox({ timeout: 2_000 }).catch(() => null);
+  if (box === null) throw new Stop("element-not-displayed");
 
   let session: CDPSession | undefined;
   try {
-    session = await page.context().newCDPSession(page);
-    const cdp = session;
-    const { frameTree } = await cdp.send("Page.getFrameTree");
-    const { executionContextId } = await cdp.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id });
+    let cdp: CDPSession;
+    let executionContextId: number;
+    /** The document, in the engine's world: the reader's, or asked for once the element's place is known. */
+    let root: string | undefined;
+    if (reader) ({ cdp, contextId: executionContextId, document: root } = await worldOf(page, reader));
+    else {
+      session = await page.context().newCDPSession(page);
+      cdp = session;
+      const { frameTree } = await cdp.send("Page.getFrameTree");
+      ({ executionContextId } = await cdp.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id }));
+    }
     const { cssVisualViewport } = await cdp.send("Page.getLayoutMetrics");
     /** The node the browser's own hit test finds at a place in the viewport, in the engine's world; undefined if none. */
     const hitAt = async (x: number, y: number): Promise<string | undefined> => {
@@ -2231,22 +2320,23 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
     const call = async (objectId: string, functionDeclaration: string, args: object[]) => (await cdp.send("Runtime.callFunctionOn", { objectId, functionDeclaration, arguments: args, returnByValue: true })).result.value as unknown;
 
     // Which node is it? The node at the centre is it or lies inside it: one of that node's ancestors, then.
-    const first = await hitAt(box.x + box.width / 2, box.y + box.height / 2);
-    if (first === undefined) throw new Stop("element-not-displayed");
-    const hitPath = await call(first, `function () { ${PATH_OF}\n return this.ownerDocument === document || this === document ? pathOf(this) : null; }`, []);
-    if (typeof hitPath !== "string" || !/^[0-9s/]*$/.test(hitPath)) throw new Stop("element-not-displayed");
-    const parts = hitPath === "" ? [] : hitPath.split("/");
-    let place: string | undefined;
-    for (let length = parts.length; length > 0 && parts.length - length < 200; length--) {
-      const candidate = parts.slice(0, length).join("/");
-      if ((await found.locator(`${ENGINE}=is:${candidate}`).count()) === 1) {
-        place = candidate;
-        break;
+    if (box !== undefined) {
+      const first = await hitAt(box.x + box.width / 2, box.y + box.height / 2);
+      if (first === undefined) throw new Stop("element-not-displayed");
+      const hitPath = await call(first, `function () { ${PATH_OF}\n return this.ownerDocument === document || this === document ? pathOf(this) : null; }`, []);
+      if (typeof hitPath !== "string" || !/^[0-9s/]*$/.test(hitPath)) throw new Stop("element-not-displayed");
+      const parts = hitPath === "" ? [] : hitPath.split("/");
+      for (let length = parts.length; length > 0 && parts.length - length < 200; length--) {
+        const candidate = parts.slice(0, length).join("/");
+        if ((await found.locator(`${ENGINE}=is:${candidate}`).count()) === 1) {
+          place = candidate;
+          break;
+        }
       }
     }
     if (place === undefined) throw new Stop("element-not-displayed");
-    const root = await cdp.send("Runtime.evaluate", { expression: "document", contextId: executionContextId });
-    const node = await cdp.send("Runtime.callFunctionOn", { objectId: root.result.objectId!, functionDeclaration: NODE_AT, arguments: [{ value: place }] });
+    root ??= (await cdp.send("Runtime.evaluate", { expression: "document", contextId: executionContextId })).result.objectId!;
+    const node = await cdp.send("Runtime.callFunctionOn", { objectId: root, functionDeclaration: NODE_AT, arguments: [{ value: place }] });
     const element = node.result.objectId;
     if (!element) throw new Stop("element-not-displayed");
 
@@ -2280,8 +2370,11 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
       }),
     );
     if (!holds.every((held) => held)) throw new Stop("element-not-displayed");
+    if (reader) reader.place = place;
     if (!keep) return { found, facts, asked, answered };
+    // An element held for an action has a session of its own, which goes with it: never a reader's.
     const kept = session;
+    if (kept === undefined) throw new Error("no session of its own");
     session = undefined;
     return {
       found,
@@ -2303,6 +2396,8 @@ async function displayed(page: Page, watch: Watch, locator: BoundLocator, deadli
     };
   } catch (error) {
     if (error instanceof Stop) throw error;
+    // The browser could not answer: the reader's session and world are not trusted to be there for the next sample.
+    if (reader) reader.stale = true;
     throw new Stop("element-not-displayed");
   } finally {
     await session?.detach().catch(() => {});
@@ -2383,13 +2478,16 @@ const ACT_ON = `function () {
   return here() ? "done" : "gone";
 }`;
 
-/** The number a displayed element shows, read from its one node; and the same again after a moment, or it is not at rest. */
-async function readShown(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number, lastRead?: { begun: number }): Promise<string> {
+/**
+ * The number a displayed element shows, read from its one node; and the same again after a moment, or it is not at
+ * rest. Version 2: `want` is the number the reading is expected to show, if one is (see `sampledTooSeldom`).
+ */
+async function readShown(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number, lastRead?: { begun: number }, want?: string): Promise<string> {
   if (drawMs !== undefined) {
     // Version 2. A page that was not at rest by the end of its drawing time is not read at all.
     const end = (LOADED.get(page) ?? -Infinity) + drawMs;
     if (!(now() <= end)) throw new Stop("not-drawn-in-time");
-    return sampledTo(page, watch, origin, reading, deadline, end, undefined, lastRead);
+    return sampledTo(page, watch, origin, reading, deadline, end, undefined, lastRead, want);
   }
   const read = () => sampleOf(page, watch, origin, reading, deadline, true);
   const value = await read();
@@ -2406,7 +2504,18 @@ const LOADED = new WeakMap<Page, number>();
  * grammar. With `rest`, the page is waited for to be at rest first, as version 1 reads; without, it is read as it is.
  */
 async function sampleOf(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, rest: boolean, when?: { asked: number; answered: number }): Promise<string> {
-  const { facts, asked, answered } = await displayed(page, watch, reading.locator, deadline, true, false, rest);
+  // A sample of version 2 is one of many on its page: what the engine keeps of the page between them is its reader.
+  const reader = rest ? undefined : readerOf(page);
+  // A sample that did less than the first (no scrolling, the element found at its kept place) and did not find it
+  // displayed is taken again as the first was taken: scrolled to, and found from its box. What a sample finds is
+  // then what it found before the reader was kept; only a sample that finds it displayed is spared the rest.
+  const lessened = reader !== undefined && (reader.scrolled || reader.place !== undefined);
+  const { facts, asked, answered } = await displayed(page, watch, reading.locator, deadline, true, false, rest, reader).catch((error: unknown) => {
+    if (reader === undefined || !lessened || !(error instanceof Stop) || error.reason !== "element-not-displayed") throw error;
+    reader.scrolled = false;
+    reader.place = undefined;
+    return displayed(page, watch, reading.locator, deadline, true, false, rest, reader);
+  });
   // When the text was read, for what counts the time between two reads of it.
   if (when) (when.asked = asked), (when.answered = answered);
   if (!facts.value) throw new Stop("element-not-a-value");
@@ -2436,19 +2545,23 @@ class Differs extends Error {
  * is counted from the last read of the reading that came before (`lastRead.begun`, as that reading left it):
  * what a page does between its reading and its hold is within the hold.
  *
- * Without `held`, `lastRead.begun` is set to when the last read of the reading began.
+ * Without `held`, `lastRead.begun` is set to when the last read of the reading began; and a reading that is not
+ * clean only because the engine could not sample it often enough says so, where `want` is given (`sampledTooSeldom`).
  */
-async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string, lastRead?: { begun: number }): Promise<string> {
+async function sampledTo(page: Page, watch: Watch, origin: string, reading: Reading, deadline: number, end: number, held?: string, lastRead?: { begun: number }, want?: string): Promise<string> {
   if (end > deadline) throw new Stop("time-ran-out");
   let lastFound: UnverifiedReason | undefined;
   const samples: DrawnSample[] = [];
   let next = now();
+  /** When the first sample began. */
+  let began: number | undefined;
   // When the engine last began to read the text. A hold that is not told is one in which the engine was not looking.
   let looked = held === undefined ? now() : (lastRead?.begun ?? Number.NaN);
   for (;;) {
     if (watch.wrong !== undefined) throw new Stop(watch.wrong);
     await sleepUntil(next);
     const started = now();
+    began ??= started;
     if (started >= deadline) throw new Stop("time-ran-out");
     let value: string | undefined;
     let found: UnverifiedReason | undefined;
@@ -2486,8 +2599,10 @@ async function sampledTo(page: Page, watch: Watch, origin: string, reading: Read
   // that the page did not draw in time, and is treated the same wherever it matters. Where it found a number
   // that had not stayed, the page did not draw in time. (A sample in which the browser gave an error, or did not
   // place the element within two seconds, is itself reported as an element that is not displayed: under load that
-  // reason can stand for an engine that could not keep reading. It is unverified either way.)
-  if (value === undefined) throw new Stop(lastFound ?? "not-drawn-in-time");
+  // reason can stand for an engine that could not keep reading. It is unverified either way.) Where every sample
+  // found the expected number, from early enough, and only the engine's reads were too far apart or too late, the
+  // reading says that instead.
+  if (value === undefined) throw new Stop(lastFound ?? (sampledTooSeldom(samples, began ?? Number.NaN, end, want, CHECK_LIMITS.stableMs, CHECK_LIMITS.slowMs) ? "sampled-too-seldom" : "not-drawn-in-time"));
   if (lastRead) lastRead.begun = samples[samples.length - 1]!.begun;
   return value;
 }
@@ -2539,19 +2654,35 @@ export function stayedNumber(samples: readonly DrawnSample[], end: number, momen
 }
 
 /**
+ * Version 2: whether a run of samples that `stayedNumber` gives no number for failed only because the engine did
+ * not take its samples often enough. That is so when there was at least one sample, every sample found a number,
+ * and that number is `want`, the one expected; and the first sample began (`began`) early enough that a sample
+ * taken every `CHECK_LIMITS.sampleMs` from then, each in no time at all, would have met the rule: no later than
+ * `gapMs` into the moment before `end`. What fails then is a stretch between two reads, a read that took too long,
+ * or a last read that began too late. A sample that found another number, or none, or a first sample that began
+ * too late (the page came to rest late), is not this. With no `want`, never.
+ */
+export function sampledTooSeldom(samples: readonly DrawnSample[], began: number, end: number, want: string | undefined, momentMs: number, gapMs: number): boolean {
+  if (want === undefined || samples.length === 0 || !samples.every((sample) => sample.value === want)) return false;
+  if (!(began <= end - momentMs + gapMs)) return false;
+  return stayedNumber(samples, end, momentMs, gapMs) === undefined;
+}
+
+/**
  * One reading: a page the engine has just opened at the reading's path, with
  * nothing done in it; the one element, displayed, that is a place a value is
  * shown; its text; a number by the strict grammar. The page is closed again.
  * Returns the number in plain decimal form.
  */
-async function readOnce(context: BrowserContext, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number): Promise<string> {
+async function readOnce(context: BrowserContext, watch: Watch, origin: string, reading: Reading, deadline: number, drawMs?: number, want?: string): Promise<string> {
   const page = await openPage(context, watch, origin, reading.path, deadline);
   try {
     const sentAtRest = watch.sent;
-    const value = await readShown(page, watch, origin, reading, deadline, drawMs);
+    const value = await readShown(page, watch, origin, reading, deadline, drawMs, undefined, want);
     if (drawMs !== undefined) await answeredBeforeClosing(watch, sentAtRest, deadline);
     return value;
   } finally {
+    await letReaderGo(page);
     await closeByEngine(watch, page);
   }
 }
@@ -2583,14 +2714,14 @@ async function readHeld(context: BrowserContext, watch: Watch, origin: string, r
  * last sample begins at its end. Returns the first reading and the last; or, if a sample in the hold was another
  * number or found no number, the first reading and that number or what was found instead.
  */
-async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: string, reading: Reading, drawMs: number, settleMs: number, lastWriteAt: number | undefined, deadline: number): Promise<[string, string | UnverifiedReason]> {
+async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: string, reading: Reading, drawMs: number, settleMs: number, lastWriteAt: number | undefined, deadline: number, want?: string): Promise<[string, string | UnverifiedReason]> {
   const page = await openPage(context, watch, origin, reading.path, deadline);
   try {
     const loaded = LOADED.get(page) ?? -Infinity;
     // When the last read of the first reading began: the hold counts from there, with nothing between unlooked at.
     const lastRead = { begun: Number.NaN };
     const sentAtRest = watch.sent;
-    const first = await readShown(page, watch, origin, reading, deadline, drawMs, lastRead);
+    const first = await readShown(page, watch, origin, reading, deadline, drawMs, lastRead, want);
     const end = Math.max(loaded + drawMs + settleMs, (lastWriteAt ?? -Infinity) + settleMs);
     try {
       const last = await sampledTo(page, watch, origin, reading, deadline, end, first, lastRead);
@@ -2601,6 +2732,7 @@ async function readHeldDrawn(context: BrowserContext, watch: Watch, origin: stri
       return [first, differs.found];
     }
   } finally {
+    await letReaderGo(page);
     await closeByEngine(watch, page);
   }
 }

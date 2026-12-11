@@ -432,6 +432,32 @@ For every reading (a `see`, a final reading, the held reading):
      engine looked away, and it was taken out.)
    - Samples begin a tenth of a second apart; the moment is four tenths of
      a second; and the engine may go three tenths of a second without a read.
+   - **A sample does no more than it must (approved by the owner on 11 December
+     2026).** On a page that is sampled, the element is scrolled to at the
+     first sample, and not again while it is found displayed; the debugging
+     session and the engine's own world in the page are made once and kept from
+     one sample to the next, and made again when the page's main frame
+     navigates or the world is found gone; and where the locator's one element
+     is still the node at the place it was found at the sample before, it is
+     not found again from its box (the browser library is not asked for the
+     box, nor the browser for what lies at its centre). What proves the element
+     displayed is asked at every sample, as before, of the element at that
+     place: it has a box of non-zero size, is visible and not made unseen, its
+     centre and every letter of its text lie in the viewport, and the browser's
+     own hit test at its centre and at three places across every letter finds
+     the element or its text. A sample that does less than that and does not
+     find the element displayed so is taken again as the first one was:
+     scrolled to, and the element found from its box. So an element that is
+     covered, of no size or hidden at a sample is not displayed at it, as
+     before; and one the page scrolls or moves out of view is scrolled to
+     again, as it was at every sample before. Measured on the synthetic shop's
+     checkout journey behind the checkpoint, six runs on each engine, as the
+     median and the largest time one sample took: idle, 53 and 135 ms before,
+     20 and 149 ms after; on two cores with two busy loops, 81 and 217 ms
+     before, 34 and 215 ms after; with four, 142 and 348 ms before, 55 and 312
+     ms after. The longest the engine went without a read, against the three
+     tenths allowed: 161, 235 and 290 ms before; 151, 202 and 175 ms after. No
+     time of the rule is changed.
    - **A page can keep the browser itself busy, and the engine reads through
      the page's own thread, so the page decides when the engine can read.**
      (The third review showed three ways to a clean reading through that.)
@@ -514,12 +540,18 @@ What follows, and what does not:
   Its reason is `not-drawn-in-time`, except where the last sample, at the
   end of the time, found no number at all: then it says what that sample
   found (`element-missing`, `element-not-displayed`,
-  `reading-not-a-number`). A sample in which the browser gave an error, or
+  `reading-not-a-number`); and except where every sample found the element
+  displayed and the expected number, from early enough in the drawing time
+  that samples taken on time would have met the rule, and the rule failed
+  only because the engine's reads were too far apart, one took too long, or
+  the last began too late: then it is `sampled-too-seldom` (approved by the
+  owner on 11 December 2026). A page that keeps the browser busy can cause
+  that as well as a busy machine can. A sample in which the browser gave an error, or
   did not place the element within two seconds, is also reported as an
   element that is not displayed, so on a machine under load that reason
   can stand for a page the engine could not keep reading. (A browser that
   does not answer at all ends the check at its limit, as `time-ran-out`.)
-  All four are treated alike. A `see` after a write treats it as it treats a
+  All five are treated alike. A `see` after a write treats it as it treats a
   value that has not arrived: tried again until the settling time has
   passed. A try that has begun is finished, and at least one is made, so
   with a settling time shorter than the drawing time there is exactly one.
@@ -786,7 +818,8 @@ verdict:
 
 | Reason | When |
 | --- | --- |
-| `not-drawn-in-time` | No number had stayed to the end of the drawing time: the last sample found a number that had not stayed, or the engine could not keep reading, or the page was already past its drawing time when the reading began |
+| `not-drawn-in-time` | No number had stayed to the end of the drawing time: the last sample found a number that had not stayed, or the engine could not keep reading while some sample found another number or none, or the page was already past its drawing time when the reading began |
+| `sampled-too-seldom` | (Added on 11 December 2026.) Every sample found the element displayed and the expected number, from early enough in the drawing time, but the engine could not read it often enough to say it stayed |
 | `version-1-not-carried-out` | The binding is of format version 1: nothing is asked of the application |
 
 (An earlier draft of this document called the second

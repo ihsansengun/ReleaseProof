@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { Binding, bindingSha256 } from "../src/remote/binding.ts";
 import { BindingV2, bindingV2Sha256, interpretationOf } from "../src/remote/binding-v2.ts";
-import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, fixtureKey, lookedAway, stayedNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
+import { carryOutCheck, CHECK_LIMITS, defaultLimitMs, fixtureKey, lookedAway, sampledTooSeldom, stayedNumber, UNVERIFIED_REASONS, type CheckRecord } from "../src/remote/check.ts";
 import { sha256Hex } from "../src/remote/request.ts";
 
 // ---- a stand-in application ----------------------------------------------------
@@ -479,6 +479,90 @@ test("a condition after a write is tried again while the settling time lasts, ea
   assert.equal(record.outcome, "verified", said(record));
   assert.equal(record.writesCounted, 1);
   assert.ok(state.asked.filter((key) => key === "GET /account").length >= 8);
+});
+
+test("a reading that is not clean only because the engine could not sample it often enough says so, and nothing else does", () => {
+  // As above: the drawing time ends at 1000, the moment is 400, the limit 300; the expected number is 100, and
+  // the first sample began at `began`.
+  const seldom = (began: number, ...samples: [number, number, string?][]) => sampledTooSeldom(samples.map(([begun, read, value]) => (value === undefined ? { begun, read } : { begun, read, value })), began, 1000, "100", 400, 300);
+  const usual: [number, number, string][] = [[600, 680, "100"], [700, 780, "100"], [800, 880, "100"], [900, 980, "100"], [1000, 1080, "100"]];
+  // Clean: nothing to say.
+  assert.equal(seldom(600, ...usual), false);
+  // The expected number at every sample, and the engine's reads too far apart, too long, or the last too late.
+  assert.equal(seldom(600, [600, 680, "100"], [700, 720, "100"], [981, 1001, "100"], [1001, 1080, "100"]), true, "301 from one read's beginning to the next's end");
+  assert.equal(seldom(500, [500, 850, "100"], [900, 980, "100"], [1000, 1080, "100"]), true, "a read that took 350");
+  assert.equal(seldom(600, ...usual.slice(0, 4), [1000, 1301, "100"]), true, "the last read held up");
+  assert.equal(seldom(600, ...usual.slice(0, 4), [1301, 1380, "100"]), true, "the last read began too late");
+  assert.equal(seldom(300, [300, 380, "100"], [400, 1080, "100"], [1080, 1100, "100"]), true, "the page or the machine kept the engine from reading");
+  // Any sample that found another number, or none (missing, not displayed, not a number), is not this.
+  assert.equal(seldom(600, [600, 680, "100"], [700, 720, "7"], [981, 1001, "100"], [1001, 1080, "100"]), false);
+  assert.equal(seldom(600, [600, 680, "100"], [700, 720], [981, 1001, "100"], [1001, 1080, "100"]), false);
+  assert.equal(seldom(300, [300, 380], [400, 480, "100"], [500, 1080, "100"], [1080, 1100, "100"]), false, "a sample long before the moment counts too");
+  // Every sample the same other number than the expected one: not this either.
+  assert.equal(seldom(600, [600, 680, "7"], [700, 720, "7"], [981, 1001, "7"], [1001, 1080, "7"]), false);
+  // Sampling that began too late to meet the rule however fast the engine was: the page came to rest late.
+  assert.equal(seldom(901, [901, 980, "100"], [1000, 1080, "100"]), false);
+  assert.equal(seldom(900, [900, 1250, "100"], [1250, 1280, "100"]), true, "began exactly 300 into the moment, and then a read took 350");
+  // No sample, no expected number, a time that is no time: never.
+  assert.equal(seldom(600), false);
+  assert.equal(sampledTooSeldom(usual.slice(0, 4).map(([begun, read, value]) => ({ begun, read, value })), 600, 1000, undefined, 400, 300), false);
+  assert.equal(seldom(Number.NaN, [600, 680, "100"], [700, 720, "100"], [981, 1001, "100"], [1001, 1080, "100"]), false);
+});
+
+test("a page that keeps the browser busy while its expected value is read, and nothing else, ends sampled too seldom: never a verdict", async () => {
+  // The pages of the final readings show the expected balance from the start, and keep the browser busy from
+  // 1300 ms after they load until past the end of the drawing time: the engine reads the same number before and
+  // after, and cannot read it in between.
+  const busyFrom = (shown: string) => {
+    let opened = 0;
+    return (shop: Shop) => (++opened >= 2 ? drawn(shown, `addEventListener("load", () => setTimeout(() => ${busy(800)}, 1300))`)(shop) : plain(shop));
+  };
+  const { record } = await check({ account: busyFrom("100") });
+  unverified(record, "sampled-too-seldom");
+  assert.equal(record.contradictionSeen, false, said(record));
+  // The same page with another number than the expected one says what it said before: not drawn in time.
+  unverified((await check({ account: busyFrom("150") })).record, "not-drawn-in-time");
+});
+
+test("a sampled element that is no longer displayed at a later sample is not read there: covered, of no size, hidden, or out of view", async () => {
+  // On the pages of the final readings, the balance is below the fold, so the engine scrolls to it at its first
+  // sample. A second after its page loads, well after that and a second before the end of the drawing time, the
+  // page does something to it, and it stays so. The balance shown is the expected one throughout: a sample that
+  // read it where it was not displayed would make the check verified.
+  const below = (change: string) => {
+    let opened = 0;
+    return (shop: Shop) =>
+      ++opened >= 2
+        ? `<p data-testid="count">${shop.count}</p><div style="height:1500px"></div><p data-testid="balance" id="b">${shop.balance}</p><script>const b = document.getElementById("b"); addEventListener("load", () => setTimeout(() => { ${change} }, 1000))</script>`
+        : plain(shop);
+  };
+  for (const [what, change] of [
+    ["covered", `const cover = document.createElement("div"); cover.style.cssText = "position:fixed;inset:0;background:white"; document.body.append(cover)`],
+    ["of no size", `b.style.cssText = "height:0;overflow:hidden;margin:0"`],
+    ["hidden", `b.style.visibility = "hidden"`],
+    ["no longer laid out", `b.style.display = "none"`],
+  ]) {
+    const { record } = await check({ account: below(change!) });
+    assert.equal(record.outcome, "unverified", `${what}: ${said(record)}`);
+    assert.equal(record.reason, "element-not-displayed", `${what}: ${said(record)}`);
+  }
+  // Out of view, the page scrolled away from it or the element moved off the screen: a later sample finds it not
+  // displayed, and is taken again as the first was, scrolled to; as every sample was before the engine kept
+  // anything of a page between samples. The page shows another number once it is scrolled again, and that is
+  // what is read: nothing was read where it was not displayed.
+  for (const [what, change] of [
+    ["scrolled out of view", `scrollTo(0, 0); addEventListener("scroll", () => { if (scrollY > 0) b.textContent = "150"; })`],
+    ["moved out of view", `b.style.cssText = "position:absolute;top:4000px"; addEventListener("scroll", () => { b.textContent = "150"; }, { once: true })`],
+  ]) {
+    const { record } = await check({ account: below(change!) });
+    assert.deepEqual([record.outcome, record.observedValue], ["failed", "150"], `${what}: ${said(record)}`);
+  }
+  // Moved to another place in the document where it is still displayed: found there again, and read.
+  const elsewhere = await check({ account: below(`const holder = document.createElement("div"); b.before(holder); holder.append(b)`) });
+  assert.equal(elsewhere.record.outcome, "verified", said(elsewhere.record));
+  // And with nothing done to it, below the fold as it is: read.
+  const nothing = await check({ account: below(``) });
+  assert.equal(nothing.record.outcome, "verified", said(nothing.record));
 });
 
 test("the engine's interval, moment and limit for one sample are constants, and the moment holds several samples", () => {
