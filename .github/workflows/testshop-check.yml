@@ -1,0 +1,72 @@
+# Checks, from outside, that the public test shop answers in time: a request for its site token, like the one
+# ReleaseProof's dispatcher makes before each run, timed against the 5 seconds the dispatcher allows. Run it by hand
+# after the shop has been idle, to see how long it takes to wake (apps/shop/DEPLOY.md).
+#
+# It differs from the dispatcher's check: it runs from GitHub's network, not from the dispatcher's machine in London;
+# it follows no redirect (the dispatcher follows up to three within the same origin); it checks that the answer holds
+# a token of the right form, not that it is the site's token, which it does not know; and it skips the DNS record and
+# the check that the address is public. It cannot tell whether the shop was asleep: anyone can wake it first.
+#
+# TRUST: it holds no secret, checks out nothing and runs no code from this repository, and its token has no
+# permissions. The repository is public and so are this workflow's logs: it prints the HTTP status, size and time of
+# each answer, curl's exit code and error line (which names only the host) and whether the answer held a token of the
+# right form, never what was served.
+name: Test shop check
+run-name: Test shop check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: testshop-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SHOP_URL: https://releaseproof-testshop.fly.dev
+      ALLOWED_SECONDS: "5"
+    steps:
+      # Asks twice: the first request is the one that wakes the shop if it is asleep, and may take up to a minute, so
+      # its time is seen even when it is too long; the second shows the shop awake.
+      - name: Ask for the site token and time the answers
+        run: |
+          set -uo pipefail
+          answer="$RUNNER_TEMP/answer"
+          trap 'rm -f "$answer"' EXIT
+          # curl writes the -w line even when it fails, so its exit code is part of the line and nothing is added to it.
+          ask() {
+            rm -f "$answer"
+            curl -sS -o "$answer" --max-time 60 --proto '=https' \
+              -w '%{http_code} %{size_download} %{time_total} %{exitcode}' "$SHOP_URL/.well-known/releaseproof.txt" || true
+          }
+          # Whether a line of the answer is a token of the form the dispatcher accepts as a site token; the dispatcher
+          # also needs it to be the site's own. The answer itself is never printed.
+          holds() { [ -s "$answer" ] && tr -d '\r' < "$answer" | grep -qxE '[[:space:]]*rp_[0-9a-f]{32}[[:space:]]*' && echo yes || echo no; }
+
+          read -r status size seconds code <<< "$(ask)"
+          token=$(holds)
+          echo "First request (wakes the shop if it is asleep): HTTP $status, $size bytes, $seconds s, curl exit $code, a token of the right form: $token. The dispatcher allows $ALLOWED_SECONDS s."
+          read -r status2 size2 seconds2 code2 <<< "$(ask)"
+          token2=$(holds)
+          echo "Second request: HTTP $status2, $size2 bytes, $seconds2 s, curl exit $code2, a token of the right form: $token2."
+          {
+            echo "| Request | HTTP | Bytes | Seconds | curl exit | Token of the right form |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+            echo "| First (wakes the shop if it is asleep) | $status | $size | $seconds | $code | $token |"
+            echo "| Second | $status2 | $size2 | $seconds2 | $code2 | $token2 |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$code" != 0 ] || [ "$status" != 200 ] || ! [[ "$size" =~ ^[0-9]+$ ]] || [ "$size" -eq 0 ] || [ "$size" -gt 4096 ] || [ "$token" != yes ]; then
+            echo "The first request did not end with all of these: curl exit 0, HTTP 200, 1 to 4096 bytes and a token of the right form. The line above shows which failed." >&2
+            exit 1
+          fi
+          if ! [[ "$seconds" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v s="$seconds" -v limit="$ALLOWED_SECONDS" 'BEGIN { exit !(s + 0 < limit + 0) }'; then
+            echo "The first request took longer than the dispatcher allows." >&2
+            exit 1
+          fi
+          echo "The shop answered the first request in time, with a token of the right form."

@@ -122,6 +122,11 @@ You need `flyctl` signed in to the Fly organisation the hosted runner uses, and 
 
 ## Afterwards
 
+- **Check that it answers in time:** run the **Test shop check** workflow (`.github/workflows/testshop-check.yml`)
+  after the shop has been idle. It asks for the site token twice, the way ReleaseProof's dispatcher asks once before
+  a run, and fails unless the first answer is a token of the right form within the 5 seconds the dispatcher allows. It
+  runs from GitHub's network, not the dispatcher's, and cannot tell whether someone woke the shop first. It holds no
+  secret and never prints what was served.
 - **Change the faults or the token:** run the workflow again. A deploy restarts the machine, so the database starts
   afresh.
 - **Renew the token** every 30 days: step 3, then `gh secret set FLY_TESTSHOP_DEPLOY_TOKEN --repo
