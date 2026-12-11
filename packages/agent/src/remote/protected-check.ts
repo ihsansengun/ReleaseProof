@@ -111,11 +111,12 @@ export type ProtectedCheckOptions = Omit<CheckOptions, "browser" | "released" | 
 };
 
 /**
- * Why no page of an inventory after a journey was opened. The journey did not run to its end; the browser could not
- * be had; a value the journey used was longer than a page's text can be held against
- * (`journey-value-too-long`), or its fixture's answer held more values than are taken from one
- * (`journey-values-too-many`); not enough time was left; or the checkpoint's counts for the check did not come to
- * rest, or did not account for it, so that what the check sent was not known to be over.
+ * Why no page of an inventory after a journey was opened. The journey did not run to its end, or closed a page with
+ * something of its still under way (the runner then does not ask the hook, as when such a journey stopped
+ * `page-not-at-rest`): `journey-not-completed`; the browser could not be had; a value the journey used was longer
+ * than a page's text can be held against (`journey-value-too-long`), or its fixture's answer held more values than
+ * are taken from one (`journey-values-too-many`); not enough time was left; or the checkpoint's counts for the
+ * check did not come to rest, or did not account for it, so that what the check sent was not known to be over.
  */
 type AfterJourneyNotTaken = "journey-not-completed" | "browser-not-had" | "journey-value-too-long" | "journey-values-too-many" | "no-time-left" | "journey-not-accounted-for";
 
