@@ -8,8 +8,9 @@
 # the check that the address is public. It cannot tell whether the shop was asleep: anyone can wake it first.
 #
 # TRUST: it holds no secret, checks out nothing and runs no code from this repository, and its token has no
-# permissions. The repository is public and so are this workflow's logs: it prints only the HTTP status, size and time
-# of each answer, curl's exit code and whether the answer held a token of the right form, never what was served.
+# permissions. The repository is public and so are this workflow's logs: it prints the HTTP status, size and time of
+# each answer, curl's exit code and error line (which names only the host) and whether the answer held a token of the
+# right form, never what was served.
 name: Test shop check
 run-name: Test shop check
 
@@ -32,7 +33,7 @@ jobs:
     steps:
       # Asks twice: the first request is the one that wakes the shop if it is asleep, and may take up to a minute, so
       # its time is seen even when it is too long; the second shows the shop awake.
-      - name: Ask for the site token, as the dispatcher does
+      - name: Ask for the site token and time the answers
         run: |
           set -uo pipefail
           answer="$RUNNER_TEMP/answer"
@@ -43,8 +44,8 @@ jobs:
             curl -sS -o "$answer" --max-time 60 --proto '=https' \
               -w '%{http_code} %{size_download} %{time_total} %{exitcode}' "$SHOP_URL/.well-known/releaseproof.txt" || true
           }
-          # Whether a line of the answer is a token of the right form (the dispatcher's own rule for the file); the
-          # answer itself is never printed.
+          # Whether a line of the answer is a token of the form the dispatcher accepts as a site token; the dispatcher
+          # also needs it to be the site's own. The answer itself is never printed.
           holds() { [ -s "$answer" ] && tr -d '\r' < "$answer" | grep -qxE '[[:space:]]*rp_[0-9a-f]{32}[[:space:]]*' && echo yes || echo no; }
 
           read -r status size seconds code <<< "$(ask)"
@@ -61,7 +62,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$code" != 0 ] || [ "$status" != 200 ] || ! [[ "$size" =~ ^[0-9]+$ ]] || [ "$size" -eq 0 ] || [ "$size" -gt 4096 ] || [ "$token" != yes ]; then
-            echo "The shop did not answer the first request in full with a token of the right form (HTTP 200, 1 to 4096 bytes)." >&2
+            echo "The first request did not end with all of these: curl exit 0, HTTP 200, 1 to 4096 bytes and a token of the right form. The line above shows which failed." >&2
             exit 1
           fi
           if ! [[ "$seconds" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v s="$seconds" -v limit="$ALLOWED_SECONDS" 'BEGIN { exit !(s + 0 < limit + 0) }'; then
