@@ -12,8 +12,8 @@ What is deployed:
   and the payment webhook takes only events signed with a key the running shop makes for itself, so nobody outside
   it can mark an order paid;
 - a fresh database each time the machine starts, with the four products and no customers. Accounts and orders people
-  make last until the machine is deployed again or stops. When nobody has used the shop for a few minutes it is
-  suspended, not stopped, so they outlast that too (below);
+  make last until the machine is deployed again or starts afresh. When nobody has used the shop for a few minutes it
+  is suspended, not stopped, so they usually outlast that too (below);
 - the planted faults you choose (`FAULTS.md`), set as a Fly secret, so the choice is not in the image or the
   repository;
 - the site token you choose, served at `/.well-known/releaseproof.txt` (404 when there is none).
@@ -27,9 +27,13 @@ token at `/.well-known/releaseproof.txt` and gives the site 5 seconds to answer;
 verification withdrawn. A stopped machine boots the whole server on the next request, which can take longer than that
 on this small machine. A suspended machine resumes from memory, typically in well under a second. Fly bills a
 suspended machine as a stopped one: its stored disk only. Fly does not promise that a suspended machine resumes rather
-than boots afresh, so a run can still occasionally find the shop booting; the dispatcher's own patience with a waking
-site is a change to the dashboard. Accounts and orders made by runs now outlast idle periods; each run signs up its
-own new account, and the shop keeps no stock, so one run's data does not change another's.
+than boots afresh (for example after a host move or maintenance); when it boots afresh, the database starts afresh
+too, and a run can still find the shop booting. Patience in the dispatcher with a site that is waking up is proposed
+in the dashboard, not yet deployed. Accounts and orders made by runs now usually outlast idle periods; each run signs
+up its own new account, and the shop keeps no stock, so one run's data does not change another's. The keys the shop
+makes for itself at start (sign-in sessions, payment events) also last until the next deploy or fresh start, not
+just a few idle minutes. A sign-in cookie's value carries no expiry of its own (the 8 hours is the browser's limit),
+so a copy of one is accepted until then too; the accounts are throwaway test accounts with nothing of worth in them.
 
 ## Once: set it up
 
