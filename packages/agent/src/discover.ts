@@ -5,7 +5,7 @@ import { closeSession, openSession } from "./execute/run.ts";
 import { livePath, type LiveLog } from "./live.ts";
 import { describePage, partOfAPage, settle, type Session } from "./execute/tools.ts";
 import type { AppMap, Manifest, Outcome, Scenario } from "./schema.ts";
-import { accessHeadersFor, type TargetAccess } from "./target-access.ts";
+import { engineFetch, type TargetAccess } from "./target-access.ts";
 import { isNewAccount, NEW_ACCOUNT } from "./test-accounts.ts";
 
 const SIGN_IN = `Sign in to this web application with the account you are given, using the tools.
@@ -54,15 +54,14 @@ export function pathShape(pathAndQuery: string): string {
  * that does not answer, or answers with something else, gives nothing.
  */
 export async function listedPaths(
-  request: { get(url: string, options?: { maxRedirects?: number; timeout?: number; headers?: Record<string, string> }): Promise<{ ok(): boolean; text(): Promise<string> }> },
+  request: Parameters<typeof engineFetch<{ ok(): boolean; text(): Promise<string> }>>[0],
   origin: string,
   access?: TargetAccess,
 ): Promise<string[]> {
   const read = async (url: string): Promise<string> => {
-    // Every address read here is on `origin`: the access headers go with it, and no redirect is followed.
-    const headers = accessHeadersFor(access, url);
     try {
-      const response = await request.get(url, { maxRedirects: 0, timeout: 5_000, ...(headers ? { headers: { ...headers } } : {}) });
+      // With no redirect followed, and the access headers only where the address is on their origin.
+      const response = await engineFetch(request, url, access, { timeout: 5_000 });
       return response.ok() ? (await response.text()).slice(0, 500_000) : "";
     } catch {
       return "";
@@ -118,7 +117,8 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
       continue;
     }
     const landed = new URL(session.page.url());
-    const landedPath = landed.pathname + landed.search;
+    // An application can put what it was sent into its own addresses: the path is scrubbed like the page's text.
+    const landedPath = session.vault.scrub(landed.pathname + landed.search);
     if (landed.origin !== origin || (landedPath !== next && seen.has(landedPath))) continue;
     seen.add(landedPath);
     shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
@@ -130,7 +130,7 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
     if (session.live) {
       // What the discovery reads, as it reads it, for someone watching: the page's path and title, and a covered picture.
       const frame = session.live.log.frame(await liveFrame(session));
-      session.live.log.emit({ kind: "visit", as: view.as, path: livePath(landed.toString(), origin) ?? "/", title, ...(frame === undefined ? {} : { frame }) });
+      session.live.log.emit({ kind: "visit", as: view.as, path: session.vault.scrub(livePath(landed.toString(), origin) ?? "/"), title, ...(frame === undefined ? {} : { frame }) });
     }
     view.pages.push({
       path: landedPath,

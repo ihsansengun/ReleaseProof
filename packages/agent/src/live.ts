@@ -29,6 +29,7 @@
 import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { StepFailure } from "./schema.ts";
+import { scrubStrings, withheldScrubber } from "./secrets.ts";
 
 export const LIVE_LIMITS = {
   /** Events written in one run. With the longest line, the file stays well under what a reader takes (8 MiB). */
@@ -111,6 +112,9 @@ export class LiveLog {
   private broken = false;
   /** What the limits left out. */
   readonly leftOut = { events: 0, frames: 0 };
+  /** Takes the withheld values out of a text (`withhold`). */
+  private scrub: ((text: string) => string) | undefined;
+  private withheld: string[] = [];
 
   constructor(dir: string) {
     this.dir = dir;
@@ -121,6 +125,17 @@ export class LiveLog {
     }
   }
 
+  /**
+   * Values never written, in any of their forms (`secretForms`), whatever part of the engine gives them: every text of
+   * every later event, keys and values, has them replaced, before it is clipped. The run's access secret is one.
+   */
+  withhold(values: readonly string[]): void {
+    const added = values.filter((value) => value !== "" && !this.withheld.includes(value));
+    if (added.length === 0) return;
+    this.withheld.push(...added);
+    this.scrub = withheldScrubber(this.withheld);
+  }
+
   /** Writes one event. Clips its free text; leaves it out whole when it is still too long, or past the limit. */
   emit(event: LiveEvent): void {
     if (this.broken) return;
@@ -128,7 +143,9 @@ export class LiveLog {
       this.leftOut.events += 1;
       return;
     }
-    const line = `${JSON.stringify({ seq: this.seq + 1, at: new Date().toISOString(), ...clipped(event) })}\n`;
+    // Scrubbed before it is clipped: a clip could otherwise leave part of a withheld value.
+    const shown = this.scrub === undefined ? event : scrubStrings(event, this.scrub);
+    const line = `${JSON.stringify({ seq: this.seq + 1, at: new Date().toISOString(), ...clipped(shown) })}\n`;
     if (Buffer.byteLength(line) > LIVE_LIMITS.lineBytes) {
       this.leftOut.events += 1;
       return;

@@ -3,9 +3,9 @@ import { errors as browserErrors, type BrowserContext, type Locator, type Page }
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
-import { BlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step, type StepFailure } from "../schema.ts";
+import { ExecutorBlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step, type StepFailure } from "../schema.ts";
 import type { SecretVault } from "../secrets.ts";
-import { accessHeadersFor, type TargetAccess } from "../target-access.ts";
+import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
@@ -230,7 +230,7 @@ const schemas = {
   finish: z.object({
     outcome: z.enum(["completed", "blocked"]),
     reason: z.string(),
-    cause: BlockedCause.optional().describe(
+    cause: ExecutorBlockedCause.optional().describe(
       'With outcome "blocked": what stopped you. "application-error": the application answered a valid action with an error. "cannot-operate": you could not find or operate a control. "missing-capability": your tools cannot do what the step needs. "test-data": data the scenario needs is not there.',
     ),
     error: PageTarget.optional().describe('With cause "application-error", when the error is shown on the page: the element that shows the error text. It is read and kept as evidence.'),
@@ -1191,11 +1191,8 @@ const handlers: Handlers = {
     if (url.origin !== new URL(s.baseUrl).origin) throw new Error("path must stay on the application.");
     // Redirects are reported, not followed: the application must not be able
     // to send this request anywhere else.
-    const access = accessHeadersFor(s.access, url.toString());
-    const response = await s.context.request.fetch(url.toString(), {
+    const response = await engineFetch(s.context.request, url.toString(), s.access, {
       method,
-      maxRedirects: 0,
-      ...(access ? { headers: { ...access } } : {}),
       data: body === undefined ? undefined : (body as object),
     });
     const text = await response.text();
@@ -1669,7 +1666,7 @@ async function reportLive(
       ...(ok ? {} : { note: output.split("\n")[0]! }),
       ...(failure === undefined ? {} : { failure }),
       ...(typeof words === "string" && words.trim() !== "" ? { rationale: scrub(words) } : {}),
-      ...(where === undefined ? {} : { path: where }),
+      ...(where === undefined ? {} : { path: scrub(where) }),
       ...(frame === undefined ? {} : { frame }),
     });
     for (const result of session.assertionResults.slice(compared)) {

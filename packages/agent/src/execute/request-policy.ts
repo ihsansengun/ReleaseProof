@@ -107,9 +107,10 @@ type FilterRoute = Pick<Route, "request" | "continue" | "abort" | "fetch" | "ful
  *
  * Access headers (`policy.access`). They are added only to what is sent from here, and only to an address on exactly
  * their origin: the first request, and a write carried on by a 307 or 308 only where its next address is on that
- * origin too. A read the browser sends itself (`route.continue()`) never gets them: Playwright would keep headers
- * given there on every redirect the browser then follows, wherever it went. Those reads pass on the cookie the
- * target sets in answer to the first.
+ * origin too. A page load alone asks for the bypass cookie; the target's answer to that, a redirect to the same
+ * address that sets it, is followed from here with the bypass header, and the cookie lands in the browser context.
+ * A read the browser sends itself (`route.continue()`) never gets the headers: Playwright would keep headers given
+ * there on every redirect the browser then follows, wherever it went. Those reads pass on the cookie.
  */
 export function networkFilter(policy: () => RequestPolicy, notices: FilterNotices = {}) {
   return async (route: FilterRoute): Promise<void> => {
@@ -128,11 +129,21 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
   try {
     // The headers the browser would have sent, and the access headers on top, for an address on their origin alone.
     // With none, the request is sent as the browser made it.
-    const withAccess = async (url: string): Promise<{ headers?: Record<string, string> }> => {
-      const access = accessHeadersFor(policy.access, url);
-      return access === undefined ? {} : { headers: { ...(await route.request().allHeaders()), ...access } };
+    // Every request sent from here goes through this one call: no redirect followed, and the access headers asked
+    // for again for each address.
+    const send = async (url: string, next: boolean, pageLoad: boolean): Promise<APIResponse> => {
+      const access = accessHeadersFor(policy.access, url, { pageLoad });
+      const headers = access === undefined ? {} : { headers: { ...(await route.request().allHeaders()), ...access } };
+      return route.fetch({ ...(next ? { url } : {}), maxRedirects: 0, ...headers });
     };
-    response = await route.fetch({ maxRedirects: 0, ...(await withAccess(first.url)) });
+    // A page load alone asks the target for the cookie that lets the page's own reads through.
+    const pageLoad = first.isNavigation && READS.has(first.method.toUpperCase());
+    response = await send(first.url, false, pageLoad);
+    // The target answers that with a redirect to the very same address, which sets the cookie. It is followed from
+    // here, once, with the bypass header: the page is loaded on the header whether or not the cookie took. The
+    // cookie itself is in the browser context already: a request sent from here shares the context's cookie store.
+    const again = pageLoad && accessHeadersFor(policy.access, first.url) !== undefined ? redirectOf(response, first) : undefined;
+    if (again !== undefined && again.url === first.url && again.method === first.method) response = await send(first.url, true, false);
     let at = first;
     for (let carried = 0; ; carried += 1) {
       const next = redirectOf(response, at);
@@ -144,7 +155,7 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
       if (READS.has(next.method)) break;
       if (carried >= MOST_CARRIED) return await route.abort();
       // The method and the body stay those of the request the browser made.
-      response = await route.fetch({ url: next.url, maxRedirects: 0, ...(await withAccess(next.url)) });
+      response = await send(next.url, true, false);
       at = next;
     }
   } catch {

@@ -7,8 +7,8 @@ import type { Stage } from "../routing.ts";
 import { createFixtures, deployedSha } from "../env.ts";
 import { renderReport } from "../report/markdown.ts";
 import type { Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
-import { SecretVault } from "../secrets.ts";
-import { accessHeadersFor, accessSecrets, type TargetAccess } from "../target-access.ts";
+import { scrubStrings, SecretVault } from "../secrets.ts";
+import { accessSecrets, engineFetch, type TargetAccess } from "../target-access.ts";
 import { isNewAccount, NEW_ACCOUNT_NOTE, newIdentity } from "../test-accounts.ts";
 import { briefing, SYSTEM } from "./briefing.ts";
 import { endCapture, startCapture, startCovering } from "./capture.ts";
@@ -156,6 +156,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     ...(traced ? { traced: true } : {}),
   };
   for (const [name, value] of accessSecrets(access)) session.vault.withhold(`access.${name}`, value);
+  // What the live log is given is scrubbed of the secret as it is written, whichever part of the engine wrote it.
+  options.live?.log.withhold(accessSecrets(access).map(([, value]) => value));
 
   // A redirect that sends the page itself to another origin: the scenario cannot pass. The filter refuses the first
   // such redirect it sees; one the browser follows without asking it (after a first redirect to the application)
@@ -269,11 +271,20 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // Then the caller's own knowledge of what it started stands in, if it has any.
   const commitEstablished = manifest.version ? undefined : options.app?.commitEstablished;
   try {
-    const accessHeaders = accessHeadersFor(access, manifest.baseUrl);
-    sha = await deployedSha(context.request, manifest, accessHeaders);
-    const header = (await context.request.get(manifest.baseUrl, { maxRedirects: 0, ...(accessHeaders ? { headers: { ...accessHeaders } } : {}) })).headers()["date"];
+    sha = await deployedSha(context.request, manifest, access);
+    const answer = await engineFetch(context.request, manifest.baseUrl, access);
+    const header = answer.headers()["date"];
     if (header && !Number.isNaN(Date.parse(header))) serverDate = new Date(header).toISOString().slice(0, 10);
-    if (options.expectedSha && sha !== options.expectedSha && !commitEstablished) {
+    if (access !== undefined && (answer.status() === 401 || answer.status() === 403)) {
+      // With access given, a refusal of the engine's own request is the protection turning the access away (a wrong,
+      // revoked or rotated secret), or the application refusing every visitor: either way nothing of the application
+      // can be tested, and nothing is said of it.
+      session.outcome = {
+        kind: "blocked",
+        cause: "target-access-refused",
+        reason: `The target answered HTTP ${answer.status()} to the engine's own request made with the target access given: the preview's protection refused that access (it may be wrong, revoked or rotated), or the application refuses every visitor. Nothing was executed.`,
+      };
+    } else if (options.expectedSha && sha !== options.expectedSha && !commitEstablished) {
       session.outcome = {
         kind: "blocked",
         reason: manifest.version
@@ -286,7 +297,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
       const wanted = Object.entries(scenario.fixtures);
       const madeUp = wanted.filter(([, type]) => isNewAccount(type, manifest.testAccounts));
       const created = Object.fromEntries(wanted.filter(([, type]) => !manifest.accounts[type] && !isNewAccount(type, manifest.testAccounts)));
-      const raw = await createFixtures(context.request, manifest, scenario.id, created, accessHeaders);
+      // What the application answered can hold what it was sent: the withheld values are taken out before anything else sees it.
+      const raw = scrubStrings(await createFixtures(context.request, manifest, scenario.id, created, access), (text) => session.vault.scrubWithheld(text));
       const extra = Object.fromEntries(
         Object.entries(created).map(([alias, type]) => [alias, manifest.fixtures[type]?.secretFields ?? []]),
       );
@@ -326,9 +338,12 @@ export async function closeSession(
   // A recorded mismatch stays a failure.
   const sentAway = session.sentAway === undefined ? "" : ` The application sent the page on to ${session.sentAway.slice(0, 200)} with a redirect.`;
   const { verdict, reason } =
-    (session.leftTo !== undefined || session.sentAway !== undefined) && computed.verdict === "passed"
-      ? { verdict: "blocked" as const, reason: `${outcome.reason}${sentAway} The comparisons made before that matched.` }
-      : computed;
+    outcome.kind === "blocked" && outcome.cause === "target-access-refused"
+      ? // Nothing ran: blocked, also for a scenario with no comparison to miss.
+        { verdict: "blocked" as const, reason: outcome.reason }
+      : (session.leftTo !== undefined || session.sentAway !== undefined) && computed.verdict === "passed"
+        ? { verdict: "blocked" as const, reason: `${outcome.reason}${sentAway} The comparisons made before that matched.` }
+        : computed;
   const made: ScenarioResult = {
     scenarioId: session.scenario.id,
     title: session.scenario.title,
@@ -354,7 +369,7 @@ export async function closeSession(
   // A withheld value (the access secret) is the engine's own and never given out. The texts above are scrubbed where
   // they are made; whatever else of the application's reached the result (an application can show what it was sent)
   // is scrubbed of it here, whichever field holds it.
-  const result = session.vault.withholds ? (JSON.parse(session.vault.scrubWithheld(JSON.stringify(made))) as ScenarioResult) : made;
+  const result = session.vault.withholds ? scrubStrings(made, (text) => session.vault.scrubWithheld(text)) : made;
   await writeFile(path.join(session.outDir, "result.json"), JSON.stringify(result, null, 2));
   await writeFile(path.join(session.outDir, "report.md"), renderReport(session.scenario, result));
   return result;

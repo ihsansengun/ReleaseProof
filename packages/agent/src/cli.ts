@@ -16,7 +16,8 @@ import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadP
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
 import { retestRun, runPipeline } from "./pipeline.ts";
 import { LiveLog } from "./live.ts";
-import { ACCESS_HEADER_NAMES, accessSecrets, loadTargetAccess, TargetAccessRefused, type TargetAccess } from "./target-access.ts";
+import { ACCESS_FILE_MOST_BYTES, ACCESS_HEADER_NAMES, accessSecrets, loadTargetAccess, TargetAccessRefused, type TargetAccess } from "./target-access.ts";
+import { withheldScrubber } from "./secrets.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES, MODEL_PRICES } from "./budget.ts";
 import { RecordedDriver } from "./drivers/recorded.ts";
 import { headline } from "./report/readiness.ts";
@@ -273,16 +274,20 @@ Options:
                           {"origin": "<the run's target origin>",
                            "headers": {"x-vercel-protection-bypass": "<secret>",
                                        "x-vercel-set-bypass-cookie": "true"}}
-                        Nothing but "origin" and "headers". "origin" is exactly the origin of
-                        the run's target (after --base-url), and https (http only to this
-                        machine). Only the header names ${ACCESS_HEADER_NAMES.join(" and ")},
+                        A regular file, not a link, of at most ${ACCESS_FILE_MOST_BYTES} bytes, mode 0600 or
+                        narrower. Nothing but "origin" and "headers". "origin" is exactly the
+                        origin of the run's target (after --base-url), and https (http only to
+                        this machine). Only the header names ${ACCESS_HEADER_NAMES.join(" and ")},
                         in lower case and both together. The bypass value is 16 to 256
-                        letters, digits or . _ ~ + / = -; the cookie value is "true" or
-                        "samesitenone". The headers go only to that exact origin, on the
-                        requests the engine sends itself, with no redirect followed; the page's
-                        own reads pass on the cookie. The secret is kept out of everything the
-                        run writes or shows. A file that breaks a rule is refused with exit
-                        status 2, naming fields and never values, and nothing is run
+                        letters, digits or . _ ~ + / = -; the cookie value is "true". The
+                        headers go only to that exact origin, on the requests the engine sends
+                        itself, with no redirect followed; the page's own reads pass on the
+                        cookie. The secret is kept out of everything the run writes or shows.
+                        A file that breaks a rule is refused with exit status 2, after the
+                        manifest is read and before anything else is: the message names rules,
+                        never anything the file holds. Refused with any other command, and
+                        while DEBUG would turn on Playwright's own log (it prints the headers
+                        of every request)
   --steps <file>        replay: a step array, or a result.json containing steps
   --confirm             run-scenario: replay a failure once without the model
 
@@ -430,6 +435,18 @@ async function main(): Promise<number> {
     },
   });
   const [command, scenarioFile] = positionals;
+  // Taken by run alone, and refused before any command starts: nothing else is to go on without the access it was given.
+  if (values["target-access"] !== undefined) {
+    if (command !== "run") {
+      console.error("--target-access is taken by run alone.");
+      return 2;
+    }
+    // Playwright's own log, which DEBUG turns on ("pw:api", "pw:*", "*"), prints the headers of every request it sends.
+    if (/pw|\*/i.test(process.env.DEBUG ?? "")) {
+      console.error("--target-access is refused while DEBUG turns on Playwright's own log, which prints the headers of every request: unset DEBUG, or leave pw and * out of it.");
+      return 2;
+    }
+  }
 
   // A remote run. It takes no model driver, so nothing here can call a model:
   // decisions come from a recording, checked like any model's answer.
@@ -1045,10 +1062,6 @@ async function main(): Promise<number> {
     console.error(USAGE);
     return 2;
   }
-  if (values["target-access"] !== undefined && command !== "run") {
-    console.error("--target-access is taken by run alone.");
-    return 2;
-  }
 
   const manifest = await loadManifest(values.manifest, values["base-url"]);
   const outDir = values.out ?? path.join("runs", new Date().toISOString().replace(/[:.]/g, "-"));
@@ -1210,7 +1223,7 @@ main().then(
     // An error from a request the engine sent can carry the request's headers in its text: a run's access secret is
     // never printed.
     if (NEVER_PRINTED.length === 0) console.error(shown);
-    else console.error(NEVER_PRINTED.reduce((text, value) => text.split(value).join("[withheld]"), typeof shown === "string" ? shown : inspect(shown)));
+    else console.error(withheldScrubber(NEVER_PRINTED)(typeof shown === "string" ? shown : inspect(shown)));
     process.exit(2);
   },
 );

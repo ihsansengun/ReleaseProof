@@ -402,7 +402,14 @@ export const AssertionResult = z.object({
 export type AssertionResult = z.infer<typeof AssertionResult>;
 
 /** Why an executor could not go on. Only the first is about the application. */
-export const BlockedCause = z.enum(["application-error", "cannot-operate", "missing-capability", "test-data"]);
+/** The causes the executor may give when it ends a scenario as blocked (the `finish` tool). */
+export const ExecutorBlockedCause = z.enum(["application-error", "cannot-operate", "missing-capability", "test-data"]);
+/**
+ * Why a scenario was blocked. The executor's own causes, and the engine's: "target-access-refused", when the target
+ * answered the engine's own first request, made with the target access the run was given, with 401 or 403. The
+ * executor can never give that one.
+ */
+export const BlockedCause = z.enum([...ExecutorBlockedCause.options, "target-access-refused"]);
 export type BlockedCause = z.infer<typeof BlockedCause>;
 
 /**
@@ -477,7 +484,10 @@ export type ScenarioResult = {
   setAside?: { assertionId: string; expected: number | string; actual: number | string; target: unknown; otherActual: number | string; otherTarget: unknown }[];
   /** Errors the application answered with, in the sequence they were met. */
   applicationErrors?: ApplicationError[];
-  /** Why the executor said it could not go on, when it did. */
+  /**
+   * Why the scenario was blocked, when a cause is known: the executor's own (it said it could not go on), or the
+   * engine's ("target-access-refused": the target refused the access the run was given; nothing was executed).
+   */
   blockedCause?: BlockedCause;
   /**
    * Text that appeared after a user's action and reads like a failure of the
