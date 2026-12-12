@@ -81,7 +81,8 @@ test("a session retries an overloaded API, runs the tool call and accounts for u
   const usage = await driverFor(api.url, budget).session(session, job);
   api.server.close();
 
-  assert.deepEqual(session.outcome, { kind: "completed", reason: "done" });
+  // The executor ended the scenario itself, with finish, so the reason is its own words.
+  assert.deepEqual(session.outcome, { kind: "completed", reason: "done", byExecutor: true });
   assert.equal(api.seen.length, 2, "one failed attempt, one retry");
   const request = api.seen[1]!;
   assert.equal(request.body.model, "claude-sonnet-5-5");
