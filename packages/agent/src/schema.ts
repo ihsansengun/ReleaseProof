@@ -319,6 +319,17 @@ export type Manifest = z.infer<typeof Manifest>;
 // ---- execution records ------------------------------------------------------
 
 /** One executed tool call. `input` alone is enough to replay it. */
+/**
+ * What kind of failure a step that did not work met, decided by code from where the error came from, never from its
+ * words. "form": the executor named a tool it does not have, or gave input the tool does not take, so nothing was
+ * done. "not-found": the page had no element, or more than one, that fits what the executor named, so nothing was
+ * done. "timeout": the browser waited for the page and its time ran out. "browser": the browser could not do it on
+ * the page. "refused": the engine declined the step, or found nothing it could record, by one of its own rules.
+ * "internal": a fault of the engine itself. None of them is a finding about the application.
+ */
+export const StepFailure = z.enum(["form", "not-found", "timeout", "browser", "refused", "internal"]);
+export type StepFailure = z.infer<typeof StepFailure>;
+
 export const Step = z.object({
   tool: z.string(),
   input: z.unknown(),
@@ -326,6 +337,8 @@ export const Step = z.object({
   summary: z.string(),
   /** The executor's stated reason for the step. Informational only. */
   rationale: z.string().optional(),
+  /** For a step that did not work: what kind of failure it met. */
+  failure: StepFailure.optional(),
 });
 export type Step = z.infer<typeof Step>;
 
@@ -426,9 +439,10 @@ export type ErrorSignal = z.infer<typeof ErrorSignal>;
 export const Verdict = z.enum(["passed", "failed", "errored", "blocked", "unverified"]);
 export type Verdict = z.infer<typeof Verdict>;
 
+/** `byExecutor`: the executor declared it with finish, and `reason` is its own words. */
 export type Outcome =
-  | { kind: "completed"; reason: string }
-  | { kind: "blocked"; reason: string; cause?: BlockedCause }
+  | { kind: "completed"; reason: string; byExecutor?: true }
+  | { kind: "blocked"; reason: string; cause?: BlockedCause; byExecutor?: true }
   /** The run ended without the executor declaring an outcome. */
   | { kind: "stopped"; reason: string };
 
@@ -442,6 +456,12 @@ export type ScenarioResult = {
   driver?: string;
   verdict: Verdict;
   reason: string;
+  /**
+   * The executor's own words, when it ended the scenario with finish. Informational only: the verdict never depends
+   * on them. `reason` holds them among the engine's words; this holds them alone, so that a reader can tell whose
+   * words are whose. Absent when the engine ended the scenario.
+   */
+  executorReason?: string;
   environment: {
     baseUrl: string;
     deployedSha?: string;

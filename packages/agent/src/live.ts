@@ -28,6 +28,7 @@
  */
 import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { StepFailure } from "./schema.ts";
 
 export const LIVE_LIMITS = {
   /** Events written in one run. With the longest line, the file stays well under what a reader takes (8 MiB). */
@@ -76,12 +77,14 @@ export type LiveEvent =
   /** An attempt of a scenario began. */
   | { kind: "scenario"; state: "started"; scenario: string; title: string; attempt: LiveAttempt }
   /** An attempt of a scenario ended, with the verdict that attempt got. Not final: see the file comment. */
-  | { kind: "scenario"; state: "ended"; scenario: string; attempt: LiveAttempt; verdict: string; reason: string }
+  /** `executorReason`: the executor's own words, when it ended the scenario itself. See `ScenarioResult.executorReason`. */
+  | { kind: "scenario"; state: "ended"; scenario: string; attempt: LiveAttempt; verdict: string; reason: string; executorReason?: string }
   /**
    * One step the executor took. `target`: what it acted on, never what it typed. `note`: the first line of what the
-   * tool answered, for a step that failed. `rationale`: the executor's own words for why it took the step.
+   * tool answered, for a step that failed, and `failure` what kind of failure it met. `rationale`: the executor's own
+   * words for why it took the step.
    */
-  | { kind: "step"; scenario: string; attempt: LiveAttempt; step: number; tool: string; target?: string; ok: boolean; note?: string; rationale?: string; path?: string; frame?: string }
+  | { kind: "step"; scenario: string; attempt: LiveAttempt; step: number; tool: string; target?: string; ok: boolean; note?: string; failure?: StepFailure; rationale?: string; path?: string; frame?: string }
   /** One planned comparison was made, by code, against the expectation fixed in the plan. */
   | { kind: "check"; scenario: string; attempt: LiveAttempt; check: string; description: string; matched: boolean; expected: string; observed: string }
   /** The run ended. `stopped`: why it ended early, when it did. */
@@ -171,7 +174,9 @@ function clipped(event: LiveEvent): LiveEvent {
     case "plan":
       return { ...event, scenarios: event.scenarios.slice(0, LIVE_LIMITS.planned).map((s) => ({ ...s, title: clip(s.title, 120), ...(s.why === undefined ? {} : { why: clip(s.why, 160) }) })) };
     case "scenario":
-      return event.state === "started" ? { ...event, title: clip(event.title, 160) } : { ...event, reason: clip(event.reason) };
+      return event.state === "started"
+        ? { ...event, title: clip(event.title, 160) }
+        : { ...event, reason: clip(event.reason), ...(event.executorReason === undefined ? {} : { executorReason: clip(event.executorReason) }) };
     case "step":
       return {
         ...event,

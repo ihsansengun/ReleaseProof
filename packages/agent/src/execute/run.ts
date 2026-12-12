@@ -322,6 +322,7 @@ export async function closeSession(
     driver: info.driver,
     verdict,
     reason: session.vault.scrub(reason),
+    ...(outcome.kind !== "stopped" && outcome.byExecutor ? { executorReason: session.vault.scrub(outcome.reason) } : {}),
     environment: { baseUrl: session.baseUrl, deployedSha: open.sha, expectedSha: open.expectedSha, commitEstablished: open.commitEstablished },
     assertionResults: session.assertionResults,
     ...(session.appErrors?.length ? { applicationErrors: session.appErrors } : {}),
@@ -418,6 +419,6 @@ export async function runScenario(options: RunOptions): Promise<ScenarioResult> 
     usage,
   });
   // The verdict of this attempt alone: a repeat or an escalation may still change what the run reports.
-  options.live?.log.emit({ kind: "scenario", state: "ended", scenario: options.scenario.id, attempt: options.live.attempt, verdict: result.verdict, reason: open.session.vault.scrub(typedHidden(result.reason, options.live.typed ?? [])) });
+  options.live?.log.emit({ kind: "scenario", state: "ended", scenario: options.scenario.id, attempt: options.live.attempt, verdict: result.verdict, reason: open.session.vault.scrub(typedHidden(result.reason, options.live.typed ?? [])), ...(result.executorReason === undefined ? {} : { executorReason: open.session.vault.scrub(typedHidden(result.executorReason, options.live.typed ?? [])) }) });
   return result;
 }
