@@ -8,7 +8,7 @@ import { overlaps, type SecretVault } from "../secrets.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
-import { firstBreak, readNumbers } from "./sequence.ts";
+import { firstBreak, readNumbers, shownOutOfSequence, type Box, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
 /** Everything one scenario execution accumulates. */
@@ -38,7 +38,7 @@ export type Session = {
     observed: Record<string, number>;
     requests: Record<string, { step: number; method: string; path: string }>;
     /** Where and when each observation was read: the record behind a later comparison of it. */
-    readings?: Record<string, { step: number; from: "page" | "api"; locatedBy: string; raw: string; page?: string; responseId?: string; actor?: { alias: string; step: number }; where?: string; writes?: number; picture?: Picture; count?: true }>;
+    readings?: Record<string, { step: number; from: "page" | "api"; locatedBy: string; raw: string; page?: string; responseId?: string; actor?: { alias: string; step: number }; where?: string; writes?: number; picture?: Picture }>;
   };
   /** Places where items of a kind were counted and found, in this session: the record that a later zero there is a reading. */
   counted?: Set<string>;
@@ -67,7 +67,15 @@ export type Session = {
   enteringSecret?: boolean;
   /** Set by a fill or select step that entered a value which may be shown to people (`mayShow`). Reset before every step. */
   entryShown?: boolean;
-  /** Values entered in this session that are hidden. A later entry of the same value is hidden too. */
+  /**
+   * Assertions refused as not evidence of the behaviour (`refuseUninformative`), with why. Such a refusal is final:
+   * the assertion is not compared again in the scenario.
+   */
+  uninformative?: Map<string, string>;
+  /**
+   * Values entered hidden, in this session and (where the run shares its list) in the run's earlier scenarios. A
+   * later entry of the same value is hidden too.
+   */
   hiddenEntries?: string[];
   /** The plain values of the scenario's test data: names and user names of test accounts and the like. Never shown when entered. */
   testData?: string[];
@@ -157,7 +165,7 @@ const PageTarget = z.object({
   by: z
     .enum(["role", "label", "text", "testid", "cell", "labelled", "matching"])
     .describe(
-      'How the element is identified. "cell": the cell of a table at one row and one column; give "row" and put the column header in "value". "labelled": the value that belongs to a label (a line such as "Subtotal: $60.00", the item after a term in a list, the cell after a row header, the control of a form label); put the label, without the value, in "value". Use these two for values in tables and labelled lists. "matching": only with "all": true; every smallest element whose text matches the regular expression in "value", such as "^\\$[\\d,.]+$".',
+      'How the element is identified. "cell": the cell of a table at one row and one column; give "row" and put the column header in "value". "labelled": the value that belongs to a label (a line such as "Subtotal: $60.00", the item after a term in a list, the cell after a row header, the control of a form label); put the label, without the value, in "value". Use these two for values in tables and labelled lists. "matching": only with "all": true; in each item of the list or table, the smallest element whose whole text matches the regular expression in "value", such as "^\\$[\\d,.]+$".',
     ),
   role: z.enum(ROLES).optional().describe("Required when by=role."),
   value: z
@@ -177,8 +185,11 @@ const PageTarget = z.object({
     .boolean()
     .optional()
     .describe(
-      'Read the text of every visible element that matches, in the sequence the page holds them, instead of one element. Only for checks of kind numbers_ascending and numbers_descending. Use "within" for the one list, table or section that holds them, and a pattern when each element holds more than the number.',
+      'Read one value from each item of a list or table, in the sequence the page shows the items. Only for checks of kind numbers_ascending and numbers_descending, and only with "within": the list or table itself. In each item, by="matching", "text" or (in a table) "cell" finds the one element that holds the value; a pattern may pick the number out of it.',
     ),
+  items: Container.optional().describe(
+    'With "all": true, when "within" is a section that is not a list or a table: what each of its repeated items is, by role (for example article) or by test id. A list\'s items and a table\'s rows are found without it.',
+  ),
   read: z
     .enum(["text", "name"])
     .default("text")
@@ -387,6 +398,7 @@ const ALL_ONLY = '"all": true reads a sequence of values; it is only for a check
 /** Refuses a target that reads a sequence where one value, a count or a presence is wanted. */
 function single(target: z.infer<typeof PageTarget>): void {
   if (target.all) throw new FormError(ALL_ONLY);
+  if (target.items) throw new FormError('"items" names the repeated items of a sequence; it only goes with "all": true.');
   if (target.by === "matching") throw new FormError(MATCHING_ONLY);
 }
 
@@ -508,75 +520,289 @@ async function countIn(session: Session, target: z.infer<typeof PageTarget>): Pr
 const SEQUENCE_LIMIT = 200;
 
 /**
- * The text of every visible element a target matches, in the sequence the page's document holds them, for a check
- * of the direction of a list of numbers. As with a count, the place is established first: a container must be the
- * one element that holds the items. Each element's text goes through the target's pattern, if it has one; an
- * element the pattern does not fit is refused, not skipped. Nothing is compared here.
+ * The fewest values a direction is checked on. Two values run one way or the other, and a page shows either by
+ * chance as often as not.
  */
-async function readSequence(session: Session, target: z.infer<typeof PageTarget>): Promise<{ texts: string[]; items: Locator; container?: Locator; scope: string }> {
-  if (target.by === "cell" || target.by === "labelled") throw new FormError(`by=${target.by} identifies one value; a sequence is read with by=role, text, label, testid or matching.`);
-  if (target.count) throw new FormError('"count" and "all" cannot be combined: a sequence reads the values themselves.');
-  if (target.read === "name") throw new FormError('A sequence is read from the visible text of each element; read "name" is not available with "all".');
-  const page = session.page;
-  let root: Page | Locator = page;
-  let container: Locator | undefined;
-  let scope = "the whole page";
-  if (target.within) {
-    container = buildIn(page, target.within);
-    const containers = await settleCount(page, container);
-    if (containers !== 1) {
-      throw new NotFound(`Not read: expected exactly one container for ${JSON.stringify(target.within)}, found ${containers}. A sequence needs the one element that holds its items. Nothing was read.`);
-    }
-    root = container;
-    scope = `within ${describeRef(target.within)}`;
+const SEQUENCE_LEAST = 3;
+
+/** What a sequence is read from: a list's items, a table's rows. */
+const LIST = 'ul, ol, menu, [role="list"]';
+const TABLE = 'table, [role="table"], [role="grid"], [role="treegrid"]';
+const LIST_ITEMS = ':scope > li, :scope > [role="listitem"]';
+const TABLE_ROWS = ':scope > tr, :scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr, :scope > [role="row"], :scope > [role="rowgroup"] > [role="row"]';
+const DATA_CELLS = ':scope > td, :scope > [role="cell"], :scope > [role="gridcell"]';
+
+/** Elements that hold what someone enters, the executor included. A sequence is never read from one. */
+const FORM_CONTROLS =
+  'input, textarea, select, option, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="spinbutton"], [role="searchbox"], [role="combobox"], [role="slider"], [role="option"]';
+
+/**
+ * Checks the pattern of a sequence target: a regular expression with at least one capture group, short enough to be
+ * read. A pattern that is not one is the executor's mistake, said before anything is read.
+ */
+function sequencePattern(pattern: string | undefined): RegExp | undefined {
+  if (pattern === undefined) return undefined;
+  if (pattern.trim() === "" || pattern.length > 200) throw new FormError("pattern must be a regular expression of at most 200 characters with one capture group.");
+  let compiled: RegExp;
+  try {
+    compiled = new RegExp(pattern, "dg");
+  } catch {
+    throw new FormError(`pattern is not a regular expression: ${clip(pattern, 80)}`);
   }
-  let found: Locator;
+  if (new RegExp(`${pattern}|`).exec("")!.length < 2) throw new FormError(`pattern ${clip(pattern, 80)} has no capture group: put the number in parentheses.`);
+  return compiled;
+}
+
+/**
+ * One value from each item of one list, table or section, in the sequence the page shows the items, for a check of
+ * the direction of a list of numbers. Nothing is compared here, and nothing is guessed:
+ *
+ * - The place is established first: "within" must be the one element that holds the items, and not a heading or a
+ *   label. Its items are found from its structure (a list's items, a table's rows) or, for another section, from
+ *   "items"; never from the values the target looks for, so a value the target fails to find is not left out.
+ * - The number of items must stay the same for a moment, and lie between SEQUENCE_LEAST and SEQUENCE_LIMIT.
+ * - In each item exactly one element holds the value: the smallest one whose whole text the target matches, or the
+ *   item's cell in the named column. None, or more than one, is refused, naming the item.
+ * - A value in a form control, or written partly raised or lowered (as cents often are), is refused.
+ * - The items must be laid out in the sequence the page holds them in: a list drawn reversed, or in columns, shows
+ *   another sequence than its text, and which one a person reads cannot be told.
+ */
+async function readSequence(
+  session: Session,
+  target: z.infer<typeof PageTarget>,
+): Promise<{ written: Written[]; texts: string[]; items: Locator; picks: number[]; container: Locator; scope: string; language?: string }> {
+  if (target.count) throw new FormError('"count" and "all" cannot be combined: a sequence reads the values themselves.');
+  if (target.read === "name") throw new FormError('A sequence is read from the visible text of each item; read "name" is not available with "all".');
+  if (target.by !== "matching" && target.by !== "text" && target.by !== "cell") {
+    throw new FormError(`by=${target.by} is not how a sequence finds its values: in each item, by="matching" (a regular expression for the value's whole text), by="text" (words the value's element contains) or, in a table, by="cell" (the column header) finds the one element that holds the value.`);
+  }
+  if (target.row) throw new FormError('"row" picks one row; a sequence reads every item. Leave it out.');
+  if (!target.within) {
+    throw new FormError('A sequence is read from the items of one list, table or section: give "within", pointing at that list or table itself. Without it, numbers elsewhere on the page would be read into the sequence.');
+  }
+  if (target.items && target.items.by !== "role" && target.items.by !== "testid") throw new FormError('"items" names the repeated items by role or by test id.');
+  if (target.value.trim() === "" || target.value.length > 200) throw new FormError(`by=${target.by} needs ${target.by === "cell" ? "the column header" : target.by === "matching" ? "a regular expression" : "text"} of at most 200 characters in value.`);
+  let match: { source: string; flags: string } | undefined;
   if (target.by === "matching") {
-    if (target.value.trim() === "" || target.value.length > 200) throw new FormError("by=matching needs a regular expression of at most 200 characters in value.");
-    let pattern: RegExp;
     try {
-      pattern = new RegExp(target.value);
+      match = { source: new RegExp(target.value).source, flags: "" };
     } catch {
       throw new FormError(`value is not a regular expression: ${clip(target.value, 80)}`);
     }
-    found = root.getByText(pattern);
-  } else {
-    found = buildIn(root, { by: target.by, role: target.role, value: target.value });
+  } else if (target.by === "text") {
+    const words = wholeWords(target.value);
+    match = { source: words.source, flags: words.flags };
   }
-  const items = found.filter({ visible: true });
-  // Items may still be arriving; give them a moment before deciding there are fewer than two.
+  const pattern = sequencePattern(target.pattern);
+
+  const page = session.page;
+  const container = buildIn(page, target.within);
+  const containers = await settleCount(page, container);
+  if (containers !== 1) {
+    throw new NotFound(`Not read: expected exactly one container for ${JSON.stringify(target.within)}, found ${containers}. A sequence needs the one element that holds its items. Nothing was read.`);
+  }
+  const kind = await elementKind(container);
+  if (kind !== "value") {
+    throw new Error(`Not read: the container ${describeRef(target.within)} is a ${kind}. It names a section and does not hold its items. Point "within" at the list, table or section itself. Nothing was read.`);
+  }
+  const shape = await container.evaluate((el, s) => (el.matches(s.list) ? "list" : el.matches(s.table) ? "table" : "section"), { list: LIST, table: TABLE });
+  if (target.by === "cell" && (shape !== "table" || target.items)) throw new FormError(`by=cell reads a column of a table's rows: point "within" at the table itself${target.items ? ', and leave "items" out' : ""}.`);
+  let every: Locator;
+  let named: string;
+  if (target.items) {
+    every = buildIn(container, { by: target.items.by, role: target.items.role, value: target.items.value }, true);
+    named = `items ${describeRef(target.items)}`;
+  } else if (shape === "list") {
+    every = container.locator(LIST_ITEMS);
+    named = "list items";
+  } else if (shape === "table") {
+    every = container.locator(TABLE_ROWS);
+    named = "table rows";
+  } else {
+    throw new FormError(
+      `${describeRef(target.within)} is not a list or a table, so its items cannot be told from its structure. Name them with "items" (by role, for example article or listitem, or by test id), or point "within" at the list or table itself.`,
+    );
+  }
+  const items = every.filter({ visible: true });
+  const place = await container.evaluate((el) => ({ rightToLeft: getComputedStyle(el).direction === "rtl", language: (el.closest("[lang]")?.getAttribute("lang") ?? "").trim() }));
+
+  // Items may still be arriving: the count must hold still before anything is read.
   const deadline = Date.now() + LOCATE_TIMEOUT_MS;
   let count = await items.count();
-  while (count < 2 && Date.now() < deadline) {
-    await page.waitForTimeout(100);
-    count = await items.count();
+  let steady = 0;
+  while (Date.now() < deadline && (steady < 2 || count < SEQUENCE_LEAST)) {
+    await page.waitForTimeout(150);
+    const next = await items.count();
+    steady = next === count ? steady + 1 : 0;
+    count = next;
   }
-  if (count > SEQUENCE_LIMIT) {
-    throw new Error(`Not read: ${count} elements match ${describeTarget(target)}; at most ${SEQUENCE_LIMIT} are read as one sequence. Narrow it with "within" to the one list, table or section meant. Nothing was read.`);
-  }
-  if (count > 0 && target.by !== "testid" && (await foundInOwnText(session.supplied, items))) {
-    throw new Error("Not read: some of what was found is in a text the executor itself typed. That reads what was typed, not what the application shows. Nothing was read.");
-  }
-  // In the sequence the document holds them. Only ASCII spacing is collapsed: narrow spaces may group digits.
-  const shown = await items.evaluateAll((els) =>
-    els.map((el) =>
-      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
-        ? el.value
-        : el instanceof HTMLSelectElement
-          ? (el.selectedOptions[0]?.textContent ?? "")
-          : ((el as HTMLElement).innerText ?? el.textContent ?? ""),
-    ),
+  if (steady < 2) throw new Error(`Not read: the number of ${named} in ${describeRef(target.within)} was still changing after ${LOCATE_TIMEOUT_MS / 1000} seconds. Nothing was read.`);
+  if (count > SEQUENCE_LIMIT) throw new Error(`Not read: ${describeRef(target.within)} shows ${count} ${named}; at most ${SEQUENCE_LIMIT} are read as one sequence. Nothing was read.`);
+
+  // The function below runs in the page. It is written without named helpers,
+  // which a transpiler may wrap in code the page does not have.
+  const found = await items.evaluateAll(
+    (els, a) => {
+      for (let i = 0; i < els.length; i++) {
+        for (let j = 0; j < els.length; j++) {
+          if (i !== j && els[j]!.contains(els[i]!)) return { error: `item ${i + 1} lies inside item ${j + 1}, so the items are not one level of one list` };
+        }
+      }
+      let column = -1;
+      let width = 0;
+      if (a.column !== undefined) {
+        const table = els[0] ? els[0].closest(a.table) : null;
+        if (!table) return { error: "the rows are not part of a table" };
+        let header: Element | undefined;
+        for (const candidate of table.querySelectorAll('tr, [role="row"]')) {
+          if (candidate.closest(a.table) !== table) continue;
+          if (candidate.querySelector(':scope > th, :scope > [role="columnheader"]') && !candidate.querySelector(":scope > td")) {
+            header = candidate;
+            break;
+          }
+        }
+        if (!header) return { error: "the table has no header row to name its columns" };
+        const wanted = a.column.replace(/\s+/g, " ").trim().toLowerCase();
+        const names: string[] = [];
+        for (const c of header.querySelectorAll(a.cells)) {
+          if (Number(c.getAttribute("colspan") ?? 1) > 1) return { error: "the table has merged header cells, so a column cannot be matched to a cell" };
+          names.push((c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase());
+        }
+        const matches = names.map((n, i) => (n === wanted ? i : -1)).filter((i) => i >= 0);
+        if (matches.length !== 1) return { error: `${matches.length} columns are headed "${a.column}"; the headers are: ${names.join(" | ")}` };
+        column = matches[0]!;
+        width = names.length;
+      }
+      const re = a.match ? new RegExp(a.match.source, a.match.flags) : null;
+      const out: ({ skip: "header" | "unseen" } | { error: string } | { text: string; box: { top: number; left: number; bottom: number; right: number } })[] = [];
+      for (const item of els) {
+        const rect = item.getBoundingClientRect();
+        if (a.rows && !item.querySelector(a.dataCells)) {
+          out.push({ skip: "header" });
+          continue;
+        }
+        if (rect.width <= 1 || rect.height <= 1 || rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) {
+          out.push({ skip: "unseen" });
+          continue;
+        }
+        let value: Element | undefined;
+        if (column >= 0) {
+          const cells = item.querySelectorAll(a.cells);
+          let merged = false;
+          for (const c of cells) if (Number(c.getAttribute("colspan") ?? 1) > 1) merged = true;
+          if (merged || cells.length !== width) {
+            out.push({ error: merged ? "has merged cells" : "does not have one cell per column" });
+            continue;
+          }
+          value = cells[column];
+        } else if (re) {
+          const hits: Element[] = [];
+          for (const el of [item, ...item.querySelectorAll("*")]) {
+            if (!(el instanceof HTMLElement)) continue;
+            const box = el.getBoundingClientRect();
+            if (box.width <= 1 || box.height <= 1 || box.right + window.scrollX <= 0 || box.bottom + window.scrollY <= 0) continue;
+            if (getComputedStyle(el).visibility !== "visible") continue;
+            const text = el.innerText.replace(/[ \t\r\n]+/g, " ").trim();
+            re.lastIndex = 0;
+            if (text !== "" && re.test(text)) hits.push(el);
+          }
+          const smallest = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
+          if (smallest.length !== 1) {
+            out.push({
+              error:
+                smallest.length === 0
+                  ? "holds no element whose text the target matches"
+                  : `holds ${smallest.length} elements whose text the target matches (${smallest
+                      .slice(0, 3)
+                      .map((el) => JSON.stringify((el as HTMLElement).innerText.replace(/[ \t\r\n]+/g, " ").trim().slice(0, 40)))
+                      .join(", ")})`,
+            });
+            continue;
+          }
+          value = smallest[0];
+        }
+        if (!(value instanceof HTMLElement)) {
+          out.push({ error: "holds no element to read" });
+          continue;
+        }
+        if (value.closest(a.controls) || value.querySelector(a.controls)) {
+          out.push({ error: "has its value in a form control, which holds what someone entered rather than what the page shows" });
+          continue;
+        }
+        let raised = false;
+        for (const el of [value, ...value.querySelectorAll("*")]) {
+          if (!/\d/.test(el.textContent ?? "")) continue;
+          const align = getComputedStyle(el).verticalAlign;
+          if (el.matches("sup, sub") || align === "super" || align === "sub") raised = true;
+        }
+        if (raised) {
+          out.push({ error: "writes part of its number raised or lowered (as cents often are), so the digits run together as text" });
+          continue;
+        }
+        out.push({ text: value.innerText, box: { top: rect.top + window.scrollY, left: rect.left + window.scrollX, bottom: rect.bottom + window.scrollY, right: rect.right + window.scrollX } });
+      }
+      return { out };
+    },
+    {
+      match,
+      column: target.by === "cell" ? target.value : undefined,
+      rows: shape === "table" && !target.items,
+      table: TABLE,
+      cells: CELLS,
+      dataCells: DATA_CELLS,
+      controls: FORM_CONTROLS,
+    },
   );
-  const texts = shown.map((text, i) => {
-    const plain = text.replace(/[ \t\r\n]+/g, " ").trim();
-    if (!target.pattern) return plain;
-    const match = new RegExp(target.pattern).exec(plain);
-    if (!match || match[1] === undefined) {
-      throw new Error(`Not read: the pattern ${clip(target.pattern, 80)} with one capture group does not fit value ${i + 1} of ${shown.length}, "${clip(plain, 80)}". A value the pattern does not fit is not left out. Nothing was read.`);
+  if ("error" in found) throw new Error(`Not read: in ${describeRef(target.within)}, ${found.error}. Nothing was read.`);
+  if (found.out.length !== count || (await items.count()) !== count) throw new Error(`Not read: the ${named} in ${describeRef(target.within)} changed while they were read. Nothing was read.`);
+
+  const written: Written[] = [];
+  const texts: string[] = [];
+  const picks: number[] = [];
+  const boxes: Box[] = [];
+  let unseen = 0;
+  for (const [index, entry] of found.out.entries()) {
+    if ("skip" in entry) {
+      if (entry.skip === "unseen") unseen += 1;
+      continue;
     }
-    return match[1].trim();
-  });
-  return { texts, items, ...(container ? { container } : {}), scope };
+    const position = picks.length + 1;
+    if ("error" in entry) throw new Error(`Not read: item ${position} of ${describeRef(target.within)} ${entry.error}. An item whose value cannot be read is not left out. Nothing was read.`);
+    // Only ASCII spacing is collapsed: narrow spaces may group digits.
+    const text = entry.text.replace(/[ \t\r\n]+/g, " ").trim();
+    if (pattern) {
+      const fits = [...text.matchAll(pattern)].filter((m) => m[1] !== undefined);
+      if (fits.length !== 1) {
+        throw new Error(
+          `Not read: the pattern ${clip(target.pattern!, 80)} fits ${fits.length === 0 ? "nowhere" : `${fits.length} places`} in item ${position}, "${clip(text, 80)}". It must pick out exactly one number in every item. Nothing was read.`,
+        );
+      }
+      // Spaces the capture takes around the number are not part of it.
+      let [start, end] = fits[0]!.indices![1]!;
+      while (start < end && /\s/.test(text[start]!)) start += 1;
+      while (end > start && /\s/.test(text[end - 1]!)) end -= 1;
+      written.push({ text, at: { start, end } });
+    } else {
+      written.push(text);
+    }
+    texts.push(text);
+    picks.push(index);
+    boxes.push(entry.box);
+  }
+  if (picks.length < SEQUENCE_LEAST) {
+    throw new Error(
+      `Not read: ${describeRef(target.within)} shows ${picks.length === 0 ? "no" : `only ${picks.length}`} ${named} with a value, and a direction is checked on at least ${SEQUENCE_LEAST}. That is a short list or a wrong target, and the two cannot be told apart from here. Nothing was read.`,
+    );
+  }
+  const out = shownOutOfSequence(boxes, place.rightToLeft);
+  if (out !== undefined) {
+    throw new Error(
+      `Not read: item ${out + 2} of ${describeRef(target.within)} is shown before item ${out + 1}, though the page holds it after. The page lays the items out in another sequence than it holds them in (reversed, or in columns), so the sequence a person reads cannot be told. Nothing was read.`,
+    );
+  }
+  let scope = `within ${describeRef(target.within)}, one value from each of its ${picks.length} ${named}`;
+  if (unseen > 0) scope += `; ${unseen} more in the page but not shown, and not read`;
+  return { written, texts, items, picks, container, scope, ...(place.language ? { language: place.language } : {}) };
 }
 
 const CELLS = ':scope > td, :scope > th, :scope > [role="cell"], :scope > [role="gridcell"], :scope > [role="rowheader"], :scope > [role="columnheader"]';
@@ -767,7 +993,13 @@ async function readTarget(session: Session, target: Target): Promise<{ text: str
 /** Applies the target's pattern, if it has one. */
 function narrowed(text: string, target: Target): { text: string } {
   if (target.source === "api" || target.count || !target.pattern) return { text };
-  const match = new RegExp(target.pattern).exec(text);
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(target.pattern);
+  } catch {
+    throw new FormError(`pattern is not a regular expression: ${clip(target.pattern, 80)}`);
+  }
+  const match = pattern.exec(text);
   if (!match || match[1] === undefined) {
     throw new Error(`Pattern ${target.pattern} with one capture group did not match "${text}".`);
   }
@@ -910,7 +1142,7 @@ const describeRef = (ref: { by: string; role?: string; value: string }) => `${re
 function describeTarget(target: Target): string {
   if (target.source === "api") return `response ${target.responseId} ${target.field}${target.jsonPath ? ` at ${target.jsonPath}` : ""}${target.count ? " (count)" : ""}`;
   const element = target.by === "cell" ? `cell in row ${target.row ? describeRef(target.row) : "?"}, column "${clip(target.value, 80)}"` : describeRef(target);
-  return `${element}${target.within ? ` within ${describeRef(target.within)}` : ""}${target.pattern ? ` pattern ${clip(target.pattern, 80)}` : ""}${target.count ? " (count)" : ""}${target.all ? " (all, in document sequence)" : ""}`;
+  return `${element}${target.within ? ` within ${describeRef(target.within)}` : ""}${target.pattern ? ` pattern ${clip(target.pattern, 80)}` : ""}${target.count ? " (count)" : ""}${target.all ? ` (one value from each ${target.items ? `of items ${describeRef(target.items)}` : "item"}, in the sequence shown)` : ""}`;
 }
 
 const placeOfTarget = (s: Session, target: Target, locator: Locator | undefined): Promise<string> =>
@@ -942,19 +1174,41 @@ function sameReading(s: Session, names: string[], where: string, raw: string, si
   });
 }
 
+/** Why a comparison of two empty readings is not compared: the words the verdict gives after the assertion's id. */
+export const EMPTY_READINGS = "would compare two empty readings, which is not evidence of the behaviour";
+/** Why a sequence whose values are all the same is not compared. */
+export const SAME_EVERYWHERE = "read the same value in every item, which is not evidence of the direction";
+
 /**
- * Refuses a comparison of two empty readings: a count of 0 against an expected value calculated only from counts that
- * read 0 as well. Both sides being empty is what a broken page, a wrong target or a search that found nothing all look
- * like, so the match would say nothing about the behaviour under test. An expected 0 that the plan states itself is
- * not refused: the requirement says the list is empty.
+ * Refuses an assertion as not evidence of the behaviour, for good: the reason is kept for the verdict, and the
+ * assertion is not compared again in this scenario, by any other target or reading. A second try that reads the
+ * same empty state another way must not turn the refusal into a pass.
  */
-function requireInformative(s: Session, assertion: Scenario["assertions"][number], actualIsEmptyCount: boolean): void {
-  if (!actualIsEmptyCount || !assertion.expected || !("formula" in assertion.expected)) return;
+function refuseUninformative(s: Session, assertionId: string, why: string, message: string): never {
+  (s.uninformative ??= new Map()).set(assertionId, why);
+  throw new NotInformative(message);
+}
+
+/**
+ * Refuses a comparison of two empty readings: an actual value of 0 against an expected value calculated only from
+ * readings that are 0 as well, or an "at least" against such a baseline, which any reading meets. Both sides being
+ * empty is what a broken page, a wrong target or a search that found nothing all look like, so the match would say
+ * nothing about the behaviour under test. Emptiness is decided by the values, whatever way they were read: a count,
+ * a number in a text such as "0 results", or an answer of the application. An expected 0 that the plan states itself
+ * is not refused: the requirement says the list is empty.
+ */
+function requireInformative(s: Session, assertion: Scenario["assertions"][number], actual: number): void {
+  if (!assertion.expected || !("formula" in assertion.expected)) return;
   const variables = formulaVariables(assertion.expected.formula);
-  const readings = trailOf(s).readings ?? {};
-  if (variables.length === 0 || !variables.every((v) => readings[v]?.count === true && s.observations[v] === 0)) return;
-  throw new NotInformative(
-    `Assertion ${assertion.id} was not compared: it reads a count of 0 and expects ${variables.join(", ")}, which ${variables.length === 1 ? "is a count" : "are counts"} that also read 0. Two empty readings agree whatever the application does, so they are not evidence of the behaviour. Read a baseline the page shows as not empty, then compare with it. No result was recorded.`,
+  if (variables.length === 0 || !variables.every((v) => s.observations[v] === 0)) return;
+  if (evaluateFormula(assertion.expected.formula, s.observations) !== 0) return;
+  const trivially = assertion.kind === "number_at_least" ? actual >= 0 : actual === 0;
+  if (!trivially) return;
+  refuseUninformative(
+    s,
+    assertion.id,
+    EMPTY_READINGS,
+    `Assertion ${assertion.id} was not compared: it reads ${actual} and expects ${assertion.kind === "number_at_least" ? "at least " : ""}${variables.join(", ")}, which read 0. ${assertion.kind === "number_at_least" ? "Any reading is at least an empty baseline" : "Two empty readings agree whatever the application does"}, so they are not evidence of the behaviour. No result was recorded, and this assertion is not compared again in this scenario, by any target.`,
   );
 }
 
@@ -991,7 +1245,7 @@ async function checkObservation(s: Session, assertion: Scenario["assertions"][nu
       throw new Error(`Assertion ${id} was not compared: its expected value is calculated only from ${same.join(", ")}, read from the same place as "${name}" with nothing changed in between. That compares a value with itself. No result was recorded.`);
     }
   }
-  requireInformative(s, assertion, recorded === 0 && about?.count === true);
+  if (typeof recorded === "number") requireInformative(s, assertion, recorded);
   let pass: boolean;
   if (typeof recorded === "number") {
     const difference = recorded - Number(expected);
@@ -1035,7 +1289,7 @@ async function checkObservation(s: Session, assertion: Scenario["assertions"][nu
     actual: recorded,
     pass,
     target: { source: "observation", name, from: reading?.from ?? "page", recordedAtStep: reading?.step },
-    evidence: JSON.parse(s.vault.scrub(JSON.stringify(evidence))) as Evidence,
+    evidence: scrubbed(s.vault, evidence),
     // The picture of the page when the value was read, not as it is now.
     ...(reading?.picture ?? {}),
   });
@@ -1058,6 +1312,19 @@ function noteStep(session: Session, tool: string, input: unknown): void {
   } else if (tool === "api_request" && given.method && given.method !== "GET") {
     trail.action = { step, tool, what: `${given.method} ${clip(String(given.path ?? ""), 120)}` };
   }
+}
+
+/**
+ * A copy of a record with every text in it scrubbed of secrets, one text at a time. Scrubbing the record written as
+ * JSON could break it apart where a secret holds a quote or a backslash, or reach into the JSON's own syntax.
+ */
+function scrubbed<T>(vault: SecretVault, value: T): T {
+  if (typeof value === "string") return vault.scrub(value) as T;
+  if (Array.isArray(value)) return value.map((item) => scrubbed(vault, item)) as T;
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).map(([k, v]) => [k, scrubbed(vault, v)])) as T;
+  }
+  return value;
 }
 
 /** Assembles the record behind one comparison from what the session holds. Secrets are scrubbed. */
@@ -1106,7 +1373,7 @@ async function gatherEvidence(
     const url = new URL(s.page.url());
     evidence.resource.page = `${url.pathname}${url.search}`;
     evidence.target = {
-      locatedBy: `${target.by === "cell" ? `cell in row ${target.row ? describeRef(target.row) : "?"}, column "${clip(target.value, 80)}"` : describeRef(target)}${target.pattern ? ` pattern ${clip(target.pattern, 80)}` : ""}${target.count ? " (count)" : ""}${target.all ? " (all, in document sequence)" : ""}`,
+      locatedBy: `${target.by === "cell" ? `cell in row ${target.row ? describeRef(target.row) : "?"}, column "${clip(target.value, 80)}"` : describeRef(target)}${target.pattern ? ` pattern ${clip(target.pattern, 80)}` : ""}${target.count ? " (count)" : ""}${target.all ? ` (one value from each ${target.items ? `of items ${describeRef(target.items)}` : "item"}, in the sequence shown)` : ""}`,
       ...(target.within ? { within: describeRef(target.within) } : {}),
       matched: found.matched ?? (found.locator ? 1 : undefined),
       ...(found.scope ? { scope: found.scope } : {}),
@@ -1126,7 +1393,7 @@ async function gatherEvidence(
         .catch(() => undefined);
     }
   }
-  return JSON.parse(s.vault.scrub(JSON.stringify(evidence))) as Evidence;
+  return scrubbed(s.vault, evidence);
 }
 
 /**
@@ -1209,9 +1476,24 @@ const PRIVATE_TYPES = new Set(["password", "email", "tel", "hidden", "file"]);
 /** Words naming a field for credentials or personal details, wherever its name, label or hint has them. */
 const PRIVATE_WORDS =
   /pass(?:word|code|phrase)?|e-?mail|phone|mobile|\btel(?:ephone)?\b|\bcard\b|\bcv[cv]2?\b|security code|expir|\biban\b|\bbic\b|\bswift\b|account (?:number|no)|sort code|routing|\bssn\b|social security|passport|national (?:id|insurance)|\btax\b|\bvat\b|post ?code|postal|\bzip\b|address|street|\bcity\b|\btown\b|country|birth|\bdob\b|\bage\b|gender|honorific|salutation|first ?name|last ?name|sur ?name|given ?name|family ?name|full ?name|user ?name|\blogin\b|sign[- ]?in|one[- ]time|\botp\b|verification|\bcode\b|token|secret|\bpin\b|company|organi[sz]ation|signature/i;
-/** "Name" alone names a field for a person's name, except in a search field, where it is what is searched by. */
-const NAME_WORD = /\bnames?\b/i;
-const SEARCH_WORDS = /\b(?:search|find|filter|look ?up|query)\b/i;
+/**
+ * Words that make a field about people, wherever its label, hint, legend or nearby text has them: a value entered
+ * there finds or describes a person. Nouns for someone who does something (-er, -ee, -or, -ist, -ant, -ent, singular
+ * or plural) count as well, apart from the few common words of a search box written the same way.
+ */
+const PEOPLE_WORDS = new Set([
+  "account", "accounts", "applicant", "applicants", "candidate", "candidates", "child", "children", "citizen", "citizens", "client", "clients",
+  "colleague", "colleagues", "contact", "contacts", "family", "friend", "friends", "guest", "guests", "id", "ids", "member", "members", "name",
+  "names", "parent", "parents", "patient", "patients", "people", "person", "persons", "profile", "profiles", "resident", "residents", "staff",
+  "student", "students", "team", "teams", "tenant", "tenants", "user", "users", "who", "whom",
+]);
+const AGENT_NOUN = /^\p{L}{2,}(?:er|ee|or|ist|ant|ent)s?$/u;
+const NOT_PEOPLE = new Set(["after", "enter", "filter", "filters", "other", "others", "over", "under", "whatever", "content"]);
+/** Words that make a field a search: what is typed there is what is looked for. */
+const SEARCH_WORDS = /\b(?:search|find|filter|look ?up|query|keywords?)\b/i;
+/** What a list a person chooses from may be for, for its choice to be shown: how results are sorted, filtered or shown, and the kind or size of an item. */
+const CHOICE_WORDS = /\b(?:sort(?:ed|ing)?|filter(?:ed|s)?|categor(?:y|ies)|sizes?|colou?rs?|quantity|qty|per page|show|view|display|brand|style|material|rating|price)\b/i;
+const QUANTITY_WORDS = /\b(?:quantity|qty)\b/i;
 
 /** Whether a value looks like a credential or personal details whatever field it is in. */
 function looksPrivate(value: string): boolean {
@@ -1220,10 +1502,17 @@ function looksPrivate(value: string): boolean {
 
 /**
  * Whether the value a fill or select step enters may be shown to people: in the report and in the live log. Only
- * when every rule allows it: the value comes from no secret placeholder and holds no value the vault keeps; it is not
- * test data (a test account's name or user name) and was not entered hidden before; it does not look like a
- * credential or personal details; and the field is not one for those, by its type, its autocomplete tokens or the
- * words that name it. Anything that cannot be decided is hidden.
+ * values that cannot be anyone's details are shown, and only in three kinds of field:
+ *
+ * - a search box that is not about people: what is searched for;
+ * - a list chosen from for how results are sorted, filtered or shown, or for an item's kind, size or colour;
+ * - a quantity, as a whole number.
+ *
+ * Even there, the value must come from no secret placeholder and hold no value the vault keeps; it must not be test
+ * data (a test account's name or user name) or entered hidden before in the run; it must not look like a credential
+ * or personal details; and nothing about the field may say it is for those: not its type, its autocomplete tokens,
+ * its name, label, hint, legend, the text beside it or the search it belongs to. Every other field is hidden, and so
+ * is anything that cannot be decided.
  */
 async function mayShow(s: Session, field: Locator, value: string): Promise<boolean> {
   if (s.enteringSecret || value.trim() === "") return false;
@@ -1233,27 +1522,42 @@ async function mayShow(s: Session, field: Locator, value: string): Promise<boole
   // Inside the page no helper is defined: a function declared here would not exist there.
   const about = await field
     .evaluate((el) => {
-      const named: Element[] = [];
-      if ("labels" in el && (el as HTMLInputElement).labels) named.push(...Array.from((el as HTMLInputElement).labels!));
-      for (const id of (el.getAttribute("aria-labelledby") ?? "").split(/\s+/)) {
-        const by = id ? document.getElementById(id) : null;
-        if (by) named.push(by);
+      // What names the field, what describes it, and the text beside it, each as elements to read.
+      const nodes: (Element | null)[][] = [[], [], []];
+      const naming: string[] = [el.getAttribute("aria-label") ?? "", el.getAttribute("placeholder") ?? "", el.getAttribute("title") ?? ""];
+      if ("labels" in el && (el as HTMLInputElement).labels) nodes[0]!.push(...Array.from((el as HTMLInputElement).labels!));
+      for (const id of (el.getAttribute("aria-labelledby") ?? "").split(/\s+/)) if (id) nodes[0]!.push(document.getElementById(id));
+      nodes[0]!.push(el.closest("label"));
+      for (let set = el.closest("fieldset"); set; set = set.parentElement ? set.parentElement.closest("fieldset") : null) nodes[0]!.push(set.querySelector(":scope > legend"));
+      const landmark = el.closest('[role="search"], search');
+      if (landmark) {
+        naming.push(landmark.getAttribute("aria-label") ?? "");
+        for (const id of (landmark.getAttribute("aria-labelledby") ?? "").split(/\s+/)) if (id) nodes[0]!.push(document.getElementById(id));
       }
-      const wrapping = el.closest("label");
-      if (wrapping) named.push(wrapping);
-      const said: string[] = [el.getAttribute("name") ?? "", el.id, el.getAttribute("aria-label") ?? "", el.getAttribute("placeholder") ?? "", el.getAttribute("title") ?? ""];
-      for (const node of named) {
-        // A label that wraps its control would otherwise also hold the control's options or value.
-        const copy = node.cloneNode(true) as Element;
-        for (const inner of Array.from(copy.querySelectorAll("select, option, input, textarea"))) inner.remove();
-        said.push((copy.textContent ?? "").replace(/\s+/g, " ").trim());
+      for (const id of (el.getAttribute("aria-describedby") ?? "").split(/\s+/)) if (id) nodes[1]!.push(document.getElementById(id));
+      // The element just before the field, or before the one that holds it: what a person reads as its label when it has none.
+      nodes[2]!.push(el.previousElementSibling, el.parentElement && el.parentElement !== document.body ? el.parentElement.previousElementSibling : null);
+      const read: string[][] = [naming, [], []];
+      for (let group = 0; group < nodes.length; group++) {
+        for (const node of nodes[group]!) {
+          if (!node) continue;
+          // A label that wraps its control would otherwise also hold the control's options or value.
+          const copy = node.cloneNode(true) as Element;
+          for (const inner of Array.from(copy.querySelectorAll("select, option, input, textarea"))) inner.remove();
+          const text = (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+          if (text && (group < 2 || text.length <= 60)) read[group]!.push(text);
+        }
       }
       const type = (el.getAttribute("type") ?? "").toLowerCase();
       return {
+        tag: el.tagName.toLowerCase(),
         type,
+        role: (el.getAttribute("role") ?? "").toLowerCase(),
         autocomplete: (el.getAttribute("autocomplete") ?? "").toLowerCase(),
-        words: said.filter(Boolean).join(" "),
-        search: type === "search" || el.getAttribute("role") === "searchbox" || el.closest('[role="search"], search') !== null,
+        naming: read[0]!.filter(Boolean).join(" "),
+        hints: [...read[1]!, ...read[2]!].join(" "),
+        attributes: `${el.getAttribute("name") ?? ""} ${el.id}`,
+        search: type === "search" || el.getAttribute("role") === "searchbox" || landmark !== null,
       };
     })
     .catch(() => undefined);
@@ -1261,9 +1565,16 @@ async function mayShow(s: Session, field: Locator, value: string): Promise<boole
   if (PRIVATE_TYPES.has(about.type)) return false;
   // Every autocomplete token but "on" and "off" names a kind of personal detail or credential.
   if (about.autocomplete.split(/\s+/).some((token) => token !== "" && token !== "on" && token !== "off")) return false;
-  if (PRIVATE_WORDS.test(about.words)) return false;
-  if (NAME_WORD.test(about.words) && !about.search && !SEARCH_WORDS.test(about.words)) return false;
-  return true;
+  const everything = `${about.naming} ${about.hints} ${about.attributes}`;
+  if (PRIVATE_WORDS.test(everything)) return false;
+  const words = everything.toLowerCase().match(/\p{L}+/gu) ?? [];
+  if (words.some((w) => !NOT_PEOPLE.has(w) && (PEOPLE_WORDS.has(w) || AGENT_NOUN.test(w)))) return false;
+  const typed = about.tag === "input" && (about.type === "" || about.type === "text" || about.type === "search");
+  if ((typed || about.role === "searchbox" || about.role === "combobox") && about.tag !== "select" && (about.search || SEARCH_WORDS.test(about.naming))) return true;
+  if (about.tag === "select" && CHOICE_WORDS.test(about.naming)) return true;
+  const number = about.tag === "input" && (about.type === "number" || about.type === "" || about.type === "text");
+  if ((number || about.role === "spinbutton") && QUANTITY_WORDS.test(about.naming) && /^\d{1,6}$/.test(value.trim())) return true;
+  return false;
 }
 
 type Handlers = { [K in ToolName]: (s: Session, input: z.infer<(typeof schemas)[K]>) => Promise<string> };
@@ -1428,7 +1739,6 @@ const handlers: Handlers = {
         raw: clip(raw, 200),
         ...(target.source === "page" ? { page: pagePath(s) } : { responseId: target.responseId }),
         ...(trail.actor ? { actor: trail.actor } : {}),
-        ...(target.count ? { count: true as const } : {}),
       };
     };
     // A run that collects takes its own covered picture after every step, and keeps no other.
@@ -1459,6 +1769,10 @@ const handlers: Handlers = {
     if (s.assertionResults.some((r) => r.assertionId === assertionId)) {
       throw new Error(`Assertion ${assertionId} already has a recorded result; it cannot be re-checked.`);
     }
+    const refused = s.uninformative?.get(assertionId);
+    if (refused !== undefined) {
+      throw new NotInformative(`Assertion ${assertionId} was refused earlier in this scenario: it ${refused}. That refusal is final; the assertion is not compared again, by any target or reading. No result was recorded.`);
+    }
 
     if (assertion.actual) return checkObservation(s, assertion, assertion.actual.observation, target);
     if (!target) throw new Error(`Assertion ${assertionId} needs a target: say where its actual value is.`);
@@ -1480,15 +1794,18 @@ const handlers: Handlers = {
       }
       const direction = assertion.kind === "numbers_ascending" ? "ascending" : "descending";
       const read = await readSequence(s, target);
-      if (read.texts.length < 2) {
-        throw new Error(
-          `Assertion ${assertionId} was not compared: ${read.texts.length === 0 ? "nothing" : "one element"} on the page matches ${describeTarget(target)} ${read.scope}, and a sequence needs at least two values. That is a short list or a wrong target, and the two cannot be told apart from here. No result was recorded.`,
-        );
-      }
-      const numbers = readNumbers(read.texts);
+      const numbers = readNumbers(read.written, read.language);
       if ("refused" in numbers) {
         throw new Error(
-          `Assertion ${assertionId} was not compared: ${numbers.refused}. A value that cannot be read as one number is not guessed. Narrow the target, or give a pattern that picks the number out of each element. No result was recorded.`,
+          `Assertion ${assertionId} was not compared: ${numbers.refused}. A value that cannot be read as one number of the same kind as the others is not guessed. No result was recorded.`,
+        );
+      }
+      if (new Set(numbers.values).size < 2) {
+        refuseUninformative(
+          s,
+          assertionId,
+          SAME_EVERYWHERE,
+          `Assertion ${assertionId} was not compared: every value read was the same (${numbers.values[0]}), which is not evidence of the direction: the list would read as sorted either way. No result was recorded, and this assertion is not compared again in this scenario.`,
         );
       }
       const values = read.texts.map((raw, i) => ({ raw: clip(raw, 80), value: numbers.values[i]! }));
@@ -1498,9 +1815,9 @@ const handlers: Handlers = {
       actual = `${numbers.values.slice(0, 40).join(", ")}${values.length > 40 ? `, … (${values.length} values in all)` : ""}`;
       raw = read.texts.join(" | ");
       matched = values.length;
-      scope = read.scope;
+      scope = `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`;
       // The picture marks where the direction breaks, or else the place the values were read in.
-      locator = broken === undefined ? read.container : read.items.nth(broken + 1);
+      locator = broken === undefined ? read.container : read.items.nth(read.picks[broken + 1]!);
       sequence = {
         direction,
         read: values.length,
@@ -1602,16 +1919,15 @@ const handlers: Handlers = {
         if (value.converted) readAs = parsed;
         return value.value;
       };
-      const emptyCount = (value: number) => target.count && value === 0;
       if (assertion.kind === "number_equals") {
         actual = numeric();
-        requireInformative(s, assertion, emptyCount(actual));
+        requireInformative(s, assertion, actual);
         pass = Math.abs(actual - Number(expected)) < 1e-9;
         const unclear = pass ? undefined : scaleUnclear(assertion.unit, read.raw, Number(expected), actual);
         if (unclear) throw new Error(`Assertion ${assertionId} was not compared: ${unclear}. No result was recorded.`);
       } else if (assertion.kind === "number_at_least" || assertion.kind === "number_at_most") {
         actual = numeric();
-        requireInformative(s, assertion, emptyCount(actual));
+        requireInformative(s, assertion, actual);
         const difference = actual - Number(expected);
         pass = assertion.kind === "number_at_least" ? difference > -1e-9 : difference < 1e-9;
       } else if (assertion.kind === "text_equals") {
@@ -1830,13 +2146,16 @@ export async function runTool(
 /** Fields of test data that describe it to the executor; they are never entered. */
 const ABOUT_TEST_DATA = new Set(["note", "existingAccount", "description"]);
 
-/** Every plain text value in a scenario's test data, at any depth, except placeholders and descriptions. */
+/** Every plain value in a scenario's test data (text, a number or a flag), at any depth, except placeholders and descriptions. */
 export function testDataOf(fixtures: unknown): string[] {
   const out: string[] = [];
   const walk = (value: unknown, key?: string) => {
     if (key !== undefined && ABOUT_TEST_DATA.has(key)) return;
     if (typeof value === "string") {
       if (value.trim() !== "" && !value.includes("{{secret:")) out.push(value);
+    } else if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+      // A post code, a year or a flag written as a number is test data as much as one written as text.
+      out.push(String(value));
     } else if (Array.isArray(value)) {
       for (const item of value) walk(item);
     } else if (value !== null && typeof value === "object") {
@@ -1859,6 +2178,18 @@ const enteredBy = (tool: string, input: unknown): string | undefined => {
  * remembered, so that the same value is hidden wherever it is entered later, and no longer shown where it was
  * entered earlier: one value is never both shown and hidden in a report.
  */
+/**
+ * Takes the shown mark off every step that entered a value which was hidden somewhere in the run: once a run is
+ * over, one value is never both shown and hidden in its report, whichever scenario entered it first.
+ */
+export function forgetShown(steps: Iterable<Step>, hidden: readonly string[]): void {
+  if (hidden.length === 0) return;
+  for (const step of steps) {
+    const entered = step.shown ? enteredBy(step.tool, step.input) : undefined;
+    if (entered !== undefined && overlaps(entered, hidden)) delete step.shown;
+  }
+}
+
 function enteredShown(session: Session, tool: string, input: unknown, ok: boolean): boolean {
   const entered = enteredBy(tool, input);
   if (entered === undefined) return false;
@@ -1867,10 +2198,7 @@ function enteredShown(session: Session, tool: string, input: unknown, ok: boolea
   if (shown || entered.trim() === "") return shown;
   const value = String(session.vault.resolve(entered));
   (session.hiddenEntries ??= []).push(value);
-  for (const step of session.steps) {
-    const earlier = step.shown ? enteredBy(step.tool, step.input) : undefined;
-    if (earlier !== undefined && overlaps(earlier, [value])) delete step.shown;
-  }
+  forgetShown(session.steps, [value]);
   return false;
 }
 

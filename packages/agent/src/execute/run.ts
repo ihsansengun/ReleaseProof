@@ -67,6 +67,11 @@ export type SessionOptions = {
   evidenceRoutes?: readonly EvidenceRoute[];
   /** Reports each step to a live log as it is taken, with a covered picture of the page (`live.ts`). */
   live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
+  /**
+   * The values entered hidden so far in the run, one list shared by every scenario it carries out: a value hidden in
+   * one scenario is hidden wherever a later one enters it (`Session.hiddenEntries`). Each scenario adds to it.
+   */
+  hidden?: string[];
   /** The size of the page. Left to the browser when absent. */
   viewport?: { width: number; height: number };
   /** Says whether the time allowed has run out. A replay asks before every step. */
@@ -142,6 +147,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     vault: new SecretVault(),
     writes: options.writes ?? "all",
     ...(options.untrustedPlan ? { untrustedPlan: true } : {}),
+    hiddenEntries: options.hidden ?? [],
   };
 
   // A redirect that sends the page itself to another origin: the scenario cannot pass. The filter refuses the first
@@ -307,13 +313,8 @@ export async function closeSession(
   await open.browser.close();
 
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
-  // Checks the engine refused because they would compare two empty readings: not compared, and said so.
-  const notInformative = session.steps.flatMap((step) =>
-    step.tool === "check" && step.failure === "not-informative" && typeof (step.input as { assertionId?: unknown } | null)?.assertionId === "string"
-      ? [(step.input as { assertionId: string }).assertionId]
-      : [],
-  );
-  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome, notInformative);
+  // Checks the engine refused as not evidence of the behaviour: not compared, and said so, with why.
+  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome, Object.fromEntries(session.uninformative ?? []));
   // A confined session whose page was somewhere else at any moment does not
   // pass, also when every comparison had been made before it left; nor does a
   // session whose page the application sent to another origin with a redirect.

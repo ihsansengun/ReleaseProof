@@ -161,6 +161,14 @@ export function validatePlan(
       } else if (a.kind === "text_equals" || a.kind === "text_contains") {
         if (!a.expectedText) fault = "needs expectedText";
         else expected = { literal: a.expectedText };
+      } else if (a.kind === "numbers_ascending" || a.kind === "numbers_descending") {
+        // The direction is the expected result, so it is the requirement's and never the plan's, in every run: the
+        // approved text must state it in so many words. Text that states only the other direction, or none, does not.
+        const direction = a.kind === "numbers_ascending" ? "ascending" : "descending";
+        if (!SEQUENCE_WORDING[direction].test(source.quote.toLowerCase())) {
+          fault = `checks that values run ${direction === "ascending" ? "from the smallest up" : "from the largest down"}, and the approved text it cites does not state that direction ("${source.quote.slice(0, 200)}")`;
+          clarifications.push({ scenarioId: d.id, question: `Which way should the values run: ${a.description}? The approved text cited does not state the direction.` });
+        }
       }
       if (!fault && options.quoted === true) {
         // The kind of comparison is part of what is expected. "At least", "at most" and
@@ -175,11 +183,7 @@ export function validatePlan(
                 ? WORDING.negation
                 : a.kind === "present"
                   ? /\b(shown|shows|show|displayed|displays|display|visible|appears?|present|sees?|listed|lists)\b/
-                  : a.kind === "numbers_ascending"
-                    ? SEQUENCE_WORDING.ascending
-                    : a.kind === "numbers_descending"
-                      ? SEQUENCE_WORDING.descending
-                      : undefined;
+                  : undefined;
         if (bound && !bound.test(said)) {
           problems.push(`${where} is a "${a.kind}" comparison, and the approved text it cites does not word the requirement that way ("${source.quote.slice(0, 200)}"). It was removed.`);
           continue;
@@ -345,10 +349,12 @@ export const WORDING = {
  * no signed list, and the approved-check path neither has sequence checks nor carries these.
  */
 const SEQUENCE_WORDING = {
-  /** Values running from the smallest up. */
-  ascending: /\b(ascending|increasing|low(?:est)? to high(?:est)?|(?:lowest|smallest|cheapest|least) first|from (?:the )?(?:lowest|smallest|cheapest|least))\b/,
+  /** Values running from the smallest up. "Increasing" alone is not enough: a total can be increasing. */
+  ascending:
+    /\b(ascending|(?:in|by) increasing|low(?:est)?(?:\s*[-\u2013]\s*|\s+to\s+)high(?:est)?|(?:lowest|smallest|cheapest|least)(?: \w+)? first|from (?:the )?(?:lowest|smallest|cheapest|least)|smallest to (?:largest|biggest)|least to most|cheapest to (?:most expensive|dearest))\b/,
   /** Values running from the largest down. */
-  descending: /\b(descending|decreasing|high(?:est)? to low(?:est)?|(?:highest|largest|biggest|most expensive) first|from (?:the )?(?:highest|largest|biggest|most expensive))\b/,
+  descending:
+    /\b(descending|(?:in|by) decreasing|high(?:est)?(?:\s*[-\u2013]\s*|\s+to\s+)low(?:est)?|(?:highest|largest|biggest|greatest|dearest|most expensive)(?: \w+)? first|from (?:the )?(?:highest|largest|biggest|greatest|most expensive)|(?:largest|biggest) to smallest|most to least|(?:most expensive|dearest) to cheapest)\b/,
 } as const;
 
 // A number as the text writes it. It ends where its digits end: "160px" states no number, and neither does a part of "1600".

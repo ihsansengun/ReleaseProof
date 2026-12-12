@@ -8,6 +8,7 @@ import type { Budget } from "./budget.ts";
 import { discover } from "./discover.ts";
 import type { Driver } from "./drivers/driver.ts";
 import { manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
+import { forgetShown } from "./execute/tools.ts";
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
@@ -224,8 +225,10 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   const assume = options.questions === "assume";
   // Every scenario the run carries out, first attempts and repeats alike, is held to what the manifest says its
   // browser may do: the writes it may send, whether its page stays on the application, what it may load from elsewhere.
+  // Values entered hidden in any scenario of the run: hidden in every later one, and not shown in the run's report.
+  const hidden: string[] = [];
   const carryOut = (scenario: Scenario, dir: string, mode: RunOptions["mode"], attempt: LiveAttempt) =>
-    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, ...manifestPolicy(manifest), ...(live ? { live: { log: live, attempt } } : {}) });
+    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, hidden, ...manifestPolicy(manifest), ...(live ? { live: { log: live, attempt } } : {}) });
 
   const report: RunReport = {
     ticketKey: options.ticket.key,
@@ -255,6 +258,8 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     ticketHash: ticketHash(options.ticket),
   };
   const finish = async (stopped?: string) => {
+    // A value one scenario showed and a later one entered hidden is hidden in the whole report.
+    forgetShown([...report.results, ...(report.escalations ?? []).flatMap((e) => (e.other ? [e.other] : []))].flatMap((r) => r.steps), hidden);
     const written = await writeRun(outDir, { ...report, stopped, usage: budget.summary() });
     live?.emit({ kind: "ended", ...(stopped === undefined ? {} : { stopped }) });
     return written;
@@ -438,12 +443,14 @@ export async function retestRun(options: {
   const timed = stageTimer(budget, timings);
   const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
   const rows: NonNullable<RunReport["retestOf"]>["rows"] = [];
+  // As in a run: a value entered hidden in one scenario is hidden in every other, and in the report.
+  const hidden: string[] = [];
 
   const results = await timed("retest", () =>
     pool(previous.results, options.concurrency, async (before) => {
       const scenario = previous.plan.scenarios.find((s) => s.scenario.id === before.scenarioId)!.scenario;
       // A retest is held to the manifest's policy as the run it repeats was.
-      const base = { scenario, manifest, expectedSha, app: options.app, ...manifestPolicy(manifest) };
+      const base = { scenario, manifest, expectedSha, app: options.app, hidden, ...manifestPolicy(manifest) };
       let how: "replay" | "model" = "replay";
       let after =
         before.steps.length > 0
@@ -471,6 +478,7 @@ export async function retestRun(options: {
     }),
   );
   rows.sort((a, b) => a.scenarioId.localeCompare(b.scenarioId, undefined, { numeric: true }));
+  forgetShown(results.flatMap((r) => r.steps), hidden);
 
   const over = budget.exceeded();
   return writeRun(outDir, {

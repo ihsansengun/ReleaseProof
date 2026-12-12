@@ -32,8 +32,9 @@ export const AssertionKind = z.enum([
   "present",
   "absent",
   /**
-   * The numbers shown by a set of repeated elements, read in the page's document sequence, each no smaller (ascending)
-   * or no larger (descending) than the one before. No expected value: the direction is the expectation.
+   * The numbers shown by the items of one list or table, one from each item, in the sequence the page shows them in, each
+   * no smaller (ascending) or no larger (descending) than the one before. No expected value: the direction is the
+   * expectation, and the requirement must state it.
    */
   "numbers_ascending",
   "numbers_descending",
@@ -399,7 +400,7 @@ export const Evidence = z.object({
   /** The text as read, before a pattern or a unit conversion. */
   raw: z.string().optional(),
   /**
-   * For numbers_ascending and numbers_descending: the values read, in the page's document sequence, and the first
+   * For numbers_ascending and numbers_descending: the values read, one from each item in the sequence shown, and the first
    * pair that breaks the direction, if one does. `read`: how many values were read; `values` keeps the first
    * SEQUENCE_KEPT of them. `position` is the 1-based place of the earlier value of the pair.
    */
