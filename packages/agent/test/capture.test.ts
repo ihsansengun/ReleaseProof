@@ -142,6 +142,9 @@ async function app(): Promise<{ baseUrl: string; server: Server }> {
 const step = (tool: string, input: Record<string, unknown>): Step => ({ tool, input, ok: true, summary: "recorded" });
 const FINISH = step("finish", { outcome: "completed", reason: "Done." });
 const SCENARIO: Scenario = { id: "S1", title: "Capture", basis: "requirement", requirementIds: [], intent: "Look at pages.", fixtures: {}, assertions: [] };
+// The scenario compares nothing, so it cannot pass. A run that went on to its finish says so, after the finish's own words.
+const FINISHED = { verdict: "unverified", reason: "Nothing was planned to compare, so this scenario cannot pass. Done." };
+const ended = (result: ScenarioResult) => ({ verdict: result.verdict, reason: result.reason });
 
 async function run(steps: Step[], capture: boolean, evidenceRoutes: EvidenceRoute[] = []): Promise<{ result: ScenarioResult; dir: string }> {
   const { baseUrl, server } = await app();
@@ -353,7 +356,7 @@ test("a frame that is changing its view is treated as the page is, and without a
 test("the secret typed is never handed to a later page to look for: what fields hold is read out and compared in the engine", async () => {
   hits.length = 0;
   const { result } = await run([step("navigate", { path: "/relabel" }), step("fill", { element: { by: "label", value: "API key" }, text: "{{secret:user.password}}" }), step("navigate", { path: "/spy" }), step("navigate", { path: "/quiet" }), FINISH], true);
-  assert.equal(result.verdict, "passed");
+  assert.deepEqual(ended(result), FINISHED);
   assert.ok(result.capture!.steps[2]!.screenshot !== undefined, "a picture of the later page is kept");
   assert.deepEqual(hits.filter((hit) => hit === "seen"), [], "the later page saw the typed value");
 });
@@ -541,7 +544,7 @@ test("a list of routes is taken only in the form a route has, and a path is matc
 
 test("nothing that got through an earlier way of cleaning is kept: the page says, throws and asks for every such text and path, and none of it is in what the run collected", async () => {
   const { result } = await run([step("navigate", { path: "/corpus" }), step("navigate", { path: "/quiet" }), FINISH], true, ROUTES);
-  assert.equal(result.verdict, "passed");
+  assert.deepEqual(ended(result), FINISHED);
   const capture = result.capture!;
   structured(capture, ROUTES);
   // Said once each and thrown once each: all counted. The browser's own notes of the requests that failed are counted too.
@@ -575,7 +578,7 @@ test("a page cannot stop the run with what it says or asks for, at any length or
   assert.ok(JSON.stringify(long.result.capture).length < 2_000);
   for (const page of ["/broken", "/forged"]) {
     const run2 = await run([step("navigate", { path: page }), step("navigate", { path: "/quiet" }), FINISH], true, ROUTES);
-    assert.equal(run2.result.verdict, "passed", page);
+    assert.deepEqual(ended(run2.result), FINISHED, page);
     structured(run2.result.capture!, ROUTES);
     const text = JSON.stringify([run2.result.capture!.console, run2.result.capture!.network]);
     for (const gone of ["4111111", "1111111", "pay", "said", "words", "hunter", "k=v", "frag", "/"]) assert.ok(!text.includes(gone), `${gone} in ${text}`);

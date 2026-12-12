@@ -5,9 +5,14 @@ import type { ApplicationError, Assertion, AssertionResult, Outcome, Verdict } f
  * executor says about them.
  *
  *   failed      a recorded comparison did not match
- *   passed      every assertion was compared and matched
+ *   passed      every assertion was compared and matched, and there was at least one
  *   blocked     not everything was compared, and the executor reported an obstacle
  *   unverified  not everything was compared, for any other reason
+ *
+ * A scenario with no assertions is never passed: nothing was compared, so
+ * nothing it did (pages reached, steps that worked, pictures taken) can stand
+ * for a pass. It is blocked if the executor reported an obstacle, and
+ * unverified otherwise.
  */
 export function computeVerdict(
   assertions: Assertion[],
@@ -20,6 +25,12 @@ export function computeVerdict(
       verdict: "failed",
       reason: failed.map((r) => `${r.assertionId}: expected ${r.expected}, got ${r.actual}`).join("; "),
     };
+  }
+
+  if (assertions.length === 0) {
+    const prefix = "Nothing was planned to compare, so this scenario cannot pass.";
+    if (outcome.kind === "blocked") return { verdict: "blocked", reason: `${prefix} ${outcome.reason}` };
+    return { verdict: "unverified", reason: `${prefix} ${outcome.reason}` };
   }
 
   const checked = new Set(results.map((r) => r.assertionId));
