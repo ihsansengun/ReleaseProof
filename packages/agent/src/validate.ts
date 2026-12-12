@@ -164,10 +164,17 @@ export function validatePlan(
       } else if (a.kind === "numbers_ascending" || a.kind === "numbers_descending") {
         // The direction is the expected result, so it is the requirement's and never the plan's, in every run: the
         // approved text must state it in so many words. Text that states only the other direction, or none, does not.
+        // A clause that names the direction beside a negation ("by relevance, not lowest price first") does not state
+        // it, and leaves the text unclear however the rest reads: the plan asks which way the values run instead.
         const direction = a.kind === "numbers_ascending" ? "ascending" : "descending";
-        if (!SEQUENCE_WORDING[direction].test(source.quote.toLowerCase())) {
-          fault = `checks that values run ${direction === "ascending" ? "from the smallest up" : "from the largest down"}, and the approved text it cites does not state that direction ("${source.quote.slice(0, 200)}")`;
+        const naming = sequenceClauses(source.quote).filter((clause) => SEQUENCE_WORDING[direction].test(clause));
+        const way = direction === "ascending" ? "from the smallest up" : "from the largest down";
+        if (naming.length === 0) {
+          fault = `checks that values run ${way}, and the approved text it cites does not state that direction ("${source.quote.slice(0, 200)}")`;
           clarifications.push({ scenarioId: d.id, question: `Which way should the values run: ${a.description}? The approved text cited does not state the direction.` });
+        } else if (naming.some((clause) => SEQUENCE_NEGATION.test(clause))) {
+          fault = `checks that values run ${way}, and the approved text it cites names that direction beside a negation ("${source.quote.slice(0, 200)}")`;
+          clarifications.push({ scenarioId: d.id, question: `Which way should the values run: ${a.description}? The approved text cited names the direction beside a negation.` });
         }
       }
       if (!fault && options.quoted === true) {
@@ -356,6 +363,24 @@ const SEQUENCE_WORDING = {
   descending:
     /\b(descending|(?:in|by) decreasing|high(?:est)?(?:\s*[-\u2013]\s*|\s+to\s+)low(?:est)?|(?:highest|largest|biggest|greatest|dearest|most expensive)(?: \w+)? first|from (?:the )?(?:highest|largest|biggest|greatest|most expensive)|(?:largest|biggest) to smallest|most to least|(?:most expensive|dearest) to cheapest)\b/,
 } as const;
+
+/**
+ * A negation in a clause of a sequence check's text. Wider than `WORDING.negation`, which is part of a signed list:
+ * any of these beside a direction leaves the direction unstated.
+ */
+const SEQUENCE_NEGATION = /\b(not|no|never|neither|nor|without|cannot|can't|isn't|aren't|don't|doesn't|won't|wasn't|weren't|shouldn't|mustn't|rather than|instead of)\b/;
+
+/**
+ * The clauses of a text, in lower case: what sentence ends, semicolons, colons, commas and long dashes divide. Not a
+ * hyphen or a short dash, which join a range ("low - high", "low\u2013high").
+ */
+const sequenceClauses = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u02BC]/g, "'")
+    .split(/[.;:!?,\n\u2014]+/)
+    .map((clause) => clause.trim())
+    .filter((clause) => clause !== "");
 
 // A number as the text writes it. It ends where its digits end: "160px" states no number, and neither does a part of "1600".
 // Not a number the text states either: part of a reference ("KAN-160", "#160"), of a fraction, a range, a date or a time.

@@ -42,11 +42,18 @@ async function withPage<T>(
   assertions: Assertion[],
   work: (run: Run, session: Session) => Promise<T>,
   observations?: Scenario["observations"],
+  options: { scenario?: Partial<Scenario>; manifest?: Record<string, unknown>; approvedText?: string[]; live?: { log: LiveLog; attempt: "first" | "repeat" } } = {},
 ): Promise<{ value: T; result: ScenarioResult; dir: string }> {
   const { baseUrl, server } = await serve(body);
-  const scenario: Scenario = { id: "S1", title: "t", basis: "requirement", requirementIds: [], intent: "i", fixtures: {}, assertions, ...(observations ? { observations } : {}) };
+  const scenario: Scenario = { id: "S1", title: "t", basis: "requirement", requirementIds: [], intent: "i", fixtures: {}, assertions, ...(observations ? { observations } : {}), ...options.scenario };
   const dir = mkdtempSync(path.join(tmpdir(), "rp-seq-"));
-  const open = await openSession({ scenario, manifest: Manifest.parse({ baseUrl }), outDir: dir });
+  const open = await openSession({
+    scenario,
+    manifest: Manifest.parse({ baseUrl, ...options.manifest }),
+    outDir: dir,
+    ...(options.approvedText ? { approvedText: options.approvedText } : {}),
+    ...(options.live ? { live: options.live } : {}),
+  });
   try {
     await open.session.page.goto(baseUrl);
     const value = await work((tool, input) => runTool(open.session, tool, { ...input, rationale: "r" }), open.session);
@@ -77,9 +84,9 @@ test("one value from each item of a list, a table or a section, in the order sho
     `<table aria-label="Prices"><thead><tr><th>Name</th><th>Price</th></tr></thead><tbody><tr><td>Lamp</td><td>$30.00</td></tr><tr><td>Rug</td><td>$12.00</td></tr><tr><td>Hinge</td><td>$9.50</td></tr></tbody></table>`,
     `<section aria-label="Cards"><article><h3>A</h3><p>2 kg</p></article><article><h3>B</h3><p>5 kg</p></article><article><h3>C</h3><p>11 kg</p></article></section>`,
     // Laid out right to left, as the page's direction says: the first item is the one on the right.
-    plain("Right to left", ["1", "2", "3"], 'dir="rtl" style="display:flex;gap:8px;list-style:none"'),
+    plain("Right to left", ["2", "5", "9"], 'dir="rtl" style="display:flex;gap:8px;list-style:none"'),
     // Laid out in rows of two: read across each row, then down.
-    plain("Grid", ["1", "2", "3", "4"], 'style="display:grid;grid-template-columns:1fr 1fr;list-style:none"'),
+    plain("Grid", ["2", "5", "9", "14"], 'style="display:grid;grid-template-columns:1fr 1fr;list-style:none"'),
   ].join("");
   const assertions = [
     sequence("A1", "numbers_ascending"),
@@ -105,8 +112,8 @@ test("one value from each item of a list, a table or a section, in the order sho
   assert.match(value.down.output, /Recorded A3: expected descending, actual 4\.5, 4\.5, 3 -> match/, "an equal neighbour keeps the direction");
   assert.match(value.column.output, /Recorded A4: expected descending, actual 30, 12, 9\.5 -> match/);
   assert.match(value.cards.output, /Recorded A5: expected ascending, actual 2, 5, 11 -> match/);
-  assert.match(value.rtl.output, /Recorded A6: expected ascending, actual 1, 2, 3 -> match/);
-  assert.match(value.grid.output, /Recorded A7: expected ascending, actual 1, 2, 3, 4 -> match/);
+  assert.match(value.rtl.output, /Recorded A6: expected ascending, actual 2, 5, 9 -> match/);
+  assert.match(value.grid.output, /Recorded A7: expected ascending, actual 2, 5, 9, 14 -> match/);
 
   const byId = Object.fromEntries(result.assertionResults.map((r) => [r.assertionId, r]));
   const [up, broken, down] = [byId.A1!, byId.A2!, byId.A3!];
@@ -180,7 +187,7 @@ test("a sequence that cannot be read is no verdict: the wrong kind of target, to
   assert.match(value.settled.output, /Recorded A6: expected ascending, actual 1299, 12\.5, 999 -> MISMATCH/);
   assert.match(value.from.output, /value 2 of 3, "From \$5\.00", has "from" just before its amount where value 1, "\$8\.00", has none/);
   assert.match(value.subset.output, /Not read: item 2 of role list "Subset" holds no element whose text the target matches\. An item whose value cannot be read is not left out/);
-  assert.match(value.broad.output, /Not read: item 1 of role list "Subset" holds 2 elements whose text the target matches \("\$8\.00", "Was \$150\.00"\)/);
+  assert.match(value.broad.output, /Not read: item 1 of role list "Subset" holds 2 texts the target matches \("\$8\.00", "Was \$150\.00"\)/);
   assert.match(value.noWithin.output, /give "within", pointing at that list or table itself/);
   assert.match(value.byRole.output, /by=role is not how a sequence finds its values/);
   assert.match(value.group.output, /is not a list or a table, so its items cannot be told from its structure\. Name them with "items"/);
@@ -205,7 +212,7 @@ test("what a person does not see, or could read two ways, is never read into a s
     plain("Reversed", ["$42.00", "$17.00", "$8.00"], 'style="display:flex;flex-direction:column-reverse"'),
     // A copy of each value moved off the page, and an item moved off the page: neither is seen.
     plain("Doubled", ["$8.00", "$12.00", "$30.00"].map((p) => `<span>${p}</span><span style="position:absolute;left:-9999px">${p}</span>`)),
-    `<ul aria-label="With unseen"><li>1</li><li style="position:absolute;left:-9999px">99</li><li>2</li><li>3</li></ul>`,
+    `<ul aria-label="With unseen"><li>2</li><li style="position:absolute;left:-9999px">99</li><li>5</li><li>9</li></ul>`,
     plain("Typed", ["5", "7", "9"].map((n) => `<span contenteditable="true">${n}</span>`)),
     plain("Boxes", ["5", "7", "9"].map((n) => `<div role="textbox">${n}</div>`)),
     plain("Cents", ["$8<sup>99</sup>", "$9<sup>49</sup>", "$12<sup>00</sup>"]),
@@ -241,7 +248,7 @@ test("what a person does not see, or could read two ways, is never read into a s
   assert.match(value.long.output, /value 1 of 3, "\$1,299", writes a longer number than the "1" the pattern picks out of it/);
   assert.match(value.reversed.output, /Not read: item 2 of role list "Reversed" is shown before item 1, though the page holds it after/);
   assert.match(value.doubled.output, /Recorded A4: expected ascending, actual 8, 12, 30 -> match/);
-  assert.match(value.unseen.output, /Recorded A5: expected ascending, actual 1, 2, 3 -> match/);
+  assert.match(value.unseen.output, /Recorded A5: expected ascending, actual 2, 5, 9 -> match/);
   assert.match(value.typed.output, /item 1 of role list "Typed" has its value in a form control/);
   assert.match(value.boxes.output, /item 1 of role list "Boxes" has its value in a form control/);
   assert.match(value.cents.output, /item 1 of role list "Cents" writes part of its number raised or lowered/);
@@ -306,6 +313,14 @@ test("reading numbers: one per value, marks read only where they cannot be read 
   assert.match(refused(readNumbers(["500 MB", "1.5 GB"])), /other words or another unit/);
   assert.match(refused(readNumbers(["1 KB", "2 GB", "3 MB"])), /other words or another unit/);
   assert.match(refused(readNumbers(["5 minutes ago", "2 days ago"])), /other words or another unit/);
+  // The whole text after the number counts, not only its first word.
+  assert.match(refused(readNumbers(["$10 per month", "$100 per year", "$12 per month"])), /value 2 of 3, "\$100 per year", is written with other words or another unit/);
+  assert.match(refused(readNumbers(["£800 per month", "£250 per week", "£900 per month"])), /value 2 of 3/);
+  assert.match(refused(readNumbers(["$8.00 / kg", "$9.00 / lb", "$10.00 / kg"])), /value 2 of 3/);
+  assert.match(refused(readNumbers(["Monthly $10", "Yearly $100", "Monthly $12"])), /has "yearly" just before its amount where value 1, "Monthly \$10", has "monthly"/);
+  assert.deepEqual(readNumbers(["$10 per month", "$12 per month", "$15 per month"]), { values: [10, 12, 15] });
+  assert.match(refused(readNumbers(["$5.00 cr", "$3.00", "$4.00"])), /marks its amount as a credit or a debit/);
+  assert.match(refused(readNumbers(["$5.00 Dr", "$3.00", "$4.00"])), /marks its amount as a credit or a debit/);
   assert.match(refused(readNumbers(["$8.00", "From $5.00", "$17.00"])), /has "from" just before its amount/);
   assert.match(refused(readNumbers(["$8.00", "Starting at $5.00", "$17.00"])), /has "at" just before its amount/);
   assert.deepEqual(readNumbers(["Lamp $8.00", "Hinge $17.00", "Rug $42.00"]), { values: [8, 17, 42] }, "other names, one unit");
@@ -486,9 +501,7 @@ test("the value a step entered is marked to be shown only in a search, a choice 
       fill("Email", "Lantern"),
       fill("Full name", "Grace Hopper"),
       fill("Note", "Plain words"),
-      fill("Secret word", "Plain words too"),
       choose("Country", "Wales"),
-      fill("Search", "{{secret:buyer.password}}"),
       fill("Search", "hunter2-very-secret"),
       fill("Search", "Test Abcde"),
       fill("Search", "grace hopper"),
@@ -513,6 +526,9 @@ test("the value a step entered is marked to be shown only in a search, a choice 
       // A value shown earlier and entered hidden later is no longer shown where it was entered first.
       fill("Search", "Brass knob"),
       fill("Full name", "Brass knob"),
+      // Last, as each ends what may be shown in the session: a password field filled, a credential used.
+      fill("Secret word", "Plain words too"),
+      fill("Search", "{{secret:buyer.password}}"),
     ];
     for (const [tool, input] of steps) await run(tool, input);
   });
@@ -525,9 +541,7 @@ test("the value a step entered is marked to be shown only in a search, a choice 
     ["Lantern", false],
     ["Grace Hopper", false],
     ["Plain words", false],
-    ["Plain words too", false],
     ["Wales", false],
-    ["{{secret:buyer.password}}", false],
     ["hunter2-very-secret", false],
     ["Test Abcde", false],
     ["grace hopper", false],
@@ -552,6 +566,8 @@ test("the value a step entered is marked to be shown only in a search, a choice 
     ["90210", false],
     ["Brass knob", false],
     ["Brass knob", false],
+    ["Plain words too", false],
+    ["{{secret:buyer.password}}", false],
   ]);
   // Only steps that entered a value carry the mark, and the mark is the only addition: the default is hidden.
   assert.ok(result.steps.every((s) => s.shown === undefined || s.shown === true));
@@ -651,7 +667,7 @@ const SOURCES: SourceRecord[] = [
     trust: "authoritative",
     origin: "ticket: description",
     basis: "test",
-    text: "Sorting by amount shows the lowest first.\nThe list can be sorted by amount.\nSort by price: high-low.\nThe running total keeps increasing.\nPrices are shown from smallest to largest.",
+    text: "Sorting by amount shows the lowest first.\nThe list can be sorted by amount.\nSort by price: high-low.\nThe running total keeps increasing.\nPrices are shown from smallest to largest.\nResults are sorted by relevance, not lowest price first.\nNot by relevance, but lowest price first.",
     sha256: "",
   },
 ];
@@ -664,6 +680,8 @@ const ANALYSIS: AnalysisDraft = {
     requirement("R3", "Sort by price: high-low."),
     requirement("R4", "The running total keeps increasing."),
     requirement("R5", "Prices are shown from smallest to largest."),
+    requirement("R6", "Results are sorted by relevance, not lowest price first."),
+    requirement("R7", "Not by relevance, but lowest price first."),
   ],
   ambiguities: [],
   risks: [],
@@ -677,7 +695,7 @@ const drafted = (id: string, kind: DraftAssertion["kind"], requirementId: string
 const PLAN: PlanDraft = {
   scenarios: [
     {
-      id: "S1", title: "Sorted", basis: "requirement", requirementIds: ["R1", "R2", "R3", "R4", "R5"], riskIds: [], intent: "Sort the list by amount and read it.", setup: "", fixtures: [],
+      id: "S1", title: "Sorted", basis: "requirement", requirementIds: ["R1", "R2", "R3", "R4", "R5", "R6", "R7"], riskIds: [], intent: "Sort the list by amount and read it.", setup: "", fixtures: [],
       observations: [{ name: "before", what: "first amount", when: "before sorting", unit: "plain" }], status: "runnable", blockedReason: "", ambiguityIds: [],
       assertions: [
         drafted("A1", "numbers_ascending", "R1"),
@@ -687,6 +705,8 @@ const PLAN: PlanDraft = {
         drafted("A5", "numbers_descending", "R3"),
         drafted("A6", "numbers_ascending", "R4"),
         drafted("A7", "numbers_ascending", "R5"),
+        drafted("A8", "numbers_ascending", "R6"),
+        drafted("A9", "numbers_ascending", "R7"),
       ],
     },
   ],
@@ -700,7 +720,7 @@ test("a plan's sequence checks need no expected value, are about the page, and k
     const kept = validated.plan.scenarios[0]!.scenario.assertions;
     assert.deepEqual(
       kept.map((a) => [a.id, a.kind, a.expected]),
-      [["A1", "numbers_ascending", undefined], ["A5", "numbers_descending", undefined], ["A7", "numbers_ascending", undefined]],
+      [["A1", "numbers_ascending", undefined], ["A5", "numbers_descending", undefined], ["A7", "numbers_ascending", undefined], ["A9", "numbers_ascending", undefined]],
     );
     const problems = validated.problems.join("\n");
     // The opposite direction, no direction, and "increasing" said of something else are all the plan's choice.
@@ -708,6 +728,198 @@ test("a plan's sequence checks need no expected value, are about the page, and k
     assert.match(problems, /A3 checks that values run from the smallest up, and the approved text it cites does not state that direction/);
     assert.match(problems, /A6 checks that values run from the smallest up, and the approved text it cites does not state that direction/);
     assert.match(problems, /A4 checks the sequence of values a page shows, which cannot be about a recorded observation/);
+    // A direction said beside a negation in the same clause is not stated; a negation in another clause leaves it so.
+    assert.match(problems, /A8 checks that values run from the smallest up, and the approved text it cites names that direction beside a negation/);
+    assert.ok(validated.plan.clarifications.some((c) => /Which way should the values run: A8\?/.test(c.question)));
     assert.ok(validated.plan.clarifications.some((c) => /Which way should the values run: A3\?/.test(c.question)));
   }
+});
+
+// The second independent review: each case it found, on a small page of its own.
+test("a table's footer is not one of its items, and an item with a struck-out or second value is refused", async () => {
+  const rows = (cells: [string, string][]) => cells.map(([name, price]) => `<tr><td>${name}</td><td>${price}</td></tr>`).join("");
+  const page = [
+    `<table aria-label="Totals"><thead><tr><th>Name</th><th>Price</th></tr></thead><tbody>${rows([["Lamp", "$30.00"], ["Rug", "$20.00"], ["Hinge", "$10.00"]])}</tbody><tfoot><tr><td>Total</td><td>$60.00</td></tr></tfoot></table>`,
+    // The current price is bare text beside the earlier one, struck out: two prices in each item.
+    `<ul aria-label="Deals">${[["90.00", "15.00"], ["40.00", "20.00"], ["70.00", "25.00"]].map(([was, now]) => `<li><span><del>$${was}</del> $${now}</span></li>`).join("")}</ul>`,
+    plain("Struck", ["<s>$15.00</s>", "<s>$20.00</s>", "<s>$25.00</s>"]),
+    plain("Lined", ["$15.00", "$20.00", "$25.00"].map((p) => `<span style="text-decoration: line-through">${p}</span>`)),
+    `<table aria-label="Struck cells"><thead><tr><th>Name</th><th>Price</th></tr></thead><tbody>${rows([["Lamp", "<strike>$15.00</strike>"], ["Rug", "<strike>$20.00</strike>"], ["Hinge", "<strike>$25.00</strike>"]])}</tbody></table>`,
+    // Row numbers count the items; the prices beside them are what a sorting would be about.
+    `<table aria-label="Numbered"><thead><tr><th>#</th><th>Price</th></tr></thead><tbody>${rows([["1", "$30.00"], ["2", "$5.00"], ["3", "$18.00"]])}</tbody></table>`,
+    `<table aria-label="Counted down"><thead><tr><th>#</th><th>Price</th></tr></thead><tbody>${rows([["3", "$30.00"], ["2", "$5.00"], ["1", "$18.00"]])}</tbody></table>`,
+    `<table aria-label="Sizes"><thead><tr><th>Size</th><th>Price</th></tr></thead><tbody>${rows([["7", "$30.00"], ["8", "$5.00"], ["9", "$18.00"]])}</tbody></table>`,
+  ].join("");
+  const ids = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"];
+  const { value, result } = await withPage(page, ids.map((id) => sequence(id, ["A1", "A2", "A9"].includes(id) ? "numbers_descending" : "numbers_ascending")), async (run) => ({
+    footerByColumn: await check(run, "A1", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Totals" } }),
+    footerByValue: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: { by: "role", role: "table", value: "Totals" } }),
+    deals: await check(run, "A3", { by: "matching", value: PRICE, all: true, within: inList("Deals") }),
+    dealsLoosely: await check(run, "A4", { by: "matching", value: "\\$\\d+\\.\\d\\d", all: true, within: inList("Deals") }),
+    struck: await check(run, "A5", { by: "matching", value: PRICE, all: true, within: inList("Struck") }),
+    lined: await check(run, "A6", { by: "matching", value: PRICE, all: true, within: inList("Lined") }),
+    struckCells: await check(run, "A7", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Struck cells" } }),
+    numbered: await check(run, "A8", { by: "cell", value: "#", all: true, within: { by: "role", role: "table", value: "Numbered" } }),
+    countedDown: await check(run, "A9", { by: "cell", value: "#", all: true, within: { by: "role", role: "table", value: "Counted down" } }),
+    sizes: await check(run, "A10", { by: "cell", value: "Size", all: true, within: { by: "role", role: "table", value: "Sizes" } }),
+  }));
+  assert.match(value.footerByColumn.output, /Recorded A1: expected descending, actual 30, 20, 10 -> match/);
+  assert.match(value.footerByValue.output, /Recorded A2: expected descending, actual 30, 20, 10 -> match/);
+  assert.match(value.deals.output, /item 1 of role list "Deals" holds 2 texts the target matches \("\$90\.00", "\$15\.00"\)/);
+  assert.match(value.dealsLoosely.output, /item 1 of role list "Deals" holds 2 texts the target matches/);
+  assert.match(value.struck.output, /item 1 of role list "Struck" shows its value struck through/);
+  assert.match(value.lined.output, /item 1 of role list "Lined" shows its value struck through/);
+  assert.match(value.struckCells.output, /item 1 of role table "Struck cells" shows its value struck through/);
+  assert.match(value.numbered.output, /A8 was not compared: the values read run 1, 2, 3 in steps of one, which numbers the items rather than giving a value of each/);
+  assert.match(value.countedDown.output, /A9 was not compared: the values read run 3, 2, 1 in steps of one/);
+  assert.match(value.sizes.output, /Recorded A10: expected ascending, actual 7, 8, 9 -> match/, "a run that does not start at 1 is a reading");
+  const failures = failuresOf(result);
+  assert.deepEqual(ids.filter((id) => failures[id] !== "ok"), ["A3", "A4", "A5", "A6", "A7", "A8", "A9"]);
+  assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A1", "A2", "A10"], "a refused reading records nothing");
+  assert.equal(result.verdict, "unverified");
+});
+
+test("a sequence is read once its values hold still: a list redrawn in another sequence is read as it ends, one that never settles is not read", async () => {
+  // The same three items are redrawn every 80 ms with other values, out of sequence, then settle sorted.
+  const redraw = (label: string, settles: boolean) =>
+    `${plain(label, ["$30.00", "$10.00", "$20.00"])}<script>(() => { const list = document.querySelector('[aria-label="${label}"]'); let i = 0; const timer = setInterval(() => { i += 1; const values = ${settles ? "i < 12" : "true"} ? [30 + i, 10, 20 + i] : [10, 20, 30]; list.innerHTML = values.map((v) => "<li>$" + v + ".00</li>").join(""); if (${settles ? "i >= 12" : "false"}) clearInterval(timer); }, 80); })();</script>`;
+  const { value, result } = await withPage(redraw("Settling", true) + redraw("Restless", false), [sequence("A1", "numbers_ascending"), sequence("A2", "numbers_ascending")], async (run) => ({
+    settling: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Settling") }),
+    restless: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: inList("Restless") }),
+  }));
+  assert.match(value.settling.output, /Recorded A1: expected ascending, actual 10, 20, 30 -> match/);
+  assert.match(value.restless.output, /Not read: the values of the list items in role list "Restless" were still changing after 3 seconds/);
+  assert.equal(failuresOf(result).A2, "refused");
+});
+
+test("a numeric secret read as a number is taken out of the evidence", async () => {
+  const { result, dir } = await withPage(plain("Codes", ["1200", "4821", "5000"]), [sequence("A1", "numbers_ascending")], async (run, session) => {
+    session.vault.maskFixtures({ k: { pin: "4821" } }, { k: ["pin"] });
+    return check(run, "A1", { by: "matching", value: "^\\d+$", all: true, within: inList("Codes") });
+  });
+  const evidence = result.assertionResults[0]!.evidence!;
+  assert.deepEqual(evidence.sequence!.values[1], { raw: "{{secret:k.pin}}", value: "{{secret:k.pin}}" as unknown as number });
+  assert.ok(!JSON.stringify(evidence).includes("4821"));
+  assert.ok(!readFileSync(path.join(dir, "result.json"), "utf8").includes("4821"));
+});
+
+// What may be shown once the browser has been given or has used a credential, and what the approved text says.
+const PEOPLE_FORM = `<form role="search"><input type="search" aria-label="Search"></form>
+  <label>Kunden suchen <input type="search"></label>
+  <select aria-label="Filter"><option>All</option><option>Margaret Hamilton</option></select>
+  <label>Topic <input type="text"></label>
+  <select aria-label="Color"><option>Red</option><option>Blue</option></select>
+  <select aria-label="Sort order"><option>Most recent</option><option>Price</option></select>
+  <select aria-label="Department"><option>Lighting</option><option>Garden</option></select>
+  <select aria-label="Flavor"><option>Vanilla</option><option>Lemon</option></select>
+  <input type="search" aria-label="Search computers">
+  <input type="search" aria-label="Search sweaters">
+  <input type="search" aria-label="Search members">
+  <input type="search" aria-label="Search by assignee">
+  <select aria-label="Filter by user"><option>All</option><option>Pat Example</option></select>
+  <label>Secret word <input type="password"></label>`;
+const marksOf = (result: ScenarioResult) => result.steps.map((s) => [s.tool === "select" ? (s.input as { option: string }).option : (s.input as { text: string }).text, s.shown === true]);
+
+test("outside a signed-in session a value is shown only in a listed kind of field and only when it does not look like anyone's details", async () => {
+  const { result } = await withPage(PEOPLE_FORM, [], async (run) => {
+    for (const [tool, input] of [
+      fill("Search", "Margaret Hamilton"),
+      fill("Kunden suchen", "Margaret Hamilton"),
+      choose("Filter", "Margaret Hamilton"),
+      choose("Color", "Blue"),
+      choose("Sort order", "Price"),
+      choose("Department", "Garden"),
+      choose("Flavor", "Lemon"),
+      fill("Search computers", "laptop stand"),
+      fill("Search sweaters", "wool"),
+      fill("Search members", "Pat Example"),
+      fill("Search by assignee", "Pat Example"),
+      choose("Filter by user", "Pat Example"),
+      // What looks like a post code, an account or a card number, an e-mail address or a phone number, or a long run of digits.
+      fill("Search", "SW1A 1AA"),
+      fill("Search", "DE89 3704 0044 0532 0130 00"),
+      fill("Search", "4111 1111 1111 1111"),
+      fill("Search", "pat@example.test"),
+      fill("Search", "+44 7700 900123"),
+      fill("Search", "lamp 12345"),
+    ] as [string, Record<string, unknown>][]) await run(tool, input);
+  });
+  assert.deepEqual(marksOf(result), [
+    // A listed kind of field, with nothing that looks like anyone's details: the name of a person typed here is shown,
+    // as on any page open to everyone.
+    ["Margaret Hamilton", true],
+    ["Margaret Hamilton", true],
+    ["Margaret Hamilton", true],
+    ["Blue", true],
+    ["Price", true],
+    ["Garden", true],
+    ["Lemon", true],
+    ["laptop stand", true],
+    ["wool", true],
+    // Words that name people keep a field hidden.
+    ["Pat Example", false],
+    ["Pat Example", false],
+    ["Pat Example", false],
+    ["SW1A 1AA", false],
+    ["DE89 3704 0044 0532 0130 00", false],
+    ["4111 1111 1111 1111", false],
+    ["pat@example.test", false],
+    ["+44 7700 900123", false],
+    ["lamp 12345", false],
+  ]);
+});
+
+test("once a password field is filled, nothing typed or chosen is shown, but what the approved text states", async () => {
+  const live = mkdtempSync(path.join(tmpdir(), "rp-live-"));
+  const { result } = await withPage(
+    PEOPLE_FORM,
+    [],
+    async (run) => {
+      for (const [tool, input] of [
+        fill("Search", "Brass Lamp"),
+        fill("Secret word", "made-up-pass"),
+        fill("Search", "Margaret Hamilton"),
+        fill("Kunden suchen", "Margaret Hamilton"),
+        choose("Filter", "Margaret Hamilton"),
+        choose("Color", "Blue"),
+        // The approved text states these: the owner has seen them. Not a value that looks like someone's details.
+        fill("Search", "Desk Lamp"),
+        fill("Topic", "desk lamp"),
+        fill("Search", "help@example.test"),
+      ] as [string, Record<string, unknown>][]) await run(tool, input);
+    },
+    undefined,
+    { approvedText: ["Searching for Desk Lamp, or writing to help@example.test, lists it."], live: { log: new LiveLog(live), attempt: "first" } },
+  );
+  assert.deepEqual(marksOf(result), [
+    ["Brass Lamp", true],
+    ["made-up-pass", false],
+    ["Margaret Hamilton", false],
+    ["Margaret Hamilton", false],
+    ["Margaret Hamilton", false],
+    ["Blue", false],
+    ["Desk Lamp", true],
+    ["desk lamp", true],
+    ["help@example.test", false],
+  ]);
+  const written = readFileSync(path.join(live, "events.jsonl"), "utf8");
+  assert.ok(!written.includes("Margaret") && !written.includes("made-up-pass") && !written.includes("Blue"), "the live log shows none of them");
+  assert.ok(written.includes('"value":"Desk Lamp"'));
+});
+
+test("a session given a credential, or using one, shows nothing typed or chosen from then on", async () => {
+  // An account the application ships with: its password is behind a placeholder from the first step.
+  const given = await withPage(PEOPLE_FORM, [], async (run) => {
+    await run(...fill("Search", "Brass Lamp"));
+    await run(...choose("Color", "Blue"));
+  }, undefined, { scenario: { fixtures: { who: "shopper" } }, manifest: { accounts: { shopper: { description: "A shopper", username: "pat", password: "pw-123456" } } } });
+  assert.deepEqual(marksOf(given.result), [["Brass Lamp", false], ["Blue", false]]);
+  // A step that uses a secret, whatever the field: what comes after it is hidden.
+  const used = await withPage(PEOPLE_FORM, [], async (run, session) => {
+    session.vault.maskFixtures({ api: { token: "tok-abcdefgh" } });
+    await run(...fill("Search", "Brass Lamp"));
+    await run(...fill("Topic", "{{secret:api.token}}"));
+    await run(...fill("Search", "Brass hinge"));
+  });
+  assert.deepEqual(marksOf(used.result), [["Brass Lamp", true], ["{{secret:api.token}}", false], ["Brass hinge", false]]);
 });

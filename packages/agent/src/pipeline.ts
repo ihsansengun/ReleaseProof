@@ -7,7 +7,7 @@ import { analyse } from "./analyse.ts";
 import type { Budget } from "./budget.ts";
 import { discover } from "./discover.ts";
 import type { Driver } from "./drivers/driver.ts";
-import { manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
+import { approvedTextOf, manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
 import { forgetShown } from "./execute/tools.ts";
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
@@ -228,7 +228,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   // Values entered hidden in any scenario of the run: hidden in every later one, and not shown in the run's report.
   const hidden: string[] = [];
   const carryOut = (scenario: Scenario, dir: string, mode: RunOptions["mode"], attempt: LiveAttempt) =>
-    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, hidden, ...manifestPolicy(manifest), ...(live ? { live: { log: live, attempt } } : {}) });
+    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, hidden, approvedText: approvedTextOf(report.analysis, scenario), ...manifestPolicy(manifest), ...(live ? { live: { log: live, attempt } } : {}) });
 
   const report: RunReport = {
     ticketKey: options.ticket.key,
@@ -450,7 +450,7 @@ export async function retestRun(options: {
     pool(previous.results, options.concurrency, async (before) => {
       const scenario = previous.plan.scenarios.find((s) => s.scenario.id === before.scenarioId)!.scenario;
       // A retest is held to the manifest's policy as the run it repeats was.
-      const base = { scenario, manifest, expectedSha, app: options.app, hidden, ...manifestPolicy(manifest) };
+      const base = { scenario, manifest, expectedSha, app: options.app, hidden, approvedText: approvedTextOf(previous.analysis, scenario), ...manifestPolicy(manifest) };
       let how: "replay" | "model" = "replay";
       let after =
         before.steps.length > 0

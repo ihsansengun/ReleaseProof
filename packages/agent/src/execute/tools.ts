@@ -79,6 +79,15 @@ export type Session = {
   hiddenEntries?: string[];
   /** The plain values of the scenario's test data: names and user names of test accounts and the like. Never shown when entered. */
   testData?: string[];
+  /**
+   * Set once the browser has been given a credential or has used one: the scenario's test data holds a secret (an
+   * account's password, a made-up identity to sign up with), a step's input used a secret placeholder, or a password
+   * field was filled. From then on what is typed or chosen may be someone's details read from a signed-in page, so
+   * nothing is shown, except a value the approved text itself states. It is never unset within the session.
+   */
+  credentialed?: boolean;
+  /** The approved text the scenario rests on, and the scenario's own words: a value they state verbatim has been seen. */
+  approvedText?: string[];
   /** The first other origin the page was on at any moment, in a session confined to the application's own. */
   leftTo?: string;
   /** Whether the page has been on the application at all, in a confined session. A blank page after that is somewhere else. */
@@ -524,12 +533,17 @@ const SEQUENCE_LIMIT = 200;
  * chance as often as not.
  */
 const SEQUENCE_LEAST = 3;
+/** How long a sequence's values must hold still between the two readings that must agree. */
+const VALUES_PAUSE_MS = 250;
 
 /** What a sequence is read from: a list's items, a table's rows. */
 const LIST = 'ul, ol, menu, [role="list"]';
 const TABLE = 'table, [role="table"], [role="grid"], [role="treegrid"]';
 const LIST_ITEMS = ':scope > li, :scope > [role="listitem"]';
-const TABLE_ROWS = ':scope > tr, :scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr, :scope > [role="row"], :scope > [role="rowgroup"] > [role="row"]';
+/** A table's body rows. Its head and its foot (a total, say) are not items of it. */
+const TABLE_ROWS = ':scope > tr, :scope > tbody > tr, :scope > [role="row"], :scope > [role="rowgroup"]:not(thead, tfoot) > [role="row"]';
+/** Text drawn struck through: an earlier price, as a page often shows it beside the current one. */
+const STRUCK = "del, s, strike";
 const DATA_CELLS = ':scope > td, :scope > [role="cell"], :scope > [role="gridcell"]';
 
 /** Elements that hold what someone enters, the executor included. A sequence is never read from one. */
@@ -562,8 +576,11 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
  *   "items"; never from the values the target looks for, so a value the target fails to find is not left out.
  * - The number of items must stay the same for a moment, and lie between SEQUENCE_LEAST and SEQUENCE_LIMIT.
  * - In each item exactly one element holds the value: the smallest one whose whole text the target matches, or the
- *   item's cell in the named column. None, or more than one, is refused, naming the item.
- * - A value in a form control, or written partly raised or lowered (as cents often are), is refused.
+ *   item's cell in the named column. None, or more than one, is refused, naming the item. Every run of text in the
+ *   item counts too: a second run the target matches, even bare text beside an element, is a second value.
+ * - A value in a form control, written partly raised or lowered (as cents often are), or struck through (an earlier
+ *   price), is refused.
+ * - The values must hold still: two readings a moment apart must agree, or nothing is read.
  * - The items must be laid out in the sequence the page holds them in: a list drawn reversed, or in columns, shows
  *   another sequence than its text, and which one a person reads cannot be told.
  */
@@ -641,7 +658,7 @@ async function readSequence(
 
   // The function below runs in the page. It is written without named helpers,
   // which a transpiler may wrap in code the page does not have.
-  const found = await items.evaluateAll(
+  const readItems = () => items.evaluateAll(
     (els, a) => {
       for (let i = 0; i < els.length; i++) {
         for (let j = 0; j < els.length; j++) {
@@ -707,6 +724,25 @@ async function readSequence(
             if (text !== "" && re.test(text)) hits.push(el);
           }
           const smallest = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
+          // Every run of text the item shows counts as well: bare text beside an element is a value as much as the
+          // element is, and two runs the target matches are two values.
+          const runs: { text: string; holder: Element }[] = [];
+          const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const holder = node.parentElement;
+            const text = (node.nodeValue ?? "").replace(/[ \t\r\n]+/g, " ").trim();
+            if (!holder || text === "" || getComputedStyle(holder).visibility !== "visible") continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const box = range.getBoundingClientRect();
+            if (box.width <= 1 || box.height <= 1 || box.right + window.scrollX <= 0 || box.bottom + window.scrollY <= 0) continue;
+            re.lastIndex = 0;
+            if (re.test(text)) runs.push({ text, holder });
+          }
+          if (runs.length > 1 || (runs.length === 1 && smallest.length === 1 && !smallest[0]!.contains(runs[0]!.holder))) {
+            out.push({ error: `holds ${runs.length} texts the target matches (${runs.slice(0, 3).map((r) => JSON.stringify(r.text.slice(0, 40))).join(", ")})` });
+            continue;
+          }
           if (smallest.length !== 1) {
             out.push({
               error:
@@ -739,6 +775,18 @@ async function readSequence(
           out.push({ error: "writes part of its number raised or lowered (as cents often are), so the digits run together as text" });
           continue;
         }
+        // Struck through, around the value or inside it: an earlier price, so which amount the item states cannot be told.
+        let struck = false;
+        for (let el: Element | null = value; el && item.contains(el); el = el.parentElement) {
+          if (el.matches(a.struck) || getComputedStyle(el).textDecorationLine.includes("line-through")) struck = true;
+        }
+        for (const el of value.querySelectorAll("*")) {
+          if (/\d/.test(el.textContent ?? "") && (el.matches(a.struck) || getComputedStyle(el).textDecorationLine.includes("line-through"))) struck = true;
+        }
+        if (struck) {
+          out.push({ error: "shows its value struck through, as an earlier price is, so which amount the item states cannot be told" });
+          continue;
+        }
         out.push({ text: value.innerText, box: { top: rect.top + window.scrollY, left: rect.left + window.scrollX, bottom: rect.bottom + window.scrollY, right: rect.right + window.scrollX } });
       }
       return { out };
@@ -751,8 +799,25 @@ async function readSequence(
       cells: CELLS,
       dataCells: DATA_CELLS,
       controls: FORM_CONTROLS,
+      struck: STRUCK,
     },
   );
+  // What was read must hold still: a list redrawn in another sequence, with as many items as before, is read once
+  // it has settled, and not at all if it keeps changing. Positions on the page may shift; what is read may not.
+  const readOf = (read: Awaited<ReturnType<typeof readItems>>) =>
+    JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? entry.text : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
+  const valuesDeadline = Date.now() + LOCATE_TIMEOUT_MS;
+  let found = await readItems();
+  for (;;) {
+    await page.waitForTimeout(VALUES_PAUSE_MS);
+    const again = await readItems();
+    const same = readOf(again) === readOf(found);
+    found = again;
+    if (same) break;
+    if (Date.now() >= valuesDeadline) {
+      throw new Error(`Not read: the values of the ${named} in ${describeRef(target.within)} were still changing after ${LOCATE_TIMEOUT_MS / 1000} seconds. Nothing was read.`);
+    }
+  }
   if ("error" in found) throw new Error(`Not read: in ${describeRef(target.within)}, ${found.error}. Nothing was read.`);
   if (found.out.length !== count || (await items.count()) !== count) throw new Error(`Not read: the ${named} in ${describeRef(target.within)} changed while they were read. Nothing was read.`);
 
@@ -1285,8 +1350,9 @@ async function checkObservation(s: Session, assertion: Scenario["assertions"][nu
   };
   s.assertionResults.push({
     assertionId: id,
-    expected,
-    actual: recorded,
+    // A secret read as a value, or expected as one, leaves as its placeholder, as everywhere else.
+    expected: scrubbed(s.vault, expected),
+    actual: scrubbed(s.vault, recorded),
     pass,
     target: { source: "observation", name, from: reading?.from ?? "page", recordedAtStep: reading?.step },
     evidence: scrubbed(s.vault, evidence),
@@ -1320,6 +1386,8 @@ function noteStep(session: Session, tool: string, input: unknown): void {
  */
 function scrubbed<T>(vault: SecretVault, value: T): T {
   if (typeof value === "string") return vault.scrub(value) as T;
+  // A secret made of digits, read as a number, leaves as its placeholder and not as the number.
+  if (typeof value === "number" && vault.scrub(String(value)) !== String(value)) return vault.scrub(String(value)) as T;
   if (Array.isArray(value)) return value.map((item) => scrubbed(vault, item)) as T;
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).map(([k, v]) => [k, scrubbed(vault, v)])) as T;
@@ -1476,43 +1544,95 @@ const PRIVATE_TYPES = new Set(["password", "email", "tel", "hidden", "file"]);
 /** Words naming a field for credentials or personal details, wherever its name, label or hint has them. */
 const PRIVATE_WORDS =
   /pass(?:word|code|phrase)?|e-?mail|phone|mobile|\btel(?:ephone)?\b|\bcard\b|\bcv[cv]2?\b|security code|expir|\biban\b|\bbic\b|\bswift\b|account (?:number|no)|sort code|routing|\bssn\b|social security|passport|national (?:id|insurance)|\btax\b|\bvat\b|post ?code|postal|\bzip\b|address|street|\bcity\b|\btown\b|country|birth|\bdob\b|\bage\b|gender|honorific|salutation|first ?name|last ?name|sur ?name|given ?name|family ?name|full ?name|user ?name|\blogin\b|sign[- ]?in|one[- ]time|\botp\b|verification|\bcode\b|token|secret|\bpin\b|company|organi[sz]ation|signature/i;
-/**
- * Words that make a field about people, wherever its label, hint, legend or nearby text has them: a value entered
- * there finds or describes a person. Nouns for someone who does something (-er, -ee, -or, -ist, -ant, -ent, singular
- * or plural) count as well, apart from the few common words of a search box written the same way.
- */
+/** Words that make a field about people, wherever its label, hint, legend or nearby text has them. */
 const PEOPLE_WORDS = new Set([
-  "account", "accounts", "applicant", "applicants", "candidate", "candidates", "child", "children", "citizen", "citizens", "client", "clients",
-  "colleague", "colleagues", "contact", "contacts", "family", "friend", "friends", "guest", "guests", "id", "ids", "member", "members", "name",
-  "names", "parent", "parents", "patient", "patients", "people", "person", "persons", "profile", "profiles", "resident", "residents", "staff",
-  "student", "students", "team", "teams", "tenant", "tenants", "user", "users", "who", "whom",
+  "account", "accounts", "admin", "admins", "administrator", "administrators", "advisor", "advisors", "adviser", "advisers", "agent", "agents",
+  "applicant", "applicants", "assignee", "assignees", "attendee", "attendees", "author", "authors", "beneficiary", "beneficiaries", "buyer",
+  "buyers", "candidate", "candidates", "child", "children", "citizen", "citizens", "client", "clients", "colleague", "colleagues", "contact",
+  "contacts", "dependant", "dependants", "dependent", "dependents", "doctor", "doctors", "family", "friend", "friends", "guest", "guests",
+  "holder", "holders", "id", "ids", "member", "members", "name", "names", "nurse", "nurses", "owner", "owners", "parent", "parents", "partner",
+  "partners", "patient", "patients", "people", "person", "persons", "profile", "profiles", "recipient", "recipients", "resident", "residents",
+  "reviewer", "reviewers", "seller", "sellers", "sender", "senders", "spouse", "staff", "student", "students", "subscriber", "subscribers",
+  "teacher", "teachers", "team", "teams", "tenant", "tenants", "user", "users", "visitor", "visitors", "volunteer", "volunteers", "who", "whom",
+  "worker", "workers",
 ]);
+/**
+ * A noun for someone who does something (-er, -ee, -or, -ist, -ant, -ent, singular or plural) names people too, as
+ * far as it is not one of the common words for things and choices written the same way (`THINGS`).
+ */
 const AGENT_NOUN = /^\p{L}{2,}(?:er|ee|or|ist|ant|ent)s?$/u;
-const NOT_PEOPLE = new Set(["after", "enter", "filter", "filters", "other", "others", "over", "under", "whatever", "content"]);
+const THINGS = new Set([
+  "adapter", "adapters", "adaptor", "adaptors", "after", "apartment", "apartments", "bigger", "blender", "blenders", "border", "borders",
+  "center", "centers", "chapter", "chapters", "character", "characters", "charger", "chargers", "cheaper", "checklist", "coffee", "color",
+  "colors", "comment", "comments", "component", "components", "computer", "computers", "container", "containers", "content", "contents",
+  "copper", "corner", "corners", "cover", "covers", "current", "degree", "degrees", "department", "departments", "document", "documents",
+  "door", "doors", "element", "elements", "enter", "equipment", "event", "events", "exterior", "faster", "fee", "fees", "filter", "filters",
+  "floor", "floors", "flower", "flowers", "flavor", "flavors", "folder", "folders", "garment", "garments", "heater", "heaters", "higher",
+  "indoor", "interior", "larger", "layer", "layers", "leather", "letter", "letters", "list", "lists", "liter", "liters", "longer", "lower",
+  "marker", "markers", "meter", "meters", "minor", "mirror", "mirrors", "monitor", "monitors", "motor", "motors", "newer", "number", "numbers",
+  "older", "other", "others", "outdoor", "over", "paper", "papers", "pendant", "pendants", "percent", "plant", "plants", "playlist", "polyester",
+  "poster", "posters", "power", "printer", "printers", "recent", "restaurant", "restaurants", "router", "routers", "rubber", "sensor", "sensors",
+  "shorter", "silver", "smaller", "statement", "statements", "sticker", "stickers", "summer", "sweater", "sweaters", "timer", "timers",
+  "toaster", "toasters", "tower", "towers", "trailer", "trailers", "tree", "trees", "under", "variant", "variants", "water", "whatever",
+  "winter", "wishlist",
+]);
 /** Words that make a field a search: what is typed there is what is looked for. */
 const SEARCH_WORDS = /\b(?:search|find|filter|look ?up|query|keywords?)\b/i;
 /** What a list a person chooses from may be for, for its choice to be shown: how results are sorted, filtered or shown, and the kind or size of an item. */
-const CHOICE_WORDS = /\b(?:sort(?:ed|ing)?|filter(?:ed|s)?|categor(?:y|ies)|sizes?|colou?rs?|quantity|qty|per page|show|view|display|brand|style|material|rating|price)\b/i;
+const CHOICE_WORDS =
+  /\b(?:sort(?:ed|ing)?|filter(?:ed|s)?|categor(?:y|ies)|departments?|sizes?|colou?rs?|flavou?rs?|quantity|qty|per page|show|view|display|brand|style|material|rating|price)\b/i;
+/** Words that make a list one for how results are sorted: what is chosen there is a way to sort, never a person. */
+const SORT_WORDS = /\bsort(?:ed|ing)?\b/i;
 const QUANTITY_WORDS = /\b(?:quantity|qty)\b/i;
 
-/** Whether a value looks like a credential or personal details whatever field it is in. */
+/**
+ * Whether a value looks like a credential or personal details whatever field it is in: an e-mail address, a phone,
+ * card or account number, a post code, a run of five digits or more, or anything the report's redaction would change.
+ */
 function looksPrivate(value: string): boolean {
-  return value.includes("@") || (value.match(/\d/g) ?? []).length >= 7 || value.length > 120 || /[\r\n]/.test(value) || redact(value) !== value;
+  return (
+    value.includes("@") ||
+    (value.match(/\d/g) ?? []).length >= 7 ||
+    /\d{5}/.test(value) ||
+    /\+\s*\d/.test(value) ||
+    // An account number in the international form: a country, two check digits, then letters and digits.
+    /\b[A-Z]{2}\d{2}(?:\s?[A-Z\d]){10,}\b/i.test(value) ||
+    // A post code of the form the United Kingdom and Canada use ("SW1A 1AA", "K1A 0B1").
+    /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.test(value) ||
+    /\b[A-Z]\d[A-Z]\s*\d[A-Z]\d\b/i.test(value) ||
+    value.length > 120 ||
+    /[\r\n]/.test(value) ||
+    redact(value) !== value
+  );
+}
+
+/** Whether the approved text, or the scenario's own words, state a value verbatim (as whole words, in any case). */
+function statedIn(value: string, texts: readonly string[]): boolean {
+  const wanted = value.replace(/\s+/g, " ").trim();
+  if (wanted === "") return false;
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu");
+  return texts.some((text) => pattern.test(text.replace(/\s+/g, " ")));
 }
 
 /**
- * Whether the value a fill or select step enters may be shown to people: in the report and in the live log. Only
- * values that cannot be anyone's details are shown, and only in three kinds of field:
+ * Whether the value a fill or select step enters may be shown to people: in the report and in the live log. Hidden,
+ * whatever else holds:
  *
- * - a search box that is not about people: what is searched for;
+ * - a value from a secret placeholder, or holding a value the vault keeps; test data (a test account's name or user
+ *   name); a value entered hidden before in the run; and a value that looks like a credential or personal details;
+ * - a value entered in a field for credentials or personal details, by its type, its autocomplete tokens, or the
+ *   words of its name, label, hint, legend, the text beside it or the search it belongs to.
+ *
+ * Shown, of the rest, is a value the approved text or the scenario's own words state verbatim: the owner has seen it.
+ * Otherwise nothing is shown once the browser has been given or has used a credential (`Session.credentialed`):
+ * signed in, a page may show anyone's details, and a value typed or chosen there may be one of them. Before that, a
+ * value is shown only in three kinds of field whose words do not name people:
+ *
+ * - a search box: what is searched for;
  * - a list chosen from for how results are sorted, filtered or shown, or for an item's kind, size or colour;
- * - a quantity, as a whole number.
+ * - a quantity, as a whole number of at most four digits.
  *
- * Even there, the value must come from no secret placeholder and hold no value the vault keeps; it must not be test
- * data (a test account's name or user name) or entered hidden before in the run; it must not look like a credential
- * or personal details; and nothing about the field may say it is for those: not its type, its autocomplete tokens,
- * its name, label, hint, legend, the text beside it or the search it belongs to. Every other field is hidden, and so
- * is anything that cannot be decided.
+ * Every other field is hidden, and so is anything that cannot be decided.
  */
 async function mayShow(s: Session, field: Locator, value: string): Promise<boolean> {
   if (s.enteringSecret || value.trim() === "") return false;
@@ -1567,13 +1687,19 @@ async function mayShow(s: Session, field: Locator, value: string): Promise<boole
   if (about.autocomplete.split(/\s+/).some((token) => token !== "" && token !== "on" && token !== "off")) return false;
   const everything = `${about.naming} ${about.hints} ${about.attributes}`;
   if (PRIVATE_WORDS.test(everything)) return false;
+  // The owner has seen what the approved text states.
+  if (statedIn(value, s.approvedText ?? [])) return true;
+  if (s.credentialed) return false;
   const words = everything.toLowerCase().match(/\p{L}+/gu) ?? [];
-  if (words.some((w) => !NOT_PEOPLE.has(w) && (PEOPLE_WORDS.has(w) || AGENT_NOUN.test(w)))) return false;
+  if (words.some((w) => PEOPLE_WORDS.has(w))) return false;
+  // A list for sorting holds ways to sort; elsewhere a noun for someone who does something names people.
+  const sorting = about.tag === "select" && SORT_WORDS.test(about.naming);
+  if (!sorting && words.some((w) => !THINGS.has(w) && AGENT_NOUN.test(w))) return false;
   const typed = about.tag === "input" && (about.type === "" || about.type === "text" || about.type === "search");
   if ((typed || about.role === "searchbox" || about.role === "combobox") && about.tag !== "select" && (about.search || SEARCH_WORDS.test(about.naming))) return true;
   if (about.tag === "select" && CHOICE_WORDS.test(about.naming)) return true;
   const number = about.tag === "input" && (about.type === "number" || about.type === "" || about.type === "text");
-  if ((number || about.role === "spinbutton") && QUANTITY_WORDS.test(about.naming) && /^\d{1,6}$/.test(value.trim())) return true;
+  if ((number || about.role === "spinbutton") && QUANTITY_WORDS.test(about.naming) && /^\d{1,4}$/.test(value.trim())) return true;
   return false;
 }
 
@@ -1603,6 +1729,8 @@ const handlers: Handlers = {
 
   async fill(s, { element, text }) {
     const field = await locate(s.page, element);
+    // A password field filled, whatever with: the browser may be signed in from here on.
+    if ((await field.getAttribute("type").catch(() => null))?.toLowerCase() === "password") s.credentialed = true;
     // Decided before the field is touched, from the field as it is and the value as given.
     s.entryShown = await mayShow(s, field, text);
     await noteInput(suppliedOf(s), field);
@@ -1808,6 +1936,16 @@ const handlers: Handlers = {
           `Assertion ${assertionId} was not compared: every value read was the same (${numbers.values[0]}), which is not evidence of the direction: the list would read as sorted either way. No result was recorded, and this assertion is not compared again in this scenario.`,
         );
       }
+      // 1, 2, 3 … (or 0, 1, 2 …), up or down in steps of one: the items' numbers, as a column headed "#" gives
+      // them. That runs one way whatever the values beside it do, so it is not a reading of them.
+      const counted = numbers.values;
+      const step = counted[1]! - counted[0]!;
+      const fromOne = [counted[0]!, counted[counted.length - 1]!].some((end) => end === 0 || end === 1);
+      if (fromOne && Math.abs(step) === 1 && counted.every((v, i) => i === 0 || v - counted[i - 1]! === step)) {
+        throw new Error(
+          `Assertion ${assertionId} was not compared: the values read run ${counted.slice(0, 6).join(", ")}${counted.length > 6 ? ", …" : ""} in steps of one, which numbers the items rather than giving a value of each: such a column runs one way whatever the list holds. Point the check at the value the requirement is about. No result was recorded.`,
+        );
+      }
       const values = read.texts.map((raw, i) => ({ raw: clip(raw, 80), value: numbers.values[i]! }));
       const broken = firstBreak(numbers.values, direction);
       expected = direction;
@@ -1946,7 +2084,8 @@ const handlers: Handlers = {
     const evidence = await gatherEvidence(s, assertion, target, { locator, raw, matched, scope, ...counted, ...(sequence ? { sequence } : {}) });
     // A run that collects takes its own covered pictures after every step, and does not take this one.
     const shot = capturing(s) ? undefined : await keepPicture(s, `check-${assertionId}`, locator);
-    s.assertionResults.push({ assertionId, expected, actual, pass, target, ...(readAs === undefined ? {} : { readAs }), evidence, ...(shot ?? {}) });
+    // A secret read as a value, or expected as one, leaves as its placeholder, as everywhere else.
+    s.assertionResults.push({ assertionId, expected: scrubbed(s.vault, expected), actual: scrubbed(s.vault, actual), pass, target, ...(readAs === undefined ? {} : { readAs }), evidence, ...(shot ?? {}) });
     return `Recorded ${assertionId}: expected ${expected}, actual ${actual}${readAs === undefined ? "" : ` (read as ${readAs}, converted to the assertion's unit)`} -> ${pass ? "match" : "MISMATCH"}. This result is final.`;
   },
 
@@ -2082,6 +2221,8 @@ export async function runTool(
     const before = session.appErrors?.length ?? 0;
     session.acting = USER_ACTIONS.has(tool) ? tool : undefined;
     session.enteringSecret = tool === "fill" && JSON.stringify(input ?? null).includes("{{secret:");
+    // A step that uses a secret, of any tool, has used a credential: from here on nothing typed is shown.
+    if (JSON.stringify(input ?? null).includes("{{secret:")) session.credentialed = true;
     session.entryShown = undefined;
     // What already read like a failure before this step is not this step's doing.
     const shownBefore = session.acting ? new Set(await failureLines(session.page)) : undefined;
@@ -2174,11 +2315,6 @@ const enteredBy = (tool: string, input: unknown): string | undefined => {
 };
 
 /**
- * Whether the value a step entered may be shown, as `mayShow` decided while the step ran. A value that is hidden is
- * remembered, so that the same value is hidden wherever it is entered later, and no longer shown where it was
- * entered earlier: one value is never both shown and hidden in a report.
- */
-/**
  * Takes the shown mark off every step that entered a value which was hidden somewhere in the run: once a run is
  * over, one value is never both shown and hidden in its report, whichever scenario entered it first.
  */
@@ -2190,6 +2326,11 @@ export function forgetShown(steps: Iterable<Step>, hidden: readonly string[]): v
   }
 }
 
+/**
+ * Whether the value a step entered may be shown, as `mayShow` decided while the step ran. A value that is hidden is
+ * remembered, so that the same value is hidden wherever it is entered later, and no longer shown where it was
+ * entered earlier: one value is never both shown and hidden in a report.
+ */
 function enteredShown(session: Session, tool: string, input: unknown, ok: boolean): boolean {
   const entered = enteredBy(tool, input);
   if (entered === undefined) return false;

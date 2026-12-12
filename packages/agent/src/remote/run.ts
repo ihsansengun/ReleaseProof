@@ -65,7 +65,8 @@ import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/pro
 import path from "node:path";
 import { z } from "zod";
 import { attribute } from "../analyse.ts";
-import { manifestPolicy, runScenario } from "../execute/run.ts";
+import { approvedTextOf, manifestPolicy, runScenario } from "../execute/run.ts";
+import { forgetShown } from "../execute/tools.ts";
 import { AnalysisDraft, Manifest, PlanDraft, Step, type Analysis, type Plan, type ScenarioResult } from "../schema.ts";
 import type { SourceRecord } from "../sources.ts";
 import { validatePlan } from "../validate.ts";
@@ -417,6 +418,8 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   const results: ScenarioResult[] = [];
   let endedEarly: RemoteRun["endedEarly"];
   let ranOut = false;
+  // Values entered hidden in any scenario of the run: hidden in every later one, and taken off the earlier ones.
+  const hidden: string[] = [];
 
   for (const planned of checked.plan.scenarios) {
     if (planned.status !== "runnable") continue;
@@ -448,12 +451,17 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
       capture: true,
       evidenceRoutes,
       expired: () => (ranOut ||= now() >= deadline),
+      hidden,
+      // Only words copied exactly from the approved sources: the recording's own scenario words are not approved text.
+      approvedText: approvedTextOf(analysis, scenario),
     });
     // From the clock, never from what a result says about itself.
     if (ranOut) endedEarly ??= { reason: limitReached };
     // The record names evidence by where it is in the output, not by where that is on this machine.
     results.push({ ...result, evidence: { ...result.evidence, dir: path.posix.join("scenarios", scenario.id) } });
   }
+
+  forgetShown(results.flatMap((result) => result.steps), hidden);
 
   // The inventory after a journey, if one was asked for: how its pages are looked at and put together, and what
   // the protected check said came of it. Nothing of it goes into the record or the result.

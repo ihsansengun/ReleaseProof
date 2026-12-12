@@ -8,8 +8,9 @@
  *  - a number written against letters ("950K", "1.5GB", "X200"), after a decimal mark with no digit before it
  *    (".5"), or as part of a reference, a fraction, a time or a date;
  *  - values whose words or units around the number differ ("500 MB" beside "1.5 GB", "2 days ago" beside
- *    "5 minutes ago"), unless every value carries the same unit next to its number and the same word such as "from"
- *    or "was" just before it, or none;
+ *    "5 minutes ago", "$10 per month" beside "$100 per year"), unless every value carries the same sign or word just
+ *    before its number, the same text after it (digits aside), and the same word such as "from", "was" or "monthly"
+ *    just before it, or none;
  *  - "1,234" alone, which may be one thousand two hundred and thirty-four or one point two three four, unless another
  *    value of the same list, or the language the page declares, shows which mark is the decimal one.
  */
@@ -40,7 +41,10 @@ const isMark = (c: string): c is Mark => c === "." || c === ",";
 /** Where a number is written in its text. */
 export type Place = { start: number; end: number };
 
-/** What surrounds the number: the words and signs around it, the unit next to it, and the word just before it. */
+/**
+ * What surrounds the number: the words and signs around it (`rest`); its unit (`unit`), which is the sign or word
+ * just before it and the whole text after it, digits masked; and the word just before it (`lead`).
+ */
 type Kind = { unit: string; rest: string; lead: string };
 
 /**
@@ -52,6 +56,8 @@ const QUALIFIERS = new Set([
   "excluding", "extra", "from", "incl", "including", "just", "less", "list", "max", "maximum", "min", "minimum", "more", "now", "off", "only",
   "orig", "original", "over", "per", "plus", "reg", "regular", "rrp", "msrp", "sale", "save", "start", "starting", "subtotal", "than", "to",
   "total", "under", "up", "was",
+  // A period the amount is for: "monthly $10" and "yearly $100" are not of one kind.
+  "annual", "annually", "daily", "day", "hour", "hourly", "month", "monthly", "night", "nightly", "week", "weekly", "year", "yearly",
 ]);
 
 /** A number read from one text, or why it cannot be read alone. */
@@ -119,14 +125,15 @@ export function readOne(text: string, at?: Place): Reading {
   while (to < text.length && BETWEEN.test(text[to]!)) to += 1;
   const trail = text[to] ?? "";
   if (DASH.test(trail)) return none(`has "${trail}" after its amount, which may make it negative or part of a range`);
-  if (/^(?:CR|DR)\b/.test(text.slice(to))) return none("marks its amount as a credit or a debit");
+  if (/^(?:cr|dr)\b/i.test(text.slice(to))) return none("marks its amount as a credit or a debit");
 
-  // The unit next to the number: currency signs on either side, else the word just before or after it.
+  // The unit: currency signs just before the number, else the word just before it; and everything after it, with
+  // any digits there masked. "$10 per month" and "$100 per year" differ after their numbers, so they are not of
+  // one kind; "$10 (save 5%)" and "$12 (save 7%)" are.
   const signsBefore = text.slice(from, start).replace(/\s+/g, "");
   const wordBefore = signsBefore === "" && from < start ? (/(\p{L}+)$/u.exec(text.slice(0, from))?.[1] ?? "") : "";
-  const signsAfter = text.slice(end, to).replace(/\s+/g, "");
-  const wordAfter = /^(\S+)/u.exec(text.slice(to))?.[1] ?? "";
-  const unit = `${stems(signsBefore || wordBefore)}|${stems(signsAfter || wordAfter)}`;
+  const after = stems(text.slice(end).replace(/\d+/g, "#"));
+  const unit = `${stems(signsBefore || wordBefore)}|${after}`;
   const wordLeading = stem(/(\p{L}+)[^\p{L}\p{N}]*$/u.exec(text.slice(0, Math.min(from, numberStart)))?.[1] ?? "");
   const rest = stems(`${text.slice(0, numberStart)}\u2063${text.slice(end)}`);
 

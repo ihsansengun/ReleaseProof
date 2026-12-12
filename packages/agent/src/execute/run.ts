@@ -6,7 +6,7 @@ import type { Driver } from "../drivers/driver.ts";
 import type { Stage } from "../routing.ts";
 import { createFixtures, deployedSha } from "../env.ts";
 import { renderReport } from "../report/markdown.ts";
-import type { Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
+import type { Analysis, Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
 import { SecretVault } from "../secrets.ts";
 import { isNewAccount, NEW_ACCOUNT_NOTE, newIdentity } from "../test-accounts.ts";
 import { briefing, SYSTEM } from "./briefing.ts";
@@ -72,6 +72,11 @@ export type SessionOptions = {
    * one scenario is hidden wherever a later one enters it (`Session.hiddenEntries`). Each scenario adds to it.
    */
   hidden?: string[];
+  /**
+   * The approved text the scenario rests on (its requirements as their sources state them). With the scenario's own
+   * words (unless the plan is untrusted), a value it states verbatim may be shown when entered (`Session.approvedText`).
+   */
+  approvedText?: string[];
   /** The size of the page. Left to the browser when absent. */
   viewport?: { width: number; height: number };
   /** Says whether the time allowed has run out. A replay asks before every step. */
@@ -148,6 +153,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     writes: options.writes ?? "all",
     ...(options.untrustedPlan ? { untrustedPlan: true } : {}),
     hiddenEntries: options.hidden ?? [],
+    // The scenario's own words count only when the plan is the engine's own: a recorded plan's are not approved text.
+    approvedText: [...(options.untrustedPlan ? [] : [scenario.title, scenario.intent, scenario.setup ?? ""]), ...(options.approvedText ?? [])].filter((text) => text.trim() !== ""),
   };
 
   // A redirect that sends the page itself to another origin: the scenario cannot pass. The filter refuses the first
@@ -299,6 +306,9 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   }
   // What the scenario's test data says in the open (a test account's name, its user name): never shown when entered.
   session.testData = testDataOf(fixtures);
+  // Test data that holds a secret gives the browser a credential (an account's password, an identity to sign up
+  // with): from the first step on, nothing typed or chosen is shown (`Session.credentialed`).
+  if (JSON.stringify(fixtures).includes("{{secret:")) session.credentialed = true;
   return { session, browser, manifest, fixtures, sha, expectedSha: options.expectedSha, commitEstablished, serverDate, startedAt };
 }
 
@@ -370,6 +380,14 @@ async function notStarted(options: RunOptions, reason: string): Promise<Scenario
   };
   await writeFile(path.join(options.outDir, "result.json"), JSON.stringify(result, null, 2));
   return result;
+}
+
+/**
+ * The approved text a scenario rests on: the words copied exactly from an approved source for each documented
+ * requirement it cites. A requirement's own wording is the analyst's, and no approved text.
+ */
+export function approvedTextOf(analysis: Pick<Analysis, "requirements">, scenario: Pick<Scenario, "requirementIds">): string[] {
+  return analysis.requirements.filter((requirement) => requirement.kind === "documented" && scenario.requirementIds.includes(requirement.id)).map((requirement) => requirement.quote);
 }
 
 export type RunOptions = SessionOptions & {
