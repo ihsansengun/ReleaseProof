@@ -394,7 +394,10 @@ export const AssertionResult = z.object({
   /** For a mismatch: what stands behind it besides this one reading. Set by code after the run. */
   standing: z.enum(["state", "corroborated", "re-resolved", "single"]).optional(),
   evidence: Evidence.optional(),
+  /** The picture behind the result: of the page when its value was read. */
   screenshot: z.string().optional(),
+  /** Why there is no picture, in the engine's own words, when there is none. */
+  noScreenshot: z.string().optional(),
 });
 export type AssertionResult = z.infer<typeof AssertionResult>;
 
