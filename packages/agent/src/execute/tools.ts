@@ -1,9 +1,9 @@
 import path from "node:path";
-import type { BrowserContext, Locator, Page } from "playwright";
+import { errors as browserErrors, type BrowserContext, type Locator, type Page } from "playwright";
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
-import { BlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step } from "../schema.ts";
+import { BlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step, type StepFailure } from "../schema.ts";
 import type { SecretVault } from "../secrets.ts";
 import { capturing, liveFrame, noteSecretField } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
@@ -85,6 +85,25 @@ export type Session = {
    */
   live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
 };
+
+/** The executor's call was not in a form the tool takes. Nothing was done. */
+export class FormError extends Error {}
+
+/** The page had no element, or more than one, that fits what the executor named. Nothing was done. */
+export class NotFound extends Error {}
+
+/** Playwright names the call that failed at the start of its message: "locator.click: …". */
+const BROWSER_CALL = /^[a-z][A-Za-z]*\.[a-z][A-Za-z]*: /;
+
+/** What kind of failure an error a step met is, from where it came from. See `StepFailure`. */
+export function failureOf(error: unknown): StepFailure {
+  if (error instanceof FormError) return "form";
+  if (error instanceof NotFound) return "not-found";
+  if (error instanceof browserErrors.TimeoutError) return "timeout";
+  if (error instanceof Error && BROWSER_CALL.test(error.message)) return "browser";
+  if (error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError || error instanceof SyntaxError) return "internal";
+  return "refused";
+}
 
 /** Whether a request is permitted under a session's write policy. */
 export function requestAllowed(writes: Session["writes"], method: string, pathname: string): boolean {
@@ -287,7 +306,7 @@ export function exactName(value: string): RegExp {
 
 function buildIn(root: Page | Locator, ref: Omit<ElementRef, "within">, includeHidden = false): Locator {
   if (ref.by === "role") {
-    if (!ref.role) throw new Error("role is required when by=role");
+    if (!ref.role) throw new FormError("role is required when by=role");
     // No name given means any name: every element of that role. An empty name
     // matched literally would find only nameless elements, and a count of them
     // reads 0 whatever the page shows.
@@ -295,7 +314,7 @@ function buildIn(root: Page | Locator, ref: Omit<ElementRef, "within">, includeH
   }
   if (ref.by === "label") return root.getByLabel(ref.value, { exact: true });
   if (ref.by === "testid") return root.getByTestId(ref.value);
-  if (ref.value.trim() === "") throw new Error("value must not be empty when by=text");
+  if (ref.value.trim() === "") throw new FormError("value must not be empty when by=text");
   return root.getByText(wholeWords(ref.value));
 }
 
@@ -318,11 +337,11 @@ async function locate(page: Page, ref: ElementRef): Promise<Locator> {
   if (ref.within && count !== 1) {
     const containers = await buildIn(page, ref.within).count();
     if (containers !== 1) {
-      throw new Error(`Expected exactly one container for ${JSON.stringify(ref.within)}, found ${containers}. Nothing was read or done.`);
+      throw new NotFound(`Expected exactly one container for ${JSON.stringify(ref.within)}, found ${containers}. Nothing was read or done.`);
     }
   }
   if (count !== 1) {
-    throw new Error(
+    throw new NotFound(
       count === 0
         ? `Expected exactly one element for ${JSON.stringify(ref)}, found 0.`
         : `Ambiguous target: expected exactly one element for ${JSON.stringify(ref)}, found ${count}. Narrow it with "within", a role or a test id. Nothing was read or done.`,
@@ -370,7 +389,7 @@ async function countIn(session: Session, target: z.infer<typeof PageTarget>): Pr
     const container = buildIn(page, ref.within);
     const containers = await settleCount(page, container);
     if (containers !== 1) {
-      throw new Error(
+      throw new NotFound(
         `Not counted: expected exactly one container for ${JSON.stringify(ref.within)}, found ${containers}. A count needs the one element that holds the items; without it, 0 would mean nothing. Nothing was read.`,
       );
     }
@@ -451,7 +470,7 @@ const CELLS = ':scope > td, :scope > th, :scope > [role="cell"], :scope > [role=
  * and one column, or nothing is read.
  */
 async function locateCell(page: Page, target: z.infer<typeof PageTarget>): Promise<Locator> {
-  if (!target.row) throw new Error("row is required when by=cell: say what identifies the row.");
+  if (!target.row) throw new FormError("row is required when by=cell: say what identifies the row.");
   const scope = target.within ? buildIn(page, target.within) : page;
   const rows =
     target.row.by === "text"
@@ -463,7 +482,7 @@ async function locateCell(page: Page, target: z.infer<typeof PageTarget>): Promi
         : buildIn(scope, target.row);
   const count = await settleCount(page, rows);
   if (count !== 1) {
-    throw new Error(
+    throw new NotFound(
       count === 0
         ? `Expected exactly one row for ${JSON.stringify(target.row)}, found 0. Nothing was read.`
         : `Ambiguous target: ${count} rows match ${JSON.stringify(target.row)}. Identify the row by something only it contains, or narrow it with "within". Nothing was read.`,
@@ -510,7 +529,7 @@ async function locateCell(page: Page, target: z.infer<typeof PageTarget>): Promi
 async function locateLabelled(page: Page, target: z.infer<typeof PageTarget>): Promise<{ locator: Locator; text?: string }> {
   const scope = target.within ? buildIn(page, target.within) : page;
   const words = target.value.trim().replace(/:$/, "").trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (words.join("") === "") throw new Error("value must name the label when by=labelled");
+  if (words.join("") === "") throw new FormError("value must name the label when by=labelled");
   const name = target.value.trim().replace(/:$/, "").trim();
   // Terms and row headers by their text; form labels through the control they name.
   const labels = scope.locator("dt, th").filter({ hasText: new RegExp(`^\\s*${words.join("\\s+")}\\s*:?\\s*$`, "i") });
@@ -525,7 +544,7 @@ async function locateLabelled(page: Page, target: z.infer<typeof PageTarget>): P
   const [labelCount, controlCount, lineCount] = [await labels.count(), await controls.count(), await lines.count()];
   const total = labelCount + controlCount + lineCount;
   if (total !== 1) {
-    throw new Error(
+    throw new NotFound(
       total === 0
         ? `Expected exactly one label "${target.value}" with a value beside it, found 0. Nothing was read.`
         : `Ambiguous target: ${total} labels read "${target.value}". Narrow it with "within". Nothing was read.`,
@@ -1018,7 +1037,7 @@ type Handlers = { [K in ToolName]: (s: Session, input: z.infer<(typeof schemas)[
 
 const handlers: Handlers = {
   async navigate(s, { path: p }) {
-    if (!p.startsWith("/") || p.startsWith("//")) throw new Error('path must start with a single "/".');
+    if (!p.startsWith("/") || p.startsWith("//")) throw new FormError('path must start with a single "/".');
     const state = suppliedOf(s);
     state.opened = { not: "the page could not be opened" };
     const response = await s.page.goto(new URL(p, s.baseUrl).toString(), { waitUntil: "load" });
@@ -1114,7 +1133,7 @@ const handlers: Handlers = {
   },
 
   async api_request(s, { method, path: p, body }) {
-    if (!p.startsWith("/") || p.startsWith("//")) throw new Error('path must start with a single "/".');
+    if (!p.startsWith("/") || p.startsWith("//")) throw new FormError('path must start with a single "/".');
     const url = new URL(p, s.baseUrl);
     if (!requestAllowed(s.writes, method, url.pathname)) {
       throw new Error(`${method} ${url.pathname} is not permitted in this session.`);
@@ -1355,7 +1374,7 @@ const handlers: Handlers = {
         throw new Error('No error answer of the application was recorded in this scenario. If the page shows an error message, point "error" at the element that shows it; otherwise choose another cause.');
       }
     }
-    s.outcome = outcome === "blocked" ? { kind: outcome, reason, ...(cause ? { cause } : {}) } : { kind: outcome, reason };
+    s.outcome = outcome === "blocked" ? { kind: outcome, reason, ...(cause ? { cause } : {}), byExecutor: true } : { kind: outcome, reason, byExecutor: true };
     return "Scenario ended.";
   },
 };
@@ -1453,12 +1472,13 @@ export async function runTool(
 ): Promise<{ ok: boolean; output: string }> {
   let ok = true;
   let output: string;
+  let failure: StepFailure | undefined;
   const compared = session.assertionResults.length;
   try {
-    if (!(name in schemas) || !allowed.includes(name as ToolName)) throw new Error(`Unknown tool "${name}".`);
+    if (!(name in schemas) || !allowed.includes(name as ToolName)) throw new FormError(`Unknown tool "${name}".`);
     const tool = name as ToolName;
     const parsed = schemas[tool].safeParse(input);
-    if (!parsed.success) throw new Error(`Invalid input: ${z.prettifyError(parsed.error)}`);
+    if (!parsed.success) throw new FormError(`Invalid input: ${z.prettifyError(parsed.error)}`);
     // Placeholders become real values only here, on the way into the browser.
     const resolved = session.vault.resolve(parsed.data);
     const before = session.appErrors?.length ?? 0;
@@ -1503,6 +1523,7 @@ export async function runTool(
     }
   } catch (error) {
     ok = false;
+    failure = failureOf(error);
     output = `Error: ${(error as Error).message.split("\n")[0]}`;
   }
   output = session.vault.scrub(output);
@@ -1515,8 +1536,9 @@ export async function runTool(
     ok,
     summary: output.split("\n")[0]!.slice(0, 300),
     ...(typeof rationale === "string" ? { rationale } : {}),
+    ...(failure === undefined ? {} : { failure }),
   });
-  if (session.live) await reportLive(session, session.live, name, input, ok, output, compared);
+  if (session.live) await reportLive(session, session.live, name, input, ok, output, compared, failure);
   return { ok, output };
 }
 
@@ -1556,7 +1578,16 @@ function liveTarget(session: Session, tool: string, input: unknown): string | un
  * reason, the page it ended on with a covered picture of it, and each comparison it made. Nothing it does can fail
  * the step.
  */
-async function reportLive(session: Session, live: NonNullable<Session["live"]>, tool: string, input: unknown, ok: boolean, output: string, compared: number): Promise<void> {
+async function reportLive(
+  session: Session,
+  live: NonNullable<Session["live"]>,
+  tool: string,
+  input: unknown,
+  ok: boolean,
+  output: string,
+  compared: number,
+  failure: StepFailure | undefined,
+): Promise<void> {
   try {
     const given = (input ?? {}) as { rationale?: unknown; reason?: unknown; text?: unknown; option?: unknown };
     const entered = tool === "fill" ? given.text : tool === "select" ? given.option : undefined;
@@ -1576,6 +1607,7 @@ async function reportLive(session: Session, live: NonNullable<Session["live"]>, 
       ...(target === undefined ? {} : { target: scrub(target) }),
       ok,
       ...(ok ? {} : { note: output.split("\n")[0]! }),
+      ...(failure === undefined ? {} : { failure }),
       ...(typeof words === "string" && words.trim() !== "" ? { rationale: scrub(words) } : {}),
       ...(where === undefined ? {} : { path: where }),
       ...(frame === undefined ? {} : { frame }),
