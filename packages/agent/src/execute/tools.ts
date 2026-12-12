@@ -91,12 +91,25 @@ export function requestAllowed(writes: Session["writes"], method: string, pathna
   return writeAllowed(writes, method, pathname);
 }
 
+/**
+ * Every role an element can be found by: the ARIA roles Playwright knows. The page tree the executor reads
+ * (`ariaSnapshot`) names elements by these same roles, so whatever role it shows, a search field's
+ * "searchbox" or a toggle's "switch", is one the executor can act on and read by.
+ */
 const ROLES = [
-  "button", "link", "textbox", "spinbutton", "checkbox", "radio", "combobox",
-  "heading", "cell", "row", "listitem", "alert", "status", "paragraph", "strong",
-  "region", "group", "table", "list", "form", "dialog", "article",
-  "columnheader", "rowheader", "banner", "navigation", "main", "menuitem", "option", "tab",
-] as const;
+  "alert", "alertdialog", "application", "article", "banner", "blockquote", "button", "caption", "cell",
+  "checkbox", "code", "columnheader", "combobox", "complementary", "contentinfo", "definition", "deletion",
+  "dialog", "directory", "document", "emphasis", "feed", "figure", "form", "generic", "grid", "gridcell",
+  "group", "heading", "img", "insertion", "link", "list", "listbox", "listitem", "log", "main", "marquee",
+  "math", "meter", "menu", "menubar", "menuitem", "menuitemcheckbox", "menuitemradio", "navigation", "none",
+  "note", "option", "paragraph", "presentation", "progressbar", "radio", "radiogroup", "region", "row",
+  "rowgroup", "rowheader", "scrollbar", "search", "searchbox", "separator", "slider", "spinbutton", "status",
+  "strong", "subscript", "superscript", "switch", "tab", "table", "tablist", "tabpanel", "term", "textbox",
+  "time", "timer", "toolbar", "tooltip", "tree", "treegrid", "treeitem",
+] as const satisfies readonly Parameters<Page["getByRole"]>[0][];
+// When Playwright learns a role, this stops compiling until the list above has it too.
+const everyRole: [Exclude<Parameters<Page["getByRole"]>[0], (typeof ROLES)[number]>] extends [never] ? true : never = true;
+void everyRole;
 
 /** A row, section or other element that holds the one that is meant. */
 const Container = z.object({
