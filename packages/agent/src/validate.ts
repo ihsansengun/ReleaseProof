@@ -176,9 +176,9 @@ export function validatePlan(
                 : a.kind === "present"
                   ? /\b(shown|shows|show|displayed|displays|display|visible|appears?|present|sees?|listed|lists)\b/
                   : a.kind === "numbers_ascending"
-                    ? WORDING.ascending
+                    ? SEQUENCE_WORDING.ascending
                     : a.kind === "numbers_descending"
-                      ? WORDING.descending
+                      ? SEQUENCE_WORDING.descending
                       : undefined;
         if (bound && !bound.test(said)) {
           problems.push(`${where} is a "${a.kind}" comparison, and the approved text it cites does not word the requirement that way ("${source.quote.slice(0, 200)}"). It was removed.`);
@@ -338,9 +338,16 @@ export const WORDING = {
   atLeast: /\b(at least|or more|minimum|no less than|not less than|or greater|or above)\b/,
   atMost: /\b(at most|or less|maximum|no more than|not more than|up to|or fewer|or below)\b/,
   negation: /\b(not|no|never|without|hidden|removed|absent|cannot|can't|isn't|doesn't)\b/,
-  /** Values running from the smallest up, said in so many words. */
+} as const;
+
+/**
+ * The words that state a direction for a sequence check, said in so many words. Apart from WORDING: they belong to
+ * no signed list, and the approved-check path neither has sequence checks nor carries these.
+ */
+const SEQUENCE_WORDING = {
+  /** Values running from the smallest up. */
   ascending: /\b(ascending|increasing|low(?:est)? to high(?:est)?|(?:lowest|smallest|cheapest|least) first|from (?:the )?(?:lowest|smallest|cheapest|least))\b/,
-  /** Values running from the largest down, said in so many words. */
+  /** Values running from the largest down. */
   descending: /\b(descending|decreasing|high(?:est)? to low(?:est)?|(?:highest|largest|biggest|most expensive) first|from (?:the )?(?:highest|largest|biggest|most expensive))\b/,
 } as const;
 
