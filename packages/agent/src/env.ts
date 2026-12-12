@@ -24,9 +24,10 @@ export function onOrigin(baseUrl: string, declaredPath: string): string {
 }
 
 /** Which commit the environment says it is running, if it says. */
-export async function deployedSha(request: APIRequestContext, manifest: Manifest): Promise<string | undefined> {
+export async function deployedSha(request: APIRequestContext, manifest: Manifest, accessHeaders?: Readonly<Record<string, string>>): Promise<string | undefined> {
   if (!manifest.version) return undefined;
-  const response = await request.get(onOrigin(manifest.baseUrl, manifest.version.path), { maxRedirects: 0 });
+  // On the application's own origin, with no redirect followed: the access headers, if any, go nowhere else.
+  const response = await request.get(onOrigin(manifest.baseUrl, manifest.version.path), { maxRedirects: 0, ...(accessHeaders ? { headers: { ...accessHeaders } } : {}) });
   if (!response.ok()) return undefined;
   const body = (await response.json().catch(() => null)) as { sha?: unknown } | null;
   return typeof body?.sha === "string" ? body.sha : undefined;
@@ -52,6 +53,7 @@ export async function createFixtures(
   manifest: Manifest,
   scenarioId: string,
   wanted: Record<string, string>,
+  accessHeaders?: Readonly<Record<string, string>>,
 ): Promise<Record<string, unknown>> {
   const created: Record<string, unknown> = {};
   for (const [alias, type] of Object.entries(wanted)) {
@@ -60,6 +62,7 @@ export async function createFixtures(
     const response = await request.fetch(onOrigin(manifest.baseUrl, fixture.path), {
       method: fixture.method,
       maxRedirects: 0,
+      ...(accessHeaders ? { headers: { ...accessHeaders } } : {}),
       data: fillTemplate(fixture.body, `${scenarioId}-${alias}`.toLowerCase()) as object | undefined,
     });
     if (!response.ok()) {

@@ -5,6 +5,7 @@ import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
 import { BlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step } from "../schema.ts";
 import type { SecretVault } from "../secrets.ts";
+import { accessHeadersFor, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
@@ -73,6 +74,10 @@ export type Session = {
    */
   sentAway?: string;
   vault: SecretVault;
+  /** Headers that let the run past the target's deployment protection: see `target-access.ts`. */
+  access?: TargetAccess;
+  /** Whether a browser trace is being recorded, to be written as trace.zip when the session closes. */
+  traced?: boolean;
   /**
    * Which state-changing requests may leave the browser: all of them, none,
    * or only those matching patterns such as "POST /sign-in" ("*" ends a prefix).
@@ -1167,9 +1172,11 @@ const handlers: Handlers = {
     if (url.origin !== new URL(s.baseUrl).origin) throw new Error("path must stay on the application.");
     // Redirects are reported, not followed: the application must not be able
     // to send this request anywhere else.
+    const access = accessHeadersFor(s.access, url.toString());
     const response = await s.context.request.fetch(url.toString(), {
       method,
       maxRedirects: 0,
+      ...(access ? { headers: { ...access } } : {}),
       data: body === undefined ? undefined : (body as object),
     });
     const text = await response.text();

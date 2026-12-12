@@ -258,6 +258,58 @@ neither a hostile manifest nor a hostile application can point those
 requests at another host. The browser was already restricted to the
 application's origin.
 
+### A protected preview (`run --target-access <file>`)
+
+A preview behind deployment protection is tested with its protection left
+on. Its owner makes Vercel's "Protection Bypass for Automation" secret in
+their own project and keeps it as a secret of their own CI. The caller of
+`run` writes it to a file, outside everything the model is given:
+
+```json
+{
+  "origin": "https://<the run's target host>",
+  "headers": {
+    "x-vercel-protection-bypass": "<the secret>",
+    "x-vercel-set-bypass-cookie": "true"
+  }
+}
+```
+
+The file is refused, with exit status 2 and before anything is read or run,
+unless all of these hold. The message names fields and rules, never a value.
+
+- It has nothing but `origin` and `headers`.
+- `origin` is exactly the origin of the run's target (its scheme, host and
+  port, after `--base-url`), and https. Plain http is taken only to this
+  machine's loopback, for trials.
+- `headers` names only `x-vercel-protection-bypass` and
+  `x-vercel-set-bypass-cookie`, in lower case, and both of them. The bypass
+  value is 16 to 256 letters, digits or `. _ ~ + / = -`; the cookie value is
+  `true`, or `samesitenone` for a preview shown in a frame.
+
+Where the headers go: only to a request whose origin is exactly the
+target's, and only on the requests the engine sends itself with no redirect
+followed. Those are a page load and a write (the run's network filter sends
+both, see `networkFilter`), the executor's `api_request`, the version check,
+the server-date read, fixture creation and discovery's sitemap reads. A
+redirect is never followed with them; a write carried on by a 307 or 308 is
+sent on with them only to the same origin. The page's own reads (scripts,
+styles, images, fetches) go from the browser without them and pass on the
+cookie the target set in answer to the first request, which the browser keeps
+to that host. So no other host, redirect target or third party receives them.
+A scenario that runs against an application of its own (an instance) sends
+them nowhere.
+
+What keeps the secret in: the session's vault withholds it, so every text that
+is scrubbed (tool output, page descriptions, evidence, live events, a step's
+summary) shows `{{secret:access.x-vercel-protection-bypass}}` instead, and
+nothing ever resolves that placeholder; a scenario's whole result is scrubbed
+of it once more before it is written; no browser trace is recorded, as a trace
+holds the headers sent; captured network entries hold no headers; and an error
+the command prints has the value replaced. One limit: a picture is of what the
+page shows, and an application that writes the secret it was sent onto the
+page would show it there. Vercel's protection does not.
+
 The last lines of the application's log are printed in the QA job with an
 `app| ` prefix and control characters removed, so the log can be read
 without downloading the artifact and cannot issue commands to the runner.

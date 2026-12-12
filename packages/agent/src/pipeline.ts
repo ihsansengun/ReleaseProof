@@ -280,7 +280,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     // Changes whenever an authoritative source changes, and only then.
     report.ticketHash = fingerprint(context.sources);
 
-    const appMap = await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live));
+    const appMap = await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live, options.app?.access));
     await save("appmap.json", appMap);
 
     const analysed = await timed("analyse", () => analyse(context, appMap, manifest, driver, { assume }));

@@ -5,6 +5,7 @@ import { closeSession, openSession } from "./execute/run.ts";
 import { livePath, type LiveLog } from "./live.ts";
 import { describePage, partOfAPage, settle, type Session } from "./execute/tools.ts";
 import type { AppMap, Manifest, Outcome, Scenario } from "./schema.ts";
+import { accessHeadersFor, type TargetAccess } from "./target-access.ts";
 import { isNewAccount, NEW_ACCOUNT } from "./test-accounts.ts";
 
 const SIGN_IN = `Sign in to this web application with the account you are given, using the tools.
@@ -52,10 +53,16 @@ export function pathShape(pathAndQuery: string): string {
  * the sitemaps they name, or of /sitemap.xml when it names none. Read with GET alone, as a crawler would; anything
  * that does not answer, or answers with something else, gives nothing.
  */
-export async function listedPaths(request: { get(url: string, options?: { maxRedirects?: number; timeout?: number }): Promise<{ ok(): boolean; text(): Promise<string> }> }, origin: string): Promise<string[]> {
+export async function listedPaths(
+  request: { get(url: string, options?: { maxRedirects?: number; timeout?: number; headers?: Record<string, string> }): Promise<{ ok(): boolean; text(): Promise<string> }> },
+  origin: string,
+  access?: TargetAccess,
+): Promise<string[]> {
   const read = async (url: string): Promise<string> => {
+    // Every address read here is on `origin`: the access headers go with it, and no redirect is followed.
+    const headers = accessHeadersFor(access, url);
     try {
-      const response = await request.get(url, { maxRedirects: 0, timeout: 5_000 });
+      const response = await request.get(url, { maxRedirects: 0, timeout: 5_000, ...(headers ? { headers: { ...headers } } : {}) });
       return response.ok() ? (await response.text()).slice(0, 500_000) : "";
     } catch {
       return "";
@@ -93,7 +100,7 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
   const skipped = new Set<string>();
   // Pages the application lists for crawlers come after what its own links lead to: a page no link reaches is still
   // found, as a visitor's search engine would find it, but a long sitemap does not crowd out the navigation.
-  const listed = (await listedPaths(session.context.request, origin)).filter((p) => linkIsSafe("", p, manifest.discovery.deny));
+  const listed = (await listedPaths(session.context.request, origin, session.access)).filter((p) => linkIsSafe("", p, manifest.discovery.deny));
   const shapes = new Map<string, number>();
 
   while ((queue.length > 0 || listed.length > 0) && view.pages.length < manifest.discovery.maxPages) {
@@ -117,12 +124,13 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
     shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
 
     // A piece the application loads into another page is mapped as that, so nobody plans to open it by its address.
-    const text = `${part ? `${part}\n` : ""}${await describePage(session)}`;
-    const title = await session.page.title();
+    // Scrubbed of what the vault holds, the access secret among it: an application can show what it was sent.
+    const text = session.vault.scrub(`${part ? `${part}\n` : ""}${await describePage(session)}`);
+    const title = session.vault.scrub(await session.page.title());
     if (session.live) {
       // What the discovery reads, as it reads it, for someone watching: the page's path and title, and a covered picture.
       const frame = session.live.log.frame(await liveFrame(session));
-      session.live.log.emit({ kind: "visit", as: view.as, path: livePath(landed.toString(), origin) ?? "/", title: session.vault.scrub(title), ...(frame === undefined ? {} : { frame }) });
+      session.live.log.emit({ kind: "visit", as: view.as, path: livePath(landed.toString(), origin) ?? "/", title, ...(frame === undefined ? {} : { frame }) });
     }
     view.pages.push({
       path: landedPath,
@@ -145,7 +153,7 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
       }
       if (target.origin !== origin) continue;
       const targetPath = target.pathname + target.search;
-      if (!linkIsSafe(link.text, targetPath, manifest.discovery.deny)) skipped.add(`${link.text.trim()} (${targetPath})`);
+      if (!linkIsSafe(link.text, targetPath, manifest.discovery.deny)) skipped.add(session.vault.scrub(`${link.text.trim()} (${targetPath})`));
       else if (!seen.has(targetPath)) queue.push(targetPath);
     }
   }
@@ -158,6 +166,7 @@ async function discoverView(
   outDir: string,
   account?: { alias: string; type: string },
   live?: LiveLog,
+  access?: TargetAccess,
 ): Promise<View> {
   const as = account?.alias ?? "anonymous";
   const scenario: Scenario = {
@@ -183,6 +192,7 @@ async function discoverView(
     writes: signingUp ? "all" : account ? manifest.signIn.allow : "none",
     confine: manifest.confine,
     thirdPartyAssets: manifest.thirdPartyAssets,
+    ...(access ? { app: { access } } : {}),
     ...(live ? { live: { log: live, attempt: "discovery" as const } } : {}),
   });
   const { session } = open;
@@ -197,7 +207,7 @@ async function discoverView(
     const key = `${method} ${url.pathname}`;
     if (seenRequests.has(key)) return;
     seenRequests.add(key);
-    view.requests.push({ method, path: url.pathname, status: response.status() });
+    view.requests.push({ method, path: session.vault.scrub(url.pathname), status: response.status() });
   });
 
   if (!session.outcome) {
@@ -227,7 +237,7 @@ async function discoverView(
  * and what each kind of account sees after signing in. Read-only apart from
  * the sign-in requests the manifest allows.
  */
-export async function discover(manifest: Manifest, driver: Driver, outDir: string, live?: LiveLog): Promise<AppMap> {
+export async function discover(manifest: Manifest, driver: Driver, outDir: string, live?: LiveLog, access?: TargetAccess): Promise<AppMap> {
   const accounts = Object.entries(manifest.fixtures)
     .filter(([, fixture]) => fixture.account)
     .map(([type]) => ({ alias: type, type }))
@@ -236,8 +246,8 @@ export async function discover(manifest: Manifest, driver: Driver, outDir: strin
   // newly signed-up user sees it, with an identity it made up and registered through the sign-up form.
   if (accounts.length === 0 && manifest.testAccounts === "sign-up") accounts.push({ alias: "newAccount", type: NEW_ACCOUNT });
   const views = await Promise.all([
-    discoverView(manifest, driver, outDir, undefined, live),
-    ...accounts.map((account) => discoverView(manifest, driver, outDir, account, live)),
+    discoverView(manifest, driver, outDir, undefined, live, access),
+    ...accounts.map((account) => discoverView(manifest, driver, outDir, account, live, access)),
   ]);
   return { views };
 }

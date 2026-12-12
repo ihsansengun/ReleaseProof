@@ -1,4 +1,5 @@
 import type { APIResponse, Request, Route } from "playwright";
+import { accessHeadersFor, type TargetAccess } from "../target-access.ts";
 import { requestAllowed, type Session } from "./tools.ts";
 
 /** A request the browser is about to send, as the run's network filter sees it. */
@@ -18,6 +19,11 @@ export type RequestPolicy = {
   writes: Session["writes"];
   /** Whether a page may load what it renders with from other origins. See `crossOriginAllowed`. */
   thirdPartyAssets: boolean;
+  /**
+   * Headers that let the run past the target's deployment protection (`target-access.ts`). Added only to what is
+   * sent from here, and only where the address is on exactly their origin: see `networkFilter`.
+   */
+  access?: TargetAccess;
 };
 
 /** What a page renders with. Read with GET, or asked about with HEAD. */
@@ -98,6 +104,12 @@ type FilterRoute = Pick<Route, "request" | "continue" | "abort" | "fetch" | "ful
  * are reads, but they can reach an address the policy refuses. The caller watches the page's own chain (see
  * `openSession`); the rest is for a network-layer filter. Requests sent from here leave from the engine's own
  * process, not the browser's, so such a filter has to hold that process too.
+ *
+ * Access headers (`policy.access`). They are added only to what is sent from here, and only to an address on exactly
+ * their origin: the first request, and a write carried on by a 307 or 308 only where its next address is on that
+ * origin too. A read the browser sends itself (`route.continue()`) never gets them: Playwright would keep headers
+ * given there on every redirect the browser then follows, wherever it went. Those reads pass on the cookie the
+ * target sets in answer to the first.
  */
 export function networkFilter(policy: () => RequestPolicy, notices: FilterNotices = {}) {
   return async (route: FilterRoute): Promise<void> => {
@@ -114,7 +126,13 @@ export function networkFilter(policy: () => RequestPolicy, notices: FilterNotice
 async function answerHere(route: FilterRoute, policy: RequestPolicy, first: BrowserRequest, notices: FilterNotices): Promise<void> {
   let response: APIResponse;
   try {
-    response = await route.fetch({ maxRedirects: 0 });
+    // The headers the browser would have sent, and the access headers on top, for an address on their origin alone.
+    // With none, the request is sent as the browser made it.
+    const withAccess = async (url: string): Promise<{ headers?: Record<string, string> }> => {
+      const access = accessHeadersFor(policy.access, url);
+      return access === undefined ? {} : { headers: { ...(await route.request().allHeaders()), ...access } };
+    };
+    response = await route.fetch({ maxRedirects: 0, ...(await withAccess(first.url)) });
     let at = first;
     for (let carried = 0; ; carried += 1) {
       const next = redirectOf(response, at);
@@ -126,7 +144,7 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
       if (READS.has(next.method)) break;
       if (carried >= MOST_CARRIED) return await route.abort();
       // The method and the body stay those of the request the browser made.
-      response = await route.fetch({ url: next.url, maxRedirects: 0 });
+      response = await route.fetch({ url: next.url, maxRedirects: 0, ...(await withAccess(next.url)) });
       at = next;
     }
   } catch {

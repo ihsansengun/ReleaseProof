@@ -10,6 +10,8 @@ const SECRET_FIELD = /pass(word|phrase)?|secret|token|api[-_]?key|credential/i;
 export class SecretVault {
   private byName = new Map<string, string>();
   private public = new Map<string, string>();
+  /** Values only scrubbed: no placeholder of theirs is ever resolved, so nothing can have one typed into a page. */
+  private withheldByName = new Map<string, string>();
 
   private register(name: string, value: string): string {
     this.byName.set(name, value);
@@ -51,6 +53,27 @@ export class SecretVault {
     return `{{secret:${name}}}`;
   }
 
+  /**
+   * Registers a value the engine itself holds and never gives the model, such as the secret that lets the run past
+   * its target's deployment protection (`target-access.ts`): every text that is scrubbed has it replaced by
+   * `{{secret:<name>}}`, and that placeholder is never resolved, so the model cannot have it typed or sent anywhere.
+   */
+  withhold(name: string, value: string): void {
+    if (value !== "") this.withheldByName.set(name, value);
+  }
+
+  /** Whether any value is withheld (`withhold`). */
+  get withholds(): boolean {
+    return this.withheldByName.size > 0;
+  }
+
+  /** Replaces the withheld values alone with their placeholders (`withhold`): for text that holds nothing else of the vault's. */
+  scrubWithheld(text: string): string {
+    let out = text;
+    for (const [name, value] of [...this.withheldByName].sort((a, b) => b[1].length - a[1].length)) out = out.split(value).join(`{{secret:${name}}}`);
+    return out;
+  }
+
   /** Replaces placeholders with real values, anywhere inside a JSON-like value. */
   resolve<T>(value: T): T {
     if (typeof value === "string") {
@@ -67,7 +90,7 @@ export class SecretVault {
   scrub(text: string): string {
     let out = text;
     // Longest first, so a secret that contains another is replaced whole.
-    const entries = [...this.byName].sort((a, b) => b[1].length - a[1].length);
+    const entries = [...this.byName, ...this.withheldByName].sort((a, b) => b[1].length - a[1].length);
     for (const [name, value] of entries) out = out.split(value).join(`{{secret:${name}}}`);
     return out;
   }
