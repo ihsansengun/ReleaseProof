@@ -229,6 +229,9 @@ export const capturing = (session: Session): boolean => {
   return collector !== undefined && !collector.coverOnly;
 };
 
+/** Whether a session covers secrets in the pictures it keeps: one that collects, and one that only covers. */
+export const covering = (session: Session): boolean => collectors.has(session);
+
 /**
  * Notes a field the executor is about to type a secret into, and the secret, so that it is covered in every later
  * picture. The element itself is kept, not the way it was found: a label that changes its words would otherwise
@@ -317,7 +320,7 @@ const MOST_FRAMES = 40;
 const COVER_TIMEOUT_MS = 4_000;
 const within = <T>(work: Promise<T>, ms: number): Promise<T> =>
   Promise.race([work, new Promise<T>((_resolve, reject) => setTimeout(() => reject(new Error("took too long")), ms).unref())]);
-type Area = [x: number, y: number, width: number, height: number];
+export type Area = [x: number, y: number, width: number, height: number];
 /** Form fields and editable text: where a typed value can be shown again. */
 const FIELDS = "input, textarea, [contenteditable]";
 /** The longest secret that is looked for. A longer one typed, and no picture is kept. */
@@ -426,7 +429,7 @@ async function findSecretAreas(session: Session, collector: Collector): Promise<
  * a JPEG. Done in a page of the engine's own, in a browser context apart from
  * the application's, so that nothing is done to the page under test.
  */
-async function redraw(session: Session, collector: Collector, raw: Buffer, areas: Area[], jpeg: boolean, taken: "png" | "jpeg" = "png"): Promise<{ picture: Buffer; jpeg: boolean }> {
+async function redraw(session: Session, collector: Collector, raw: Buffer, areas: Area[], jpeg: boolean, taken: "png" | "jpeg" = "png", marks: Area[] = [], quality = 0.6): Promise<{ picture: Buffer; jpeg: boolean }> {
   if (!collector.easel) {
     const browser = session.context.browser();
     if (!browser) throw new Error("no browser to draw in");
@@ -434,7 +437,7 @@ async function redraw(session: Session, collector: Collector, raw: Buffer, areas
   }
   const easel = collector.easel;
   const drawn = await within(easel.evaluate(
-    async ({ data, areas, jpeg, taken }) => {
+    async ({ data, areas, jpeg, taken, marks, quality }) => {
       const image = new Image();
       image.src = `data:image/${taken};base64,${data}`;
       await image.decode();
@@ -444,12 +447,17 @@ async function redraw(session: Session, collector: Collector, raw: Buffer, areas
       const context = canvas.getContext("2d");
       if (!context) throw new Error("no canvas");
       context.drawImage(image, 0, 0);
+      // What was read is framed first, so that the cover is drawn over the frame and never the other way round. In the
+      // dashboard's colour for what is selected, not in a colour that means a mismatch: a frame says nothing of the result.
+      context.strokeStyle = "#2a3cd4";
+      context.lineWidth = 3;
+      for (const [x, y, width, height] of marks) context.strokeRect(Math.floor(x) - 4, Math.floor(y) - 4, Math.ceil(width) + 8, Math.ceil(height) + 8);
       context.fillStyle = "#3a3a3a";
       // A little wider than the field, so that its edge does not show through.
       for (const [x, y, width, height] of areas) context.fillRect(Math.floor(x) - 2, Math.floor(y) - 2, Math.ceil(width) + 4, Math.ceil(height) + 4);
-      return canvas.toDataURL(jpeg ? "image/jpeg" : "image/png", 0.6).split(",")[1] ?? "";
+      return canvas.toDataURL(jpeg ? "image/jpeg" : "image/png", quality).split(",")[1] ?? "";
     },
-    { data: raw.toString("base64"), areas, jpeg, taken },
+    { data: raw.toString("base64"), areas, jpeg, taken, marks, quality },
   ), COVER_TIMEOUT_MS).catch((error: unknown) => {
     // A page that hung or failed once is not drawn in again: the next picture gets a new one.
     collector.easel = undefined;
@@ -458,6 +466,41 @@ async function redraw(session: Session, collector: Collector, raw: Buffer, areas
   });
   if (drawn === "") throw new Error("nothing drawn");
   return { picture: Buffer.from(drawn, "base64"), jpeg };
+}
+
+/** The JPEG quality of a picture behind a reading or a check, drawn again or not. */
+const EVIDENCE_QUALITY = 0.7;
+
+/** Why a picture behind a reading or a check was not kept. Its words are the engine's own and may be shown. */
+export class NoPicture extends Error {}
+
+/**
+ * A picture behind a reading or a check, for a session that covers secrets: a JPEG of the window as it is now, with
+ * every field that holds a secret covered as in a step picture, and `mark`, where the page says what was read is,
+ * framed. The frame is drawn in the engine's own page, as the cover is: nothing is added to the page under test.
+ * A scenario's pictures together are held to the limits of its step pictures. Throws a `NoPicture`, with the
+ * reason, when none is kept: no picture is better than one that shows a secret.
+ */
+export async function evidencePicture(session: Session, mark?: Area): Promise<Buffer> {
+  const collector = collectors.get(session);
+  if (!collector) throw new NoPicture("The picture could not be taken.");
+  if (collector.screenshotBytes >= CAPTURE_LIMITS.screenshotBytesPerScenario) throw new NoPicture("The limit on pictures for one scenario was reached.");
+  let picture: Buffer;
+  try {
+    const before = await secretAreas(session, collector);
+    const raw = await session.page.screenshot({ type: "jpeg", quality: EVIDENCE_QUALITY * 100, caret: "initial", scale: "css", timeout: 5_000 });
+    const areas = [...before, ...(await secretAreas(session, collector))];
+    // A place that is not four finite numbers is not drawn: the picture is kept without its frame.
+    const marks = mark !== undefined && mark.every((side) => Number.isFinite(side) && Math.abs(side) < 1_000_000) && mark[2] > 0 && mark[3] > 0 ? [mark] : [];
+    picture = areas.length === 0 && marks.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", marks, EVIDENCE_QUALITY)).picture;
+  } catch {
+    throw new NoPicture("The picture could not be taken.");
+  }
+  if (picture.length > CAPTURE_LIMITS.screenshotBytes || collector.screenshotBytes + picture.length > CAPTURE_LIMITS.screenshotBytesPerScenario) {
+    throw new NoPicture("The picture was larger than the limit.");
+  }
+  collector.screenshotBytes += picture.length;
+  return picture;
 }
 
 /**

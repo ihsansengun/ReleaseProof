@@ -5,7 +5,7 @@ import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
 import { BlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step } from "../schema.ts";
 import type { SecretVault } from "../secrets.ts";
-import { capturing, liveFrame, noteSecretField } from "./capture.ts";
+import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
@@ -36,7 +36,7 @@ export type Session = {
     observed: Record<string, number>;
     requests: Record<string, { step: number; method: string; path: string }>;
     /** Where and when each observation was read: the record behind a later comparison of it. */
-    readings?: Record<string, { step: number; from: "page" | "api"; locatedBy: string; raw: string; page?: string; responseId?: string; actor?: { alias: string; step: number }; where?: string; writes?: number }>;
+    readings?: Record<string, { step: number; from: "page" | "api"; locatedBy: string; raw: string; page?: string; responseId?: string; actor?: { alias: string; step: number }; where?: string; writes?: number; picture?: Picture }>;
   };
   /** Places where items of a kind were counted and found, in this session: the record that a later zero there is a reading. */
   counted?: Set<string>;
@@ -728,6 +728,36 @@ async function screenshot(session: Session, name: string, locator?: Locator): Pr
   return path.basename(file);
 }
 
+/** A picture behind a reading or a check, by file name in the scenario's directory, or why there is none. */
+type Picture = { screenshot: string } | { noScreenshot: string };
+
+/**
+ * Keeps a picture of the page behind a reading or a check. A session that covers secrets (one whose pictures leave
+ * the machine) keeps a covered picture of the window, scrolled to what was read where the page can show it, with
+ * that framed (`evidencePicture`); any other keeps the whole page, as before. Never fails the step: a comparison
+ * stands on what was read, not on its picture, so one that cannot be kept is said instead.
+ */
+async function keepPicture(session: Session, name: string, locator?: Locator): Promise<Picture> {
+  try {
+    if (!covering(session)) return { screenshot: await screenshot(session, name, locator) };
+    const file = path.join(session.outDir, `${name}.jpg`);
+    if (path.dirname(path.resolve(file)) !== path.resolve(session.outDir)) throw new Error("The screenshot name is not a plain file name.");
+    let mark: Area | undefined;
+    if (locator) {
+      // Moving the window to what was read is the only thing done to the page, and only after it was read.
+      await locator.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => undefined);
+      const box = await locator.boundingBox({ timeout: 1_000 }).catch(() => null);
+      if (box) mark = [box.x, box.y, box.width, box.height];
+    }
+    const picture = await evidencePicture(session, mark);
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(file, picture);
+    return { screenshot: path.basename(file) };
+  } catch (error) {
+    return { noScreenshot: error instanceof NoPicture ? error.message : "The picture could not be taken." };
+  }
+}
+
 // ---- evidence -------------------------------------------------------------
 
 const trailOf = (s: Session) => (s.trail ??= { observed: {}, requests: {} });
@@ -851,6 +881,8 @@ async function checkObservation(s: Session, assertion: Scenario["assertions"][nu
     pass,
     target: { source: "observation", name, from: reading?.from ?? "page", recordedAtStep: reading?.step },
     evidence: JSON.parse(s.vault.scrub(JSON.stringify(evidence))) as Evidence,
+    // The picture of the page when the value was read, not as it is now.
+    ...(reading?.picture ?? {}),
   });
   return `Recorded ${id}: expected ${expected}, actual ${recorded} (observation "${name}", recorded at step ${reading?.step ?? "?"}) -> ${pass ? "match" : "MISMATCH"}. This result is final.`;
 }
@@ -1175,9 +1207,17 @@ const handlers: Handlers = {
         ...(trail.actor ? { actor: trail.actor } : {}),
       };
     };
+    // A run that collects takes its own covered picture after every step, and keeps no other.
+    const pictured = async () => {
+      if (target.source !== "page" || capturing(s)) return;
+      const picture = await keepPicture(s, `reading-${s.steps.length + 1}`, locator);
+      const made = trail.readings?.[name];
+      if (made) made.picture = picture;
+    };
     if (mine?.type === "text") {
       (s.texts ??= {})[name] = text;
       reading();
+      await pictured();
       return `Recorded ${name} = ${JSON.stringify(text)}`;
     }
     const read = parseNumber(text);
@@ -1185,6 +1225,7 @@ const handlers: Handlers = {
     if (!value.comparable) throw new Error(`Observation "${name}" was not recorded: ${value.why}.`);
     s.observations[name] = value.value;
     reading();
+    await pictured();
     return `Recorded ${name} = ${value.value}${value.converted ? ` (read as ${read}, converted to the declared unit)` : ""}`;
   },
 
@@ -1326,10 +1367,9 @@ const handlers: Handlers = {
     // Whether an element is there is not a reading of what it holds.
     await requireEvidence(s, `Assertion ${assertionId} was not compared`, target, locator, assertion.kind !== "present" && assertion.kind !== "absent");
     const evidence = await gatherEvidence(s, assertion, target, { locator, raw, matched, scope, ...counted });
-    // The picture of the whole page at a comparison has nothing in it covered. A run that collects what may leave
-    // the machine takes its own pictures, covered, after every step, and does not take this one.
-    const shot = capturing(s) ? undefined : await screenshot(s, `check-${assertionId}`, locator);
-    s.assertionResults.push({ assertionId, expected, actual, pass, target, ...(readAs === undefined ? {} : { readAs }), evidence, ...(shot === undefined ? {} : { screenshot: shot }) });
+    // A run that collects takes its own covered pictures after every step, and does not take this one.
+    const shot = capturing(s) ? undefined : await keepPicture(s, `check-${assertionId}`, locator);
+    s.assertionResults.push({ assertionId, expected, actual, pass, target, ...(readAs === undefined ? {} : { readAs }), evidence, ...(shot ?? {}) });
     return `Recorded ${assertionId}: expected ${expected}, actual ${actual}${readAs === undefined ? "" : ` (read as ${readAs}, converted to the assertion's unit)`} -> ${pass ? "match" : "MISMATCH"}. This result is final.`;
   },
 
