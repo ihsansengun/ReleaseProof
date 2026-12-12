@@ -164,8 +164,8 @@ export function validatePlan(
       } else if (a.kind === "numbers_ascending" || a.kind === "numbers_descending") {
         // The direction is the expected result, so it is the requirement's and never the plan's, in every run: the
         // approved text must state it in so many words. Text that states only the other direction, or none, does not.
-        // A clause that names the direction beside a negation ("by relevance, not lowest price first") does not state
-        // it, and leaves the text unclear however the rest reads: the plan asks which way the values run instead.
+        // A sentence that names the direction beside a negation ("by relevance, not lowest price first") does not
+        // state it, and leaves the text unclear however the rest reads: the plan asks which way the values run instead.
         const direction = a.kind === "numbers_ascending" ? "ascending" : "descending";
         const naming = sequenceClauses(source.quote).filter((clause) => SEQUENCE_WORDING[direction].test(clause));
         const way = direction === "ascending" ? "from the smallest up" : "from the largest down";
@@ -368,17 +368,19 @@ const SEQUENCE_WORDING = {
  * A negation in a clause of a sequence check's text. Wider than `WORDING.negation`, which is part of a signed list:
  * any of these beside a direction leaves the direction unstated.
  */
-const SEQUENCE_NEGATION = /\b(not|no|never|neither|nor|without|cannot|can't|isn't|aren't|don't|doesn't|won't|wasn't|weren't|shouldn't|mustn't|rather than|instead of)\b/;
+const SEQUENCE_NEGATION =
+  /\b(not|no|never|neither|nor|without|cannot|can't|isn't|aren't|don't|doesn't|won't|wasn't|weren't|shouldn't|mustn't|rather than|instead of|previously|formerly|no longer|remove[sd]?|removing|stop(?:s|ped|ping)?|except)\b/;
 
 /**
- * The clauses of a text, in lower case: what sentence ends, semicolons, colons, commas and long dashes divide. Not a
- * hyphen or a short dash, which join a range ("low - high", "low\u2013high").
+ * The sentences of a text, in lower case: what full stops, semicolons, question and exclamation marks and line breaks
+ * divide. A negation anywhere in the sentence that names a direction leaves the direction unclear, whatever colon,
+ * comma or dash stands between them ("must not be: lowest price first", "never, as before, lowest price first").
  */
 const sequenceClauses = (text: string) =>
   text
     .toLowerCase()
     .replace(/[\u2018\u2019\u02BC]/g, "'")
-    .split(/[.;:!?,\n\u2014]+/)
+    .split(/[.;!?\n]+/)
     .map((clause) => clause.trim())
     .filter((clause) => clause !== "");
 

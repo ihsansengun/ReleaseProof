@@ -65,8 +65,7 @@ import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/pro
 import path from "node:path";
 import { z } from "zod";
 import { attribute } from "../analyse.ts";
-import { approvedTextOf, manifestPolicy, runScenario } from "../execute/run.ts";
-import { forgetShown } from "../execute/tools.ts";
+import { approvedTextOf, forgetShownInRun, manifestPolicy, runScenario } from "../execute/run.ts";
 import { AnalysisDraft, Manifest, PlanDraft, Step, type Analysis, type Plan, type ScenarioResult } from "../schema.ts";
 import type { SourceRecord } from "../sources.ts";
 import { validatePlan } from "../validate.ts";
@@ -461,7 +460,8 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
     results.push({ ...result, evidence: { ...result.evidence, dir: path.posix.join("scenarios", scenario.id) } });
   }
 
-  forgetShown(results.flatMap((result) => result.steps), hidden);
+  // In each scenario's result.json as well: it was written when the scenario ended.
+  await forgetShownInRun(results, results.map((result) => path.join(options.outDir, "scenarios", result.scenarioId)), hidden);
 
   // The inventory after a journey, if one was asked for: how its pages are looked at and put together, and what
   // the protected check said came of it. Nothing of it goes into the record or the result.

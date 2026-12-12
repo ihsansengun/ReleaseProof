@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { attribute } from "../src/analyse.ts";
-import { closeSession, openSession, runScenario } from "../src/execute/run.ts";
+import { closeSession, forgetShownInRun, openSession, runScenario } from "../src/execute/run.ts";
 import { firstBreak, readNumbers, readOne, shownOutOfSequence, type Box } from "../src/execute/sequence.ts";
-import { forgetShown, runTool, testDataOf, type Session } from "../src/execute/tools.ts";
+import { runTool, testDataOf, type Session } from "../src/execute/tools.ts";
 import { LiveLog } from "../src/live.ts";
 import { Manifest, type AnalysisDraft, type Assertion, type PlanDraft, type Scenario, type ScenarioResult, type Step } from "../src/schema.ts";
 import type { SourceRecord } from "../src/sources.ts";
@@ -187,7 +187,8 @@ test("a sequence that cannot be read is no verdict: the wrong kind of target, to
   assert.match(value.settled.output, /Recorded A6: expected ascending, actual 1299, 12\.5, 999 -> MISMATCH/);
   assert.match(value.from.output, /value 2 of 3, "From \$5\.00", has "from" just before its amount where value 1, "\$8\.00", has none/);
   assert.match(value.subset.output, /Not read: item 2 of role list "Subset" holds no element whose text the target matches\. An item whose value cannot be read is not left out/);
-  assert.match(value.broad.output, /Not read: item 1 of role list "Subset" holds 2 texts the target matches \("\$8\.00", "Was \$150\.00"\)/);
+  // The earlier price, which its line introduces with "Was", is not the value; the starting price of item 4 is not read as one.
+  assert.match(value.broad.output, /A9 was not compared: value 4 of 5, "From \$5\.00", has "from" just before its amount where value 1, "\$8\.00", has none/);
   assert.match(value.noWithin.output, /give "within", pointing at that list or table itself/);
   assert.match(value.byRole.output, /by=role is not how a sequence finds its values/);
   assert.match(value.group.output, /is not a list or a table, so its items cannot be told from its structure\. Name them with "items"/);
@@ -241,8 +242,8 @@ test("what a person does not see, or could read two ways, is never read into a s
     german: await check(run, "A13", { by: "matching", value: "\\d", all: true, within: inList("German") }),
     noLanguage: await check(run, "A14", { by: "matching", value: "\\d", all: true, within: inList("No language") }),
     same: await check(run, "A15", { by: "matching", value: "\\d", all: true, within: inList("Ratings") }),
-    // A refusal as not evidence is final: another reading of the same assertion is not compared either.
-    sameAgain: await check(run, "A15", { by: "matching", value: PRICE, all: true, within: inList("Main") }),
+    // The same value in every item is no evidence, and the refusal is not final: another reading is compared.
+    sameAgain: await check(run, "A15", { by: "matching", value: "\\d", all: true, within: inList("German") }),
   }));
   assert.match(value.main.output, /Recorded A1: expected descending, actual 30, 12, 8 -> match/);
   assert.match(value.long.output, /value 1 of 3, "\$1,299", writes a longer number than the "1" the pattern picks out of it/);
@@ -259,7 +260,7 @@ test("what a person does not see, or could read two ways, is never read into a s
   assert.match(value.german.output, /Recorded A13: expected ascending, actual 1234, 2345, 3456 -> match/);
   assert.match(value.noLanguage.output, /may be 1234 or 1\.234/);
   assert.match(value.same.output, /A15 was not compared: every value read was the same \(0\), which is not evidence of the direction/);
-  assert.match(value.sameAgain.output, /A15 was refused earlier in this scenario: it read the same value in every item, which is not evidence of the direction\. That refusal is final/);
+  assert.match(value.sameAgain.output, /Recorded A15: expected ascending, actual 1234, 2345, 3456 -> match/);
 
   const byId = Object.fromEntries(result.assertionResults.map((r) => [r.assertionId, r]));
   assert.match(byId.A5!.evidence!.target.scope!, /; 1 more in the page but not shown, and not read$/);
@@ -267,11 +268,11 @@ test("what a person does not see, or could read two ways, is never read into a s
   const failures = failuresOf(result);
   assert.deepEqual(
     ids.filter((id) => failures[id] !== "ok"),
-    ["A2", "A3", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "A14", "A15"],
+    ["A2", "A3", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "A14"],
   );
-  assert.equal(failures.A15, "not-informative");
+  const fifteen = result.steps.filter((s) => (s.input as { assertionId?: string }).assertionId === "A15").map((s) => s.failure ?? "ok");
+  assert.deepEqual(fifteen, ["refused", "ok"]);
   assert.equal(result.verdict, "unverified");
-  assert.match(result.reason, /A15 read the same value in every item, which is not evidence of the direction\./);
 });
 
 test("a list whose number of items keeps changing is not read", async () => {
@@ -608,8 +609,11 @@ test("a value entered hidden in one scenario of a run is hidden in every later o
     assert.equal(first.steps[1]!.shown, true, "shown in its own scenario, which ended before the value was hidden");
     assert.deepEqual(second.steps.map((s) => s.shown === true), [false, false, false, false]);
     assert.ok(hidden.includes("Brass hinge"));
-    forgetShown([...first.steps, ...second.steps], hidden);
+    const written = () => (JSON.parse(readFileSync(path.join(dir, "S1", "result.json"), "utf8")) as ScenarioResult).steps[1]!.shown;
+    assert.equal(written(), true, "S1's file was written before S2 hid the value");
+    await forgetShownInRun([first, second], [path.join(dir, "S1"), path.join(dir, "S2")], hidden);
     assert.equal(first.steps[1]!.shown, undefined, "the run's report shows it nowhere");
+    assert.equal(written(), undefined, "nor does S1's own result.json");
   } finally {
     server.close();
   }
@@ -720,7 +724,7 @@ test("a plan's sequence checks need no expected value, are about the page, and k
     const kept = validated.plan.scenarios[0]!.scenario.assertions;
     assert.deepEqual(
       kept.map((a) => [a.id, a.kind, a.expected]),
-      [["A1", "numbers_ascending", undefined], ["A5", "numbers_descending", undefined], ["A7", "numbers_ascending", undefined], ["A9", "numbers_ascending", undefined]],
+      [["A1", "numbers_ascending", undefined], ["A5", "numbers_descending", undefined], ["A7", "numbers_ascending", undefined]],
     );
     const problems = validated.problems.join("\n");
     // The opposite direction, no direction, and "increasing" said of something else are all the plan's choice.
@@ -728,8 +732,9 @@ test("a plan's sequence checks need no expected value, are about the page, and k
     assert.match(problems, /A3 checks that values run from the smallest up, and the approved text it cites does not state that direction/);
     assert.match(problems, /A6 checks that values run from the smallest up, and the approved text it cites does not state that direction/);
     assert.match(problems, /A4 checks the sequence of values a page shows, which cannot be about a recorded observation/);
-    // A direction said beside a negation in the same clause is not stated; a negation in another clause leaves it so.
+    // A direction said beside a negation anywhere in the same sentence is not stated, whichever clause the negation is in.
     assert.match(problems, /A8 checks that values run from the smallest up, and the approved text it cites names that direction beside a negation/);
+    assert.match(problems, /A9 checks that values run from the smallest up, and the approved text it cites names that direction beside a negation/);
     assert.ok(validated.plan.clarifications.some((c) => /Which way should the values run: A8\?/.test(c.question)));
     assert.ok(validated.plan.clarifications.some((c) => /Which way should the values run: A3\?/.test(c.question)));
   }
@@ -765,17 +770,17 @@ test("a table's footer is not one of its items, and an item with a struck-out or
   }));
   assert.match(value.footerByColumn.output, /Recorded A1: expected descending, actual 30, 20, 10 -> match/);
   assert.match(value.footerByValue.output, /Recorded A2: expected descending, actual 30, 20, 10 -> match/);
-  assert.match(value.deals.output, /item 1 of role list "Deals" holds 2 texts the target matches \("\$90\.00", "\$15\.00"\)/);
-  assert.match(value.dealsLoosely.output, /item 1 of role list "Deals" holds 2 texts the target matches/);
+  assert.match(value.deals.output, /item 1 of role list "Deals" shows its value struck through/);
+  assert.match(value.dealsLoosely.output, /item 1 of role list "Deals" shows its value struck through/);
   assert.match(value.struck.output, /item 1 of role list "Struck" shows its value struck through/);
   assert.match(value.lined.output, /item 1 of role list "Lined" shows its value struck through/);
   assert.match(value.struckCells.output, /item 1 of role table "Struck cells" shows its value struck through/);
   assert.match(value.numbered.output, /A8 was not compared: the values read run 1, 2, 3 in steps of one, which numbers the items rather than giving a value of each/);
   assert.match(value.countedDown.output, /A9 was not compared: the values read run 3, 2, 1 in steps of one/);
-  assert.match(value.sizes.output, /Recorded A10: expected ascending, actual 7, 8, 9 -> match/, "a run that does not start at 1 is a reading");
+  assert.match(value.sizes.output, /A10 was not compared: the values read run 7, 8, 9 in steps of one/, "a run from any start numbers the items");
   const failures = failuresOf(result);
-  assert.deepEqual(ids.filter((id) => failures[id] !== "ok"), ["A3", "A4", "A5", "A6", "A7", "A8", "A9"]);
-  assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A1", "A2", "A10"], "a refused reading records nothing");
+  assert.deepEqual(ids.filter((id) => failures[id] !== "ok"), ["A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"]);
+  assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A1", "A2"], "a refused reading records nothing");
   assert.equal(result.verdict, "unverified");
 });
 
@@ -790,17 +795,6 @@ test("a sequence is read once its values hold still: a list redrawn in another s
   assert.match(value.settling.output, /Recorded A1: expected ascending, actual 10, 20, 30 -> match/);
   assert.match(value.restless.output, /Not read: the values of the list items in role list "Restless" were still changing after 3 seconds/);
   assert.equal(failuresOf(result).A2, "refused");
-});
-
-test("a numeric secret read as a number is taken out of the evidence", async () => {
-  const { result, dir } = await withPage(plain("Codes", ["1200", "4821", "5000"]), [sequence("A1", "numbers_ascending")], async (run, session) => {
-    session.vault.maskFixtures({ k: { pin: "4821" } }, { k: ["pin"] });
-    return check(run, "A1", { by: "matching", value: "^\\d+$", all: true, within: inList("Codes") });
-  });
-  const evidence = result.assertionResults[0]!.evidence!;
-  assert.deepEqual(evidence.sequence!.values[1], { raw: "{{secret:k.pin}}", value: "{{secret:k.pin}}" as unknown as number });
-  assert.ok(!JSON.stringify(evidence).includes("4821"));
-  assert.ok(!readFileSync(path.join(dir, "result.json"), "utf8").includes("4821"));
 });
 
 // What may be shown once the browser has been given or has used a credential, and what the approved text says.
@@ -922,4 +916,509 @@ test("a session given a credential, or using one, shows nothing typed or chosen 
     await run(...fill("Search", "Brass hinge"));
   });
   assert.deepEqual(marksOf(used.result), [["Brass Lamp", true], ["{{secret:api.token}}", false], ["Brass hinge", false]]);
+});
+
+// ---- The third independent review: a reading that may be of the wrong value or the wrong row is no verdict ----------
+
+/** An item laid out as a grid of cards shows it: a name, the value and, in some items, an earlier price on its own line. */
+const card = (name: string, price: string, note?: string) => `<li><h2><a href="#">${name}</a></h2><p>${price}</p>${note ? `<p>${note}</p>` : ""}<form><button type="button">Add</button></form></li>`;
+const LOOSE_PRICE = "\\$[\\d,]+(?:\\.\\d\\d)?";
+const PAIRS = [["90.00", "15.00"], ["40.00", "20.00"], ["70.00", "25.00"]];
+const recorded = (output: string) => /^Recorded /.test(output);
+
+test("an item that shows a second amount of the value's kind is refused, unless that amount's own line introduces it as an earlier one", async () => {
+  // Built the way a template renders "<li><span>{was}</span> ${now}</li>": the bare current price is two text nodes,
+  // with a comment between them as server-rendered markup has.
+  const split = `<ul aria-label="Split"></ul><ul aria-label="Split struck"></ul><script>
+for (const [label, tag] of [["Split", "span"], ["Split struck", "del"]]) {
+  const list = document.querySelector('[aria-label="' + label + '"]');
+  for (const [was, now] of [[90, 10], [60, 20], [70, 30]]) {
+    const li = document.createElement("li");
+    const old = document.createElement(tag);
+    old.append(document.createTextNode("$"), document.createTextNode(String(was)));
+    li.append(old, document.createTextNode(" $"), document.createComment(""), document.createTextNode(String(now)));
+    list.append(li);
+  }
+}
+</script>`;
+  const page = [
+    split,
+    plain("Bare", [10, 20, 30].map((v) => `<span>$${v + 50}</span> $${v}`)),
+    plain("Now", PAIRS.map(([was, now]) => `<span>$${was}</span> <b>Now</b> $${now}`)),
+    plain("Two lines", PAIRS.map(([was, now]) => `<p>$${was}</p><p>$${now}</p>`)),
+    plain("Earlier first", PAIRS.map(([was, now]) => `<p>Was $${was}</p><p>$${now}</p>`)),
+    `<ul aria-label="Cards">${card("Lamp", "$12.00")}${card("Rug", "$18.00", "Was $24.00")}${card("Hinge", "$30.00")}</ul>`,
+    `<ul aria-label="Saving">${card("Lamp", "$12.00")}${card("Rug", "$18.00", "Save $6.00")}${card("Hinge", "$30.00")}</ul>`,
+    // A word the list does not know introduces the earlier amount: it is a second amount like any other.
+    `<ul aria-label="Other words">${card("Lamp", "$12.00")}${card("Rug", "$18.00", "Statt $24.00")}${card("Hinge", "$30.00")}</ul>`,
+    plain("Earlier read", PAIRS.map(([was, now]) => `<p>$${now}</p><p>Was $${was}</p>`)),
+  ].join("");
+  const ids = Array.from({ length: 12 }, (_, i) => `A${i + 1}`);
+  const { value, result } = await withPage(page, ids.map((id) => sequence(id, "numbers_ascending")), async (run) => ({
+    split: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Split") }),
+    splitLoosely: await check(run, "A2", { by: "matching", value: "\\$\\d+", all: true, within: inList("Split") }),
+    splitStruck: await check(run, "A3", { by: "matching", value: PRICE, all: true, within: inList("Split struck") }),
+    bare: await check(run, "A4", { by: "matching", value: PRICE, all: true, within: inList("Bare") }),
+    now: await check(run, "A5", { by: "matching", value: PRICE, all: true, within: inList("Now") }),
+    twoLines: await check(run, "A6", { by: "matching", value: PRICE, all: true, within: inList("Two lines") }),
+    earlierFirst: await check(run, "A7", { by: "matching", value: LOOSE_PRICE, all: true, within: inList("Earlier first") }),
+    cards: await check(run, "A8", { by: "matching", value: PRICE, all: true, within: inList("Cards") }),
+    cardsLoosely: await check(run, "A9", { by: "matching", value: LOOSE_PRICE, all: true, within: inList("Cards") }),
+    saving: await check(run, "A10", { by: "matching", value: PRICE, all: true, within: inList("Saving") }),
+    otherWords: await check(run, "A11", { by: "matching", value: PRICE, all: true, within: inList("Other words") }),
+    earlierRead: await check(run, "A12", { by: "text", value: "Was", pattern: "Was \\$([\\d.]+)", all: true, within: inList("Earlier read") }),
+  }));
+  // The value read and a second amount beside it, which nothing introduces as an earlier one: which one the item
+  // states cannot be told.
+  assert.match(value.split.output, /Not read: item 1 of role list "Split" shows a second amount of the kind read, "\$10", beside the value read, "\$90"/);
+  assert.match(value.splitLoosely.output, /Not read: item 1 of role list "Split" shows a second amount of the kind read, "\$10", beside the value read, "\$90"/);
+  assert.match(value.splitStruck.output, /item 1 of role list "Split struck" shows its value struck through/);
+  assert.match(value.bare.output, /item 1 of role list "Bare" shows a second amount of the kind read, "\$10", beside the value read, "\$60"/);
+  assert.match(value.now.output, /item 1 of role list "Now" shows a second amount of the kind read, "\$15\.00", beside the value read, "\$90\.00"/);
+  assert.match(value.twoLines.output, /item 1 of role list "Two lines" holds 2 elements whose text the target matches/);
+  assert.match(value.otherWords.output, /item 2 of role list "Other words" shows a second amount of the kind read, "\$24\.00", beside the value read, "\$18\.00"/);
+  assert.match(value.earlierRead.output, /item 1 of role list "Earlier read" reads an amount its line introduces as an earlier one or a saving \("was"\)/);
+  // An amount its own line introduces as an earlier one is not the value, and does not stand in its way.
+  assert.match(value.earlierFirst.output, /Recorded A7: expected ascending, actual 15, 20, 25 -> match/);
+  assert.match(value.cards.output, /Recorded A8: expected ascending, actual 12, 18, 30 -> match/);
+  assert.match(value.cardsLoosely.output, /Recorded A9: expected ascending, actual 12, 18, 30 -> match/);
+  assert.match(value.saving.output, /Recorded A10: expected ascending, actual 12, 18, 30 -> match/);
+  assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A7", "A8", "A9", "A10"], "a refused reading records nothing");
+  assert.ok(Object.entries(failuresOf(result)).every(([id, f]) => ["A7", "A8", "A9", "A10"].includes(id) || f === "refused" || f === "ok"));
+});
+
+test("the unit of a value runs from its number to the next separator, whatever element holds it", async () => {
+  const page = [
+    // The period of each price is in an element of its own beside it: the prices are not of one kind.
+    `<ul aria-label="Periods"><li><span>$100</span><span>/year</span></li><li><span>$10</span><span>/month</span></li><li><span>$15</span><span>/month</span></li></ul>`,
+    `<ul aria-label="Periods in a row">${[["100", "year"], ["10", "month"], ["15", "month"]].map(([v, u]) => `<li style="display:flex"><span>$${v}</span><span>/${u}</span></li>`).join("")}</ul>`,
+    `<ul aria-label="Same period">${["10", "25", "60"].map((v) => `<li><span>$${v}</span><span>/month</span></li>`).join("")}</ul>`,
+    // A note after a separator is not part of the unit.
+    plain("Stock", ["$12.00 · In stock", "$18.00 · 2 left", "$30.00 · In stock"]),
+    plain("Stock apart", ["<span>$12.00</span> · In stock", "<span>$18.00</span> · 2 left", "<span>$30.00</span> | In stock"]),
+    // Search results that name each item before its price.
+    plain("Results", ["<a href=\"#\">Lamp</a> — $12.00", "<a href=\"#\">Rug</a> — $18.00", "<a href=\"#\">Hinge</a> — $30.00"]),
+    plain("Results apart", ["<a href=\"#\">Lamp</a> — <span>$12.00</span>", "<a href=\"#\">Rug</a> — <span>$18.00</span>", "<a href=\"#\">Hinge</a> — <span>$30.00</span>"]),
+    // A range is not a separator: "$10 – $20" stays one text, and is refused.
+    plain("Ranges", ["$5 – <span>$10</span>", "$10 – <span>$20</span>", "$20 – <span>$30</span>"]),
+  ].join("");
+  const ids = Array.from({ length: 8 }, (_, i) => `A${i + 1}`);
+  const { value } = await withPage(page, ids.map((id) => sequence(id, "numbers_ascending")), async (run) => ({
+    periods: await check(run, "A1", { by: "matching", value: "^\\$\\d+$", all: true, within: inList("Periods") }),
+    periodsInARow: await check(run, "A2", { by: "matching", value: "^\\$\\d+$", all: true, within: inList("Periods in a row") }),
+    samePeriod: await check(run, "A3", { by: "matching", value: "^\\$\\d+$", all: true, within: inList("Same period") }),
+    stock: await check(run, "A4", { by: "matching", value: LOOSE_PRICE, pattern: "\\$([\\d.]+)", all: true, within: inList("Stock") }),
+    stockApart: await check(run, "A5", { by: "matching", value: PRICE, all: true, within: inList("Stock apart") }),
+    results: await check(run, "A6", { by: "matching", value: LOOSE_PRICE, all: true, within: inList("Results") }),
+    resultsApart: await check(run, "A7", { by: "matching", value: PRICE, all: true, within: inList("Results apart") }),
+    ranges: await check(run, "A8", { by: "matching", value: "^\\$\\d+$", all: true, within: inList("Ranges") }),
+  }));
+  assert.match(value.periods.output, /A1 was not compared: value 2 of 3, "\$10\/month", is written with other words or another unit around its number than value 1, "\$100\/year"/);
+  assert.match(value.periodsInARow.output, /A2 was not compared: value 2 of 3, "\$10\/month", is written with other words or another unit/);
+  assert.match(value.samePeriod.output, /Recorded A3: expected ascending, actual 10, 25, 60 -> match/);
+  assert.match(value.stock.output, /Recorded A4: expected ascending, actual 12, 18, 30 -> match/);
+  assert.match(value.stockApart.output, /Recorded A5: expected ascending, actual 12, 18, 30 -> match/);
+  assert.match(value.results.output, /Recorded A6: expected ascending, actual 12, 18, 30 -> match/);
+  assert.match(value.resultsApart.output, /Recorded A7: expected ascending, actual 12, 18, 30 -> match/);
+  assert.match(value.ranges.output, /item 1 of role list "Ranges" shows a second amount of the kind read, "\$5", beside the value read, "\$10"/);
+});
+
+test("every row read is built like the others: a total, a heading or another group of rows is refused wherever it is found", async () => {
+  const rows = (cells: string[][]) => cells.map((row) => `<tr>${row.map((c) => (c.startsWith("th:") ? `<th>${c.slice(3)}</th>` : `<td>${c}</td>`)).join("")}</tr>`).join("");
+  const priced = (values: number[]) => values.map((v, i) => [`Item ${i + 1}`, `$${v}`]);
+  const head = "<thead><tr><th>Name</th><th>Price</th></tr></thead>";
+  const page = [
+    // The head and the foot of a table are not its items, also where the items are named.
+    `<table aria-label="Foot items"><tbody>${rows(priced([30, 20, 10]))}</tbody><tfoot><tr><td>Total</td><td>$60</td></tr></tfoot></table>`,
+    `<table aria-label="Head and foot items">${head}<tbody>${rows(priced([30, 20, 10]))}</tbody><tfoot><tr><td>Total</td><td>$60</td></tr></tfoot></table>`,
+    // A total inside the body: written with a heading cell, or as a row like the others that adds them up.
+    `<table aria-label="Total heading">${head}<tbody>${rows([...priced([30, 20, 10]), ["th:Total", "$60"]])}</tbody></table>`,
+    `<table aria-label="Total row">${head}<tbody>${rows([...priced([30, 20, 10]), ["Total", "$60"]])}</tbody></table>`,
+    `<table aria-label="Total first">${head}<tbody>${rows([["Total", "$60"], ...priced([10, 20, 30])])}</tbody></table>`,
+    `<table aria-label="Not a total">${head}<tbody>${rows(priced([30, 20, 10, 45]))}</tbody></table>`,
+    // An ARIA grid with a footer row group.
+    `<div role="grid" aria-label="Grid"><div role="rowgroup"><div role="row"><span role="columnheader">Name</span><span role="columnheader">Price</span></div></div><div role="rowgroup">${[30, 20, 10]
+      .map((v, i) => `<div role="row"><span role="gridcell">Item ${i}</span><span role="gridcell">$${v}</span></div>`)
+      .join("")}</div><div role="rowgroup"><div role="row"><span role="gridcell">Total</span><span role="gridcell">$60</span></div></div></div>`,
+    // Groups of rows, each under a heading row: the first heading is the table's, the next is inside it.
+    `<table aria-label="Groups">${head}<tbody><tr><th colspan="2">Lamps</th></tr>${rows(priced([10, 20, 30]))}<tr><th colspan="2">Rugs</th></tr>${rows(priced([5, 15]))}</tbody></table>`,
+  ].join("");
+  const ids = Array.from({ length: 8 }, (_, i) => `A${i + 1}`);
+  const { value, result } = await withPage(page, ids.map((id) => sequence(id, ["A5", "A8"].includes(id) ? "numbers_ascending" : "numbers_descending")), async (run) => ({
+    footItems: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: { by: "role", role: "table", value: "Foot items" }, items: { by: "role", role: "row", value: "" } }),
+    headAndFootItems: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: { by: "role", role: "table", value: "Head and foot items" }, items: { by: "role", role: "row", value: "" } }),
+    totalHeading: await check(run, "A3", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Total heading" } }),
+    totalRow: await check(run, "A4", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Total row" } }),
+    totalFirst: await check(run, "A5", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Total first" } }),
+    notATotal: await check(run, "A6", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Not a total" } }),
+    grid: await check(run, "A7", { by: "matching", value: PRICE, all: true, within: { by: "role", role: "grid", value: "Grid" } }),
+    groups: await check(run, "A8", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Groups" } }),
+  }));
+  assert.match(value.footItems.output, /Recorded A1: expected descending, actual 30, 20, 10 -> match/);
+  assert.match(value.headAndFootItems.output, /Recorded A2: expected descending, actual 30, 20, 10 -> match/);
+  assert.match(value.totalHeading.output, /Not read: item 4 of role table "Total heading" is not built like item 1: its cells are th, td where item 1's are td, td/);
+  assert.match(value.totalRow.output, /A4 was not compared: the only value out of the direction, the last \(60\), is the sum of the others/);
+  assert.match(value.totalFirst.output, /A5 was not compared: the only value out of the direction, the first \(60\), is the sum of the others/);
+  assert.match(value.notATotal.output, /Recorded A6: expected descending, actual 30, 20, 10, 45 -> MISMATCH/);
+  assert.match(value.grid.output, /Not read: item 4 of role grid "Grid" is not built like item 1: it lies in another group of rows/);
+  assert.match(value.groups.output, /Not read: item 4 of role table "Groups" is a row of headings after the first row of values/);
+  assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A1", "A2", "A6"]);
+});
+
+test("values that count up or down in steps of one, from any start, number the items and are not a reading; the refusal is not final", async () => {
+  const rows = (cells: [string, string][]) => cells.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
+  const page = `<table aria-label="Second page"><thead><tr><th>#</th><th>Price</th></tr></thead><tbody>${rows([["11", "$5"], ["12", "$9"], ["13", "$12"]])}</tbody></table>`;
+  const { value, result } = await withPage(page, [sequence("A1", "numbers_ascending")], async (run) => ({
+    numbers: await check(run, "A1", { by: "cell", value: "#", all: true, within: { by: "role", role: "table", value: "Second page" } }),
+    prices: await check(run, "A1", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Second page" } }),
+  }));
+  assert.match(value.numbers.output, /A1 was not compared: the values read run 11, 12, 13 in steps of one, which numbers the items rather than giving a value of each/);
+  assert.match(value.prices.output, /Recorded A1: expected ascending, actual 5, 9, 12 -> match/);
+  assert.equal(result.verdict, "passed");
+});
+
+test("the evidence of a sequence keeps each number with its unit, and none of the rest of its item", async () => {
+  const page = plain("Named", ["Margaret Hamilton — $12.00", "Grace Hopper — $18.00", "Ada Lovelace — $30.00"]);
+  const { value, result, dir } = await withPage(page, [sequence("A1", "numbers_ascending")], async (run) => check(run, "A1", { by: "matching", value: LOOSE_PRICE, all: true, within: inList("Named") }));
+  assert.match(value.output, /Recorded A1: expected ascending, actual 12, 18, 30 -> match/);
+  const evidence = result.assertionResults[0]!.evidence!;
+  assert.deepEqual(evidence.sequence!.values, [
+    { raw: "$12.00", value: 12 },
+    { raw: "$18.00", value: 18 },
+    { raw: "$30.00", value: 30 },
+  ]);
+  const written = readFileSync(path.join(dir, "result.json"), "utf8");
+  for (const name of ["Margaret", "Grace", "Ada"]) assert.ok(!written.includes(name), `${name} is not in result.json`);
+});
+
+test("a check that reads a number the run holds as a secret records nothing, and numbers elsewhere stay numbers", async () => {
+  const { value, result, dir } = await withPage(plain("Codes", ["1200", "4821", "5000"]), [sequence("A1", "numbers_ascending")], async (run, session) => {
+    session.vault.maskFixtures({ k: { pin: "4821" } }, { k: ["pin"] });
+    return check(run, "A1", { by: "matching", value: "^\\d+$", all: true, within: inList("Codes") });
+  });
+  assert.match(value.output, /A1 was not compared: a value read is a secret the run holds, and a secret is never recorded/);
+  assert.deepEqual(result.assertionResults, []);
+  assert.equal(failuresOf(result).A1, "refused");
+  assert.ok(!readFileSync(path.join(dir, "result.json"), "utf8").includes("4821"));
+});
+
+test("a session that signs in with any account the scenario is given, or with a new identity, shows nothing typed or chosen", async () => {
+  // An account fixture whose credential is a PIN, under a name that is not a secret's.
+  const pin = await withPage(PEOPLE_FORM, [], async (run) => {
+    await run(...fill("Search", "Brass Lamp"));
+  }, undefined, { scenario: { fixtures: { m: "member" } }, manifest: { fixtures: { member: { description: "A member who signs in with a PIN", path: "/api/member", account: true } } } });
+  assert.deepEqual(marksOf(pin.result), [["Brass Lamp", false]]);
+  // A made-up identity to sign up with.
+  const made = await withPage(PEOPLE_FORM, [], async (run) => {
+    await run(...fill("Search", "Brass Lamp"));
+  }, undefined, { scenario: { fixtures: { me: "new-account" } }, manifest: { writes: "all", testAccounts: "sign-up" } });
+  assert.deepEqual(marksOf(made.result), [["Brass Lamp", false]]);
+  // A fixture that is not an account leaves the session as it was.
+  const plainFixture = await withPage(PEOPLE_FORM, [], async (run) => {
+    await run(...fill("Search", "Brass Lamp"));
+  }, undefined, { scenario: { fixtures: { t: "topic" } }, manifest: { fixtures: { topic: { description: "A topic", path: "/api/topic" } } } });
+  assert.deepEqual(marksOf(plainFixture.result), [["Brass Lamp", true]]);
+});
+
+test("signed in, or in a field about people, the approved text lets a value be shown only when it quotes it or the value has more than one word", async () => {
+  const form = `<input type="search" aria-label="Search guests">${PEOPLE_FORM}`;
+  const { result } = await withPage(
+    form,
+    [],
+    async (run) => {
+      // Signed out, in a field about people.
+      await run(...fill("Search guests", "Price"));
+      await run(...fill("Search guests", "Lamp"));
+      await run(...fill("Search guests", "Brass Lamp"));
+      await run(...fill("Secret word", "made-up-pass"));
+      // Signed in.
+      await run(...fill("Search", "Price"));
+      await run(...fill("Search", "Will"));
+      await run(...fill("Search", "Lamp"));
+      await run(...fill("Search", "Brass Lamp"));
+    },
+    undefined,
+    { approvedText: ['Guests can be listed by price; the list will show the newest first. Searching for "Lamp" or for Brass Lamp lists it.'] },
+  );
+  assert.deepEqual(marksOf(result), [
+    ["Price", false],
+    ["Lamp", true],
+    ["Brass Lamp", true],
+    ["made-up-pass", false],
+    ["Price", false],
+    ["Will", false],
+    ["Lamp", true],
+    ["Brass Lamp", true],
+  ]);
+});
+
+test("a list of ways to sort is a choice of how to list, whatever its label says, and only a way to sort chosen there is shown", async () => {
+  const form = `<select aria-label="Order by"><option>Newest</option><option>Price: low to high</option><option>Price: high to low</option></select>
+    <select aria-label="Arrange by"><option>Relevance</option><option>Best selling</option><option>Pat Example</option></select>
+    <select aria-label="Handled by"><option>Pat Example</option><option>Sam Example</option></select>`;
+  const { result } = await withPage(form, [], async (run) => {
+    await run(...choose("Order by", "Price: low to high"));
+    await run(...choose("Arrange by", "Pat Example"));
+    await run(...choose("Arrange by", "Best selling"));
+    await run(...choose("Handled by", "Sam Example"));
+  });
+  assert.deepEqual(marksOf(result), [
+    ["Price: low to high", true],
+    ["Pat Example", false],
+    ["Best selling", true],
+    ["Sam Example", false],
+  ]);
+});
+
+test("a direction the approved text states beside a negation anywhere in the same sentence is not stated: the plan asks", () => {
+  const quotes = [
+    "The default order must not be: lowest price first.",
+    "Previously the list was sorted lowest price first; it is now sorted by rating.",
+    "Remove the lowest price first ordering.",
+    "Results never appear, as before, lowest price first.",
+    "Formerly lowest price first.",
+    "Stop showing the lowest price first.",
+    "Lowest price first, except for featured items.",
+    "The list is no longer shown lowest price first.",
+    "Lowest price first.",
+  ];
+  const sources: SourceRecord[] = [{ id: "T1", kind: "ticket-description", trust: "authoritative", origin: "ticket: description", basis: "test", text: quotes.join("\n"), sha256: "" }];
+  const analysis: AnalysisDraft = { featureSummary: "x", requirements: quotes.map((q, i) => requirement(`R${i + 1}`, q)), ambiguities: [], risks: [], supersessions: [], contradictions: [] };
+  const plan: PlanDraft = {
+    scenarios: [
+      {
+        id: "S1", title: "Sorted", basis: "requirement", requirementIds: quotes.map((_, i) => `R${i + 1}`), riskIds: [], intent: "x", setup: "", fixtures: [], observations: [], status: "runnable", blockedReason: "", ambiguityIds: [],
+        assertions: quotes.map((_, i) => drafted(`A${i + 1}`, "numbers_ascending", `R${i + 1}`)),
+      },
+    ],
+  };
+  const validated = validatePlan(plan, attribute(analysis, sources).analysis, Manifest.parse({ baseUrl: "http://localhost:1" }), 4, { quoted: true });
+  assert.deepEqual(validated.plan.scenarios[0]!.scenario.assertions.map((a) => a.id), ["A9"]);
+  for (let i = 1; i <= 8; i++) assert.ok(validated.plan.clarifications.some((c) => c.question.startsWith(`Which way should the values run: A${i}?`)), `A${i} is asked about`);
+});
+
+// ---- Over-refusal: 30 ordinary lists and tables a reading should read, and 11 it must refuse or read rightly ---------
+
+/** A table with a head, a body and, if given, a foot. */
+const tableOf = (name: string, head: string[], body: string[][], foot = "") =>
+  `<table aria-label="${name}"><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody>${foot}</table>`;
+const inTable = (name: string) => ({ by: "role", role: "table", value: name });
+/**
+ * One list or table: the page around it, how a check finds its values, and what it should come to. `reads` is what an
+ * ordinary one reads; `refused`, where an ordinary one is refused all the same, says why (a known over-refusal). A
+ * probe has neither: it is refused, or reads `right` where it gives a value it can read rightly.
+ */
+type Shape = { name: string; html: (name: string) => string; target: (name: string) => Record<string, unknown>; reads?: string; refused?: RegExp; right?: string; descending?: true };
+const PLANS = [["10", "120"], ["25", "300"], ["60", "720"]];
+const ORDINARY: Shape[] = [
+  // The shapes the tests above read.
+  { name: "Running up", html: (n) => list(n, ["$8.00", "<span>$</span>17.25", "$42.10", "$1,105.00"]), target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "8, 17.25, 42.1, 1105" },
+  { name: "Out of step", html: (n) => list(n, ["$8.00", "$96.40", "$17.25", "$42.10"]), target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "8, 96.4, 17.25, 42.1" },
+  { name: "Settled", html: (n) => list(n, ["$8.00", "$17.25", "$42.10"]), target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "8, 17.25, 42.1" },
+  {
+    name: "Rated",
+    html: (n) => `<table aria-label="${n}"><tr><th>Name</th><th>Rating</th></tr><tr><td>One</td><td>Rated 4.5 of five</td></tr><tr><td>Two</td><td>Rated 4.5 of five</td></tr><tr><td>Three</td><td>Rated 3 of five</td></tr></table>`,
+    target: (n) => ({ by: "text", value: "Rated", pattern: "Rated (\\S+) of", within: inTable(n) }),
+    reads: "4.5, 4.5, 3",
+  },
+  { name: "Prices", html: (n) => tableOf(n, ["Name", "Price"], [["Lamp", "$30.00"], ["Rug", "$12.00"], ["Hinge", "$9.50"]]), target: (n) => ({ by: "cell", value: "Price", within: inTable(n) }), reads: "30, 12, 9.5" },
+  {
+    name: "Weights",
+    html: (n) => `<section aria-label="${n}"><article><h3>A</h3><p>2 kg</p></article><article><h3>B</h3><p>5 kg</p></article><article><h3>C</h3><p>11 kg</p></article></section>`,
+    target: (n) => ({ by: "matching", value: "^\\d+ kg$", within: { by: "role", role: "region", value: n }, items: { by: "role", role: "article", value: "" } }),
+    reads: "2, 5, 11",
+  },
+  { name: "Right to left", html: (n) => plain(n, ["2", "5", "9"], 'dir="rtl" style="display:flex;gap:8px;list-style:none"'), target: (n) => ({ by: "matching", value: "^\\d+$", within: inList(n) }), reads: "2, 5, 9" },
+  { name: "Grid", html: (n) => plain(n, ["2", "5", "9", "14"], 'style="display:grid;grid-template-columns:1fr 1fr;list-style:none"'), target: (n) => ({ by: "matching", value: "^\\d+$", within: inList(n) }), reads: "2, 5, 9, 14" },
+  { name: "Main", html: (n) => plain(n, ["$30.00", "$12.00", "$8.00"]), target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "30, 12, 8" },
+  { name: "Long", html: (n) => plain(n, ["$1,299", "$2,000", "$3,500"]), target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "1299, 2000, 3500" },
+  {
+    name: "Doubled",
+    html: (n) => plain(n, ["$8.00", "$12.00", "$30.00"].map((p) => `<span>${p}</span><span style="position:absolute;left:-9999px">${p}</span>`)),
+    target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }),
+    reads: "8, 12, 30",
+  },
+  { name: "German", html: (n) => plain(n, ["1.234", "2.345", "3.456"], 'lang="de"'), target: (n) => ({ by: "matching", value: "^\\d+(?:[.,]\\d+)?$", within: inList(n) }), reads: "1234, 2345, 3456" },
+  {
+    name: "Totals",
+    html: (n) => tableOf(n, ["Name", "Price"], [["Lamp", "$30.00"], ["Rug", "$20.00"], ["Hinge", "$10.00"]], "<tfoot><tr><td>Total</td><td>$60.00</td></tr></tfoot>"),
+    target: (n) => ({ by: "cell", value: "Price", within: inTable(n) }),
+    reads: "30, 20, 10",
+  },
+  { name: "Numbered", html: (n) => tableOf(n, ["#", "Price"], [["1", "$30.00"], ["2", "$5.00"], ["3", "$18.00"]]), target: (n) => ({ by: "cell", value: "Price", within: inTable(n) }), reads: "30, 5, 18" },
+  { name: "Plain prices", html: (n) => plain(n, ["$10.00", "$20.00", "$30.00"]), target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "10, 20, 30" },
+  // The list and table shapes of the test sites, as their pages show them.
+  { name: "Cards, one earlier price", html: (n) => `<ul aria-label="${n}">${card("Lamp", "$12.00")}${card("Rug", "$18.00", "Was $24.00")}${card("Hinge", "$30.00")}</ul>`, target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "12, 18, 30" },
+  {
+    name: "Cards, one earlier price, loosely",
+    html: (n) => `<ul aria-label="${n}">${card("Lamp", "$12.00")}${card("Rug", "$18.00", "Was $24.00")}${card("Hinge", "$30.00")}</ul>`,
+    target: (n) => ({ by: "matching", value: LOOSE_PRICE, within: inList(n) }),
+    reads: "12, 18, 30",
+  },
+  { name: "Search results", html: (n) => `<ul aria-label="${n}">${card("Lamp", "$12.00")}${card("Rug", "$18.00")}${card("Hinge", "$30.00")}</ul>`, target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }), reads: "12, 18, 30" },
+  ...["Price", "Points"].map((column): Shape => ({
+    name: `Rewards, ${column}`,
+    html: (n) => tableOf(n, ["Name", "Price", "Points"], [["Lamp", "$12.00", "120"], ["Rug", "$18.00", "180"], ["Hinge", "$30.00", "300"]]),
+    target: (n) => ({ by: "cell", value: column, within: inTable(n) }),
+    reads: column === "Price" ? "12, 18, 30" : "120, 180, 300",
+  })),
+  {
+    name: "History",
+    html: (n) => tableOf(n, ["Number", "Total", "Status"], [["#1003", "$45.00", "Paid"], ["#1002", "$30.00", "Paid"], ["#1001", "$12.50", "Sent"]]),
+    target: (n) => ({ by: "cell", value: "Total", within: inTable(n) }),
+    reads: "45, 30, 12.5",
+  },
+  {
+    name: "Basket",
+    html: (n) =>
+      tableOf(n, ["Name", "Price", "Quantity", "Line total"], [["Lamp", "$12.00", "2", "$24.00"], ["Rug", "$18.00", "1", "$18.00"], ["Hinge", "$30.00", "1", "$30.00"]].map(([a, b, q, d]) => [a!, b!, `<input type="number" aria-label="Quantity" value="${q}">`, d!])),
+    target: (n) => ({ by: "cell", value: "Line total", within: inTable(n) }),
+    reads: "24, 18, 30",
+  },
+  {
+    name: "Days",
+    html: (n) => tableOf(n, ["Person", "From", "Days"], [["A. B.", "2026-01-05", "2"], ["C. D.", "2026-02-01", "5"], ["E. F.", "2026-03-10", "9"]]),
+    target: (n) => ({ by: "cell", value: "Days", within: inTable(n) }),
+    reads: "2, 5, 9",
+  },
+  // Ordinary shapes of commercial pages.
+  {
+    name: "Ratings and reviews",
+    html: (n) => `<ul aria-label="${n}">${[["12.00", "4.5", "120"], ["18.00", "3.9", "8"], ["30.00", "4.8", "1,204"]].map(([p, r, c]) => `<li><h3>Item</h3><p>$${p}</p><p>${r} stars (${c} reviews)</p></li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }),
+    reads: "12, 18, 30",
+  },
+  {
+    name: "Delivery threshold",
+    html: (n) => `<ul aria-label="${n}">${["12.00", "18.00", "30.00"].map((p, i) => `<li><h3>Item</h3><p>$${p}</p>${i === 1 ? "<p>Free delivery over $50</p>" : ""}</li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }),
+    // A known over-refusal: a second amount of the kind read that no word of the list introduces as an earlier one.
+    refused: /item 2 of role list "Delivery threshold" shows a second amount of the kind read, "\$50"/,
+  },
+  {
+    name: "A saving",
+    html: (n) => `<ul aria-label="${n}">${["12.00", "18.00", "30.00"].map((p, i) => `<li><h3>Item</h3><p>$${p}</p>${i === 1 ? "<p>Save $6.00</p>" : ""}</li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }),
+    reads: "12, 18, 30",
+  },
+  {
+    name: "Yearly billing",
+    html: (n) => `<section aria-label="${n}">${PLANS.map(([m, y]) => `<article><h3>Plan</h3><p><span>$${m}</span><span>/month</span></p><p>Billed $${y} yearly</p></article>`).join("")}</section>`,
+    target: (n) => ({ by: "matching", value: "^\\$\\d+$", within: { by: "role", role: "region", value: n }, items: { by: "role", role: "article", value: "" } }),
+    // A known over-refusal, as above.
+    refused: /item 1 of role region "Yearly billing" shows a second amount of the kind read, "\$120"/,
+  },
+  {
+    name: "Plans",
+    html: (n) => tableOf(n, ["Plan", "Price", "Seats"], [["Basic", "$10 / month", "1"], ["Team", "$25 / month", "5"], ["Business", "$60 / month", "20"]]),
+    target: (n) => ({ by: "cell", value: "Price", within: inTable(n) }),
+    reads: "10, 25, 60",
+  },
+  {
+    name: "Name then price",
+    html: (n) => plain(n, ["<a href=\"#\">Lamp</a> &mdash; $12.00", "<a href=\"#\">Rug</a> &mdash; $18.00", "<a href=\"#\">Hinge</a> &mdash; $30.00"]),
+    target: (n) => ({ by: "matching", value: LOOSE_PRICE, within: inList(n) }),
+    reads: "12, 18, 30",
+  },
+  {
+    name: "Price then stock",
+    html: (n) => plain(n, ["$12.00 &middot; In stock", "$18.00 &middot; 2 left", "$30.00 &middot; In stock"]),
+    target: (n) => ({ by: "matching", value: LOOSE_PRICE, within: inList(n) }),
+    reads: "12, 18, 30",
+  },
+];
+const PROBES: Shape[] = [
+  {
+    name: "Split bare price",
+    html: (n) => `<ul aria-label="${n}">${[["90", "10"], ["60", "20"], ["70", "30"]].map(([w, c]) => `<li><span>$${w}</span> $<!-- -->${c}</li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: "\\$\\d+", within: inList(n) }),
+    right: "10, 20, 30",
+  },
+  {
+    name: "Struck, bare after",
+    html: (n) => `<ul aria-label="${n}">${PAIRS.map(([w, c]) => `<li><span><del>$${w}</del> $${c}</span></li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: "\\$\\d+\\.\\d\\d", within: inList(n) }),
+    right: "15, 20, 25",
+  },
+  {
+    name: "Foot through items",
+    html: (n) => `<table aria-label="${n}"><tbody>${[["Lamp", "$30.00"], ["Rug", "$20.00"], ["Hinge", "$10.00"]].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("")}</tbody><tfoot><tr><td>Total</td><td>$60.00</td></tr></tfoot></table>`,
+    target: (n) => ({ by: "matching", value: PRICE, within: inTable(n), items: { by: "role", role: "row", value: "" } }),
+    right: "30, 20, 10",
+    descending: true,
+  },
+  {
+    name: "Total with a heading cell",
+    html: (n) => tableOf(n, ["Name", "Price"], [["Lamp", "$30.00"], ["Rug", "$20.00"], ["Hinge", "$10.00"]]).replace("</tbody>", "<tr><th>Total</th><td>$60.00</td></tr></tbody>"),
+    target: (n) => ({ by: "cell", value: "Price", within: inTable(n) }),
+    right: "30, 20, 10",
+    descending: true,
+  },
+  {
+    name: "Total in the body",
+    html: (n) => tableOf(n, ["Name", "Price"], [["Lamp", "$30.00"], ["Rug", "$20.00"], ["Hinge", "$10.00"], ["Total", "$60.00"]]),
+    target: (n) => ({ by: "cell", value: "Price", within: inTable(n) }),
+    right: "30, 20, 10",
+    descending: true,
+  },
+  {
+    name: "Heading between groups",
+    html: (n) => tableOf(n, ["Name", "Price"], [["Lamp", "$5.00"], ["Rug", "$9.00"], ["Hinge", "$2.00"], ["Nail", "$4.00"]]).replace("<tr><td>Hinge", '<tr><th colspan="2">Group B</th></tr><tr><td>Hinge'),
+    target: (n) => ({ by: "cell", value: "Price", within: inTable(n) }),
+  },
+  {
+    name: "Unit beside",
+    html: (n) => `<ul aria-label="${n}">${[["100", "year"], ["10", "month"], ["50", "year"]].map(([v, u]) => `<li><span>$${v}</span><span>/${u}</span></li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: "^\\$\\d+$", within: inList(n) }),
+  },
+  {
+    name: "Earlier, then now",
+    html: (n) => `<ul aria-label="${n}">${PAIRS.map(([w, c]) => `<li><span>$${w}</span> <b>Now</b> $${c}</li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }),
+    right: "15, 20, 25",
+  },
+  {
+    name: "Two bare amounts",
+    html: (n) => `<ul aria-label="${n}">${PAIRS.map(([w, c]) => `<li><p>$${w}</p><p>$${c}</p></li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }),
+  },
+  {
+    name: "Was first, loosely",
+    html: (n) => `<ul aria-label="${n}">${PAIRS.map(([w, c]) => `<li><p>Was $${w}</p><p>$${c}</p></li>`).join("")}</ul>`,
+    target: (n) => ({ by: "matching", value: LOOSE_PRICE, within: inList(n) }),
+    right: "15, 20, 25",
+  },
+  { name: "Counting from 11", html: (n) => plain(n, ["11", "12", "13"]), target: (n) => ({ by: "matching", value: "^\\d+$", within: inList(n) }) },
+];
+
+test("of 30 ordinary lists and tables all but the 2 known over-refusals read; of 11 that could mislead, none reads wrongly", async (t) => {
+  const shapes = [...ORDINARY, ...PROBES];
+  const id = (i: number) => `A${i + 1}`;
+  // The page declares its language, as an ordinary one does.
+  const page = `<div lang="en">${shapes.map((s) => s.html(s.name)).join("")}</div>`;
+  const { value } = await withPage(
+    page,
+    shapes.map((s, i) => sequence(id(i), s.descending ? "numbers_descending" : "numbers_ascending")),
+    async (run) => {
+      const outputs: string[] = [];
+      for (const [i, s] of shapes.entries()) outputs.push((await check(run, id(i), { ...s.target(s.name), all: true })).output);
+      return outputs;
+    },
+  );
+  const read = (output: string) => (recorded(output) ? /actual (.*) -> /.exec(output)![1] : undefined);
+  const ordinary = ORDINARY.map((s, i) => ({ s, output: value[i]! }));
+  const probes = PROBES.map((s, i) => ({ s, output: value[ORDINARY.length + i]! }));
+  for (const { s, output } of ordinary) {
+    if (s.reads) assert.equal(read(output), s.reads, `${s.name}: ${output}`);
+    else assert.match(output, s.refused!, s.name);
+  }
+  for (const { s, output } of probes) {
+    const values = read(output);
+    assert.ok(values === undefined || values === s.right, `${s.name} read ${values}: ${output}`);
+  }
+  const refusedOrdinary = ordinary.filter((o) => !recorded(o.output)).map((o) => o.s.name);
+  const readProbes = probes.filter((p) => recorded(p.output)).map((p) => `${p.s.name} (${read(p.output)})`);
+  t.diagnostic(`ordinary: ${ordinary.length - refusedOrdinary.length} of ${ordinary.length} read; refused: ${refusedOrdinary.join("; ")}`);
+  t.diagnostic(`probes: ${probes.length - readProbes.length} of ${probes.length} refused; read rightly: ${readProbes.join("; ") || "none"}; read wrongly: none`);
+  assert.deepEqual(refusedOrdinary, ["Delivery threshold", "Yearly billing"]);
 });

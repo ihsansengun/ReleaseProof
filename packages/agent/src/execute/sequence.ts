@@ -75,9 +75,11 @@ const stems = (text: string) => text.replace(/\p{L}+/gu, (word) => stem(word)).r
 
 /**
  * The number one text gives, as far as the text alone settles it. `at`, where a pattern picked the number out, says
- * where; without it the text must write exactly one number.
+ * where; without it the text must write exactly one number. `own`, where the text is more than the element that
+ * holds the value, says where that element's text is: a word before the number counts as its unit, and words around
+ * it count as the value's own, only within it. Signs before it, and the text after it, count wherever they are.
  */
-export function readOne(text: string, at?: Place): Reading {
+export function readOne(text: string, at?: Place, own?: Place): Reading {
   let start: number;
   let end: number;
   if (at) {
@@ -131,11 +133,12 @@ export function readOne(text: string, at?: Place): Reading {
   // any digits there masked. "$10 per month" and "$100 per year" differ after their numbers, so they are not of
   // one kind; "$10 (save 5%)" and "$12 (save 7%)" are.
   const signsBefore = text.slice(from, start).replace(/\s+/g, "");
-  const wordBefore = signsBefore === "" && from < start ? (/(\p{L}+)$/u.exec(text.slice(0, from))?.[1] ?? "") : "";
+  const ownStart = own ? Math.min(own.start, from) : 0;
+  const wordBefore = signsBefore === "" && from < start ? (/(\p{L}+)$/u.exec(text.slice(ownStart, from))?.[1] ?? "") : "";
   const after = stems(text.slice(end).replace(/\d+/g, "#"));
   const unit = `${stems(signsBefore || wordBefore)}|${after}`;
   const wordLeading = stem(/(\p{L}+)[^\p{L}\p{N}]*$/u.exec(text.slice(0, Math.min(from, numberStart)))?.[1] ?? "");
-  const rest = stems(`${text.slice(0, numberStart)}\u2063${text.slice(end)}`);
+  const rest = stems(`${text.slice(Math.min(ownStart, numberStart), numberStart)}\u2063${text.slice(end)}`);
 
   const parsed = parse(written);
   if (parsed.kind === "none") return parsed;
@@ -198,8 +201,8 @@ function marksOf(language: string | undefined): { decimal: string; group: string
   }
 }
 
-/** One value of a sequence: its text, and where a pattern picked its number out, if one did. */
-export type Written = string | { text: string; at?: Place };
+/** One value of a sequence: its text, where its number is, if that is known, and where its own element's text is. */
+export type Written = string | { text: string; at?: Place; own?: Place };
 
 /**
  * The number each text gives. Refused, with the reason, when any text gives none or several, when the values are
@@ -208,7 +211,7 @@ export type Written = string | { text: string; at?: Place };
  */
 export function readNumbers(written: readonly Written[], language?: string): { values: number[]; settledBy?: "language" } | { refused: string } {
   const texts = written.map((w) => (typeof w === "string" ? w : w.text));
-  const readings = written.map((w) => (typeof w === "string" ? readOne(w) : readOne(w.text, w.at)));
+  const readings = written.map((w) => (typeof w === "string" ? readOne(w) : readOne(w.text, w.at, w.own)));
   const none = readings.findIndex((r) => r.kind === "none");
   if (none >= 0) return { refused: `value ${none + 1} of ${texts.length}, "${clip(texts[none]!)}", ${(readings[none] as { why: string }).why}` };
   const kinds = readings as Exclude<Reading, { kind: "none" }>[];
@@ -261,6 +264,124 @@ export function readNumbers(written: readonly Written[], language?: string): { v
   return { values, ...(settledBy ? { settledBy } : {}) };
 }
 
+/** Where the only number a text writes is, if it writes exactly one. */
+export function onlyNumber(text: string): Place | undefined {
+  const found = [...text.matchAll(NUMBER)];
+  return found.length === 1 ? { start: found[0]!.index, end: found[0]!.index + found[0]![0].length } : undefined;
+}
+
+/**
+ * Words that, on an amount's own line and before it, introduce it as an earlier amount or a saving: "Was $24.00",
+ * "Save $6.00", "List price $30". English only.
+ *
+ * The list only ever relaxes a refusal; it can never make a wrong reading. An item that shows a second amount of the
+ * kind read is refused (`valueInItem`), because which of the two the item states cannot be told. An amount this list
+ * introduces is let through, as not the item's value; any other word, such as an earlier amount introduced in another
+ * language, leaves it a second amount, and the item refused. A value read that the list itself introduces is refused.
+ * So a word missing from the list costs a reading, and no word on it can turn a wrong value into a verdict.
+ */
+export const EARLIER_AMOUNT_WORDS: readonly string[] = ["was", "save", "rrp", "msrp", "list", "regular", "original", "compare", "before", "previously"];
+/** Any of `EARLIER_AMOUNT_WORDS`, as a whole word, in any case. */
+export const EARLIER_AMOUNT = new RegExp(`(?<!\\p{L})(?:${EARLIER_AMOUNT_WORDS.join("|")})(?!\\p{L})`, "iu");
+
+/** What one item shows, line by line, and where the text of the element that holds its value is. */
+export type Shown = { text: string; own: Place };
+
+/** A currency sign written against a number, or across one space; one that leads into the next number is that number's. */
+const CURRENCY_BEFORE = /\p{Sc}[ \u00A0]?$/u;
+const CURRENCY_AFTER = /^[ \u00A0]?\p{Sc}(?![ \u00A0]?\d)/u;
+
+/** How an amount is written: with a currency sign or not, and with how many decimals (one or two, or none). */
+function formOf(text: string, at: Place): { currency: boolean; decimals: number } {
+  const written = text.slice(at.start, at.end);
+  return {
+    currency: CURRENCY_BEFORE.test(text.slice(0, at.start)) || CURRENCY_AFTER.test(text.slice(at.end)),
+    decimals: /[.,](\d{1,2})$/.exec(written)?.[1]?.length ?? 0,
+  };
+}
+
+/**
+ * Whether a character at `i` divides a line into parts that say different things: a middle dot, a bar or a bullet; a
+ * comma followed by a space; a dash with a space on each side, unless numbers stand on both sides of it, as in a
+ * range ("$10 – $20"). A line break always does, and so does the end of a table's cell, which the item's text
+ * writes as one.
+ */
+function separatesAt(text: string, i: number): boolean {
+  const c = text[i]!;
+  if (c === "\n" || c === "\u00B7" || c === "|" || c === "\u2022") return true;
+  if (c === "," && text[i + 1] === " ") return true;
+  if ((c === "\u2014" || c === "\u2013") && text[i - 1] === " " && text[i + 1] === " ") {
+    const before = text.slice(0, i).trimEnd();
+    const after = text.slice(i + 1).trimStart();
+    return !(DIGIT.test(before[before.length - 1] ?? "") && /^[\p{Sc}\d]/u.test(after));
+  }
+  return false;
+}
+
+/** The words that introduce an amount at `at`: back from it to the line's start, a separator or the number before. */
+function introOf(text: string, at: Place, numbers: readonly Place[]): string {
+  let from = at.start;
+  while (from > 0 && !separatesAt(text, from - 1) && !numbers.some((n) => n !== at && n.end === from)) from -= 1;
+  return text.slice(from, at.start);
+}
+
+/** An amount as it is written, with the currency sign beside it: the most a message names of what a page shows. */
+const amountAt = (text: string, at: Place) => {
+  let start = at.start;
+  let end = at.end;
+  if (CURRENCY_BEFORE.test(text.slice(0, start))) start -= /[ \u00A0]$/.test(text.slice(0, start)) ? 2 : 1;
+  if (CURRENCY_AFTER.test(text.slice(end))) end += /^[ \u00A0]/.test(text.slice(end)) ? 2 : 1;
+  return text.slice(start, end);
+};
+
+/**
+ * The value of one item, read from what the item shows (`shown`: its text, or for a table its cell's, line by line),
+ * once the item is known to state one value of the kind read. `number` is where the number read stands in it.
+ *
+ * Refused, with the reason, when the item shows a second amount of the same kind (with a currency sign if the value
+ * has one, or else with as many decimals) that no word of `EARLIER_AMOUNT_WORDS` introduces on its line, or when the
+ * value read is itself so introduced: which amount the item states cannot then be told.
+ *
+ * Otherwise `written` is what the value's number is read from: the part of its line between the separators around it
+ * (`separatesAt`), and so its unit runs from the number to the next separator, whatever element holds it. `raw` is
+ * the number with its unit: the signs, or the one word, before it, and the text after it in that part of the line.
+ */
+export function valueInItem(shown: Shown, number: Place): { written: { text: string; at: Place; own: Place }; raw: string } | { refused: string } {
+  // A line break inside the value's own element does not end its unit.
+  const text = shown.text.slice(0, shown.own.start) + shown.text.slice(shown.own.start, shown.own.end).replace(/\n/g, " ") + shown.text.slice(shown.own.end);
+  const numbers: Place[] = [...text.matchAll(NUMBER)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  const value = numbers.find((n) => n.start <= number.start && n.end >= number.end) ?? number;
+  const form = formOf(text, number);
+  const earlier = EARLIER_AMOUNT.exec(introOf(text, value, numbers));
+  if (earlier) return { refused: `reads an amount its line introduces as an earlier one or a saving ("${earlier[0].toLowerCase()}"), not the amount the item states` };
+  for (const other of numbers) {
+    if (other === value) continue;
+    const kind = formOf(text, other);
+    const same = form.currency ? kind.currency : !kind.currency && kind.decimals === form.decimals;
+    if (!same || EARLIER_AMOUNT.test(introOf(text, other, numbers))) continue;
+    return {
+      refused: `shows a second amount of the kind read, "${clip(amountAt(text, other), 40)}", beside the value read, "${clip(amountAt(text, number), 40)}", and nothing on its line introduces it as an earlier one, so which amount the item states cannot be told`,
+    };
+  }
+  let start = number.start;
+  while (start > 0 && !separatesAt(text, start - 1)) start -= 1;
+  let end = number.end;
+  while (end < text.length && !separatesAt(text, end)) end += 1;
+  while (start < number.start && /\s/.test(text[start]!)) start += 1;
+  while (end > number.end && /\s/.test(text[end - 1]!)) end -= 1;
+  const part = text.slice(start, end);
+  const at = { start: number.start - start, end: number.end - start };
+  const own = { start: Math.max(0, shown.own.start - start), end: Math.min(part.length, Math.max(0, shown.own.end - start)) };
+  // The number with its unit, and nothing else of the item: the signs before it, or else one word of its own element.
+  let from = at.start;
+  while (from > 0 && /[\p{Sc}\s\-\u2212]/u.test(part[from - 1]!)) from -= 1;
+  if (from === at.start || part.slice(from, at.start).trim() === "") {
+    const word = /(\p{L}+)\s*$/u.exec(part.slice(Math.min(own.start, at.start), at.start));
+    from = word ? at.start - word[0].length : at.start;
+  }
+  return { written: { text: part, at, own }, raw: part.slice(from).trim() };
+}
+
 /** The first place where a value breaks the direction, as the 0-based index of the earlier value of the pair. */
 export function firstBreak(values: readonly number[], direction: "ascending" | "descending"): number | undefined {
   for (let i = 0; i + 1 < values.length; i += 1) {
@@ -268,6 +389,27 @@ export function firstBreak(values: readonly number[], direction: "ascending" | "
     if (direction === "ascending" ? step < 0 : step > 0) return i;
   }
   return undefined;
+}
+
+/**
+ * Whether the only value that breaks the direction is the first or the last, and adds up all the others, within what
+ * rounding to the decimals shown allows: a total read as if it were an item. Which end, or undefined.
+ */
+export function totalAtEnd(values: readonly number[], direction: "ascending" | "descending", decimals: number): "first" | "last" | undefined {
+  const n = values.length;
+  if (n < 3) return undefined;
+  const breaks: number[] = [];
+  for (let i = 0; i + 1 < n; i += 1) {
+    const step = values[i + 1]! - values[i]!;
+    if (direction === "ascending" ? step < 0 : step > 0) breaks.push(i);
+  }
+  if (breaks.length !== 1) return undefined;
+  const at = breaks[0] === 0 ? 0 : breaks[0] === n - 2 ? n - 1 : -1;
+  if (at < 0) return undefined;
+  const others = values.reduce((sum, v, i) => (i === at ? sum : sum + v), 0);
+  // Each value shown may be rounded by half a unit of its last decimal; so may their sum.
+  const slack = 0.5 * 10 ** -decimals * (n - 1) + 1e-9;
+  return Math.abs(others - values[at]!) <= slack ? (at === 0 ? "first" : "last") : undefined;
 }
 
 /** A box as the page lays an item out. */

@@ -8,7 +8,7 @@ import { overlaps, type SecretVault } from "../secrets.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
-import { firstBreak, readNumbers, shownOutOfSequence, type Box, type Written } from "./sequence.ts";
+import { EARLIER_AMOUNT, firstBreak, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
 /** Everything one scenario execution accumulates. */
@@ -544,6 +544,12 @@ const LIST_ITEMS = ':scope > li, :scope > [role="listitem"]';
 const TABLE_ROWS = ':scope > tr, :scope > tbody > tr, :scope > [role="row"], :scope > [role="rowgroup"]:not(thead, tfoot) > [role="row"]';
 /** Text drawn struck through: an earlier price, as a page often shows it beside the current one. */
 const STRUCK = "del, s, strike";
+/** A table's rows, however they were found. */
+const ROWS = 'tr, [role="row"]';
+/** A cell of a row, wherever it is. */
+const CELL = 'td, th, [role="cell"], [role="gridcell"], [role="rowheader"], [role="columnheader"]';
+/** Text that is not what an item shows: a list's options, scripts, styles, templates, and what a field holds. */
+const UNREAD = "select, datalist, script, style, template, noscript, textarea";
 const DATA_CELLS = ':scope > td, :scope > [role="cell"], :scope > [role="gridcell"]';
 
 /** Elements that hold what someone enters, the executor included. A sequence is never read from one. */
@@ -569,25 +575,36 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
 
 /**
  * One value from each item of one list, table or section, in the sequence the page shows the items, for a check of
- * the direction of a list of numbers. Nothing is compared here, and nothing is guessed:
+ * the direction of a list of numbers. Nothing is compared here, and nothing is guessed. A reading that could be of
+ * the wrong value or the wrong row is refused, and a refusal records nothing:
  *
  * - The place is established first: "within" must be the one element that holds the items, and not a heading or a
  *   label. Its items are found from its structure (a list's items, a table's rows) or, for another section, from
  *   "items"; never from the values the target looks for, so a value the target fails to find is not left out.
  * - The number of items must stay the same for a moment, and lie between SEQUENCE_LEAST and SEQUENCE_LIMIT.
+ * - A table's head and foot are not its items, however its rows were found, and nor are heading rows before its
+ *   first row of values. A heading row after that is refused.
+ * - Every item read is built like the first one: the same kind of element, the same cells (heading or data, and how
+ *   many columns each spans), in the same group of rows, with its value in an element at the same place. An item
+ *   built otherwise may be a total, a heading or an item of another kind, and is refused.
  * - In each item exactly one element holds the value: the smallest one whose whole text the target matches, or the
- *   item's cell in the named column. None, or more than one, is refused, naming the item. Every run of text in the
- *   item counts too: a second run the target matches, even bare text beside an element, is a second value.
+ *   item's cell in the named column. None, or more than one, is refused, naming the item; an element whose own text
+ *   introduces its amount as an earlier one or a saving (`EARLIER_AMOUNT`) is not one of them where another is.
  * - A value in a form control, written partly raised or lowered (as cents often are), or struck through (an earlier
  *   price), is refused.
+ * - What the item shows (for a table, the value's cell) is read as a person sees it, line by line, and must state
+ *   one value of the kind read: a second amount of that kind beside it is refused (`valueInItem`). The unit of the
+ *   value runs from its number to the next separator on its line, whatever element holds it.
  * - The values must hold still: two readings a moment apart must agree, or nothing is read.
  * - The items must be laid out in the sequence the page holds them in: a list drawn reversed, or in columns, shows
  *   another sequence than its text, and which one a person reads cannot be told.
+ *
+ * What is returned of each item is its value and its unit (`raws`), and nothing else it shows.
  */
 async function readSequence(
   session: Session,
   target: z.infer<typeof PageTarget>,
-): Promise<{ written: Written[]; texts: string[]; items: Locator; picks: number[]; container: Locator; scope: string; language?: string }> {
+): Promise<{ written: Written[]; raws: string[]; items: Locator; picks: number[]; container: Locator; scope: string; language?: string }> {
   if (target.count) throw new FormError('"count" and "all" cannot be combined: a sequence reads the values themselves.');
   if (target.read === "name") throw new FormError('A sequence is read from the visible text of each item; read "name" is not available with "all".');
   if (target.by !== "matching" && target.by !== "text" && target.by !== "cell") {
@@ -691,12 +708,37 @@ async function readSequence(
         width = names.length;
       }
       const re = a.match ? new RegExp(a.match.source, a.match.flags) : null;
-      const out: ({ skip: "header" | "unseen" } | { error: string } | { text: string; box: { top: number; left: number; bottom: number; right: number } })[] = [];
+      const earlier = new RegExp(a.earlier, "iu");
+      // The groups of rows the rows read lie in, in the sequence they are met.
+      const groups: Element[] = [];
+      let valuesMet = false;
+      const out: (
+        | { skip: "header" | "unseen" }
+        | { error: string }
+        | {
+            text: string;
+            start: number;
+            end: number;
+            box: { top: number; left: number; bottom: number; right: number };
+            built: { item: string; cells: string; group: number; holder: string };
+          }
+      )[] = [];
       for (const item of els) {
         const rect = item.getBoundingClientRect();
-        if (a.rows && !item.querySelector(a.dataCells)) {
-          out.push({ skip: "header" });
-          continue;
+        const row = item.matches(a.rows);
+        if (row) {
+          // A table's head and foot are not its items, however the rows were found; nor are heading rows before its
+          // first row of values. A heading row after that lies inside the table: a heading of a group, or a total.
+          const holder = item.parentElement;
+          if (holder && (holder.tagName === "THEAD" || holder.tagName === "TFOOT")) {
+            out.push({ skip: "header" });
+            continue;
+          }
+          if (!item.querySelector(a.dataCells)) {
+            out.push(valuesMet ? { error: "is a row of headings after the first row of values (a heading inside the table, or a total), so the rows are not all of one kind" } : { skip: "header" });
+            continue;
+          }
+          valuesMet = true;
         }
         if (rect.width <= 1 || rect.height <= 1 || rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) {
           out.push({ skip: "unseen" });
@@ -723,25 +765,16 @@ async function readSequence(
             re.lastIndex = 0;
             if (text !== "" && re.test(text)) hits.push(el);
           }
-          const smallest = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
-          // Every run of text the item shows counts as well: bare text beside an element is a value as much as the
-          // element is, and two runs the target matches are two values.
-          const runs: { text: string; holder: Element }[] = [];
-          const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            const holder = node.parentElement;
-            const text = (node.nodeValue ?? "").replace(/[ \t\r\n]+/g, " ").trim();
-            if (!holder || text === "" || getComputedStyle(holder).visibility !== "visible") continue;
-            const range = document.createRange();
-            range.selectNodeContents(node);
-            const box = range.getBoundingClientRect();
-            if (box.width <= 1 || box.height <= 1 || box.right + window.scrollX <= 0 || box.bottom + window.scrollY <= 0) continue;
-            re.lastIndex = 0;
-            if (re.test(text)) runs.push({ text, holder });
-          }
-          if (runs.length > 1 || (runs.length === 1 && smallest.length === 1 && !smallest[0]!.contains(runs[0]!.holder))) {
-            out.push({ error: `holds ${runs.length} texts the target matches (${runs.slice(0, 3).map((r) => JSON.stringify(r.text.slice(0, 40))).join(", ")})` });
-            continue;
+          let smallest = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
+          // An element whose own text introduces its amount as an earlier one or a saving ("Was $24.00") is not the
+          // item's value where another element is.
+          if (smallest.length > 1) {
+            const current = smallest.filter((el) => {
+              const text = (el as HTMLElement).innerText;
+              const digit = text.search(/\d/);
+              return !earlier.test(digit < 0 ? text : text.slice(0, digit));
+            });
+            if (current.length > 0) smallest = current;
           }
           if (smallest.length !== 1) {
             out.push({
@@ -787,25 +820,110 @@ async function readSequence(
           out.push({ error: "shows its value struck through, as an earlier price is, so which amount the item states cannot be told" });
           continue;
         }
-        out.push({ text: value.innerText, box: { top: rect.top + window.scrollY, left: rect.left + window.scrollX, bottom: rect.bottom + window.scrollY, right: rect.right + window.scrollX } });
+        // What the item shows (for a table, the value's cell) as a person reads it: the text a person sees, a line
+        // break wherever the text goes on to another line or into another cell, and where the value's element starts
+        // and ends in it. Text nodes split apart, comments between them, hidden text and text moved off the page read
+        // as a person sees them.
+        const scope = column >= 0 ? value : item;
+        let text = "";
+        let start = -1;
+        let end = -1;
+        let last: DOMRect | undefined;
+        let lastCell: Element | null | undefined;
+        const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const breaks = node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === "BR";
+          if (node.nodeType === Node.ELEMENT_NODE && !breaks) continue;
+          const holder = breaks ? null : node.parentElement;
+          let lineEnds = breaks;
+          let boxes: DOMRect[] = [];
+          if (!breaks) {
+            const data = node.nodeValue ?? "";
+            if (!holder || holder.closest(a.unread)) continue;
+            if (data.trim() === "") {
+              if (text !== "" && !text.endsWith(" ") && !text.endsWith("\n")) text += " ";
+              continue;
+            }
+            if (getComputedStyle(holder).visibility !== "visible") continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            boxes = Array.from(range.getClientRects()).filter((b) => b.width > 1 && b.height > 1 && b.right + window.scrollX > 0 && b.bottom + window.scrollY > 0);
+            if (boxes.length === 0) continue;
+            const first = boxes[0]!;
+            if (last && Math.min(last.bottom, first.bottom) - Math.max(last.top, first.top) <= 0.5 * Math.min(last.height, first.height)) lineEnds = true;
+            const cell = holder.closest(a.cell);
+            const inCell = cell && cell !== scope && scope.contains(cell) ? cell : null;
+            if (lastCell !== undefined && inCell !== lastCell) lineEnds = true;
+            lastCell = inCell;
+          }
+          if (lineEnds && text !== "" && !text.endsWith("\n")) {
+            if (text.endsWith(" ")) {
+              text = text.slice(0, -1);
+              if (end > text.length) end = text.length;
+            }
+            text += "\n";
+          }
+          if (breaks) {
+            last = undefined;
+            continue;
+          }
+          last = boxes[boxes.length - 1];
+          let chunk = (node.nodeValue ?? "").replace(/[ \t\r\n\f]+/g, " ");
+          if (text === "" || text.endsWith(" ") || text.endsWith("\n")) chunk = chunk.replace(/^ /, "");
+          const at = text.length;
+          text += chunk;
+          if (value.contains(node)) {
+            if (start < 0) start = at;
+            end = text.length;
+          }
+        }
+        if (text.endsWith(" ")) {
+          text = text.slice(0, -1);
+          if (end > text.length) end = text.length;
+        }
+        if (start < 0) start = end = text.length;
+        // How the item is built: what it is, its cells, the group of rows it lies in, and where its value's element is.
+        let cells = "";
+        let group = -1;
+        if (row) {
+          cells = Array.from(item.querySelectorAll(a.cells))
+            .map((c) => `${c.getAttribute("role") || c.tagName.toLowerCase()}${Number(c.getAttribute("colspan") ?? 1) > 1 ? ` across ${c.getAttribute("colspan")} columns` : ""}`)
+            .join(", ");
+          if (item.parentElement) {
+            group = groups.indexOf(item.parentElement);
+            if (group < 0) group = groups.push(item.parentElement) - 1;
+          }
+        }
+        const path: string[] = [];
+        for (let el: Element | null = value; el && el !== item; el = el.parentElement) path.unshift(`${el.tagName.toLowerCase()}${el.getAttribute("role") ? ` (role ${el.getAttribute("role")})` : ""}`);
+        out.push({
+          text,
+          start,
+          end,
+          box: { top: rect.top + window.scrollY, left: rect.left + window.scrollX, bottom: rect.bottom + window.scrollY, right: rect.right + window.scrollX },
+          built: { item: `${item.tagName.toLowerCase()}${item.getAttribute("role") ? ` with the role ${item.getAttribute("role")}` : ""}`, cells, group, holder: path.join(" > ") },
+        });
       }
       return { out };
     },
     {
       match,
       column: target.by === "cell" ? target.value : undefined,
-      rows: shape === "table" && !target.items,
+      rows: ROWS,
+      cell: CELL,
       table: TABLE,
       cells: CELLS,
       dataCells: DATA_CELLS,
       controls: FORM_CONTROLS,
       struck: STRUCK,
+      earlier: EARLIER_AMOUNT.source,
+      unread: UNREAD,
     },
   );
   // What was read must hold still: a list redrawn in another sequence, with as many items as before, is read once
   // it has settled, and not at all if it keeps changing. Positions on the page may shift; what is read may not.
   const readOf = (read: Awaited<ReturnType<typeof readItems>>) =>
-    JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? entry.text : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
+    JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? [entry.text, entry.start, entry.end, entry.built] : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
   const valuesDeadline = Date.now() + LOCATE_TIMEOUT_MS;
   let found = await readItems();
   for (;;) {
@@ -822,10 +940,11 @@ async function readSequence(
   if (found.out.length !== count || (await items.count()) !== count) throw new Error(`Not read: the ${named} in ${describeRef(target.within)} changed while they were read. Nothing was read.`);
 
   const written: Written[] = [];
-  const texts: string[] = [];
+  const raws: string[] = [];
   const picks: number[] = [];
   const boxes: Box[] = [];
   let unseen = 0;
+  let first: (typeof found.out)[number] | undefined;
   for (const [index, entry] of found.out.entries()) {
     if ("skip" in entry) {
       if (entry.skip === "unseen") unseen += 1;
@@ -833,24 +952,52 @@ async function readSequence(
     }
     const position = picks.length + 1;
     if ("error" in entry) throw new Error(`Not read: item ${position} of ${describeRef(target.within)} ${entry.error}. An item whose value cannot be read is not left out. Nothing was read.`);
-    // Only ASCII spacing is collapsed: narrow spaces may group digits.
-    const text = entry.text.replace(/[ \t\r\n]+/g, " ").trim();
+    // Every item read is built like the first: a total, a heading or an item of another kind is not one of its values.
+    if (first === undefined || !("built" in first)) first = entry;
+    else {
+      const unlike = builtUnlike(first.built, entry.built);
+      if (unlike) {
+        throw new Error(
+          `Not read: item ${position} of ${describeRef(target.within)} is not built like item 1: ${unlike}. It may be a total, a heading or an item of another kind, so it is not read as one of the values. Nothing was read.`,
+        );
+      }
+    }
+    // The value's own text; a line break inside its element does not part it.
+    const own = entry.text.slice(entry.start, entry.end).replace(/\n/g, " ");
+    let number: Place | undefined;
     if (pattern) {
-      const fits = [...text.matchAll(pattern)].filter((m) => m[1] !== undefined);
+      const fits = [...own.matchAll(pattern)].filter((m) => m[1] !== undefined);
       if (fits.length !== 1) {
         throw new Error(
-          `Not read: the pattern ${clip(target.pattern!, 80)} fits ${fits.length === 0 ? "nowhere" : `${fits.length} places`} in item ${position}, "${clip(text, 80)}". It must pick out exactly one number in every item. Nothing was read.`,
+          `Not read: the pattern ${clip(target.pattern!, 80)} fits ${fits.length === 0 ? "nowhere" : `${fits.length} places`} in item ${position}, "${redact(clip(own, 80))}". It must pick out exactly one number in every item. Nothing was read.`,
         );
       }
       // Spaces the capture takes around the number are not part of it.
-      let [start, end] = fits[0]!.indices![1]!;
-      while (start < end && /\s/.test(text[start]!)) start += 1;
-      while (end > start && /\s/.test(text[end - 1]!)) end -= 1;
-      written.push({ text, at: { start, end } });
+      let [from, to] = fits[0]!.indices![1]!;
+      while (from < to && /\s/.test(own[from]!)) from += 1;
+      while (to > from && /\s/.test(own[to - 1]!)) to -= 1;
+      number = { start: entry.start + from, end: entry.start + to };
     } else {
-      written.push(text);
+      // The one number of the value's text; or, where it writes more, the one number of the one place the target's
+      // regular expression fits in it ("$18.00" of "$18.00 · 2 left"), as a pattern's capture would pick it.
+      let only = onlyNumber(own);
+      if (!only && target.by === "matching") {
+        const fits = [...own.matchAll(new RegExp(target.value, "g"))].filter((m) => m[0] !== "");
+        const inside = fits.length === 1 ? onlyNumber(fits[0]![0]) : undefined;
+        if (inside) only = { start: fits[0]!.index + inside.start, end: fits[0]!.index + inside.end };
+      }
+      if (only) number = { start: entry.start + only.start, end: entry.start + only.end };
     }
-    texts.push(text);
+    if (number) {
+      const placed = valueInItem({ text: entry.text, own: { start: entry.start, end: entry.end } }, number);
+      if ("refused" in placed) throw new Error(`Not read: item ${position} of ${describeRef(target.within)} ${placed.refused}. Nothing was read.`);
+      written.push(placed.written);
+      raws.push(placed.raw);
+    } else {
+      // No number in the value's text, or several and no pattern to pick one: the reading of the numbers refuses it, and says which.
+      written.push(own.trim());
+      raws.push(own.trim());
+    }
     picks.push(index);
     boxes.push(entry.box);
   }
@@ -867,7 +1014,16 @@ async function readSequence(
   }
   let scope = `within ${describeRef(target.within)}, one value from each of its ${picks.length} ${named}`;
   if (unseen > 0) scope += `; ${unseen} more in the page but not shown, and not read`;
-  return { written, texts, items, picks, container, scope, ...(place.language ? { language: place.language } : {}) };
+  return { written, raws, items, picks, container, scope, ...(place.language ? { language: place.language } : {}) };
+}
+
+/** How one item read is built otherwise than the first, in words, or undefined when it is built alike. */
+function builtUnlike(first: { item: string; cells: string; group: number; holder: string }, other: { item: string; cells: string; group: number; holder: string }): string | undefined {
+  if (other.item !== first.item) return `it is a ${other.item} where item 1 is a ${first.item}`;
+  if (other.cells !== first.cells) return `its cells are ${other.cells || "none"} where item 1's are ${first.cells || "none"}`;
+  if (other.group !== first.group) return "it lies in another group of rows than item 1";
+  if (other.holder !== first.holder) return `its value is held by ${other.holder || "the item itself"} where item 1's is held by ${first.holder || "the item itself"}`;
+  return undefined;
 }
 
 const CELLS = ':scope > td, :scope > th, :scope > [role="cell"], :scope > [role="gridcell"], :scope > [role="rowheader"], :scope > [role="columnheader"]';
@@ -1241,8 +1397,6 @@ function sameReading(s: Session, names: string[], where: string, raw: string, si
 
 /** Why a comparison of two empty readings is not compared: the words the verdict gives after the assertion's id. */
 export const EMPTY_READINGS = "would compare two empty readings, which is not evidence of the behaviour";
-/** Why a sequence whose values are all the same is not compared. */
-export const SAME_EVERYWHERE = "read the same value in every item, which is not evidence of the direction";
 
 /**
  * Refuses an assertion as not evidence of the behaviour, for good: the reason is kept for the verdict, and the
@@ -1386,14 +1540,16 @@ function noteStep(session: Session, tool: string, input: unknown): void {
  */
 function scrubbed<T>(vault: SecretVault, value: T): T {
   if (typeof value === "string") return vault.scrub(value) as T;
-  // A secret made of digits, read as a number, leaves as its placeholder and not as the number.
-  if (typeof value === "number" && vault.scrub(String(value)) !== String(value)) return vault.scrub(String(value)) as T;
+  // A number stays a number: a check that reads a secret as one records nothing (`isSecretNumber`).
   if (Array.isArray(value)) return value.map((item) => scrubbed(vault, item)) as T;
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).map(([k, v]) => [k, scrubbed(vault, v)])) as T;
   }
   return value;
 }
+
+/** Whether a number, as written, is a value the vault keeps as a secret: such a number is never recorded. */
+const isSecretNumber = (vault: SecretVault, value: number) => /^\{\{secret:[^}]+\}\}$/.test(vault.scrub(String(value)));
 
 /** Assembles the record behind one comparison from what the session holds. Secrets are scrubbed. */
 async function gatherEvidence(
@@ -1583,6 +1739,13 @@ const CHOICE_WORDS =
   /\b(?:sort(?:ed|ing)?|filter(?:ed|s)?|categor(?:y|ies)|departments?|sizes?|colou?rs?|flavou?rs?|quantity|qty|per page|show|view|display|brand|style|material|rating|price)\b/i;
 /** Words that make a list one for how results are sorted: what is chosen there is a way to sort, never a person. */
 const SORT_WORDS = /\bsort(?:ed|ing)?\b/i;
+/**
+ * What an option of a list for sorting says: a way to sort. A list most of whose options say so is one for sorting,
+ * whatever its label (one labelled with a word for a sequence that is not "sort"), and only an option that says so
+ * itself is shown when it is chosen there.
+ */
+const SORT_WAYS =
+  /\b(?:newest|oldest|latest|earliest|most recent|relevan(?:ce|t)|ascending|descending|low(?:est)? to high(?:est)?|high(?:est)? to low(?:est)?|a\s*[-\u2013]\s*z|z\s*[-\u2013]\s*a|cheapest|best[- ]?sell(?:ing|ers?)|(?:most )?popular(?:ity)?|alphabetical(?:ly)?|price|rating|featured|recommended)\b/i;
 const QUANTITY_WORDS = /\b(?:quantity|qty)\b/i;
 
 /**
@@ -1604,6 +1767,14 @@ function looksPrivate(value: string): boolean {
     /[\r\n]/.test(value) ||
     redact(value) !== value
   );
+}
+
+/** Whether one of the texts puts the value in quotation marks, as it is (in any case). */
+function quotedIn(value: string, texts: readonly string[]): boolean {
+  const wanted = value.replace(/\s+/g, " ").trim();
+  if (wanted === "") return false;
+  const pattern = new RegExp(`["\u201C\u201D'\u2018\u2019\u00AB\u00BB]\\s*${wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*["\u201C\u201D'\u2018\u2019\u00AB\u00BB]`, "iu");
+  return texts.some((text) => pattern.test(text.replace(/\s+/g, " ")));
 }
 
 /** Whether the approved text, or the scenario's own words, state a value verbatim (as whole words, in any case). */
@@ -1678,6 +1849,7 @@ async function mayShow(s: Session, field: Locator, value: string): Promise<boole
         hints: [...read[1]!, ...read[2]!].join(" "),
         attributes: `${el.getAttribute("name") ?? ""} ${el.id}`,
         search: type === "search" || el.getAttribute("role") === "searchbox" || landmark !== null,
+        options: el.tagName === "SELECT" ? Array.from((el as HTMLSelectElement).options).map((o) => (o.textContent ?? "").replace(/\s+/g, " ").trim()).filter((o) => o !== "") : [],
       };
     })
     .catch(() => undefined);
@@ -1687,17 +1859,22 @@ async function mayShow(s: Session, field: Locator, value: string): Promise<boole
   if (about.autocomplete.split(/\s+/).some((token) => token !== "" && token !== "on" && token !== "off")) return false;
   const everything = `${about.naming} ${about.hints} ${about.attributes}`;
   if (PRIVATE_WORDS.test(everything)) return false;
-  // The owner has seen what the approved text states.
-  if (statedIn(value, s.approvedText ?? [])) return true;
-  if (s.credentialed) return false;
   const words = everything.toLowerCase().match(/\p{L}+/gu) ?? [];
-  if (words.some((w) => PEOPLE_WORDS.has(w))) return false;
-  // A list for sorting holds ways to sort; elsewhere a noun for someone who does something names people.
-  const sorting = about.tag === "select" && SORT_WORDS.test(about.naming);
-  if (!sorting && words.some((w) => !THINGS.has(w) && AGENT_NOUN.test(w))) return false;
+  // A list for sorting holds ways to sort: by its label, or by its options when most of them are, and then only a way
+  // to sort chosen there counts. Elsewhere a noun for someone who does something names people.
+  const sorting =
+    about.tag === "select" &&
+    (SORT_WORDS.test(about.naming) || (about.options.length >= 2 && about.options.filter((o) => SORT_WAYS.test(o)).length * 2 >= about.options.length && SORT_WAYS.test(value)));
+  const people = words.some((w) => PEOPLE_WORDS.has(w)) || (!sorting && words.some((w) => !THINGS.has(w) && AGENT_NOUN.test(w)));
+  // The owner has seen what the approved text states. Signed in, or in a field about people, a single word the text
+  // happens to use ("price", "will") is not enough: the text must put the value in quotation marks, or the value must
+  // be more than one word.
+  const approved = s.approvedText ?? [];
+  if (statedIn(value, approved) && ((!s.credentialed && !people) || quotedIn(value, approved) || (value.trim().match(/\p{L}+/gu) ?? []).length > 1)) return true;
+  if (s.credentialed || people) return false;
   const typed = about.tag === "input" && (about.type === "" || about.type === "text" || about.type === "search");
   if ((typed || about.role === "searchbox" || about.role === "combobox") && about.tag !== "select" && (about.search || SEARCH_WORDS.test(about.naming))) return true;
-  if (about.tag === "select" && CHOICE_WORDS.test(about.naming)) return true;
+  if (about.tag === "select" && (CHOICE_WORDS.test(about.naming) || sorting)) return true;
   const number = about.tag === "input" && (about.type === "number" || about.type === "" || about.type === "text");
   if ((number || about.role === "spinbutton") && QUANTITY_WORDS.test(about.naming) && /^\d{1,4}$/.test(value.trim())) return true;
   return false;
@@ -1928,30 +2105,38 @@ const handlers: Handlers = {
           `Assertion ${assertionId} was not compared: ${numbers.refused}. A value that cannot be read as one number of the same kind as the others is not guessed. No result was recorded.`,
         );
       }
-      if (new Set(numbers.values).size < 2) {
-        refuseUninformative(
-          s,
-          assertionId,
-          SAME_EVERYWHERE,
-          `Assertion ${assertionId} was not compared: every value read was the same (${numbers.values[0]}), which is not evidence of the direction: the list would read as sorted either way. No result was recorded, and this assertion is not compared again in this scenario.`,
+      const counted = numbers.values;
+      // Not final: another reading, of the value the requirement is about, may be compared.
+      if (new Set(counted).size < 2) {
+        throw new Error(
+          `Assertion ${assertionId} was not compared: every value read was the same (${counted[0]}), which is not evidence of the direction: the list would read as sorted either way. No result was recorded.`,
         );
       }
-      // 1, 2, 3 … (or 0, 1, 2 …), up or down in steps of one: the items' numbers, as a column headed "#" gives
-      // them. That runs one way whatever the values beside it do, so it is not a reading of them.
-      const counted = numbers.values;
+      // 11, 12, 13 … up or down in steps of one, from wherever they start: the items' numbers, as a column headed "#"
+      // gives them on any page of a list. That runs one way whatever the values beside it do, so it is not a reading
+      // of them. A list of sizes or years that happens to count by one is refused as well; the refusal is not final.
       const step = counted[1]! - counted[0]!;
-      const fromOne = [counted[0]!, counted[counted.length - 1]!].some((end) => end === 0 || end === 1);
-      if (fromOne && Math.abs(step) === 1 && counted.every((v, i) => i === 0 || v - counted[i - 1]! === step)) {
+      if (Math.abs(step) === 1 && counted.every((v, i) => i === 0 || v - counted[i - 1]! === step)) {
         throw new Error(
           `Assertion ${assertionId} was not compared: the values read run ${counted.slice(0, 6).join(", ")}${counted.length > 6 ? ", …" : ""} in steps of one, which numbers the items rather than giving a value of each: such a column runs one way whatever the list holds. Point the check at the value the requirement is about. No result was recorded.`,
         );
       }
-      const values = read.texts.map((raw, i) => ({ raw: clip(raw, 80), value: numbers.values[i]! }));
+      // The one value out of the direction is the first or the last, and adds up the others: a total, not an item.
+      const decimals = Math.max(0, ...read.raws.map((r) => /\d[.,](\d{1,2})(?!\d)/.exec(r)?.[1]?.length ?? 0));
+      const total = totalAtEnd(counted, direction, decimals);
+      if (total !== undefined) {
+        const at = total === "first" ? 0 : counted.length - 1;
+        throw new Error(
+          `Assertion ${assertionId} was not compared: the only value out of the direction, the ${total} (${counted[at]}), is the sum of the others, as a total is, and a total is not one of the list's items. Point the check at the items alone. No result was recorded.`,
+        );
+      }
+      // Each value as the item shows it: its number and its unit, and nothing else of the item.
+      const values = read.raws.map((raw, i) => ({ raw: redact(clip(raw, 40)), value: counted[i]! }));
       const broken = firstBreak(numbers.values, direction);
       expected = direction;
       pass = broken === undefined;
       actual = `${numbers.values.slice(0, 40).join(", ")}${values.length > 40 ? `, … (${values.length} values in all)` : ""}`;
-      raw = read.texts.join(" | ");
+      raw = values.map((v) => v.raw).join(" | ");
       matched = values.length;
       scope = `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`;
       // The picture marks where the direction breaks, or else the place the values were read in.
@@ -2082,6 +2267,11 @@ const handlers: Handlers = {
     // Whether an element is there is not a reading of what it holds; a sequence was checked for the executor's own text as it was read.
     await requireEvidence(s, `Assertion ${assertionId} was not compared`, target, locator, assertion.kind !== "present" && assertion.kind !== "absent" && sequence === undefined);
     const evidence = await gatherEvidence(s, assertion, target, { locator, raw, matched, scope, ...counted, ...(sequence ? { sequence } : {}) });
+    // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
+    const recordedNumbers = [expected, actual, readAs, ...(sequence?.values.map((v) => v.value) ?? []), ...evidence.before.map((b) => b.value)];
+    if (recordedNumbers.some((n) => typeof n === "number" && isSecretNumber(s.vault, n))) {
+      throw new Error(`Assertion ${assertionId} was not compared: a value read is a secret the run holds, and a secret is never recorded, not even as a number. No result was recorded.`);
+    }
     // A run that collects takes its own covered pictures after every step, and does not take this one.
     const shot = capturing(s) ? undefined : await keepPicture(s, `check-${assertionId}`, locator);
     // A secret read as a value, or expected as one, leaves as its placeholder, as everywhere else.

@@ -1,5 +1,5 @@
 import { hostEnv } from "../hostenv.ts";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Request } from "playwright";
 import type { Driver } from "../drivers/driver.ts";
@@ -15,7 +15,7 @@ import { typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
-import { ALL_TOOLS, noteResponse, suppliedOf, testDataOf, type Session } from "./tools.ts";
+import { ALL_TOOLS, forgetShown, noteResponse, suppliedOf, testDataOf, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
@@ -306,9 +306,13 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   }
   // What the scenario's test data says in the open (a test account's name, its user name): never shown when entered.
   session.testData = testDataOf(fixtures);
-  // Test data that holds a secret gives the browser a credential (an account's password, an identity to sign up
-  // with): from the first step on, nothing typed or chosen is shown (`Session.credentialed`).
-  if (JSON.stringify(fixtures).includes("{{secret:")) session.credentialed = true;
+  // Any account the scenario is given signs the browser in, whatever its credential's fields are called (a PIN, a
+  // one-time code, a sign-in link): one the application ships with, a fixture of a kind the manifest marks as an
+  // account, or a made-up identity to sign up with. So does test data that holds a secret. From the first step on,
+  // nothing typed or chosen is shown (`Session.credentialed`). A page that signs the browser in by itself, with no
+  // account given (a one-click demo sign-in), is not detected.
+  const signsIn = Object.values(scenario.fixtures).some((type) => manifest.accounts[type] !== undefined || manifest.fixtures[type]?.account === true || isNewAccount(type, manifest.testAccounts));
+  if (signsIn || JSON.stringify(fixtures).includes("{{secret:")) session.credentialed = true;
   return { session, browser, manifest, fixtures, sha, expectedSha: options.expectedSha, commitEstablished, serverDate, startedAt };
 }
 
@@ -359,6 +363,31 @@ export async function closeSession(
   await writeFile(path.join(session.outDir, "result.json"), JSON.stringify(result, null, 2));
   await writeFile(path.join(session.outDir, "report.md"), renderReport(session.scenario, result));
   return result;
+}
+
+/**
+ * Takes the shown mark off every step of a run that entered a value hidden somewhere in the run, in the results held
+ * (`forgetShown`) and in each scenario's result.json as written. A scenario's file is written when it ends, before a
+ * later scenario may hide one of its values: once the run is over, no file of it shows what its report hides. `dirs`
+ * says where each result's files are.
+ */
+export async function forgetShownInRun(results: readonly { steps: Step[] }[], dirs: readonly (string | undefined)[], hidden: readonly string[]): Promise<void> {
+  if (hidden.length === 0) return;
+  for (const [i, result] of results.entries()) {
+    forgetShown(result.steps, hidden);
+    const dir = dirs[i];
+    if (!dir) continue;
+    const file = path.join(dir, "result.json");
+    let written: { steps?: Step[] };
+    try {
+      written = JSON.parse(await readFile(file, "utf8")) as { steps?: Step[] };
+    } catch {
+      continue;
+    }
+    const before = JSON.stringify(written.steps ?? []);
+    forgetShown(written.steps ?? [], hidden);
+    if (JSON.stringify(written.steps ?? []) !== before) await writeFile(file, JSON.stringify(written, null, 2));
+  }
 }
 
 /** A scenario whose application never came up: blocked, with nothing executed. */

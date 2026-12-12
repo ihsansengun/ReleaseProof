@@ -7,8 +7,7 @@ import { analyse } from "./analyse.ts";
 import type { Budget } from "./budget.ts";
 import { discover } from "./discover.ts";
 import type { Driver } from "./drivers/driver.ts";
-import { approvedTextOf, manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
-import { forgetShown } from "./execute/tools.ts";
+import { approvedTextOf, forgetShownInRun, manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
@@ -258,8 +257,10 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     ticketHash: ticketHash(options.ticket),
   };
   const finish = async (stopped?: string) => {
-    // A value one scenario showed and a later one entered hidden is hidden in the whole report.
-    forgetShown([...report.results, ...(report.escalations ?? []).flatMap((e) => (e.other ? [e.other] : []))].flatMap((r) => r.steps), hidden);
+    // A value one scenario showed and a later one entered hidden is hidden in the whole report, and in each
+    // scenario's own result.json.
+    const ran = [...report.results, ...(report.escalations ?? []).flatMap((e) => (e.other ? [e.other] : []))];
+    await forgetShownInRun(ran, ran.map((r) => r.evidence?.dir), hidden);
     const written = await writeRun(outDir, { ...report, stopped, usage: budget.summary() });
     live?.emit({ kind: "ended", ...(stopped === undefined ? {} : { stopped }) });
     return written;
@@ -478,7 +479,7 @@ export async function retestRun(options: {
     }),
   );
   rows.sort((a, b) => a.scenarioId.localeCompare(b.scenarioId, undefined, { numeric: true }));
-  forgetShown(results.flatMap((r) => r.steps), hidden);
+  await forgetShownInRun(results, results.map((r) => r.evidence?.dir), hidden);
 
   const over = budget.exceeded();
   return writeRun(outDir, {
