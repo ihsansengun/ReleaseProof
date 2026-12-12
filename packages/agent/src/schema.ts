@@ -31,6 +31,12 @@ export const AssertionKind = z.enum([
   "text_contains",
   "present",
   "absent",
+  /**
+   * The numbers shown by a set of repeated elements, read in the page's document sequence, each no smaller (ascending)
+   * or no larger (descending) than the one before. No expected value: the direction is the expectation.
+   */
+  "numbers_ascending",
+  "numbers_descending",
 ]);
 
 /** One value the executor records at one moment of a scenario, for use in formulas. */
@@ -325,9 +331,11 @@ export type Manifest = z.infer<typeof Manifest>;
  * done. "not-found": the page had no element, or more than one, that fits what the executor named, so nothing was
  * done. "timeout": the browser waited for the page and its time ran out. "browser": the browser could not do it on
  * the page. "refused": the engine declined the step, or found nothing it could record, by one of its own rules.
- * "internal": a fault of the engine itself. None of them is a finding about the application.
+ * "internal": a fault of the engine itself. "not-informative": the comparison would rest on two empty readings (a count
+ * of 0 compared with an expected value made only of counts that read 0), which says nothing about the behaviour under
+ * test, so nothing was recorded. None of them is a finding about the application.
  */
-export const StepFailure = z.enum(["form", "not-found", "timeout", "browser", "refused", "internal"]);
+export const StepFailure = z.enum(["form", "not-found", "timeout", "browser", "refused", "internal", "not-informative"]);
 export type StepFailure = z.infer<typeof StepFailure>;
 
 export const Step = z.object({
@@ -339,8 +347,18 @@ export const Step = z.object({
   rationale: z.string().optional(),
   /** For a step that did not work: what kind of failure it met. */
   failure: StepFailure.optional(),
+  /**
+   * Set by code on a fill or select step that worked, when the value it entered may be shown to people: it came from
+   * no secret or test account, the field is not one for personal details or credentials, and the value does not look
+   * like either. Absent means the value is hidden, which is the default.
+   */
+  shown: z.literal(true).optional(),
 });
 export type Step = z.infer<typeof Step>;
+
+/** One value of a sequence as it was read, and the number taken from it. */
+export const SequenceValue = z.object({ raw: z.string(), value: z.number() });
+export type SequenceValue = z.infer<typeof SequenceValue>;
 
 /**
  * What stands behind one comparison, assembled by code at the moment it was
@@ -380,8 +398,24 @@ export const Evidence = z.object({
   }),
   /** The text as read, before a pattern or a unit conversion. */
   raw: z.string().optional(),
+  /**
+   * For numbers_ascending and numbers_descending: the values read, in the page's document sequence, and the first
+   * pair that breaks the direction, if one does. `read`: how many values were read; `values` keeps the first
+   * SEQUENCE_KEPT of them. `position` is the 1-based place of the earlier value of the pair.
+   */
+  sequence: z
+    .object({
+      direction: z.enum(["ascending", "descending"]),
+      read: z.number(),
+      values: z.array(SequenceValue),
+      firstOutOfSequence: z.object({ position: z.number(), before: SequenceValue, after: SequenceValue }).optional(),
+    })
+    .optional(),
 });
 export type Evidence = z.infer<typeof Evidence>;
+
+/** How many values of a sequence its evidence keeps. */
+export const SEQUENCE_KEPT = 100;
 
 export const AssertionResult = z.object({
   assertionId: z.string(),

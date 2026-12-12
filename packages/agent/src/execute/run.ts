@@ -15,7 +15,7 @@ import { typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
-import { ALL_TOOLS, noteResponse, suppliedOf, type Session } from "./tools.ts";
+import { ALL_TOOLS, noteResponse, suppliedOf, testDataOf, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
@@ -291,6 +291,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   } catch (error) {
     session.outcome = { kind: "blocked", reason: `Environment error: ${(error as Error).message.split("\n")[0]}` };
   }
+  // What the scenario's test data says in the open (a test account's name, its user name): never shown when entered.
+  session.testData = testDataOf(fixtures);
   return { session, browser, manifest, fixtures, sha, expectedSha: options.expectedSha, commitEstablished, serverDate, startedAt };
 }
 
@@ -305,7 +307,13 @@ export async function closeSession(
   await open.browser.close();
 
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
-  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome);
+  // Checks the engine refused because they would compare two empty readings: not compared, and said so.
+  const notInformative = session.steps.flatMap((step) =>
+    step.tool === "check" && step.failure === "not-informative" && typeof (step.input as { assertionId?: unknown } | null)?.assertionId === "string"
+      ? [(step.input as { assertionId: string }).assertionId]
+      : [],
+  );
+  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome, notInformative);
   // A confined session whose page was somewhere else at any moment does not
   // pass, also when every comparison had been made before it left; nor does a
   // session whose page the application sent to another origin with a redirect.

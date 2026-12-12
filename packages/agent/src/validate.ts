@@ -175,7 +175,11 @@ export function validatePlan(
                 ? WORDING.negation
                 : a.kind === "present"
                   ? /\b(shown|shows|show|displayed|displays|display|visible|appears?|present|sees?|listed|lists)\b/
-                  : undefined;
+                  : a.kind === "numbers_ascending"
+                    ? WORDING.ascending
+                    : a.kind === "numbers_descending"
+                      ? WORDING.descending
+                      : undefined;
         if (bound && !bound.test(said)) {
           problems.push(`${where} is a "${a.kind}" comparison, and the approved text it cites does not word the requirement that way ("${source.quote.slice(0, 200)}"). It was removed.`);
           continue;
@@ -230,6 +234,8 @@ export function validatePlan(
           ? `is about observation "${a.actualObservation}", which the scenario does not declare`
           : a.kind === "present" || a.kind === "absent"
             ? "is a presence check, which cannot be about a recorded observation"
+            : a.kind === "numbers_ascending" || a.kind === "numbers_descending"
+              ? "checks the sequence of values a page shows, which cannot be about a recorded observation"
             : numeric !== (about.type !== "text")
               ? `compares ${numeric ? "a number" : "text"} with observation "${about.name}", which holds ${about.type === "text" ? "text" : "a number"}`
               : numeric && about.unit !== unitOfExpected && about.unit !== "plain" && unitOfExpected !== "plain"
@@ -247,7 +253,7 @@ export function validatePlan(
         description: a.description,
         kind: a.kind,
         ...(numeric && a.unit && a.unit !== "plain" ? { unit: a.unit } : {}),
-        ...(a.subject && a.subject !== "value" && a.kind !== "present" && a.kind !== "absent" && !about ? { subject: a.subject } : {}),
+        ...(a.subject && a.subject !== "value" && a.kind !== "present" && a.kind !== "absent" && a.kind !== "numbers_ascending" && a.kind !== "numbers_descending" && !about ? { subject: a.subject } : {}),
         ...(about ? { actual: { observation: about.name } } : {}),
         expected,
         requirementId: a.requirementId,
@@ -332,6 +338,10 @@ export const WORDING = {
   atLeast: /\b(at least|or more|minimum|no less than|not less than|or greater|or above)\b/,
   atMost: /\b(at most|or less|maximum|no more than|not more than|up to|or fewer|or below)\b/,
   negation: /\b(not|no|never|without|hidden|removed|absent|cannot|can't|isn't|doesn't)\b/,
+  /** Values running from the smallest up, said in so many words. */
+  ascending: /\b(ascending|increasing|low(?:est)? to high(?:est)?|(?:lowest|smallest|cheapest|least) first|from (?:the )?(?:lowest|smallest|cheapest|least))\b/,
+  /** Values running from the largest down, said in so many words. */
+  descending: /\b(descending|decreasing|high(?:est)? to low(?:est)?|(?:highest|largest|biggest|most expensive) first|from (?:the )?(?:highest|largest|biggest|most expensive))\b/,
 } as const;
 
 // A number as the text writes it. It ends where its digits end: "160px" states no number, and neither does a part of "1600".

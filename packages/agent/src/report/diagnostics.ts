@@ -83,7 +83,11 @@ function provenanceOf(outcome: AssertionResult, later: AssertionResult[]): Prove
       ? `page ${brief(e.resource.page, 120)}`
       : undefined;
   const element = e.target.element ? `; element <${brief(e.target.element.tag, 20)}>${e.target.element.role ? ` role ${brief(e.target.element.role, 20)}` : ""}${e.target.element.context ? ` in "${brief(e.target.element.context, 100)}"` : ""}` : "";
-  const target = `${brief(e.target.locatedBy, 160)}${e.target.within ? ` within ${brief(e.target.within, 100)}` : ""}${e.target.matched === undefined ? "" : `; matched ${e.target.matched}`}${e.target.visible === undefined ? "" : e.target.visible ? ", visible" : ", not visible"}${element}`;
+  const broken = e.sequence?.firstOutOfSequence;
+  const sequence = e.sequence
+    ? `; ${e.sequence.read} values read ${e.sequence.direction === "ascending" ? "for an ascending" : "for a descending"} sequence${broken ? `; first out of sequence: value ${broken.position} "${brief(broken.before.raw, 40)}" (${broken.before.value}) then value ${broken.position + 1} "${brief(broken.after.raw, 40)}" (${broken.after.value})` : ""}`
+    : "";
+  const target = `${brief(e.target.locatedBy, 160)}${e.target.within ? ` within ${brief(e.target.within, 100)}` : ""}${e.target.matched === undefined ? "" : `; matched ${e.target.matched}`}${e.target.visible === undefined ? "" : e.target.visible ? ", visible" : ", not visible"}${element}${sequence}`;
   const provenance: Omit<Provenance, "present" | "missing"> = {
     step: e.step,
     ...(e.requirement ? { requirement: `${e.requirement.id}${e.requirement.sourceId ? ` from ${e.requirement.sourceId}` : ""}${e.requirement.quote ? `: "${brief(e.requirement.quote, 200)}"` : ""}` } : {}),
