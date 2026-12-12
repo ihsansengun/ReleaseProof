@@ -766,8 +766,9 @@ test("a remote run writes result.json: the engine's verdict, not passed while it
 test("the scenario result the pull-request path shares keeps its fields", async () => {
   const { dir } = await run("160");
   const shared = JSON.parse(readFileSync(path.join(dir, "scenarios", "S1", "result.json"), "utf8")) as Record<string, unknown>;
-  // A remote run asks for the browser's pictures and messages to be collected, which adds one field.
-  assert.deepEqual(Object.keys(shared).sort(), ["assertionResults", "capture", "durationMs", "environment", "evidence", "mode", "observations", "reason", "scenarioId", "startedAt", "steps", "title", "verdict"]);
+  // A remote run asks for the browser's pictures and messages to be collected, which adds one field. This scenario's
+  // executor ended it with finish, which adds its own words as executorReason.
+  assert.deepEqual(Object.keys(shared).sort(), ["assertionResults", "capture", "durationMs", "environment", "evidence", "executorReason", "mode", "observations", "reason", "scenarioId", "startedAt", "steps", "title", "verdict"]);
 });
 
 test("a remote run keeps a picture of every step, and the result names each and times each step", async () => {
