@@ -21,13 +21,15 @@ import { pairOf, sealed } from "./read-after-journey-pair.ts";
 // ---- a stand-in application ----------------------------------------------------
 
 type Ledger = { balance: number; count: number; requests: string[]; bodies: string[]; calls: number };
-type Answer = { status?: number; headers?: Record<string, string>; body?: string } | "hang";
+/** `arriving`: the body is sent, and the answer is then left open, as one still on its way would be. */
+type Answer = { status?: number; headers?: Record<string, string>; body?: string; arriving?: true } | "hang";
 type Route = (ledger: Ledger, body: string) => Answer | Promise<Answer>;
 type Routes = Record<string, Route>;
 
 const html = (body: string): Answer => ({ headers: { "content-type": "text/html" }, body: `<html><body style="margin:0">${body}</body></html>` });
 const json = (value: unknown, status = 200): Answer => ({ status, headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
 const account = (ledger: Ledger, extra = "") => html(`<p data-testid="balance">${ledger.balance}</p><p data-testid="count">${ledger.count}</p>${extra}`);
+const arriving = (answer: Answer): Answer => (answer === "hang" ? answer : { ...answer, arriving: true });
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** An account with a balance, a page to buy on, and a purchase that adds 100 to the balance. */
@@ -55,6 +57,8 @@ async function app(routes: Routes = {}): Promise<{ baseUrl: string; server: Serv
         const answer = route ? await route(ledger, Buffer.concat(chunks).toString("utf8")) : ({ status: 404, body: "Not found" } satisfies Answer);
         if (answer === "hang") return;
         response.writeHead(answer.status ?? 200, answer.headers ?? { "content-type": "text/plain" });
+        // Ended by the browser going away, or by `check` closing every connection when it is done.
+        if (answer.arriving) return void response.write(answer.body ?? "");
         response.end(answer.body ?? "");
       })();
     });
@@ -839,6 +843,19 @@ describe("an approved check, carried out by the engine", { concurrency: 6, timeo
   });
 
   // ---- element ----
+
+  test("address: a page that goes on to another document while its own is still arriving", async () => {
+    // As in the test above, but the first document's answer is still open when its script sends the page on: the
+    // browser cancels what is left of it. That is the page leaving the document the engine opened, as above, and
+    // not a request of the application's that failed. (On a slow machine the same happens without the answer held.)
+    const again = `<script>if (!sessionStorage.getItem("again")) { sessionStorage.setItem("again", "1"); location.reload(); }</script>`;
+    for (const leave of [again, again.replace("location.reload()", `location.assign("/account")`), again.replace("location.reload()", `location.replace("/account")`)]) {
+      let answered = 0;
+      const { record, ledger } = await check({ "GET /account": (held) => (++answered === 1 ? arriving(account(held, leave)) : account(held, leave)) });
+      unverified(record, "address-not-bound");
+      assert.equal(ledger.requests.filter((line) => line === "GET /account").length, 2, leave);
+    }
+  });
 
   test("element: missing, twice with one hidden, without size, transparent, covered, off screen, in a frame", async () => {
     const cases: [string, (ledger: Ledger) => string, (typeof UNVERIFIED_REASONS)[number]][] = [

@@ -1701,6 +1701,42 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
   /** A plain read the page asked for by its own script: not a page, a frame's page, a picture, a stream or a write. */
   const aRead = (request: Request): boolean => (request.method() === "GET" || request.method() === "HEAD") && (request.resourceType() === "fetch" || request.resourceType() === "xhr") && !request.isNavigationRequest();
 
+  // Every navigation of a page's main frame, the latest last as the browser told of them, and every request to the target
+  // the application has answered. A page may go on to another document while the one it is in is still arriving:
+  // the browser then drops what is left of the first, and tells of that as a request cancelled, or, as often, not at
+  // all. Either way, of a document the application had answered, that is the page leaving it, as it would be had
+  // the document arrived whole a moment sooner; and not a request that failed, nor one still under way.
+  const navigationsOf = new WeakMap<Page, Request[]>();
+  const answered = new WeakSet<Request>();
+  const leftBehind = new WeakSet<Request>();
+  const mainNavigationOf = (request: Request): Page | undefined => {
+    if (!request.isNavigationRequest()) return undefined;
+    try {
+      const frame = request.frame();
+      return frame.parentFrame() === null ? frame.page() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  /** A document of a page's main frame the application answered, that a later navigation of the frame has gone on from. A redirect is the same navigation. */
+  const goneOnFrom = (request: Request): boolean => {
+    const page = mainNavigationOf(request);
+    const latest = page && navigationsOf.get(page)?.at(-1);
+    if (!latest || latest === request || request.method() !== "GET" || !answered.has(request)) return false;
+    for (let hop = latest.redirectedFrom(); hop; hop = hop.redirectedFrom()) if (hop === request) return false;
+    return true;
+  };
+  /** Accounts for such a document as for a request the browser told of as cancelled. Not of a page the engine is closing: `Watch.left` does. */
+  const leave = (request: Request): void => {
+    const page = pageOf(request);
+    if (page && watch.closing.has(page)) return;
+    leftBehind.add(request);
+    watch.inFlight.delete(request);
+    watch.held.delete(request);
+    if (window) return void (window.aborted += 1);
+    watch.wrong ??= "address-not-bound";
+  };
+
   // One ticket for each request the engine lets go. A request the browser is sent on to by an answer is not let
   // go by the engine a second time (the browser sends it with the first one's header): it is told of here as a
   // request, and waits, under the first one's ticket, to be asked after.
@@ -1774,6 +1810,8 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
   context.on("request", (request) => {
     watch.inFlight.add(request);
     watch.sent += 1;
+    const navigated = mainNavigationOf(request);
+    if (navigated) navigationsOf.set(navigated, [...(navigationsOf.get(navigated) ?? []).filter((earlier) => watch.inFlight.has(earlier)), request]);
     const url = toTarget(request);
     if (url) seen();
     // Sent on by an answer to a request the engine let go: it goes under that one's ticket.
@@ -1813,6 +1851,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
     const request = response.request();
     const url = toTarget(request);
     if (!url) return;
+    answered.add(request);
     const status = response.status();
     if (sentElsewhere(response)) watch.wrong ??= "redirect-to-other-host";
     const written = writes.get(request);
@@ -1826,7 +1865,7 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
   context.on("requestfailed", (request) => {
     watch.inFlight.delete(request);
     watch.held.delete(request);
-    if (!toTarget(request)) return;
+    if (!toTarget(request) || leftBehind.has(request)) return;
     const cancelled = request.failure()?.errorText === "net::ERR_ABORTED";
     const page = pageOf(request);
     // Cancelled because the engine itself closed the page it had finished with. The engine closes a page it took
@@ -1865,15 +1904,23 @@ async function watchRequests(context: BrowserContext, origin: string, binding: P
         // on. A moment is given for that. If it never does, the reason given is the plainer one: either way the
         // check stops.
         const sentOn = () => (answer !== null && sentElsewhere(answer)) || (request.redirectedTo() !== null && !toTarget(request.redirectedTo()!));
-        for (let waited = 0; waited < CHECK_LIMITS.quietMs && !sentOn() && watch.wrong === undefined; waited += 25) await sleep(25);
-        watch.wrong ??= sentOn() ? "redirect-to-other-host" : "request-failed";
+        // Or the page has gone on from a document it was given: the browser may tell of the cancelling first too.
+        const left = () => cancelled && goneOnFrom(request);
+        for (let waited = 0; waited < CHECK_LIMITS.quietMs && !sentOn() && !left() && watch.wrong === undefined; waited += 25) await sleep(25);
+        watch.wrong ??= sentOn() ? "redirect-to-other-host" : left() ? "address-not-bound" : "request-failed";
         watch.inFlight.delete(request);
       });
   });
   context.on("weberror", () => void (watch.wrong ??= "page-error"));
   const loads = (page: Page) => void page.on("load", () => void watch.loaded.set(page, now()));
-  for (const page of context.pages()) loads(page);
-  context.on("page", loads);
+  // Once the main frame has gone on, a document it went on from whose end the browser has not told of never will be.
+  const goesOn = (page: Page) =>
+    void page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return;
+      for (const request of navigationsOf.get(page) ?? []) if (watch.inFlight.has(request) && request.failure() === null && goneOnFrom(request)) leave(request);
+    });
+  for (const page of context.pages()) (loads(page), goesOn(page));
+  context.on("page", (page) => (loads(page), goesOn(page)));
   // A browser that refuses `unload` listeners (Chromium's DeprecateUnload) registers none, so none is found where
   // listeners are asked for, and it says only that it refused one. A page that tried to register one meant to do
   // something as it is left: the check is not to go on as if it had not. (The isolated browser registers them.)
