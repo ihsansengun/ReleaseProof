@@ -4,7 +4,7 @@ import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
 import { ExecutorBlockedCause, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step, type StepFailure } from "../schema.ts";
-import type { SecretVault } from "../secrets.ts";
+import { scrubStrings, type SecretVault } from "../secrets.ts";
 import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
@@ -917,7 +917,7 @@ async function checkObservation(s: Session, assertion: Scenario["assertions"][nu
     actual: recorded,
     pass,
     target: { source: "observation", name, from: reading?.from ?? "page", recordedAtStep: reading?.step },
-    evidence: JSON.parse(s.vault.scrub(JSON.stringify(evidence))) as Evidence,
+    evidence: scrubbedEvidence(s.vault, evidence),
     // The picture of the page when the value was read, not as it is now.
     ...(reading?.picture ?? {}),
   });
@@ -1007,7 +1007,16 @@ async function gatherEvidence(
         .catch(() => undefined);
     }
   }
-  return JSON.parse(s.vault.scrub(JSON.stringify(evidence))) as Evidence;
+  return scrubbedEvidence(s.vault, evidence);
+}
+
+/**
+ * Evidence as plain data, with each text in it scrubbed on its own. Scrubbing its JSON text instead could break an
+ * escape there (a backslash the page wrote, then a value whose first form starts with one), and the comparison
+ * would be lost with it.
+ */
+export function scrubbedEvidence(vault: SecretVault, evidence: Evidence): Evidence {
+  return scrubStrings(JSON.parse(JSON.stringify(evidence)) as Evidence, (text) => vault.scrub(text));
 }
 
 /**

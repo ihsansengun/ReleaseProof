@@ -73,7 +73,33 @@ export type FilterNotices = {
    * stopped there: the browser was never given the redirect. `to` is the address it named.
    */
   redirectRefused?: (request: Request, to: string) => void;
+  /**
+   * The target set cookies in its answer to a page load that asked for the bypass cookie: their values (each of
+   * `ACCESS_COOKIE_LEAST` characters or more). Such a cookie lets anyone who holds it past the protection on that
+   * host while it lasts, so its value is to be withheld as the secret is.
+   */
+  accessCookies?: (values: string[]) => void;
 };
+
+/**
+ * The fewest characters a cookie value set in answer to the access has, to be withheld (`accessCookies`). A shorter
+ * value carries too little to stand for a credential, and taking it out of every text would garble ordinary words.
+ */
+export const ACCESS_COOKIE_LEAST = 16;
+
+/** The values of the cookies an answer sets, each of `ACCESS_COOKIE_LEAST` characters or more. */
+export function setCookieValues(response: { headersArray(): { name: string; value: string }[] }): string[] {
+  return response
+    .headersArray()
+    .filter((header) => header.name.toLowerCase() === "set-cookie")
+    .flatMap((header) => header.value.split("\n"))
+    .map((line) => {
+      const pair = line.split(";")[0] ?? "";
+      const at = pair.indexOf("=");
+      return at < 0 ? "" : pair.slice(at + 1).trim().replace(/^"(.*)"$/, "$1");
+    })
+    .filter((value) => value.length >= ACCESS_COOKIE_LEAST);
+}
 
 /** How many redirects that carry a write on with its body (307, 308) are followed before the write is stopped. */
 const MOST_CARRIED = 5;
@@ -109,6 +135,7 @@ type FilterRoute = Pick<Route, "request" | "continue" | "abort" | "fetch" | "ful
  * their origin: the first request, and a write carried on by a 307 or 308 only where its next address is on that
  * origin too. A page load alone asks for the bypass cookie; the target's answer to that, a redirect to the same
  * address that sets it, is followed from here with the bypass header, and the cookie lands in the browser context.
+ * The values of the cookies that answer sets are handed to `notices.accessCookies`, to be withheld.
  * A read the browser sends itself (`route.continue()`) never gets the headers: Playwright would keep headers given
  * there on every redirect the browser then follows, wherever it went. Those reads pass on the cookie.
  */
@@ -138,11 +165,14 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
     };
     // A page load alone asks the target for the cookie that lets the page's own reads through.
     const pageLoad = first.isNavigation && READS.has(first.method.toUpperCase());
+    const askedCookie = pageLoad && accessHeadersFor(policy.access, first.url) !== undefined;
     response = await send(first.url, false, pageLoad);
+    // What the answer sets is withheld before anything of the page is read: a page can print the cookies it is sent.
+    if (askedCookie) notices.accessCookies?.(setCookieValues(response));
     // The target answers that with a redirect to the very same address, which sets the cookie. It is followed from
     // here, once, with the bypass header: the page is loaded on the header whether or not the cookie took. The
     // cookie itself is in the browser context already: a request sent from here shares the context's cookie store.
-    const again = pageLoad && accessHeadersFor(policy.access, first.url) !== undefined ? redirectOf(response, first) : undefined;
+    const again = askedCookie ? redirectOf(response, first) : undefined;
     if (again !== undefined && again.url === first.url && again.method === first.method) response = await send(first.url, true, false);
     let at = first;
     for (let carried = 0; ; carried += 1) {

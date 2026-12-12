@@ -18,11 +18,11 @@ import type { Driver } from "../src/drivers/driver.ts";
 import { createFixtures, deployedSha } from "../src/env.ts";
 import { networkFilter, type RequestPolicy } from "../src/execute/request-policy.ts";
 import { closeSession, manifestPolicy, openSession, runScenario } from "../src/execute/run.ts";
-import { runTool } from "../src/execute/tools.ts";
+import { runTool, scrubbedEvidence } from "../src/execute/tools.ts";
 import type { AuthorityInputs } from "../src/ingest/context.ts";
 import { LiveLog } from "../src/live.ts";
 import { runPipeline } from "../src/pipeline.ts";
-import { Manifest, type AnalysisDraft, type PlanDraft, type PullRequest, type Scenario, type Step, type Ticket } from "../src/schema.ts";
+import { Manifest, type AnalysisDraft, type Evidence, type PlanDraft, type PullRequest, type Scenario, type Step, type Ticket } from "../src/schema.ts";
 import { scrubStrings, secretForms, SecretVault, withheldScrubber } from "../src/secrets.ts";
 import { Authority } from "../src/sources.ts";
 import {
@@ -34,6 +34,7 @@ import {
   loadTargetAccess,
   targetAccessOf,
   TargetAccessRefused,
+  type TargetAccess,
 } from "../src/target-access.ts";
 
 const SECRET = "Prv8ypass_7f3a9c2e81d4b6a0Qz";
@@ -44,6 +45,9 @@ const SET_COOKIE = "x-vercel-set-bypass-cookie";
 const APP = "https://preview-1a2b.example.app";
 const CDN = "https://cdn.assets-host.net";
 const PLACEHOLDER = `{{secret:access.${BYPASS}}}`;
+const COOKIE_PLACEHOLDER = "{{secret:access.cookie}}";
+/** The value of the bypass cookie the protected test server sets: long enough to be withheld, as a real one is. */
+const COOKIE = "ck9Jw2bq7Tz4Lp0Xv3Nr8Ms5Hd1Fg6Ya";
 const good = (over: Record<string, unknown> = {}) => ({ origin: APP, headers: { [BYPASS]: SECRET, [SET_COOKIE]: "true" }, ...over });
 
 /** The refusal's message for `value`, which must never repeat the secret, nor its first 20 characters. */
@@ -111,7 +115,8 @@ test("anything else is refused, every problem named, and nothing of the file's r
   assert.match(refused(good({ headers: {} })), /"headers" names no header/);
   for (const headers of [undefined, [], "x"]) assert.match(refused(good({ headers })), /"headers" must be an object/);
   // Values of their form: no line break or other character a header could be split with, and of a bounded length.
-  for (const value of ["tooShort1", "a".repeat(257), `${SECRET}\r\nx-other: 1`, `${SECRET} `, `${SECRET};`, 12345678901234567, ""]) {
+  // And it starts with a letter or a digit, so that no written form of it starts with an escape.
+  for (const value of ["tooShort1", "a".repeat(257), `${SECRET}\r\nx-other: 1`, `${SECRET} `, `${SECRET};`, 12345678901234567, "", `+${SECRET}`, `/${SECRET}`, `_${SECRET}`, `-${SECRET}`]) {
     const message = refused(good({ headers: { [BYPASS]: value, [SET_COOKIE]: "true" } }));
     assert.match(message, /the value of x-vercel-protection-bypass must be 16 to 256 letters, digits or the characters/);
     if (typeof value === "string" && value.length >= 8) assert.ok(!message.includes(value), "the message never repeats the value");
@@ -290,7 +295,8 @@ test("the live log writes no withheld value, whichever part of the engine gives 
 });
 
 /** A route as Playwright gives one to the filter, recording what was done with it and with which headers. */
-function standIn(url: string, method: string, resourceType: string, isNavigation: boolean, answers: { status: number; location?: string }[] = [{ status: 200 }]) {
+type Answer = { status: number; location?: string; setCookie?: string };
+function standIn(url: string, method: string, resourceType: string, isNavigation: boolean, answers: Answer[] = [{ status: 200 }]) {
   const did: string[] = [];
   const shown = (headers: Record<string, string> | undefined) => (headers === undefined ? "" : ` ${Object.entries(headers).map(([name, value]) => `${name}=${value}`).sort().join(" ")}`);
   const route = {
@@ -300,7 +306,8 @@ function standIn(url: string, method: string, resourceType: string, isNavigation
     fetch: async (options: { url?: string; maxRedirects?: number; headers?: Record<string, string> }) => {
       did.push(`fetch ${options.url ?? url} maxRedirects=${options.maxRedirects}${shown(options.headers)}`);
       const answer = answers.shift() ?? { status: 200 };
-      return { status: () => answer.status, headers: () => ({ ...(answer.location === undefined ? {} : { location: answer.location }) }) };
+      const headers = { ...(answer.location === undefined ? {} : { location: answer.location }), ...(answer.setCookie === undefined ? {} : { "set-cookie": answer.setCookie }) };
+      return { status: () => answer.status, headers: () => headers, headersArray: () => Object.entries(headers).map(([name, value]) => ({ name, value })) };
     },
     fulfill: async (options: { response: { status(): number } }) => void did.push(`fulfill ${options.response.status()}`),
   };
@@ -310,9 +317,10 @@ function standIn(url: string, method: string, resourceType: string, isNavigation
 test("the network filter adds the headers only to what it sends itself to their origin, and follows no redirect with them", async () => {
   const access = targetAccessOf(good(), APP);
   const policy = (over: Partial<RequestPolicy> = {}): RequestPolicy => ({ origin: APP, writes: "all", thirdPartyAssets: true, access, ...over });
-  const run = async (over: Partial<RequestPolicy>, url: string, method: string, type: string, navigation: boolean, answers?: { status: number; location?: string }[]) => {
+  const cookies: string[][] = [];
+  const run = async (over: Partial<RequestPolicy>, url: string, method: string, type: string, navigation: boolean, answers?: Answer[]) => {
     const { route, did } = standIn(url, method, type, navigation, answers);
-    await networkFilter(() => policy(over))(route);
+    await networkFilter(() => policy(over), { accessCookies: (values) => cookies.push(values) })(route);
     return did;
   };
   // The browser's own headers, and the access headers on top: a page load asks for the cookie, nothing else does.
@@ -335,6 +343,15 @@ test("the network filter adds the headers only to what it sends itself to their 
   ]);
   // Without access, as before: the browser is given it.
   assert.deepEqual(await run({ access: undefined }, `${APP}/start`, "GET", "document", true, [{ status: 307, location: `${APP}/start` }]), [`fetch ${APP}/start maxRedirects=0`, "fulfill 307"]);
+  // The values of the cookies set in answer to a page load that asked for the cookie are handed on, to be withheld:
+  // each one long enough to be a credential, and nothing of an answer to anything else.
+  cookies.length = 0;
+  await run({}, `${APP}/start`, "GET", "document", true, [{ status: 307, location: "/start", setCookie: `bypass_ok=${COOKIE}; Path=/; HttpOnly\nshort=1; Path=/\nquoted="${COOKIE}x"` }]);
+  assert.deepEqual(cookies, [[COOKIE, `${COOKIE}x`]]);
+  cookies.length = 0;
+  await run({}, `${APP}/api/x`, "POST", "fetch", false, [{ status: 200, setCookie: `session=${COOKIE}` }]);
+  await run({ access: undefined }, `${APP}/start`, "GET", "document", true, [{ status: 307, location: "/start", setCookie: `bypass_ok=${COOKIE}` }]);
+  assert.deepEqual(cookies, [], "only a page load that asked for the cookie");
   // A read the page makes, of its own resources or of another origin's: the browser sends it, with nothing added.
   assert.deepEqual(await run({}, `${APP}/a.js`, "GET", "script", false), ["continue"]);
   assert.deepEqual(await run({}, `${CDN}/a.js`, "GET", "script", false), ["continue"]);
@@ -372,7 +389,7 @@ function serve(handler: (request: IncomingMessage, response: ServerResponse, see
       url: request.url ?? "",
       ...(typeof bypass === "string" ? { bypass } : {}),
       askedCookie: request.headers[SET_COOKIE] === "true",
-      cookie: /(^|;\s*)bypass_ok=1(;|$)/.test(request.headers.cookie ?? ""),
+      cookie: (request.headers.cookie ?? "").split(/;\s*/).includes(`bypass_ok=${COOKIE}`),
       status: 200,
     };
     seen.push(entry);
@@ -410,7 +427,7 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
     }
     if (byHeader && entry.askedCookie) {
       entry.status = 307;
-      response.writeHead(307, { location: request.url ?? "/", "set-cookie": "bypass_ok=1; Path=/; HttpOnly; SameSite=Lax" });
+      response.writeHead(307, { location: request.url ?? "/", "set-cookie": `bypass_ok=${COOKIE}; Path=/; HttpOnly; SameSite=Lax` });
       return response.end();
     }
     const send = (status: number, type: string, body: string | Buffer, more: Record<string, string> = {}) => {
@@ -420,12 +437,15 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
     };
     const html = (title: string, body: string) => send(200, "text/html", `<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`);
     const shown = options.echo && typeof entry.bypass === "string" ? entry.bypass : "";
+    // An application that prints the cookies it is sent, the bypass cookie among them.
+    const cookiesShown = options.echo ? (request.headers.cookie ?? "none") : "";
     const at = new URL(request.url ?? "/", "http://x").pathname;
     switch (`${request.method} ${at.startsWith("/landing/") ? "/landing/" : at.startsWith("/about/") ? "/about/" : at}`) {
       case "GET /":
         return html(
           `Inside ${shown}`,
           `<h1>Inside</h1><p data-testid="echo">Sent ${shown}</p><p data-testid="encoded">${encodeURIComponent(shown)}</p><p data-testid="count">1</p>
+          <p data-testid="cookies">Cookies ${cookiesShown}</p>
           <img alt="" src="/pixel.png" onload="document.body.dataset.picture = 'loaded'">
           <img alt="" src="${elsewhere}/elsewhere.png">
           <script src="/app.js"></script>
@@ -449,6 +469,9 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
         return send(302, "text/plain", "", { location: "/landed" });
       case "GET /landed":
         return html("Landed", "<h1>Landed</h1>");
+      // What it was sent, after a backslash, beside a value to compare.
+      case "GET /slashed":
+        return html("Slashed", `<div><p>Key \\${shown}</p><p data-testid="count">1</p></div>`);
       // An application that puts what it was sent into its own addresses.
       case "GET /reflect":
         return send(302, "text/plain", "", { location: `/landing/${shown}?seen=${encodeURIComponent(shown)}` });
@@ -737,14 +760,22 @@ test("the secret is in nothing the run writes or shows, even from an application
     const access = targetAccessOf({ origin: app.origin, headers: { [BYPASS]: SECRET, [SET_COOKIE]: "true" } }, manifest.baseUrl);
     const step = (tool: string, input: Record<string, unknown>): Step => ({ tool, input, ok: true, summary: "recorded" });
     const echo = { source: "page", by: "testid", value: "echo" };
+    const cookies = { source: "page", by: "testid", value: "cookies" };
     const steps = [
       step("api_request", { method: "GET", path: "/api-echo" }),
       step("navigate", { path: "/reflect" }),
       step("navigate", { path: "/" }),
       step("check", { assertionId: "A1", target: echo }),
+      step("check", { assertionId: "A2", target: cookies }),
       step("finish", { outcome: "completed", reason: "Done." }),
     ];
-    const echoed: Scenario = { ...scenario, assertions: [{ id: "A1", description: "The page says what it was sent", kind: "text_equals", expected: { literal: "Sent nothing" } }] };
+    const echoed: Scenario = {
+      ...scenario,
+      assertions: [
+        { id: "A1", description: "The page says what it was sent", kind: "text_equals", expected: { literal: "Sent nothing" } },
+        { id: "A2", description: "The page says which cookies it was sent", kind: "text_equals", expected: { literal: "Cookies none" } },
+      ],
+    };
     const live = path.join(dir, "live");
     const result = await runScenario({
       scenario: echoed,
@@ -766,11 +797,58 @@ test("the secret is in nothing the run writes or shows, even from an application
     const written = JSON.stringify(result);
     assert.ok(written.includes(PLACEHOLDER), "what was read of it is in the result as its placeholder");
     assert.match(String(result.assertionResults[0]?.actual ?? ""), new RegExp(`Sent ${PLACEHOLDER.replace(/[{}.]/g, "\\$&")}`), "the comparison read it, as its placeholder");
+    // The page printed the bypass cookie the target set: it was read, and is withheld as the secret is.
+    assert.equal(result.assertionResults[1]?.actual, `Cookies bypass_ok=${COOKIE_PLACEHOLDER}`);
     assert.equal(leakIn(written, SECRET), undefined);
+    assert.equal(leakIn(written, COOKIE), undefined);
     // Nothing written anywhere holds it: the result, the report, the live events.
     const files = [...textFilesUnder(path.join(dir, "scenario")), ...textFilesUnder(live)];
     for (const name of ["result.json", "report.md", "events.jsonl"]) assert.ok(files.some(([file]) => file.endsWith(name)), name);
-    for (const [file, text] of files) assert.equal(leakIn(text, SECRET), undefined, `${path.relative(dir, file)} holds the secret`);
+    for (const [file, text] of files) {
+      assert.equal(leakIn(text, SECRET), undefined, `${path.relative(dir, file)} holds the secret`);
+      assert.equal(leakIn(text, COOKIE), undefined, `${path.relative(dir, file)} holds the bypass cookie`);
+    }
+  } finally {
+    app.close();
+    elsewhere.close();
+  }
+});
+
+test("evidence is scrubbed text by text: a backslash a page writes before a withheld value costs no comparison", async () => {
+  // A value whose first form starts with an escape: after a backslash the page wrote, scrubbing the evidence's JSON
+  // text left an escape JSON does not have, and the comparison was lost with it.
+  const leading = "+Prv8pass7f3a9c2e81d4b6a0Qzx";
+  const vault = new SecretVault();
+  vault.withhold(`access.${BYPASS}`, leading);
+  const evidence = { target: { locatedBy: "x", element: { tag: "p", context: `Key \\${leading} 1` } } } as unknown as Evidence;
+  assert.throws(() => JSON.parse(vault.scrub(JSON.stringify(evidence))), SyntaxError, "scrubbing the JSON text breaks it");
+  assert.deepEqual(scrubbedEvidence(vault, evidence), { target: { locatedBy: "x", element: { tag: "p", context: `Key ${PLACEHOLDER} 1` } } });
+
+  // Through the check tool. A file is refused a value that starts so, but the engine does not rely on that.
+  const elsewhere = await elsewhereServer();
+  const app = await protectedApp(elsewhere.origin, { echo: true, secret: leading });
+  try {
+    const manifest = Manifest.parse({ baseUrl: app.origin });
+    const access: TargetAccess = { origin: app.origin, headers: { [BYPASS]: leading, [SET_COOKIE]: "true" } };
+    const step = (tool: string, input: Record<string, unknown>): Step => ({ tool, input, ok: true, summary: "recorded" });
+    const steps = [
+      step("navigate", { path: "/slashed" }),
+      step("check", { assertionId: "A1", target: { source: "page", by: "testid", value: "count" } }),
+      step("finish", { outcome: "completed", reason: "Done." }),
+    ];
+    const counted: Scenario = { ...scenario, assertions: [{ id: "A1", description: "One is shown", kind: "number_equals", expected: { literal: 1 } }] };
+    const result = await runScenario({
+      scenario: counted,
+      manifest,
+      outDir: mkdtempSync(path.join(tmpdir(), "rp-access-")),
+      app: { access },
+      mode: { kind: "replay", steps },
+      ...manifestPolicy(manifest),
+    });
+    assert.ok(app.seen.some((s) => s.url === "/slashed" && s.bypass === leading && s.status === 200), "the page showed it");
+    assert.equal(result.verdict, "passed", result.reason);
+    assert.ok(JSON.stringify(result.assertionResults[0]?.evidence).includes(PLACEHOLDER), "the evidence has it as its placeholder");
+    assert.equal(leakIn(JSON.stringify(result), leading), undefined);
   } finally {
     app.close();
     elsewhere.close();
@@ -891,13 +969,18 @@ test("a whole run: discovery, fixtures and the text a model is given hold no for
     assert.ok(shown.includes("Account to sign in with"), "the sign-in briefing was given");
     assert.ok(shown.includes(PLACEHOLDER), "what the application repeated reached the model as the placeholder");
     assert.equal(leakIn(shown, SPECIAL), undefined, "a model is given no form of the secret");
+    assert.ok(shown.includes(COOKIE_PLACEHOLDER), "the cookies a page printed reached the model with the bypass cookie's value withheld");
+    assert.equal(leakIn(shown, COOKIE), undefined, "a model is given no form of the bypass cookie");
 
     // The files: the app map, the run, the reports, discovery's and each scenario's results, and the live events.
     const files = [...textFilesUnder(path.join(dir, "out")), ...textFilesUnder(path.join(dir, "live"))];
     for (const name of ["appmap.json", "run.json", "report.md", "result.json", "events.jsonl"]) assert.ok(files.some(([file]) => path.basename(file) === name), name);
     const appmap = files.find(([file]) => path.basename(file) === "appmap.json")![1];
     assert.ok(appmap.includes("/landing/"), "the app map has the page the application sent discovery to");
-    for (const [file, text] of files) assert.equal(leakIn(text, SPECIAL), undefined, `${path.relative(dir, file)} holds the secret`);
+    for (const [file, text] of files) {
+      assert.equal(leakIn(text, SPECIAL), undefined, `${path.relative(dir, file)} holds the secret`);
+      assert.equal(leakIn(text, COOKIE), undefined, `${path.relative(dir, file)} holds the bypass cookie`);
+    }
   } finally {
     app.close();
     elsewhere.close();

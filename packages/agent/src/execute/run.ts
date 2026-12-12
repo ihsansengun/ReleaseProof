@@ -158,6 +158,11 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   for (const [name, value] of accessSecrets(access)) session.vault.withhold(`access.${name}`, value);
   // What the live log is given is scrubbed of the secret as it is written, whichever part of the engine wrote it.
   options.live?.log.withhold(accessSecrets(access).map(([, value]) => value));
+  // So is the value of the cookie the target sets in answer to the access: it lets its holder past the protection.
+  const withholdCookies = (values: string[]): void => {
+    for (const value of values) session.vault.withhold("access.cookie", value);
+    options.live?.log.withhold(values);
+  };
 
   // A redirect that sends the page itself to another origin: the scenario cannot pass. The filter refuses the first
   // such redirect it sees; one the browser follows without asking it (after a first redirect to the application)
@@ -189,7 +194,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // Navigations and writes are sent by the filter itself, so that a redirect in
   // their answer is checked before the browser follows it (`networkFilter`).
   const thirdPartyAssets = options.thirdPartyAssets === true;
-  await context.route("**/*", networkFilter(() => ({ origin, writes: session.writes, thirdPartyAssets, ...(access ? { access } : {}) }), { redirectRefused: pageSentAway }));
+  await context.route("**/*", networkFilter(() => ({ origin, writes: session.writes, thirdPartyAssets, ...(access ? { access } : {}) }), { redirectRefused: pageSentAway, accessCookies: withholdCookies }));
 
   // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only
   // where every write may go: with writes "all", to the application's own host when the page is confined, and

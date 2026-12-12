@@ -38,7 +38,8 @@ type HeaderRule = { value: RegExp; secret: boolean; what: string; pageLoads?: tr
 
 /** The header names taken, with the form of each one's value. Lower case, as written in the file. */
 const HEADERS: Readonly<Record<string, HeaderRule>> = {
-  "x-vercel-protection-bypass": { value: /^[A-Za-z0-9._~+/=-]{16,256}$/, secret: true, what: "16 to 256 letters, digits or the characters . _ ~ + / = -" },
+  // It starts with a letter or a digit: no written form of it then starts with an escape (`secretForms`).
+  "x-vercel-protection-bypass": { value: /^[A-Za-z0-9][A-Za-z0-9._~+/=-]{15,255}$/, secret: true, what: "16 to 256 letters, digits or the characters . _ ~ + / = -, starting with a letter or a digit" },
   // "samesitenone" is not taken: the target is always the top-level page (a frame from another origin is refused), so
   // all it would do is weaken the cookie's SameSite. Asked for on page loads alone: the target answers a request that
   // carries it with a redirect to the same address that sets the cookie, which a write or one of the engine's own

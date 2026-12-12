@@ -279,7 +279,8 @@ Options:
                         origin of the run's target (after --base-url), and https (http only to
                         this machine). Only the header names ${ACCESS_HEADER_NAMES.join(" and ")},
                         in lower case and both together. The bypass value is 16 to 256
-                        letters, digits or . _ ~ + / = -; the cookie value is "true". The
+                        letters, digits or . _ ~ + / = -, starting with a letter or a digit;
+                        the cookie value is "true". The
                         headers go only to that exact origin, on the requests the engine sends
                         itself, with no redirect followed; the page's own reads pass on the
                         cookie. The secret is kept out of everything the run writes or shows.

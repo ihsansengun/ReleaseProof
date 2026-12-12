@@ -145,7 +145,7 @@ export class SecretVault {
    * `{{secret:<name>}}`, and that placeholder is never resolved, so the model cannot have it typed or sent anywhere.
    */
   withhold(name: string, value: string): void {
-    if (value === "") return;
+    if (value === "" || this.withheldForms.some(([, form]) => form === value)) return;
     for (const form of secretForms(value)) this.withheldForms.push([name, form]);
   }
 
