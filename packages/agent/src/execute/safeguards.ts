@@ -65,11 +65,20 @@ export const REFUSALS = { count: 5, withinMs: 10_000 } as const;
 export const ACTION_GRACE_MS = 1_000;
 
 /**
- * What a functional run may make, in the whole run: test accounts made through sign-up (`accounts`), and writes to the
- * application (`submissions`). A form submission counts once, however many writes it sends; every other write that
- * reaches the application counts once as well, whether an action of the run set it off or the page sent it by itself.
+ * What a functional run may make, in the whole run: test accounts made through sign-up (`accounts`), and writes its
+ * actions send to the application (`submissions`). A form submission counts once, however many writes it sends; every
+ * other write an action of the run sets off counts once as well. A write the page sends by itself, tied to no action of
+ * the run (an analytics call as a page loads, a save some time after typing), is recorded and not counted here: a
+ * website's own analytics must not use up the run's writes. It is bounded by `PAGE_WRITE_LIMIT` instead.
  */
 export const WRITE_LIMITS = { accounts: 3, submissions: 20 } as const;
+
+/**
+ * How many writes the pages of a functional run may send by themselves, tied to no action of the run, before the run
+ * stops (`page-write-limit`): a bound for a page that writes without end, which a website's own analytics should not
+ * reach. The write past it is refused at the request.
+ */
+export const PAGE_WRITE_LIMIT = 200;
 
 // ---- scope ---------------------------------------------------------------------------------------------------
 
@@ -112,15 +121,19 @@ export const STOP_WORDS = {
   "safeguard-interfered": "a safeguard stopped one of the run's actions",
   "real-payment": "a real payment would be needed",
   "account-limit": "the run reached its limit of test accounts",
-  "submission-limit": "the run reached its limit of form submissions",
+  "submission-limit": `the run reached its limit of ${WRITE_LIMITS.submissions} writes`,
+  "page-write-limit": "the website's pages sent more writes by themselves than a run lets through",
 } as const;
 export type StopKind = keyof typeof STOP_WORDS;
 
 /** What a run's report says when a safeguard ended the whole run. */
 export const stoppedRun = (stop: SafeguardStop): string => `Couldn't test: ${stop.words} (${stop.detail}).`;
 
-/** Stops that end the whole run, not one scenario: the website has said no to every scenario at once. */
-const RUN_STOPS: ReadonlySet<StopKind> = new Set(["website-refused", "bot-challenge"]);
+/**
+ * Stops that end the whole run, not one scenario: the website has said no to every scenario at once, or its pages
+ * write by themselves without end.
+ */
+const RUN_STOPS: ReadonlySet<StopKind> = new Set(["website-refused", "bot-challenge", "page-write-limit"]);
 
 export type SafeguardStop = {
   kind: StopKind;
@@ -194,8 +207,8 @@ export type Submission = {
 
 /**
  * A write to the application that is not a submission (`SessionGuard.send`): one an action of the run made the page
- * send, or one the page sent by itself (`sentBy`), as it loaded, as it settled or later. Recorded by its method and
- * path, never its body, and counted against `WRITE_LIMITS.submissions`, once each.
+ * send, counted against `WRITE_LIMITS.submissions` once each, or one the page sent by itself (`sentBy`), as it loaded,
+ * as it settled or later, counted against `PAGE_WRITE_LIMIT` only. Recorded by its method and path, never its body.
  */
 export type ActionWrite = {
   scenario: string;
@@ -244,7 +257,7 @@ export const PAGE_REQUESTS_KEPT = 100;
 export type RunSafeguards = {
   scope: Scope;
   userAgent: string;
-  limits: { pacing: typeof PACING; refusals: typeof REFUSALS; writes: typeof WRITE_LIMITS };
+  limits: { pacing: typeof PACING; refusals: typeof REFUSALS; writes: typeof WRITE_LIMITS; pageWrites: typeof PAGE_WRITE_LIMIT };
   /** Actions taken at the pace, in the whole run. */
   actions: number;
   /** Refusals counted (S6), in the whole run. */
@@ -881,7 +894,7 @@ export class Safeguards {
     this.record = {
       scope,
       userAgent: USER_AGENT_SUFFIX,
-      limits: { pacing: PACING, refusals: REFUSALS, writes: WRITE_LIMITS },
+      limits: { pacing: PACING, refusals: REFUSALS, writes: WRITE_LIMITS, pageWrites: PAGE_WRITE_LIMIT },
       actions: 0,
       refusals: 0,
       created: { accounts: [], submissions: [], writes: [] },
@@ -980,9 +993,13 @@ export class Safeguards {
     return true;
   }
 
-  /** Counts and records a write that is not a submission. False when the run has sent as many writes as it may. */
+  /**
+   * Records a write that is not a submission. One an action of the run set off counts against
+   * `WRITE_LIMITS.submissions`; one the page sent by itself (`sentBy`) does not, and counts against `PAGE_WRITE_LIMIT`
+   * only. False when the run may send no more of its kind.
+   */
   admitWrite(write: ActionWrite): boolean {
-    if (this.submissionsLeft <= 0) return false;
+    if (write.sentBy === undefined ? this.submissionsLeft <= 0 : this.pageWritesSent >= PAGE_WRITE_LIMIT) return false;
     this.record.created.writes.push(write);
     return true;
   }
@@ -991,15 +1008,27 @@ export class Safeguards {
     return WRITE_LIMITS.accounts - this.record.created.accounts.length;
   }
 
-  /** The writes the run may still send: form submissions and every other write, together (`WRITE_LIMITS`). */
+  /**
+   * The writes the run's actions may still send: form submissions and the other writes its actions set off, together
+   * (`WRITE_LIMITS`). What the page sends by itself is not among them.
+   */
   get submissionsLeft(): number {
-    return WRITE_LIMITS.submissions - this.record.created.submissions.length - this.record.created.writes.length;
+    return WRITE_LIMITS.submissions - this.record.created.submissions.length - this.actionWrites;
   }
 
-  /** What a stop at the limit of writes says the run has sent. */
+  /** How many writes the pages sent by themselves, tied to no action of the run (`ActionWrite.sentBy`). */
+  get pageWritesSent(): number {
+    return this.record.created.writes.filter((write) => write.sentBy !== undefined).length;
+  }
+
+  /** How many writes the run's actions set off that were not submissions. */
+  private get actionWrites(): number {
+    return this.record.created.writes.length - this.pageWritesSent;
+  }
+
+  /** What a stop at the limit of writes says the run's actions have sent. */
   writesSent(): string {
-    const { submissions, writes } = this.record.created;
-    return `the run has sent ${submissions.length} form submissions and ${writes.length} other writes, ${WRITE_LIMITS.submissions} in all`;
+    return `${this.record.created.submissions.length} form submissions and ${this.actionWrites} other writes`;
   }
 }
 
@@ -1028,9 +1057,11 @@ export class Safeguards {
  * Whose doing a request was (`started`: an action of the run set it off, or the page sent it by itself) is asked for
  * the run's end (S6), for what is a submission, for a read the page sends to another website (let through when it is
  * the page's own: `pageRead`), and for a write the scope refuses (recorded without ending the scenario when it is the
- * page's own: `refusedQuietly`). It decides no write: every write the scope does not allow is refused whoever sent
- * it, and every write that reaches the application is counted whoever sent it. Nor can a wrong answer make a failure:
- * after a refused request of the page's own, a mismatch is couldn't test.
+ * page's own: `refusedQuietly`), and for which limit a write that reaches the application counts against (the run's
+ * 20, or the bound on what the page sends by itself). It decides no write: every write the scope does not allow is
+ * refused whoever sent it, every rule against deleting or cancelling holds for every write, and every write that
+ * reaches the application is recorded and bounded whoever sent it. Nor can a wrong answer make a failure: after a
+ * refused request of the page's own, a mismatch is couldn't test.
  */
 export class SessionGuard {
   /** This session's stop, its own or the run's. */
@@ -1054,9 +1085,13 @@ export class SessionGuard {
   /** A stop met where nothing can be thrown (a refused request, an answer). Raised when the action ends, or at the next step. */
   private pending?: SafeguardStop;
   /**
-   * Whether the page the current action reached has begun to load, and whether it has replaced the page the action was
-   * taken on (`framenavigated`): what it asks for from then on is its own. Until then, what the page the action was
-   * taken on still sends (a link's ping, a call its click handler makes) is the action's.
+   * Whether the page the current action opened has begun to load (its request has started), and whether it has been
+   * handed over: the request filter is giving the browser its answer (`answering`), or it has replaced the page the
+   * action was taken on (`framenavigated`), whichever is told first. The document cannot ask for anything before it
+   * has its answer, so what is asked for from the hand-over on is the page's own, whatever action loaded it. Until
+   * then, what the page the action was taken on still sends (a link's ping, a call its click handler makes) is the
+   * action's. `framenavigated` alone is not enough: the browser can tell of a request the new document makes before it
+   * tells that the document has replaced the old one.
    */
   private loading = false;
   private committed = false;
@@ -1283,9 +1318,10 @@ export class SessionGuard {
 
   /**
    * Marks the requests an action of the run sets off (S6, and the count of submissions): what the page sends while the
-   * browser carries the action out and for `ACTION_GRACE_MS` after, up to and including the page it opens. What that
-   * page asks for once it has replaced the page the action was taken on, what the page sends while it settles, and
-   * whatever it sends while the run is not acting, is the page's own.
+   * browser carries the action out and for `ACTION_GRACE_MS` after, up to and including the request for the page it
+   * opens (a form sent with POST that loads a page is the action's write). What that page asks for once it has been
+   * handed its answer (`answering`), what the page sends while it settles, and whatever it sends while the run is not
+   * acting, is the page's own.
    */
   private started(request: Request): void {
     if (this.session.acting === undefined || (this.loading && this.committed) || this.acted.has(request)) return;
@@ -1293,6 +1329,18 @@ export class SessionGuard {
     if (settling !== undefined && settling >= this.actionAt && Date.now() - settling > ACTION_GRACE_MS) return;
     this.acted.add(request);
     if (this.mainDocument(request)) this.loading = true;
+  }
+
+  /**
+   * The request filter is about to give the browser its answer to a request it sent itself (`FilterNotices.answering`).
+   * For the page the current action opened, that is the hand-over: the document can begin to load only once it has its
+   * answer, so what is asked for from now on is the page's own (`started`). An answer that is a redirect is the
+   * hand-over as well: the browser goes on from it by itself, to an address the filter has checked. What the page the
+   * action was taken on still sends after this moment is taken as the page's own as well: every write is refused or
+   * recorded all the same.
+   */
+  answering(request: Request): void {
+    if (this.loading && this.acted.has(request) && this.mainDocument(request)) this.committed = true;
   }
 
   /** Counts a refusal or a challenge in an answer (S6), and applies the evidence rule to it. */
@@ -1369,8 +1417,9 @@ export class SessionGuard {
   /**
    * Each request on its way out, before the request filter: a deletion or cancellation under any name is stopped; a
    * read of another website that the page sends by itself is put on record; and in a functional run the accounts,
-   * submissions and other writes it makes are counted, limited and recorded. Then it is handed on to the filter, which
-   * decides the rest and tells what it refuses (`refusedOnTheWay`).
+   * submissions and other writes it makes are counted, limited and recorded, and what the page writes by itself is
+   * recorded and bounded. Then it is handed on to the filter, which decides the rest and tells what it refuses
+   * (`refusedOnTheWay`).
    */
   private async send(route: Route, request: Request): Promise<void> {
     this.started(request);
@@ -1416,10 +1465,9 @@ export class SessionGuard {
     }
     // A submission: a write of a form the run's action submitted (by its control, or by Enter in one of its fields),
     // or a POST that loads a document into the page. An action counts once, however many writes it sends. Every other
-    // write that reaches the application counts once on its own: one an action of the run sets off (a page's own call
-    // as a link is followed, say, or a link's ping), and one the page sends by itself, as it loads, as it settles or
-    // later, which is recorded as the page's (`sentBy`). Whose doing a write is cannot always be told, so none is left
-    // out of the count.
+    // write an action of the run sets off (a page's own call as a link is followed, say, or a link's ping) counts once
+    // on its own. One the page sends by itself, as it loads, as it settles or later, is recorded as the page's
+    // (`sentBy`) and does not count: it is bounded by `PAGE_WRITE_LIMIT`, past which the run stops.
     const acted = this.acted.has(request);
     const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
     if ((acted && this.submitting && !UNREAD.has(type)) || loads) {
@@ -1438,7 +1486,8 @@ export class SessionGuard {
     }
     const write: ActionWrite = acted ? { ...this.where(), tool: this.session.acting ?? "the page", ...sent } : { ...this.where(), tool: "the page", ...sent, sentBy: "the page itself" };
     if (!this.run.admitWrite(write)) {
-      this.interfere("write-limit", sent, type, this.stopOf("submission-limit", this.run.writesSent()));
+      const stop = acted ? this.stopOf("submission-limit", this.run.writesSent()) : this.stopOf("page-write-limit", `the page sent more than ${PAGE_WRITE_LIMIT} writes by itself`);
+      this.interfere("write-limit", sent, type, stop);
       return route.abort("blockedbyclient");
     }
     this.writes.push(write);

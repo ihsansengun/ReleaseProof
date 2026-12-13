@@ -206,9 +206,15 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // A request it refuses is also told to the run's safeguards, for a run that has them (below): what the page shows
   // without it is not what the application shows, and the scenario cannot be tested (`SessionGuard.refusedOnTheWay`).
   // The safeguards also tell it which reads the page sends by itself (`SessionGuard.pageRead`); without them, none is.
+  // And they hear when a page is handed its answer, from which moment what it asks for is its own
+  // (`SessionGuard.answering`).
   await context.route(
     "**/*",
-    networkFilter(policy, { redirectRefused: pageSentAway, refused: (request, why) => session.guard?.refusedOnTheWay(request, why) }, (request) => session.guard?.pageRead(request) ?? false),
+    networkFilter(
+      policy,
+      { redirectRefused: pageSentAway, refused: (request, why) => session.guard?.refusedOnTheWay(request, why), answering: (request) => session.guard?.answering(request) },
+      (request) => session.guard?.pageRead(request) ?? false,
+    ),
   );
 
   // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only

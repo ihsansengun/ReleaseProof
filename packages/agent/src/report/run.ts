@@ -75,11 +75,11 @@ export function renderRunReport(run: RunReport): string {
       const sent = s.requests.map((r) => `${r.method} ${r.path ?? "(another address)"}${r.status === undefined ? "" : ` ${r.status}`}`).join(", ");
       lines.push(`| ${cell(s.scenario)} | ${s.attempt} | ${s.step} | Submission by ${s.tool}: ${cell(sent || "nothing sent")} | ${cell(s.page ?? "")} |`);
     }
-    // Every other write that reached the application, counted against the same limit: one an action of the run made
-    // the page send, or one the page sent by itself.
+    // Every other write that reached the application: one an action of the run made the page send, counted against the
+    // same limit, or one the page sent by itself, recorded and not counted.
     for (const w of created.writes) {
       const sent = `${w.method} ${w.path ?? "(another address)"}${w.status === undefined ? "" : ` ${w.status}`}`;
-      const what = w.sentBy === undefined ? `Other write after ${w.tool} (not a submission)` : "Write the page sent by itself (not a submission)";
+      const what = w.sentBy === undefined ? `Other write after ${w.tool} (not a submission)` : "Write the page sent by itself (not counted)";
       lines.push(`| ${cell(w.scenario)} | ${w.attempt} | ${w.step} | ${what}: ${cell(sent)} | |`);
     }
     lines.push("");
@@ -227,7 +227,10 @@ export function renderRunReport(run: RunReport): string {
 function safeguardWords(safeguards: NonNullable<RunReport["safeguards"]>): string {
   const scope = safeguards.scope === "functional" ? "functional testing" : "read-only";
   const { pacing, refusals, writes } = safeguards.limits;
-  const limits = safeguards.scope === "functional" ? `, at most ${writes.accounts} test accounts and ${writes.submissions} writes to the application (a form submission counts once, and so does every other write, the page's own among them)` : "";
+  const limits =
+    safeguards.scope === "functional"
+      ? `, at most ${writes.accounts} test accounts and ${writes.submissions} writes the run's actions send (a form submission counts once, and so does every other write an action sets off); what pages write by themselves is recorded and not counted, and the run ends past ${safeguards.limits.pageWrites} of those`
+      : "";
   return `${scope}; at most ${pacing.perSecond} actions a second with bursts of ${pacing.burst}${limits}; the run ends after ${refusals.count} refusals within ${refusals.withinMs / 1000} seconds or a bot challenge. ${safeguards.actions} actions, ${safeguards.refusals} refusals counted. The browser's user-agent ended with \`${safeguards.userAgent}\`.`;
 }
 

@@ -84,6 +84,11 @@ export type FilterNotices = {
    * `redirectRefused`, for every refusal.
    */
   refused?: (request: Request, why: "policy" | "redirect" | "redirects") => void;
+  /**
+   * The filter is about to give the browser its own answer to a request it sent from here (a navigation, or a write):
+   * told before the browser has it. For a document, the moment from which it can begin to load.
+   */
+  answering?: (request: Request) => void;
 };
 
 /** How many redirects that carry a write on with its body (307, 308) are followed before the write is stopped. */
@@ -159,6 +164,7 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
   }
   // The body was decoded when it was fetched; the browser is not to decode it again.
   const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => name !== "content-encoding" && name !== "content-length"));
+  notices.answering?.(route.request());
   return route.fulfill({ response, headers }).catch(() => route.abort().catch(() => {}));
 }
 
