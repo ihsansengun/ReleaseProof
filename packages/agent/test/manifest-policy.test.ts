@@ -59,10 +59,9 @@ type Attempt = { scenario: string; stage?: string; writes: Session["writes"]; ar
 /**
  * Stands in for a live model. Each scenario opens the form and presses Send. S1 then records a mismatch, so it is
  * confirmed by a repeat, escalated, and its escalated failure repeated; S2 ends blocked by an error answer, so it
- * is confirmed by the second kind of repeat, and escalated. With `submit` false it opens the form and leaves Send
- * alone, as a model keeps to a read-only test: there, pressing Send ends the scenario as couldn't test.
+ * is confirmed by the second kind of repeat, and escalated.
  */
-function standInModel(attempts: Attempt[], submit = true): Driver {
+function standInModel(attempts: Attempt[]): Driver {
   return {
     label: "stand-in for a live model (test)",
     live: true,
@@ -73,7 +72,7 @@ function standInModel(attempts: Attempt[], submit = true): Driver {
     },
     async session(session, job) {
       await runTool(session, "navigate", { path: "/form" });
-      if (submit) await runTool(session, "click", { element: { by: "role", role: "button", value: "Send" } });
+      await runTool(session, "click", { element: { by: "role", role: "button", value: "Send" } });
       attempts.push({ scenario: session.scenario.id, stage: job.stage, writes: session.writes, arrived: session.arrived });
       if (session.scenario.id === "S1") {
         session.assertionResults.push({ assertionId: "A1", expected: 1, actual: 2, pass: false, target: { source: "page", by: "text", value: "messages" } });
@@ -128,7 +127,7 @@ async function servers() {
   };
 }
 
-async function runWith(settings: Record<string, unknown>, submit = true) {
+async function runWith(settings: Record<string, unknown>) {
   const site = await servers();
   const dir = await mkdtemp(path.join(tmpdir(), "rp-manifest-policy-"));
   const manifestFile = path.join(dir, "releaseproof.yml");
@@ -141,7 +140,7 @@ async function runWith(settings: Record<string, unknown>, submit = true) {
       manifest: Manifest.parse({ baseUrl: site.baseUrl, ...settings }),
       manifestFile,
       authority,
-      driver: standInModel(attempts, submit),
+      driver: standInModel(attempts),
       budget: new Budget({ maxUsd: 1, maxTokens: 1_000_000, maxMinutes: 10 }, DEFAULT_PRICES),
       outDir: path.join(dir, "out"),
       maxScenarios: 5,
@@ -179,8 +178,7 @@ test("with the defaults, every scenario run of the pipeline sends its writes and
 });
 
 test("writes none and confine reach the first attempt, both confirmations, the escalated attempt and its repeat", async () => {
-  // Writes "none" is a read-only test (`safeguards.ts`). A model that keeps to it opens the form and does not send it.
-  const run = await runWith({ writes: "none", confine: true }, false);
+  const run = await runWith({ writes: "none", confine: true });
   assertEveryBranchRan(run);
   for (const attempt of run.attempts) {
     assert.equal(attempt.writes, "none", `${attempt.scenario} ${attempt.stage ?? ""}`);
@@ -188,18 +186,6 @@ test("writes none and confine reach the first attempt, both confirmations, the e
   }
   assert.deepEqual(run.posts, [], "no write left any browser of the run");
   assert.deepEqual(run.sockets, [], "no socket to another host was opened by any browser of the run");
-  // One that presses Send all the same sends nothing, and the scenario ends as couldn't test. What it records after
-  // that is not evidence: it is neither confirmed nor escalated, as a stronger model would meet the same rule.
-  const pressed = await runWith({ writes: "none", confine: true });
-  assert.deepEqual(pressed.attempts.map((a) => `${a.scenario}${a.stage ? ` ${a.stage}` : ""}`), ["S1", "S2"]);
-  assert.deepEqual(pressed.report.results.map((r) => [r.scenarioId, r.verdict, r.safeguards?.stop?.kind]), [
-    ["S1", "blocked", "safeguard-interfered"],
-    ["S2", "blocked", "safeguard-interfered"],
-  ]);
-  assert.equal(pressed.report.escalations?.length ?? 0, 0);
-  assert.equal(pressed.loads.length, 2, "nothing was repeated");
-  assert.deepEqual(pressed.posts, [], "no write left any browser of the run");
-  assert.deepEqual(pressed.sockets, []);
 });
 
 test("the run report records the policy its browsers were held to, and a retest records its own", async () => {
@@ -282,8 +268,6 @@ test("discovery, confined and with assets allowed, still skips links that could 
     const manifest = Manifest.parse({
       baseUrl,
       writes: ["POST /sign-in"],
-      // A confined run states its scope (see the schema): this one writes.
-      scope: "functional",
       confine: true,
       thirdPartyAssets: true,
       accounts: { member: { description: "a member", username: "member@example.test", password: PASSWORD } },

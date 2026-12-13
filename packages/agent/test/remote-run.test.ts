@@ -386,11 +386,11 @@ test("the command runs an approved request once, with no model key present, and 
         (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, text: error.stdout + error.stderr }),
       );
 
-    // A target manifest with a scope is refused before the run is claimed, whether the scope is stated, follows from
-    // its settings, or is missing from a confined manifest: the run can still be started afterwards.
+    // A target manifest that states a scope, or a scope its other settings contradict, is refused before the run is
+    // claimed: the run can still be started afterwards.
     for (const [name, manifest, said] of [
-      ["scoped.json", { baseUrl, writes: "none" }, /has the scope "read_only"/],
-      ["confined.json", { baseUrl, confine: true, writes: ["POST /x"] }, /refused for its scope \(a confined run must state its scope/],
+      ["scoped.json", { baseUrl, scope: "read_only", writes: "none" }, /states the scope "read_only"/],
+      ["contradicted.json", { baseUrl, scope: "read_only", writes: ["POST /x"] }, /refused for its scope \(a read-only run needs writes "none"/],
     ] as const) {
       const refused = await exec(args(path.join(dir, `out-${name}`), ["--target-manifest", file(name, manifest)]));
       assert.equal(refused.code, 2, refused.text);
@@ -550,9 +550,8 @@ test("the operator's target manifest holds the browser to its writes, and the pa
   const baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
   const buy = { tool: "click", input: { element: { by: "role", role: "button", value: "Buy" } }, ok: true, summary: "recorded" };
   try {
-    // Without a manifest, and with writes "all", the form is sent as before; with less, it is not. (Writes "none" is
-    // a read-only scope, which a remote run refuses: see the next test.)
-    for (const [settings, sent] of [[undefined, true], [{ writes: "all" }, true], [{ writes: ["POST /elsewhere"] }, false]] as const) {
+    // Without a manifest, and with writes "all", the form is sent as before; with less, it is not.
+    for (const [settings, sent] of [[undefined, true], [{ writes: "all" }, true], [{ writes: "none" }, false], [{ writes: ["POST /elsewhere"] }, false]] as const) {
       hits.length = 0;
       const manifest = settings ? { manifest: Manifest.parse({ baseUrl, ...settings }) } : {};
       await runRemote({ run: startable(baseUrl), recording: recording({ steps: { S1: [STEPS[0]!, buy, STEPS[2]!] } }), outDir: out(), ...manifest });
@@ -575,28 +574,27 @@ test("the operator's target manifest holds the browser to its writes, and the pa
   }
 });
 
-test("a target manifest that has a scope, stated or following from its settings, is refused: a remote run is not held to the safeguards a scope asks for", async () => {
+test("a target manifest that states a scope is refused: a remote run is not held to the safeguards a scope asks for", async () => {
   const hits: string[] = [];
   const { baseUrl, server } = await app("160", hits);
   try {
     for (const [settings, said] of [
       [{ scope: "read_only", writes: "none" }, /states the scope "read_only"/],
       [{ scope: "functional", writes: "all", testAccounts: "sign-up" }, /states the scope "functional"/],
-      // Writes "none" is read-only, stated or not.
-      [{ writes: "none" }, /has the scope "read_only" \(its writes are "none"\)/],
     ] as const) {
+      hits.length = 0;
       await assert.rejects(
         runRemote({ run: startable(baseUrl), recording: recording(), outDir: out(), manifest: Manifest.parse({ baseUrl, ...settings }) }),
         (error: unknown) => error instanceof RemoteRequestRefused && said.test(error.message),
         JSON.stringify(settings),
       );
+      assert.deepEqual(hits, [], `${JSON.stringify(settings)}: nothing was sent to the target`);
     }
-    // A test environment that states no scope has none (`scopeOf`), and runs as it did.
-    const environment = await runRemote({ run: startable(baseUrl), recording: recording(), outDir: out(), manifest: Manifest.parse({ baseUrl, writes: "all", testAccounts: "sign-up" }) });
-    assert.equal(environment.results.length, 1);
-    hits.length = 0;
-    await assert.rejects(runRemote({ run: startable(baseUrl), recording: recording(), outDir: out(), manifest: Manifest.parse({ baseUrl, writes: "none" }) }), RemoteRequestRefused);
-    assert.deepEqual(hits, [], "nothing was sent to the target");
+    // A manifest that states no scope has none (`scopeOf`), whatever its other settings, and runs as it did.
+    for (const settings of [{ writes: "all", testAccounts: "sign-up" }, { writes: "none" }, { writes: "none", confine: true, thirdPartyAssets: true }, { writes: ["POST /x"], confine: true }] as const) {
+      const ran = await runRemote({ run: startable(baseUrl), recording: recording(), outDir: out(), manifest: Manifest.parse({ baseUrl, ...settings }) });
+      assert.equal(ran.results.length, 1, JSON.stringify(settings));
+    }
   } finally {
     server.close();
   }

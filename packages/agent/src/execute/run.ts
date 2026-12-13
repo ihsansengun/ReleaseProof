@@ -119,10 +119,11 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // nothing the engine holds (model key, tokens) is in a process that parses
   // content from the application under test.
   const browser = await chromium.launch({ env: browserEnv(process.env) });
-  // The browser says who it is: its own user-agent, unchanged, with ReleaseProof's suffix added. Nothing else the
-  // browser says about itself changes, and it never claims to be another browser.
-  const userAgent = identifiedUserAgent(await realUserAgent(browser));
-  const context = await browser.newContext({ baseURL: manifest.baseUrl, userAgent, ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}) });
+  // In a run held to safeguards (a scope), the browser says who it is: its own user-agent, unchanged, with
+  // ReleaseProof's suffix added. Nothing else the browser says about itself changes, and it never claims to be another
+  // browser. A run with no scope sends the browser's own user-agent, as before.
+  const userAgent = options.guard ? identifiedUserAgent(await realUserAgent(browser)) : undefined;
+  const context = await browser.newContext({ baseURL: manifest.baseUrl, ...(userAgent ? { userAgent } : {}), ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}) });
   const origin = new URL(manifest.baseUrl).origin;
   // A page the request filter answers itself (a navigation: see `networkFilter`) comes from no network address, so
   // Chromium counts it as public and keeps it from local and private addresses (Local Network Access), its own
@@ -336,6 +337,8 @@ export async function closeSession(
   info: { mode: "agent" | "replay"; driver?: string; usage?: Usage },
 ): Promise<ScenarioResult> {
   const { session } = open;
+  // A firewall's block page still being read is read to the end while the browser is open (`SessionGuard.settled`).
+  await session.guard?.settled();
   const capture = endCapture(session);
   if (!capture) await session.context.tracing.stop({ path: path.join(session.outDir, "trace.zip") });
   await open.browser.close();

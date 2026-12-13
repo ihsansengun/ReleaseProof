@@ -14,6 +14,9 @@ import type { Driver } from "../src/drivers/driver.ts";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import {
   challengeOn,
+  deletesUnderAnotherName,
+  firewallBlock,
+  HIDDEN_PATH,
   luhn,
   Pacer,
   PACING,
@@ -21,6 +24,7 @@ import {
   Safeguards,
   scopeOf,
   SessionGuard,
+  setsEndedState,
   TEST_CARDS,
   USER_AGENT_SUFFIX,
   USER_AGENT_TOKEN,
@@ -100,14 +104,23 @@ const unchecked = (words: string) => new RegExp(`^Not checked: A1\\. Couldn't te
 
 // ---- scope ---------------------------------------------------------------------------------------------------
 
-test("the scope is read_only or functional; functional is only ever stated, and a test environment keeps the behaviour it had", () => {
+test("the scope is read_only or functional, only ever stated; a manifest that states none keeps the behaviour it had", () => {
   const baseUrl = "https://app.example.com";
-  // The switch the dashboard sets for a proved test environment and its demo application: writes everything and signs up
-  // accounts. It states no scope, and keeps exactly what it had before scopes existed: no safeguards, no limits.
-  assert.equal(scopeOf(Manifest.parse({ baseUrl, writes: "all", testAccounts: "sign-up" })), undefined);
-  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, writes: "all", testAccounts: "sign-up" })), undefined);
-  // And a website that may not be written to is read-only.
-  assert.equal(scopeOf(Manifest.parse({ baseUrl, writes: "none" })), "read_only");
+  // Nothing is derived from the other settings: a manifest that states no scope has no safeguards, whatever they are.
+  // Among them the switch the dashboard sets for a proved test environment and its demo application, and the
+  // manifest it sends for a proved website that is not one.
+  for (const settings of [
+    { writes: "all", testAccounts: "sign-up" },
+    { writes: "none" },
+    { writes: "none", confine: true, thirdPartyAssets: true },
+    { writes: "all", confine: true },
+    { writes: ["POST /contact"], confine: true },
+    { writes: "all", testAccounts: "sign-up", confine: true },
+  ] as const) {
+    const manifest = Manifest.parse({ baseUrl, ...settings });
+    assert.equal(scopeOf(manifest), undefined, JSON.stringify(settings));
+    assert.equal(Safeguards.of(manifest), undefined, JSON.stringify(settings));
+  }
   // Stated outright.
   assert.equal(scopeOf(Manifest.parse({ baseUrl, ...READ_ONLY })), "read_only");
   assert.equal(scopeOf(Manifest.parse({ baseUrl, ...FUNCTIONAL })), "functional");
@@ -120,18 +133,11 @@ test("the scope is read_only or functional; functional is only ever stated, and 
   assert.equal(Manifest.safeParse({ baseUrl, scope: "read_only", writes: "none", testAccounts: "sign-up" }).success, false);
   assert.equal(Manifest.safeParse({ baseUrl, scope: "functional", writes: "none" }).success, false);
   assert.equal(Manifest.safeParse({ baseUrl, scope: "everything", writes: "none" }).success, false);
-  // A confined run is on a website that is not the operator's own: one whose scope neither is stated nor follows from
-  // the older settings is refused, so that it never runs without safeguards.
+  // A stated scope gives safeguards, confined or not.
   for (const writes of ["all", ["POST /contact"]] as const) {
-    const refused = Manifest.safeParse({ baseUrl, confine: true, writes });
-    assert.equal(refused.success, false, JSON.stringify(writes));
-    assert.match(JSON.stringify(refused.error?.issues), /a confined run must state its scope/);
     assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes, scope: "functional" }))?.scope, "functional");
   }
-  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "none" }))?.scope, "read_only");
-  // A confined test environment is allowed with no scope, and keeps the behaviour it had too.
-  assert.equal(Manifest.safeParse({ baseUrl, confine: true, writes: "all", testAccounts: "sign-up" }).success, true);
-  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "all", testAccounts: "sign-up" })), undefined);
+  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "none", scope: "read_only" }))?.scope, "read_only");
   assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "all", testAccounts: "sign-up", scope: "functional" }))?.scope, "functional");
 });
 
@@ -379,12 +385,12 @@ test("refusals of requests the run's own action set off count; broken images and
   const third = await site((_hit, response) => page(response, "", 503));
   const app = await site((hit, response) => {
     if (hit.path.startsWith("/broken/")) return page(response, "", 500);
-    if (hit.path === "/api/items") return page(response, "", 429);
+    if (hit.path.startsWith("/api/items/")) return page(response, "", 429);
     page(response, `<title>Items</title><h1>Items</h1>
       ${Array.from({ length: 8 }, (_, i) => `<img alt="" src="/broken/${i}.png">`).join("")}
       <script src="${third.baseUrl}/tag.js"></script>
       <script>fetch("${third.baseUrl}/collect", { mode: "no-cors" }).catch(() => {});</script>
-      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/items?page=' + i).catch(() => {})">Load items</button>`);
+      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/items/' + i).catch(() => {})">Load items</button>`);
   });
   const safeguards = quick("read_only");
   const s = await open(app.baseUrl, safeguards, { ...READ_ONLY, thirdPartyAssets: true });
@@ -414,9 +420,9 @@ test("refusals of requests the run's own action set off count; broken images and
 
 test("what a page asks for while it loads is its own: a widget answered with 500 on every page load counts for nothing", async () => {
   const app = await site((hit, response) => {
-    if (hit.path === "/api/widget") return page(response, "", 500);
+    if (hit.path.startsWith("/api/widget")) return page(response, "", 500);
     page(response, `<title>Items</title><h1>Items</h1><script>fetch('/api/widget').catch(() => {})</script>
-      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/widget?part=' + i).catch(() => {})">Load the widget</button>`);
+      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/widget/' + i).catch(() => {})">Load the widget</button>`);
   });
   const safeguards = quick("read_only");
   const s = await open(app.baseUrl, safeguards, READ_ONLY);
@@ -967,6 +973,72 @@ test("nothing is deleted or cancelled, under any name, since the run cannot tell
   }
 });
 
+test("a cancellation sent as multipart form data, by a form or by a FormData request, is stopped on its way, and the server gets nothing", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void page(response, "<title>Saved</title><h1>Saved</h1>");
+    page(response, `<title>List 7</title><h1>List 7</h1>
+      <form method="post" action="/lists/7" enctype="multipart/form-data"><label for="s1">Status</label><select id="s1" name="status"><option>Open</option><option>Cancelled</option></select><button>Save</button></form>
+      <button type="button" onclick="const f = new FormData(); f.append('status', 'cancelled'); fetch('/lists/9', { method: 'PATCH', body: f }).catch(() => {})">Apply</button>`);
+  });
+  const safeguards = quick("functional");
+  const attempts: [string, (s: Awaited<ReturnType<typeof open>>) => Promise<unknown>][] = [
+    ["a form sent as multipart/form-data", async (s) => {
+      assert.equal((await s.run("select", { element: field("Status"), option: "Cancelled" })).ok, true, "the choice itself sends nothing");
+      return s.run("click", { element: button("Save") });
+    }],
+    ["a FormData request", (s) => s.run("click", { element: button("Apply") })],
+  ];
+  try {
+    for (const [what, attempt] of attempts) {
+      const s = await open(app.baseUrl, safeguards, FUNCTIONAL, {}, [one]);
+      await s.run("navigate", { path: "/lists" });
+      await attempt(s);
+      const result = await s.close();
+      assert.equal(result.verdict, "blocked", what);
+      assert.deepEqual(result.safeguards?.interference?.map((i) => i.kind), ["deletes-or-cancels"], what);
+    }
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "the server got nothing");
+    assert.equal(safeguards.record.created.submissions.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test("the body rules: a JSON Patch, an ended value as a word of a longer one, a flag set to true, multipart, and a mutation's field with nothing after it", () => {
+  for (const [what, body] of [
+    ["a JSON Patch that replaces a status", JSON.stringify([{ op: "replace", path: "/status", value: "cancelled" }])],
+    ["a JSON Patch that adds a state", JSON.stringify([{ op: "add", path: "/items/0/state", value: "Deleted" }])],
+    ["an ended value as a word of a longer one", JSON.stringify({ status: "CANCELED_BY_USER" })],
+    ["deactivated", JSON.stringify({ status: "deactivated" })],
+    ["a longer value in camel case", JSON.stringify({ subscriptionState: "deletedByAdmin" })],
+    ["a deleted flag", JSON.stringify({ deleted: true })],
+    ["a cancelled flag by another name", JSON.stringify({ item: { isCancelled: true } })],
+    ["a flag in a form body", "is_deactivated=true"],
+    ["a multipart body", `------b\r\nContent-Disposition: form-data; name="status"\r\n\r\ncancelled\r\n------b--\r\n`],
+    ["a multipart body with a nested name", `--x\r\ncontent-disposition: form-data; name="list[state]"\r\n\r\nDeleted\r\n--x--\r\n`],
+    ["a form body", "status=cancelled"],
+  ] as const) {
+    assert.equal(setsEndedState(body), true, what);
+  }
+  for (const [what, body] of [
+    // "closed" can say that something was finished as well as ended: it is left alone.
+    ["closed", JSON.stringify({ status: "closed" })],
+    ["a flag set to false", JSON.stringify({ deleted: false })],
+    ["the word inside another", JSON.stringify({ status: "uncancelled" })],
+    ["a JSON Patch that only tests", JSON.stringify([{ op: "test", path: "/status", value: "cancelled" }])],
+    ["a field that holds no state", JSON.stringify({ note: "cancelled" })],
+    ["a multipart body with an open status", `--x\r\nContent-Disposition: form-data; name="status"\r\n\r\nopen\r\n--x--\r\n`],
+  ] as const) {
+    assert.equal(setsEndedState(body), false, what);
+  }
+  const graphql = new URL("http://x/graphql");
+  const mutation = (query: string) => deletesUnderAnotherName(graphql, {}, JSON.stringify({ query }));
+  assert.equal(mutation("mutation { deleteAllItems }"), true, "a field with no arguments and no selection");
+  assert.equal(mutation("mutation { a: purgeAll, b: updateItem(id: 1) { id } }"), true, "an aliased one beside another");
+  assert.equal(mutation("mutation Save { updateItem(id: 1) { id removedAt deletedBy } }"), false, "what a mutation answers with is not what it does");
+  assert.equal(mutation("query { deleteAllItems }"), false, "a query deletes nothing");
+});
+
 test("a deletion the guard stops can never leave a trusted failure, and the replay that would confirm one finds none", async () => {
   const app = await site((hit, response) => {
     if (hit.method === "DELETE") return void response.writeHead(204).end();
@@ -1113,6 +1185,143 @@ test("the evidence rule: 429 to any request for data, 403 to the page or to a re
   }
 });
 
+test("the evidence rule: a 429 or a challenge to anything the page uses, a script, a style or a frame of any origin, ends the scenario; to an image it does not", async () => {
+  const third = await site((_hit, response) => page(response, ""));
+  const app = await site((hit, response) => {
+    if (["/app.js", "/app.css", "/logo.png"].includes(hit.path)) {
+      response.writeHead(429, { "content-type": "text/plain", "retry-after": "60" });
+      return void response.end("Too Many Requests");
+    }
+    if (hit.path === "/frame-busy") return page(response, "<title>Too many</title>", 429);
+    if (hit.path === "/frame-checked") return page(response, "<title>Just a moment</title><p>checking</p>", 403, { "cf-mitigated": "challenge" });
+    const uses: Record<string, string> = {
+      "/script": `<script src="/app.js"></script>`,
+      "/style": `<link rel="stylesheet" href="/app.css">`,
+      "/frame": `<iframe src="/frame-busy"></iframe>`,
+      "/challenged-frame": `<iframe src="/frame-checked"></iframe>`,
+      "/other-script": `<script src="${third.baseUrl}/tag.js"></script>`,
+      "/image": `<img alt="" src="/logo.png">`,
+    };
+    page(response, `<title>Home</title><h1>Home</h1><p data-testid="h">Welcome</p>${uses[hit.path] ?? ""}`);
+  });
+  const visit = async (path: string) => {
+    const safeguards = quick("read_only");
+    const s = await open(app.baseUrl, safeguards, { ...READ_ONLY, thirdPartyAssets: true }, {}, [greeting]);
+    // The other origin is a local address, which the request filter never lets the page reach. Here it answers in
+    // its place, as a third party that refuses would.
+    await s.session.context.route(`${third.baseUrl}/**`, (route) => route.fulfill({ status: 429, body: "" }));
+    await s.run("navigate", { path });
+    await s.run("check", readGreeting);
+    return { result: await s.close(), safeguards };
+  };
+  try {
+    for (const [path, detail] of [
+      ["/script", /^it answered GET \/app\.js with 429 Too Many Requests$/],
+      ["/style", /^it answered GET \/app\.css with 429 Too Many Requests$/],
+      ["/frame", /^it answered GET \/frame-busy with 429 Too Many Requests$/],
+      ["/challenged-frame", /^it answered GET \/frame-checked with a bot challenge$/],
+      ["/other-script", /^it answered GET to another website with 429 Too Many Requests$/],
+    ] as const) {
+      const { result, safeguards } = await visit(path);
+      assert.equal(result.verdict, "blocked", path);
+      assert.equal(result.safeguards?.stop?.kind, "page-refused", path);
+      assert.match(result.safeguards?.stop?.detail ?? "", detail, path);
+      assert.deepEqual(result.assertionResults, [], path);
+      assert.equal(stopOf(safeguards), undefined, `${path}: one refusal does not end the run`);
+    }
+    // An image is not what the page shows its words with: a 429 to one changes nothing.
+    const image = await visit("/image");
+    assert.equal(image.result.verdict, "passed", image.result.reason);
+  } finally {
+    app.close();
+    third.close();
+  }
+});
+
+/** A block page of the kind Cloudflare answers a request its firewall blocked with: no challenge on it. */
+const CLOUDFLARE_BLOCK = `<!doctype html><html><head><title>Access denied</title></head><body><div id="cf-error-details" class="cf-error-details-wrapper"><h1>Access denied</h1><p>The owner of this website has used Cloudflare to restrict access.</p></div></body></html>`;
+
+test("a firewall's block of anything the page uses, told by its header or its block page, ends the scenario as a challenge does; a plain 403 to a request the page sent by itself still does not", async () => {
+  const app = await site((hit, response) => {
+    if (hit.path === "/api/balance") {
+      const through = { "cf-ray": "8a1b2c3d4e5f6a7b-LHR", server: "cloudflare" };
+      if (hit.query === "?blocked") {
+        response.writeHead(403, { "content-type": "text/html; charset=utf-8", ...through });
+        return void response.end(CLOUDFLARE_BLOCK);
+      }
+      if (hit.query === "?denied") {
+        response.writeHead(403, { "content-type": "text/plain", "x-vercel-mitigated": "deny" });
+        return void response.end("Forbidden");
+      }
+      // The application's own 403, sent on through the same service.
+      response.writeHead(403, { "content-type": "application/json", ...through });
+      return void response.end('{"error":"Forbidden"}');
+    }
+    if (hit.path === "/blocked") {
+      response.writeHead(403, { "content-type": "text/html; charset=utf-8", "cf-ray": "8a1b2c3d4e5f6a7b-LHR" });
+      return void response.end(CLOUDFLARE_BLOCK);
+    }
+    page(response, `<title>Account</title><h1>Account</h1><p data-testid="h">Loading</p>
+      <script>fetch('/api/balance${hit.query}').then((r) => { document.querySelector('[data-testid=h]').textContent = r.ok ? 'Welcome' : 'Something went wrong'; })</script>`);
+  });
+  const visit = async (path: string) => {
+    const safeguards = quick("read_only");
+    const s = await open(app.baseUrl, safeguards, READ_ONLY, {}, [greeting]);
+    await s.run("navigate", { path });
+    await s.run("check", readGreeting);
+    return { result: await s.close(), safeguards };
+  };
+  try {
+    for (const [path, detail] of [
+      ["/?blocked", /^it answered GET \/api\/balance with a block by Cloudflare$/],
+      ["/?denied", /^it answered GET \/api\/balance with a block by Vercel$/],
+    ] as const) {
+      const { result, safeguards } = await visit(path);
+      assert.equal(result.verdict, "blocked", path);
+      assert.equal(result.safeguards?.stop?.kind, "page-refused", path);
+      assert.match(result.safeguards?.stop?.detail ?? "", detail, path);
+      assert.equal(stopOf(safeguards), undefined, path);
+    }
+    // The application's own 403 to a request the page sent by itself, as it loaded, is compared as before.
+    const plain = await visit("/");
+    assert.equal(plain.result.verdict, "failed", plain.result.reason);
+    assert.equal(plain.result.safeguards?.stop, undefined);
+    // The page itself blocked: the run ends, as for a challenge on it.
+    const blocked = await visit("/blocked");
+    assert.equal(blocked.result.verdict, "blocked");
+    assert.equal(stopOf(blocked.safeguards)?.kind, "bot-challenge");
+    assert.equal(stopOf(blocked.safeguards)?.detail, "the website answered a page load with a block by Cloudflare");
+  } finally {
+    app.close();
+  }
+});
+
+test("a firewall's block is told by general markers of common vendors; a refusal with none of them is the website's own", () => {
+  const html = (text: string) => `<!doctype html><html><head><title>Blocked</title></head><body>${text}</body></html>`;
+  for (const [what, status, headers, body, by] of [
+    ["Cloudflare's block page", 403, { "cf-ray": "x" }, CLOUDFLARE_BLOCK, "Cloudflare"],
+    ["Cloudflare's older block page", 403, { "cf-ray": "x" }, html("<h1>Sorry, you have been blocked</h1>"), "Cloudflare"],
+    ["Cloudflare's mitigation header", 403, { "cf-mitigated": "challenge" }, undefined, "Cloudflare"],
+    ["Vercel's mitigation header", 403, { "x-vercel-mitigated": "deny" }, undefined, "Vercel"],
+    ["AWS WAF's action header", 403, { "x-amzn-waf-action": "block" }, undefined, "AWS WAF"],
+    ["CloudFront's block page", 403, { "x-amz-cf-id": "x" }, html("<h2>The request could not be satisfied.</h2>Request blocked. Generated by cloudfront (CloudFront)"), "AWS WAF"],
+    ["Akamai's deny page", 403, { server: "AkamaiGHost" }, html("<h1>Access Denied</h1>Reference&#32;&#35;18&#46;2d351ab8&#46;1557333295&#46;a4e16ab"), "Akamai"],
+    ["Akamai's deny page, plain", 403, { server: "AkamaiGHost" }, html("<h1>Access Denied</h1>Reference #18.2d351ab8.1557333295.a4e16ab"), "Akamai"],
+    ["Imperva's incident page", 403, { "x-iinfo": "1" }, html("Request unsuccessful. Incapsula incident ID: 1234"), "Imperva"],
+    ["Sucuri's block header", 403, { "x-sucuri-block": "1" }, undefined, "Sucuri"],
+    ["a 429 by a vendor", 429, { "x-vercel-mitigated": "deny" }, undefined, "Vercel"],
+    // None of them: the website's own refusal.
+    ["a JSON 403 through Cloudflare", 403, { "cf-ray": "x" }, '{"error":"Forbidden"}', undefined],
+    ["the application's own 403 page through Cloudflare", 403, { "cf-ray": "x" }, html("<h1>You may not see this list</h1>"), undefined],
+    ["a block page answered with 200", 200, { "cf-ray": "x" }, CLOUDFLARE_BLOCK, undefined],
+    ["a reference number without Akamai", 403, {}, html("<h1>Access Denied</h1>Reference #18.2d351ab8"), undefined],
+    ["Akamai's own page that is not a deny page", 403, { server: "AkamaiGHost" }, html("<h1>Forbidden</h1>"), undefined],
+    ["a plain 403", 403, {}, html("<h1>Forbidden</h1>"), undefined],
+  ] as const) {
+    assert.equal(firewallBlock(status, headers as Record<string, string>, body), by, what);
+  }
+});
+
 test("the evidence rule: a write the filter stops on its way to another website, as a redirect, ends the scenario", async () => {
   const app = await site((hit, response) => {
     if (hit.method === "POST") {
@@ -1158,6 +1367,34 @@ test("the run's end counts what its actions set off while they are carried out, 
     assert.equal((await s.run("click", { element: button("Load items") })).ok, true);
     assert.equal(safeguards.record.refusals - before, 1);
     assert.equal(stopOf(safeguards), undefined);
+    await s.close();
+  } finally {
+    app.close();
+  }
+});
+
+test("a query makes no new address for the run's end: a page's poll with a cache-buster counts once in the window", async () => {
+  const app = await site((hit, response) => {
+    if (hit.path.startsWith("/api/")) return page(response, "", 503);
+    page(response, `<title>Search</title><h1>Search</h1><p data-testid="t">0</p>
+      <script>setInterval(() => fetch('/api/poll?_=' + Date.now() + '-' + Math.random()).catch(() => {}), ${hit.path === "/slow" ? 1000 : 200})</script>
+      <button type="button" onclick="const t = document.querySelector('[data-testid=t]'); t.textContent = String(Number(t.textContent) + 1)">Add one</button>
+      <form method="get" action="/results"><label for="a">Name</label><input id="a"><label for="b">City</label><input id="b"><button>Search</button></form>`);
+  });
+  try {
+    const safeguards = quick("read_only");
+    const s = await open(app.baseUrl, safeguards, READ_ONLY);
+    await s.run("navigate", { path: "/" });
+    // Every 200 ms, as the run clicks a button that sends nothing.
+    assert.equal((await s.run("click", { element: button("Add one") })).ok, true);
+    assert.equal(stopOf(safeguards), undefined, "a poll every 200 ms");
+    // Every second, as the run fills a form field by field.
+    await s.run("navigate", { path: "/slow" });
+    for (const [i, label] of ["Name", "City", "Name", "City", "Name"].entries()) {
+      assert.equal((await s.run("fill", { element: field(label), text: "x" })).ok, true, `fill ${i}`);
+    }
+    assert.equal(stopOf(safeguards), undefined, "a poll every second");
+    assert.ok(safeguards.record.refusals < REFUSALS.count, `${safeguards.record.refusals} refusals counted`);
     await s.close();
   } finally {
     app.close();
@@ -1246,9 +1483,63 @@ test("a proved test environment that states no scope keeps the behaviour it had:
   }
 });
 
+test("a path the safeguards record is decoded before it is sanitised: a made-up address sent percent-encoded is not recorded; one that cannot be decoded is not shown", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    page(response, `<title>Profile</title><h1>Profile</h1>
+      <button type="button" onclick="const e = decodeURIComponent(location.pathname.split('/')[2]); fetch('/u/' + encodeURIComponent(e) + '/notes', { method: 'PUT', body: 'y' })">Note</button>
+      <button type="button" onclick="fetch('/u/%E0%A4%A/notes', { method: 'PUT', body: 'y' })">Odd note</button>`);
+  });
+  const safeguards = quick("functional");
+  const s = await open(app.baseUrl, safeguards, FUNCTIONAL, { a: "new-account" });
+  try {
+    await s.run("navigate", { path: "/u/{{secret:a.email}}" });
+    assert.equal((await s.run("click", { element: button("Note") })).ok, true);
+    assert.equal((await s.run("click", { element: button("Odd note") })).ok, true);
+    await s.close();
+    const sent = app.hits.filter((h) => h.method === "PUT").map((h) => h.path);
+    assert.match(sent[0] ?? "", /^\/u\/releaseproof-[a-z]{10}%40example\.com\/notes$/, "the page sent the address percent-encoded");
+    assert.deepEqual(safeguards.record.created.writes.map((w) => w.path), ["/u/{{secret:a.email}}/notes", HIDDEN_PATH]);
+    assert.ok(!JSON.stringify(safeguards.record).includes("example.com"));
+  } finally {
+    app.close();
+  }
+});
+
+test("a manifest that states no scope runs as it did before scopes existed: the manifest the dashboard sends for a proved website passes with its own analytics and an embedded frame", async () => {
+  const other = await site((_hit, response) => page(response, "<title>Video</title><p>video</p>"));
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    const extra =
+      hit.path === "/frame"
+        ? `<iframe src="${other.baseUrl.replace("127.0.0.1", "localhost")}/embed" width="300" height="150"></iframe>`
+        : `<script>fetch('/collect', { method: 'POST', body: '{}' }).catch(() => {})</script>`;
+    page(response, `<title>Home</title><h1>Home</h1><p data-testid="h">Welcome</p>${extra}`);
+  });
+  const settings = { writes: "none", confine: true, thirdPartyAssets: true } as const;
+  const manifest = Manifest.parse({ baseUrl: app.baseUrl, ...settings });
+  assert.equal(Safeguards.of(manifest), undefined, "no safeguards");
+  try {
+    for (const path of ["/", "/frame"]) {
+      const s = await open(app.baseUrl, Safeguards.of(manifest), settings, {}, [greeting]);
+      await s.run("navigate", { path });
+      const checked = await s.run("check", readGreeting);
+      assert.equal(checked.ok, true, `${path}: ${checked.output}`);
+      const result = await s.close();
+      assert.equal(result.verdict, "passed", `${path}: ${result.reason}`);
+      assert.equal(result.safeguards, undefined, path);
+    }
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "the request filter kept the page's write from the website, as it did");
+    assert.ok(app.hits.length > 0 && app.hits.every((h) => !h.ua.includes(USER_AGENT_TOKEN)), "the browser's own user-agent");
+  } finally {
+    app.close();
+    other.close();
+  }
+});
+
 // ---- the user-agent (S7) ------------------------------------------------------------------------------------
 
-test("the browser says who it is: its own user-agent with ReleaseProof's suffix, and nothing else changed", async () => {
+test("a run with a scope says who it is: the browser's own user-agent with ReleaseProof's suffix, and nothing else changed; a run with none sends the browser's own", async () => {
   assert.equal(USER_AGENT_TOKEN, "ReleaseProof");
   assert.match(USER_AGENT_SUFFIX, /^ReleaseProof\/[\w.]+ \(\+https:\/\/\S+\)$/);
   const app = await site((hit, response) => {
@@ -1276,12 +1567,14 @@ test("the browser says who it is: its own user-agent with ReleaseProof's suffix,
         const shown = app.hits.slice(looked).filter((h) => h.path !== "/plain");
         assert.ok(first.length > 0, "the first look");
         assert.deepEqual(shown.map((h) => h.path).sort(), ["/", "/ping"], "the page and its request");
-        for (const hit of first) assert.equal(hit.ua, `${own} ${USER_AGENT_SUFFIX}`, hit.path);
+        // With no scope, nothing about the browser changes (`scopeOf`).
+        const says = safeguards ? `${own} ${USER_AGENT_SUFFIX}` : own;
+        for (const hit of first) assert.equal(hit.ua, says, hit.path);
         for (const hit of shown) {
-          assert.equal(hit.ua, `${own} ${USER_AGENT_SUFFIX}`, hit.path);
+          assert.equal(hit.ua, says, hit.path);
           for (const hint of HINTS) assert.equal(hit.headers[hint], unchanged.headers[hint], `${hit.path}: ${hint} is the browser's own`);
         }
-        assert.equal(await s.session.page.evaluate("navigator.userAgent"), `${own} ${USER_AGENT_SUFFIX}`);
+        assert.equal(await s.session.page.evaluate("navigator.userAgent"), says);
         const brands = (await s.session.page.evaluate(BRANDS)) as string;
         assert.ok(brands !== "", "the page can read the brands");
         assert.equal(brands, await bare.evaluate(BRANDS));

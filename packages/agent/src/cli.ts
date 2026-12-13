@@ -502,8 +502,8 @@ async function main(): Promise<number> {
       try {
         if (values["target-manifest"]) targetManifest = await loadManifest(values["target-manifest"], admitted.request.target.baseUrl);
       } catch (error) {
-        // A manifest refused for its scope (a confined one that gives none, say) is refused as a scope is (below), in
-        // the schema's own fixed words, not as unreadable.
+        // A manifest refused for the scope it states (a read-only one that may write, say) is refused as a scope is
+        // (below), in the schema's own fixed words, not as unreadable.
         const scope = error instanceof ZodError ? error.issues.filter((issue) => issue.path[0] === "scope") : [];
         if (scope.length > 0) {
           throw new RemoteRequestRefused(scope.map((issue) => `the target manifest is refused for its scope (${issue.message}), and a remote run does not hold a run to the safeguards a scope asks for`));

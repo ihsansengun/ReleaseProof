@@ -197,7 +197,7 @@ export function renderRunReport(run: RunReport): string {
   return lines.join("\n");
 }
 
-/** The browser policy a run was held to, in words. */
+/** The safeguards a run was held to, in words. */
 function safeguardWords(safeguards: NonNullable<RunReport["safeguards"]>): string {
   const scope = safeguards.scope === "functional" ? "functional testing" : "read-only";
   const { pacing, refusals, writes } = safeguards.limits;
@@ -205,6 +205,7 @@ function safeguardWords(safeguards: NonNullable<RunReport["safeguards"]>): strin
   return `${scope}; at most ${pacing.perSecond} actions a second with bursts of ${pacing.burst}${limits}; the run ends after ${refusals.count} refusals within ${refusals.withinMs / 1000} seconds or a bot challenge. ${safeguards.actions} actions, ${safeguards.refusals} refusals counted. The browser's user-agent ended with \`${safeguards.userAgent}\`.`;
 }
 
+/** The browser policy a run was held to, in words. */
 function policyWords(policy: NonNullable<RunReport["browserPolicy"]>): string {
   const writes = policy.writes === "all" ? "every write to the application allowed" : policy.writes === "none" ? "no write to the application" : `only these writes to the application: ${policy.writes.map((w) => `\`${w}\``).join(", ")}`;
   const confine = policy.confine ? "the page confined to the application" : "the page not confined to the application";
