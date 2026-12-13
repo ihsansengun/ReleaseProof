@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { attribute } from "../src/analyse.ts";
-import { needsEscalation } from "../src/pipeline.ts";
+import { needsEscalation, replayNeedsModel } from "../src/pipeline.ts";
 import { closeSession, forgetShownInRun, openSession, runScenario } from "../src/execute/run.ts";
 import { readNumbers, readOne, shownOutOfSequence, type Box } from "../src/execute/sequence.ts";
 import { runTool, testDataOf, type Session } from "../src/execute/tools.ts";
@@ -1702,4 +1702,38 @@ test("a scenario whose only checks are of a list's order cannot fail, though eve
   // Unverified only by its observations, a scenario is not escalated; blocked by an obstacle, it is, as before.
   assert.equal(needsEscalation(completed.result, undefined, assertions), undefined);
   assert.match(needsEscalation(blocked.result, undefined, assertions)!, /could not get through it/);
+});
+
+test("a retest keeps a replay left unverified only by observations of a list's order, and runs one that no longer fits again", async () => {
+  const assertions = [sequence("A1", "numbers_ascending"), sequence("A2", "numbers_descending")];
+  const recording = [
+    replayed("navigate", { path: "/", rationale: "r" }),
+    replayed("check", { assertionId: "A1", target: { source: "page", by: "matching", value: PRICE, all: true, within: inList("Up") }, rationale: "r" }),
+    replayed("check", { assertionId: "A2", target: { source: "page", by: "matching", value: PRICE, all: true, within: inList("Down") }, rationale: "r" }),
+    replayed("finish", { outcome: "completed", reason: "done", rationale: "r" }),
+  ];
+  const replay = async (body: string): Promise<ScenarioResult> => {
+    const { baseUrl, server } = await serve(body);
+    try {
+      return await runScenario({
+        scenario: { id: "S1", title: "t", basis: "requirement", requirementIds: [], intent: "i", fixtures: {}, assertions },
+        manifest: Manifest.parse({ baseUrl }),
+        outDir: mkdtempSync(path.join(tmpdir(), "rp-seq-retest-")),
+        mode: { kind: "replay", steps: recording },
+      });
+    } finally {
+      server.close();
+    }
+  };
+  // The recording still fits: both lists are read and observed, and no model would verify them, so the replay stands.
+  const fits = await replay(plain("Up", ["$5.00", "$9.00", "$14.00"]) + plain("Down", ["$30.00", "$12.00", "$8.00"]));
+  assert.deepEqual(Object.keys(observationsOf(fits)), ["A1", "A2"]);
+  assert.equal(fits.verdict, "unverified");
+  assert.equal(replayNeedsModel(fits, assertions), false);
+  // The second list is gone: the replay stops with A2 unread, beside the observation of A1, and is run again as before.
+  const diverged = await replay(plain("Up", ["$5.00", "$9.00", "$14.00"]));
+  assert.deepEqual(Object.keys(observationsOf(diverged)), ["A1"]);
+  assert.equal(diverged.verdict, "unverified");
+  assert.match(diverged.reason, /Replay diverged at check/);
+  assert.equal(replayNeedsModel(diverged, assertions), true);
 });

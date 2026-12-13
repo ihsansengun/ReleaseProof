@@ -99,6 +99,17 @@ function unverifiedOnlyByObservations(assertions: Assertion[], result: ScenarioR
 }
 
 /**
+ * Whether a retest runs a scenario again with the model after replaying its recording: when the replay ended
+ * unverified or blocked, the recording may no longer fit the application. Not when the replay is unverified only
+ * because its checks of a list's direction were recorded as observations: no model verifies those, so the replay's
+ * result stands. Blocked, or unverified for any other reason beside such an observation, it is run again as before.
+ */
+export function replayNeedsModel(replayed: ScenarioResult, assertions: Assertion[]): boolean {
+  if (replayed.verdict === "blocked") return true;
+  return replayed.verdict === "unverified" && !unverifiedOnlyByObservations(assertions, replayed);
+}
+
+/**
  * Whether an escalated run replaces the first result.
  *
  * It does if it passed: every comparison matched, each on its own record.
@@ -448,8 +459,8 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
 /**
  * Re-runs a previous run's executed scenarios against the current build:
  * first by replaying the recorded steps, and with the model only where the
- * recording no longer fits the application. Produces a run report of the
- * same shape, carrying over the earlier analysis and plan.
+ * recording no longer fits the application (see `replayNeedsModel`). Produces
+ * a run report of the same shape, carrying over the earlier analysis and plan.
  */
 export async function retestRun(options: {
   previous: RunReport;
@@ -485,7 +496,7 @@ export async function retestRun(options: {
               mode: { kind: "replay", steps: before.steps },
             })
           : notExecuted(scenario, manifest, "the earlier run recorded no steps for it.");
-      if (after.verdict === "unverified" || after.verdict === "blocked") {
+      if (replayNeedsModel(after, scenario.assertions)) {
         const over = budget.exceeded();
         if (over) {
           after = notExecuted(scenario, manifest, `its recording no longer fits, and the run's ${over}.`);

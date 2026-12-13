@@ -574,8 +574,8 @@ read, each with its unit, as an observation. It is never compared: the assertion
 assertion, scenario or run passed or failed, and a scenario whose only checks are of this kind ends unverified. This is
 the owner's decision of 13 December 2026, in the record below. Verification may be revisited after the competition.
 A scenario left unverified only because its checks of this kind were recorded as observations is not escalated to a
-stronger model, which could not verify them either; one left unverified or blocked for any other reason still escalates
-as before.
+stronger model, and on a retest its replay is kept rather than run again with the model, since no model could verify
+them either; one left unverified or blocked for any other reason is still escalated, or run again, as before.
 
 An independent review found that reading "each item's value" from arbitrary page markup can misread ordinary pages.
 The known misreadings:

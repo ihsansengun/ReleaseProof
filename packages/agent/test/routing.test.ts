@@ -9,7 +9,7 @@ import { Budget, BudgetExceeded, DEFAULT_PRICES, pricesFor, stageLimitsFromEnv }
 import { EXECUTOR_MODELS, tighten } from "../src/ci/run.ts";
 import { ApiDriver } from "../src/drivers/driver.ts";
 import type { Session } from "../src/execute/tools.ts";
-import { needsEscalation } from "../src/pipeline.ts";
+import { needsEscalation, replayNeedsModel } from "../src/pipeline.ts";
 import { DEFAULT_ROUTING, describeRouting, HAIKU, OPUS, routingFromEnv, SONNET, supportsFallbacks } from "../src/routing.ts";
 import type { Assertion, ScenarioResult } from "../src/schema.ts";
 import { SecretVault } from "../src/secrets.ts";
@@ -228,7 +228,7 @@ test("escalation is for uncertainty: a failure that reproduced stays a failure",
   assert.equal(needsEscalation(result("unverified", "Not checked: A1. Run budget exhausted: cost limit of $2 would be passed by the next model call."), undefined), undefined);
 });
 
-test("a scenario left unverified only by observations of a list's direction is not escalated; any other gap still is", () => {
+test("a scenario left unverified only by observations of a list's direction is not escalated or run again on a retest; any other gap still is", () => {
   const assertions: Assertion[] = [
     { id: "A1", description: "prices run lowest first", kind: "numbers_ascending", requirementId: "R1" },
     { id: "A2", description: "the total", kind: "number_equals", expected: { literal: 5 }, requirementId: "R1", unit: "plain" },
@@ -248,4 +248,17 @@ test("a scenario left unverified only by observations of a list's direction is n
   assert.match(needsEscalation(result("blocked", [matched], ["A1", "A3"]), undefined, assertions)!, /could not get through it/);
   // Without the plan's assertions nothing can be told apart, and it escalates as before.
   assert.match(needsEscalation(result("unverified", [matched], ["A1", "A3"]), undefined)!, /without completing its comparisons/);
+
+  // A retest keeps a replay left unverified only by such observations, and runs every other unverified or blocked
+  // replay again with the model, as before.
+  assert.equal(replayNeedsModel(result("unverified", [matched], ["A1", "A3"]), assertions), false);
+  assert.equal(replayNeedsModel(result("unverified", [], ["A1"]), [assertions[0]!]), false);
+  assert.equal(replayNeedsModel(result("unverified", [], ["A1", "A3"]), assertions), true, "A2 was never compared");
+  assert.equal(replayNeedsModel(result("unverified", [matched], ["A1"]), assertions), true, "A3 was refused, not observed");
+  assert.equal(replayNeedsModel(result("unverified", [], []), assertions), true, "nothing was read");
+  assert.equal(replayNeedsModel(result("blocked", [matched], ["A1", "A3"]), assertions), true);
+  assert.equal(replayNeedsModel(result("blocked", [], []), assertions), true);
+  // A replay that passed or failed is kept, as before.
+  assert.equal(replayNeedsModel(result("passed", [matched], []), [assertions[1]!]), false);
+  assert.equal(replayNeedsModel(result("failed", [{ ...matched, actual: 6, pass: false }], ["A1", "A3"]), assertions), false);
 });
