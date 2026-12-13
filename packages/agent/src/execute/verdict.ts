@@ -14,15 +14,15 @@ import type { ApplicationError, Assertion, AssertionResult, Outcome, Verdict } f
  * for a pass. It is blocked if the executor reported an obstacle, and
  * unverified otherwise.
  *
- * `notInformative`: assertions the engine refused to compare because the comparison would not be evidence of the
- * behaviour (two empty readings, or a list whose values are all the same), each with why. They are not compared,
- * and the reason says so.
+ * `notCompared`: assertions the engine did not compare, each with why: those it refused because the comparison would
+ * not be evidence of the behaviour (two empty readings), and checks of a list's order, whose values are recorded as
+ * an observation only. They have no result, so they are not checked, and the reason says why.
  */
 export function computeVerdict(
   assertions: Assertion[],
   results: AssertionResult[],
   outcome: Outcome,
-  notInformative: Readonly<Record<string, string>> = {},
+  notCompared: Readonly<Record<string, string>> = {},
 ): { verdict: Verdict; reason: string } {
   const failed = results.filter((r) => !r.pass);
   if (failed.length > 0) {
@@ -44,14 +44,14 @@ export function computeVerdict(
     return { verdict: "passed", reason: `All ${assertions.length} assertions matched.` };
   }
 
-  // Refused assertions grouped by why, as the plan lists them.
+  // Assertions not compared, grouped by why, as the plan lists them.
   const why = new Map<string, string[]>();
   for (const id of missing) {
-    const reason = Object.hasOwn(notInformative, id) ? notInformative[id] : undefined;
+    const reason = Object.hasOwn(notCompared, id) ? notCompared[id] : undefined;
     if (reason !== undefined) why.set(reason, [...(why.get(reason) ?? []), id]);
   }
-  const refused = [...why].map(([reason, ids]) => ` ${ids.join(", ")} ${reason}.`).join("");
-  const prefix = `Not checked: ${missing.join(", ")}.${refused}`;
+  const explained = [...why].map(([reason, ids]) => ` ${ids.join(", ")} ${reason}.`).join("");
+  const prefix = `Not checked: ${missing.join(", ")}.${explained}`;
   if (outcome.kind === "blocked") return { verdict: "blocked", reason: `${prefix} ${outcome.reason}` };
   return { verdict: "unverified", reason: `${prefix} ${outcome.reason}` };
 }

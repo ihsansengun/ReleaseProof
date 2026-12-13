@@ -4,12 +4,12 @@ import { errors as browserErrors, type BrowserContext, type Locator, type Page, 
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
-import { BlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type Step, type StepFailure } from "../schema.ts";
+import { BlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
 import { overlaps, type SecretVault } from "../secrets.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
-import { EARLIER_AMOUNT, firstBreak, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
+import { EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
 /** Everything one scenario execution accumulates. */
@@ -78,6 +78,11 @@ export type Session = {
    * list it was first pointed at: such a refusal is final, and the assertion is not read again from any list.
    */
   sequenceRefused?: Map<string, number>;
+  /**
+   * Checks of a list's order whose reading was made, each recorded as an observation and not compared
+   * (`observeSequence`). Like a result, an observation is final: the assertion is not read again.
+   */
+  sequenceObservations?: SequenceObservation[];
   /** How many of the page's requests for data or a document are still unanswered (`watchRequests`). */
   openRequests?: () => number;
   /**
@@ -293,7 +298,7 @@ const descriptions: Record<ToolName, string> = {
   observe:
     "Read a number from the page or from an API response and store it under a name, for use in assertion formulas. Read it at the moment it is meaningful; it is not re-read later.",
   check:
-    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers. Each assertion can be checked once; the first result is final.',
+    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers; the values read are recorded as an observation only, and their order is not compared. Each assertion can be checked once; the first result is final.',
   finish:
     'End the scenario. Use "blocked" with a specific reason and its cause if something outside your control prevented a check. You do not decide pass or fail.',
 };
@@ -639,7 +644,8 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
 
 /**
  * One value from each item of one list, table or section, in the sequence the page shows the items, for a check of
- * the direction of a list of numbers. Nothing is compared here, and nothing is guessed. A reading that could be of
+ * a list's order, whose values are recorded as an observation (`observeSequence`). Nothing is compared here, and
+ * nothing is guessed. A reading that could be of
  * the wrong value or the wrong row is refused, and a refusal records nothing:
  *
  * - The place is established first: "within" must be the one element that holds the items, and not a heading or a
@@ -674,7 +680,7 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
 async function readSequence(
   session: Session,
   target: z.infer<typeof PageTarget>,
-): Promise<{ written: Written[]; raws: string[]; items: Locator; picks: number[]; container: Locator; scope: string; language?: string }> {
+): Promise<{ written: Written[]; raws: string[]; container: Locator; scope: string; language?: string }> {
   if (target.count) throw new FormError('"count" and "all" cannot be combined: a sequence reads the values themselves.');
   if (target.read === "name") throw new FormError('A sequence is read from the visible text of each item; read "name" is not available with "all".');
   if (target.by !== "matching" && target.by !== "text" && target.by !== "cell") {
@@ -1145,7 +1151,7 @@ async function readSequence(
   }
   let scope = `within ${describeRef(target.within)}, one value from each of its ${picks.length} ${named}`;
   if (unseen > 0) scope += `; ${unseen} more in the page but not shown, and not read`;
-  return { written, raws, items, picks, container, scope, ...(place.language ? { language: place.language } : {}) };
+  return { written, raws, container, scope, ...(place.language ? { language: place.language } : {}) };
 }
 
 /** How one item read is built otherwise than the first, in words, or undefined when it is built alike. */
@@ -1560,6 +1566,47 @@ function requireInformative(s: Session, assertion: Scenario["assertions"][number
     EMPTY_READINGS,
     `Assertion ${assertion.id} was not compared: it reads ${actual} and expects ${assertion.kind === "number_at_least" ? "at least " : ""}${variables.join(", ")}, which read 0. ${assertion.kind === "number_at_least" ? "Any reading is at least an empty baseline" : "Two empty readings agree whatever the application does"}, so they are not evidence of the behaviour. No result was recorded, and this assertion is not compared again in this scenario, by any target.`,
   );
+}
+
+/**
+ * Why a check of a list's order has no result: the words the verdict gives after the assertion's id. The values it
+ * read are recorded as an observation (`observeSequence`), and the order is not verified.
+ */
+export const SEQUENCE_OBSERVED = "recorded the values a list shows as an observation only, without verifying their order";
+
+/** What a reading of a list gave, once every rule of the reading let it through. */
+type SequenceRead = { values: SequenceValue[]; scope: string; container: Locator };
+
+/**
+ * Records what a check of a list's order read as an observation, never as a comparison (the owner's decision of 13
+ * December 2026): the values as read, one from each item in the sequence the page shows them, each with its unit,
+ * and nothing that says whether they run in the plan's direction. Reading "each item's value" from arbitrary markup
+ * can take the wrong value on an ordinary page, so the order cannot be trusted to pass or fail anything. The
+ * assertion gets no result: its scenario is not checked on it (`SEQUENCE_OBSERVED`), and so never passes or fails by
+ * it. The observation is final, like a result: the assertion is not read again. What is recorded is held to the
+ * rules of any check's evidence: secrets are scrubbed, and a value the run holds as a secret records nothing.
+ */
+async function observeSequence(s: Session, assertion: Scenario["assertions"][number], target: Target, found: SequenceRead): Promise<string> {
+  const id = assertion.id;
+  // The reading was checked for the executor's own text as it was made; here, only a run whose plan is not the engine's own is held back.
+  await requireEvidence(s, `Assertion ${id} was not recorded`, target, found.container, false);
+  const evidence = await gatherEvidence(s, assertion, target, {
+    locator: found.container,
+    raw: found.values.map((v) => v.raw).join(" | "),
+    matched: found.values.length,
+    scope: found.scope,
+    sequence: { read: found.values.length, values: found.values.slice(0, SEQUENCE_KEPT) },
+  });
+  // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
+  if ([...found.values.map((v) => v.value), ...evidence.before.map((b) => b.value)].some((n) => isSecretNumber(s.vault, n))) {
+    throw new Error(`Assertion ${id} was not recorded: a value read is a secret the run holds, and a secret is never recorded, not even as a number. No result was recorded.`);
+  }
+  // A run that collects takes its own covered pictures after every step, and does not take this one.
+  const shot = capturing(s) ? undefined : await keepPicture(s, `check-${id}`, found.container);
+  (s.sequenceObservations ??= []).push({ assertionId: id, evidence, ...(shot ?? {}) });
+  const numbers = found.values.map((v) => v.value);
+  const listed = `${numbers.slice(0, 40).join(", ")}${numbers.length > 40 ? `, … (${numbers.length} values in all)` : ""}`;
+  return `Observed ${id}, recorded as an observation only: the order of the values is not verified, so this is neither a match nor a mismatch, and no reading of another list would change that. ${numbers.length} values read, in the sequence the page shows them: ${listed}. This is final: do not check ${id} again, and do not read another list for it.`;
 }
 
 /**
@@ -2215,29 +2262,26 @@ const handlers: Handlers = {
         `Assertion ${assertionId} was refused at step ${sequenceRefusedAt}: a sequence is read once, from the list the check was first pointed at, and a refusal of that reading is final. The assertion is not compared again in this scenario, by any target. No result was recorded.`,
       );
     }
+    const observedAt = s.sequenceObservations?.find((o) => o.assertionId === assertionId)?.evidence.step;
+    if (observedAt !== undefined) {
+      throw new Error(
+        `Assertion ${assertionId} was read at step ${observedAt} and recorded as an observation only; the order of its values is not verified. A sequence is read once: it is not read again in this scenario, from that list or another. No result was recorded.`,
+      );
+    }
 
     if (assertion.actual) return checkObservation(s, assertion, assertion.actual.observation, target);
     if (!target) throw new Error(`Assertion ${assertionId} needs a target: say where its actual value is.`);
-
-    let expected: number | string;
-    let actual: number | string;
-    let pass: boolean;
-    let locator: Locator | undefined;
-    let readAs: number | undefined;
-    let raw: string | undefined;
-    let matched: number | undefined;
-    let scope: string | undefined;
-    let counted: { shown: number; present: number } | undefined;
-    let sequence: Evidence["sequence"];
 
     if (assertion.kind === "numbers_ascending" || assertion.kind === "numbers_descending") {
       if (target.source !== "page" || !target.all) {
         throw new FormError(`Assertion ${assertionId} is about the sequence of several numbers: point it at a page target with "all": true that matches each of them. No result was recorded.`);
       }
       const direction = assertion.kind === "numbers_ascending" ? "ascending" : "descending";
-      // A reading refused, by any rule of the reading or the comparison below, is final for the assertion: pointed at
-      // another list, it could read one that happens to run the right way. Only a call in a form the tool does not
-      // take, or a list the page does not have, reads nothing and may be made again.
+      let found: SequenceRead;
+      // A reading refused, by any rule of the reading below, is final for the assertion: pointed at another list, it
+      // could read one that happens to look right. Only a call in a form the tool does not take, or a list the page
+      // does not have, reads nothing and may be made again. A reading that is not refused is recorded as an
+      // observation, never compared (`observeSequence`).
       try {
         const read = await readSequence(s, target);
         const numbers = readNumbers(read.written, read.language);
@@ -2269,29 +2313,32 @@ const handlers: Handlers = {
             `Assertion ${assertionId} was not compared: the only value out of the direction, the ${total}, is the sum of the others, as a total is, and a total is not one of the list's items. No result was recorded.`,
           );
         }
-        // Each value as the item shows it: its number and its unit, and nothing else of the item.
-        const values = read.raws.map((raw, i) => ({ raw: redact(clip(raw, 40)), value: counted[i]! }));
-        const broken = firstBreak(numbers.values, direction);
-        expected = direction;
-        pass = broken === undefined;
-        actual = `${numbers.values.slice(0, 40).join(", ")}${values.length > 40 ? `, … (${values.length} values in all)` : ""}`;
-        raw = values.map((v) => v.raw).join(" | ");
-        matched = values.length;
-        scope = `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`;
-        // The picture marks where the direction breaks, or else the place the values were read in.
-        locator = broken === undefined ? read.container : read.items.nth(read.picks[broken + 1]!);
-        sequence = {
-          direction,
-          read: values.length,
-          values: values.slice(0, SEQUENCE_KEPT),
-          ...(broken === undefined ? {} : { firstOutOfSequence: { position: broken + 1, before: values[broken]!, after: values[broken + 1]! } }),
+        found = {
+          // Each value as the item shows it: its number and its unit, and nothing else of the item.
+          values: read.raws.map((raw, i) => ({ raw: redact(clip(raw, 40)), value: counted[i]! })),
+          scope: `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`,
+          // The picture is of the place the values were read in.
+          container: read.container,
         };
       } catch (error) {
         const kind = failureOf(error);
         if (kind !== "form" && kind !== "not-found") (s.sequenceRefused ??= new Map()).set(assertionId, s.steps.length + 1);
         throw error;
       }
-    } else if (assertion.kind === "present" || assertion.kind === "absent") {
+      return observeSequence(s, assertion, target, found);
+    }
+
+    let expected: number | string;
+    let actual: number | string;
+    let pass: boolean;
+    let locator: Locator | undefined;
+    let readAs: number | undefined;
+    let raw: string | undefined;
+    let matched: number | undefined;
+    let scope: string | undefined;
+    let counted: { shown: number; present: number } | undefined;
+
+    if (assertion.kind === "present" || assertion.kind === "absent") {
       // Existence is the question, so a target that matches nothing is an
       // answer here and not a tool error.
       let count: number;
@@ -2408,11 +2455,11 @@ const handlers: Handlers = {
 
     // The executor's own field is never compared, match or not: what it holds is the executor's, and may be a secret.
     // In a run whose plan is not the engine's own, the same goes for anything that is not evidence about the application.
-    // Whether an element is there is not a reading of what it holds; a sequence was checked for the executor's own text as it was read.
-    await requireEvidence(s, `Assertion ${assertionId} was not compared`, target, locator, assertion.kind !== "present" && assertion.kind !== "absent" && sequence === undefined);
-    const evidence = await gatherEvidence(s, assertion, target, { locator, raw, matched, scope, ...counted, ...(sequence ? { sequence } : {}) });
+    // Whether an element is there is not a reading of what it holds.
+    await requireEvidence(s, `Assertion ${assertionId} was not compared`, target, locator, assertion.kind !== "present" && assertion.kind !== "absent");
+    const evidence = await gatherEvidence(s, assertion, target, { locator, raw, matched, scope, ...counted });
     // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
-    const recordedNumbers = [expected, actual, readAs, ...(sequence?.values.map((v) => v.value) ?? []), ...evidence.before.map((b) => b.value)];
+    const recordedNumbers = [expected, actual, readAs, ...evidence.before.map((b) => b.value)];
     if (recordedNumbers.some((n) => typeof n === "number" && isSecretNumber(s.vault, n))) {
       throw new Error(`Assertion ${assertionId} was not compared: a value read is a secret the run holds, and a secret is never recorded, not even as a number. No result was recorded.`);
     }

@@ -15,7 +15,7 @@ import { typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
-import { ALL_TOOLS, forgetShown, noteResponse, suppliedOf, testDataOf, watchRequests, type Session } from "./tools.ts";
+import { ALL_TOOLS, forgetShown, noteResponse, SEQUENCE_OBSERVED, suppliedOf, testDataOf, watchRequests, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
@@ -329,8 +329,13 @@ export async function closeSession(
   await open.browser.close();
 
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
-  // Checks the engine refused as not evidence of the behaviour: not compared, and said so, with why.
-  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome, Object.fromEntries(session.uninformative ?? []));
+  // Checks the engine refused as not evidence of the behaviour, and checks of a list's order recorded as an
+  // observation only: not compared, and said so, with why.
+  const notCompared = {
+    ...Object.fromEntries(session.uninformative ?? []),
+    ...Object.fromEntries((session.sequenceObservations ?? []).map((observed) => [observed.assertionId, SEQUENCE_OBSERVED])),
+  };
+  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome, notCompared);
   // A confined session whose page was somewhere else at any moment does not
   // pass, also when every comparison had been made before it left; nor does a
   // session whose page the application sent to another origin with a redirect.
@@ -350,6 +355,7 @@ export async function closeSession(
     ...(outcome.kind !== "stopped" && outcome.byExecutor ? { executorReason: session.vault.scrub(outcome.reason) } : {}),
     environment: { baseUrl: session.baseUrl, deployedSha: open.sha, expectedSha: open.expectedSha, commitEstablished: open.commitEstablished },
     assertionResults: session.assertionResults,
+    ...(session.sequenceObservations?.length ? { sequenceObservations: session.sequenceObservations } : {}),
     ...(session.appErrors?.length ? { applicationErrors: session.appErrors } : {}),
     ...(outcome.kind === "blocked" && outcome.cause ? { blockedCause: outcome.cause } : {}),
     ...(session.errorSignals?.length ? { errorSignals: session.errorSignals } : {}),

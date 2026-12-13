@@ -1,5 +1,6 @@
 /**
- * Numbers taken from a sequence of texts as a page shows them, and whether they run in one direction.
+ * Numbers taken from a sequence of texts as a page shows them. They are recorded as an observation: whether they run
+ * in one direction is not judged (the owner's decision of 13 December 2026).
  *
  * Each text gives one number: the only number it writes, or the one a pattern's capture marks. What cannot be read
  * without a guess is refused, never guessed:
@@ -374,15 +375,6 @@ export function valueInItem(shown: Shown, number: Place): { written: { text: str
     from = word ? at.start - word[0].length : at.start;
   }
   return { written: { text: part, at, own }, raw: part.slice(from).trim() };
-}
-
-/** The first place where a value breaks the direction, as the 0-based index of the earlier value of the pair. */
-export function firstBreak(values: readonly number[], direction: "ascending" | "descending"): number | undefined {
-  for (let i = 0; i + 1 < values.length; i += 1) {
-    const step = values[i + 1]! - values[i]!;
-    if (direction === "ascending" ? step < 0 : step > 0) return i;
-  }
-  return undefined;
 }
 
 /**

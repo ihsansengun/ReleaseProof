@@ -34,7 +34,8 @@ export const AssertionKind = z.enum([
   /**
    * The numbers shown by the items of one list or table, one from each item, in the sequence the page shows them in, each
    * no smaller (ascending) or no larger (descending) than the one before. No expected value: the direction is the
-   * expectation, and the requirement must state it.
+   * expectation, and the requirement must state it. For now the values read are recorded as an observation only, and
+   * their order is not verified (`SequenceObservation`): such an assertion is never passed or failed.
    */
   "numbers_ascending",
   "numbers_descending",
@@ -400,16 +401,15 @@ export const Evidence = z.object({
   /** The text as read, before a pattern or a unit conversion. */
   raw: z.string().optional(),
   /**
-   * For numbers_ascending and numbers_descending: the values read, one from each item in the sequence shown, and the first
-   * pair that breaks the direction, if one does. `read`: how many values were read; `values` keeps the first
-   * SEQUENCE_KEPT of them. `position` is the 1-based place of the earlier value of the pair.
+   * For numbers_ascending and numbers_descending: the values read, one from each item, in the sequence the page shows
+   * the items, each as it is written (its number with its unit) and as a number. `read`: how many values were read;
+   * `values` keeps the first SEQUENCE_KEPT of them. An observation only: nothing in it says whether the values run in
+   * either direction.
    */
   sequence: z
     .object({
-      direction: z.enum(["ascending", "descending"]),
       read: z.number(),
       values: z.array(SequenceValue),
-      firstOutOfSequence: z.object({ position: z.number(), before: SequenceValue, after: SequenceValue }).optional(),
     })
     .optional(),
 });
@@ -417,6 +417,19 @@ export type Evidence = z.infer<typeof Evidence>;
 
 /** How many values of a sequence its evidence keeps. */
 export const SEQUENCE_KEPT = 100;
+
+/**
+ * What a check of a list's order read, recorded as an observation and never compared (owner's decision of 13 December
+ * 2026): reading a value from each item of arbitrary markup can take the wrong one, so the order is not verified. The
+ * assertion has no result, so it can make no scenario passed or failed. The picture is of the list.
+ */
+export const SequenceObservation = z.object({
+  assertionId: z.string(),
+  evidence: Evidence,
+  screenshot: z.string().optional(),
+  noScreenshot: z.string().optional(),
+});
+export type SequenceObservation = z.infer<typeof SequenceObservation>;
 
 export const AssertionResult = z.object({
   assertionId: z.string(),
@@ -505,6 +518,11 @@ export type ScenarioResult = {
     commitEstablished?: string;
   };
   assertionResults: AssertionResult[];
+  /**
+   * Checks of a list's order, each recorded as an observation of the values read and not compared: their assertions
+   * are not in `assertionResults`, and the verdict's reason says so.
+   */
+  sequenceObservations?: SequenceObservation[];
   /**
    * Comparisons taken out of the verdict because two attempts, each locating
    * the value its own way, disagreed about them. They stay on record here.
