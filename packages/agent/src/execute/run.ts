@@ -183,7 +183,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // Navigations and writes are sent by the filter itself, so that a redirect in
   // their answer is checked before the browser follows it (`networkFilter`).
   const thirdPartyAssets = options.thirdPartyAssets === true;
-  await context.route("**/*", networkFilter(() => ({ origin, writes: session.writes, thirdPartyAssets }), { redirectRefused: pageSentAway }));
+  const policy = () => ({ origin, writes: session.writes, thirdPartyAssets });
+  await context.route("**/*", networkFilter(policy, { redirectRefused: pageSentAway }));
 
   // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only
   // where every write may go: with writes "all", to the application's own host when the page is confined, and
@@ -206,7 +207,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // The run's safeguards see each request before the filter above does, and every answer.
   if (options.guard) {
     session.guard = new SessionGuard(options.guard.safeguards, session, options.guard.attempt);
-    await session.guard.watch();
+    await session.guard.watch(policy);
   }
 
   if (options.confine) {
@@ -338,7 +339,14 @@ export async function closeSession(
   await open.browser.close();
 
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
-  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome);
+  // A scenario a safeguard stopped (it refused or stopped one of the run's actions, the website refused the run, a
+  // page or the run's look at it, paying would have been for real, a write limit was reached) could not be tested.
+  // What it compared is set aside: it is not evidence, so the verdict is computed from no comparisons, with the stop
+  // as its obstacle. It is "blocked", whatever was compared before or after the stop: never "failed", never "passed".
+  const stop = session.guard?.halted();
+  const compared = stop ? [] : session.assertionResults;
+  const obstacle = stop ? { kind: "blocked" as const, reason: `Couldn't test: ${stop.words} (${stop.detail}). What the scenario compared is set aside: it says nothing about whether the requirement is met.` } : outcome;
+  const computed = computeVerdict(session.scenario.assertions, compared, obstacle);
   // A confined session whose page was somewhere else at any moment does not
   // pass, also when every comparison had been made before it left; nor does a
   // session whose page the application sent to another origin with a redirect.
@@ -348,21 +356,16 @@ export async function closeSession(
     (session.leftTo !== undefined || session.sentAway !== undefined) && computed.verdict === "passed"
       ? { verdict: "blocked" as const, reason: `${outcome.reason}${sentAway} The comparisons made before that matched.` }
       : computed;
-  // A scenario a safeguard stopped (the website refused the run or challenged it, paying would have been for real, a
-  // write limit was reached) could not be tested: its verdict is "blocked", whatever was compared before the stop,
-  // never "failed" and never "passed".
-  const stop = session.guard?.halted();
-  const stopped = stop ? `Couldn't test: ${stop.words} (${stop.detail}). This says nothing about whether the requirement is met.` : undefined;
   const result: ScenarioResult = {
     scenarioId: session.scenario.id,
     title: session.scenario.title,
     mode: info.mode,
     driver: info.driver,
-    verdict: stopped ? "blocked" : verdict,
-    reason: session.vault.scrub(stopped ?? reason),
+    verdict,
+    reason: session.vault.scrub(reason),
     ...(outcome.kind !== "stopped" && outcome.byExecutor ? { executorReason: session.vault.scrub(outcome.reason) } : {}),
     environment: { baseUrl: session.baseUrl, deployedSha: open.sha, expectedSha: open.expectedSha, commitEstablished: open.commitEstablished },
-    assertionResults: session.assertionResults,
+    assertionResults: compared,
     ...(session.appErrors?.length ? { applicationErrors: session.appErrors } : {}),
     ...(outcome.kind === "blocked" && outcome.cause ? { blockedCause: outcome.cause } : {}),
     ...(session.errorSignals?.length ? { errorSignals: session.errorSignals } : {}),
@@ -374,7 +377,7 @@ export async function closeSession(
     usage: info.usage,
     startedAt: open.startedAt.toISOString(),
     durationMs: Date.now() - open.startedAt.getTime(),
-    ...(session.guard ? { safeguards: session.guard.result() } : {}),
+    ...(session.guard ? { safeguards: session.guard.result(stop ? session.assertionResults : []) } : {}),
   };
   await writeFile(path.join(session.outDir, "result.json"), JSON.stringify(result, null, 2));
   await writeFile(path.join(session.outDir, "report.md"), renderReport(session.scenario, result));

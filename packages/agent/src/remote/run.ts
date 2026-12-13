@@ -350,6 +350,11 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   const started = now();
   const { request, snapshots } = options.run;
   const baseUrl = new URL(request.target.baseUrl).href;
+  // A remote run is not held to the safeguards a scope asks for (`safeguards.ts`): a target manifest that states one
+  // is refused, rather than run without them.
+  if (options.manifest?.scope !== undefined) {
+    throw new RemoteRequestRefused([`the target manifest states the scope "${options.manifest.scope}", and a remote run does not hold a run to the safeguards a scope asks for: it is refused rather than run without them`]);
+  }
   // The run goes where the approved request says, whatever address a manifest carries.
   const manifest = Manifest.parse({ ...(options.manifest ?? {}), baseUrl });
 

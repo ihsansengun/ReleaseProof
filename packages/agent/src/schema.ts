@@ -289,7 +289,8 @@ export const Manifest = z.strictObject({
    * real or sending to anyone (`safeguards.ts`). "read_only" needs writes "none" and no test accounts; "functional"
    * needs writes other than "none". Absent: what the older settings mean (`scopeOf`): a test environment (writes
    * "all" and test accounts through sign-up) is "functional", writes "none" is "read_only", and anything else keeps
-   * the behaviour it had before scopes existed.
+   * the behaviour it had before scopes existed. A confined run (a website that is not the operator's own) whose scope
+   * neither is stated nor follows from those settings is refused: its safeguards are never left out.
    */
   scope: z.enum(["read_only", "functional"]).optional(),
   discovery: z
@@ -312,6 +313,12 @@ export const Manifest = z.strictObject({
     }
     if (manifest.scope === "functional" && manifest.writes === "none") {
       issues.addIssue({ code: "custom", path: ["scope"], message: 'a functional run submits forms, which writes "none" refuses' });
+    }
+    // The same reading as `scopeOf`: a confined run is on a website that is not the operator's own, and always has
+    // safeguards. One whose settings give no scope fails closed.
+    const derived = manifest.writes === "none" || (manifest.writes === "all" && manifest.testAccounts === "sign-up");
+    if (manifest.confine && manifest.scope === undefined && !derived) {
+      issues.addIssue({ code: "custom", path: ["scope"], message: 'a confined run must state its scope, "read_only" or "functional", unless its writes are "none" or it is a test environment (writes "all" with testAccounts "sign-up"): its safeguards are never left out' });
     }
     if (manifest.writes === "all") return;
     for (const [name, fixture] of Object.entries(manifest.fixtures)) {

@@ -563,6 +563,23 @@ test("the operator's target manifest holds the browser to its writes, and the pa
   }
 });
 
+test("a target manifest that states a scope is refused: a remote run is not held to the safeguards a scope asks for", async () => {
+  const hits: string[] = [];
+  const { baseUrl, server } = await app("160", hits);
+  try {
+    for (const settings of [{ scope: "read_only", writes: "none" }, { scope: "functional", writes: "all", testAccounts: "sign-up" }] as const) {
+      await assert.rejects(
+        runRemote({ run: startable(baseUrl), recording: recording(), outDir: out(), manifest: Manifest.parse({ baseUrl, ...settings }) }),
+        (error: unknown) => error instanceof RemoteRequestRefused && /states the scope/.test(error.message),
+        settings.scope,
+      );
+    }
+    assert.deepEqual(hits, [], "nothing was sent to the target");
+  } finally {
+    server.close();
+  }
+});
+
 test("an assertion id that is not a plain name is refused, so no file is written outside the output directory", async () => {
   const id = "x/../../../../escaped";
   const raw = JSON.parse(JSON.stringify(recording())) as { plan: { scenarios: { assertions: { id: string }[] }[] }; steps: Record<string, { input: Record<string, unknown> }[]> };

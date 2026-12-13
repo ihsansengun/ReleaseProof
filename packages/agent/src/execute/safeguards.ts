@@ -1,7 +1,8 @@
-import type { Page, Request, Response, Route } from "playwright";
+import type { Locator, Page, Request, Response, Route } from "playwright";
 import { livePath, type LiveAttempt } from "../live.ts";
-import type { Manifest } from "../schema.ts";
-import { locate, type Session } from "./tools.ts";
+import type { AssertionResult, Manifest } from "../schema.ts";
+import { browserRequestAllowed, type RequestPolicy } from "./request-policy.ts";
+import { locate, requestAllowed, type Session } from "./tools.ts";
 
 /**
  * What a run keeps to on a website, whatever its criteria or its model ask: the scope its tester stated (read-only
@@ -94,11 +95,14 @@ export function scopeOf(manifest: Pick<Manifest, "scope" | "writes" | "testAccou
 
 /**
  * Why a safeguard stopped a scenario, or the run, in fixed words. Every one of them is "couldn't test": the verdict
- * is "blocked", never "failed" or "passed", and it says nothing about whether the requirement is met.
+ * is "blocked", never "failed" or "passed", what the scenario compared is set aside, and it says nothing about
+ * whether the requirement is met.
  */
 export const STOP_WORDS = {
   "website-refused": "the website refused automated access",
   "bot-challenge": "the website refused automated access",
+  "page-refused": "the website refused a page the run loaded",
+  "safeguard-interfered": "a safeguard stopped one of the run's actions",
   "real-payment": "a real payment would be needed",
   "account-limit": "the run reached its limit of test accounts",
   "submission-limit": "the run reached its limit of form submissions",
@@ -124,8 +128,37 @@ export type SafeguardStop = {
   step?: number;
 };
 
-/** A test account the run made: its synthetic address, and the step whose request carried it first. */
+/**
+ * A test account the run made, and the step whose request carried it first. The address is its placeholder in the
+ * session's test data (such as `{{secret:a.email}}`), as everywhere else the engine records it, never the address.
+ */
 export type CreatedAccount = { address: string; scenario: string; attempt: LiveAttempt; step: number };
+
+/**
+ * What a safeguard kept from happening: an action it refused before anything was done, or a request it, or the run's
+ * request filter, stopped on its way out. Each one ends its scenario as couldn't test (`safeguard-interfered`).
+ */
+export const INTERFERENCE = {
+  "deletes-or-cancels": "an action that deletes, removes or cancels something",
+  "sends-to-others": "an action that sends something to another person",
+  "foreign-address": "an e-mail address the run did not make",
+  "card-number": "a card number that is not a published test number",
+  "read-only-write": "a write, in a read-only test",
+  "request-filter": "a request the run's settings do not allow",
+  "write-limit": "a write past the run's limits",
+} as const;
+export type InterferenceKind = keyof typeof INTERFERENCE;
+
+/** One interference, by its kind only: never a body, a typed value or a page's text. */
+export type Interference = {
+  kind: InterferenceKind;
+  scenario: string;
+  attempt: LiveAttempt;
+  step: number;
+  tool?: string;
+  /** A request stopped on its way out: its method, and its path on the application (none for another origin). */
+  request?: { method: string; path?: string };
+};
 
 /**
  * One form submission: one action of the run that sent at least one write to the application, or one write the run
@@ -141,7 +174,7 @@ export type Submission = {
   page?: string;
   /** Where the form was sent: the path of its first write. */
   form?: string;
-  requests: { method: string; path?: string; status?: number; refused?: true }[];
+  requests: { method: string; path?: string; status?: number }[];
 };
 
 /** What a run's report says about its safeguards. */
@@ -163,6 +196,14 @@ export type RunSafeguards = {
 export type ScenarioSafeguards = {
   stop?: SafeguardStop;
   created?: { accounts: CreatedAccount[]; submissions: Submission[] };
+  /** What a safeguard kept from happening in this scenario. */
+  interference?: Interference[];
+  /**
+   * The comparisons the scenario recorded before a safeguard stopped it. They are not evidence (what followed the
+   * stop, and what led to it, says nothing about the requirement), so the verdict is not computed from them and the
+   * result's own list of comparisons is empty.
+   */
+  setAside?: AssertionResult[];
 };
 
 // ---- pacing --------------------------------------------------------------------------------------------------
@@ -257,7 +298,7 @@ const PROVIDER_TEST_MODE: readonly [RegExp, string][] = [
 ];
 /** Signs that a payment provider on the page takes real payments. */
 const PROVIDER_LIVE = /\bpk_live_[A-Za-z0-9]{8,}|\brzp_live_[A-Za-z0-9]{6,}|\bproduction_[a-z0-9]{8}_[a-z0-9]{16}\b/;
-/** Words with which a page says its payments are not real. */
+/** Words with which a payment form says its payments are not real. Read in that form only, never elsewhere on the page. */
 const TEST_MODE_WORDS: readonly RegExp[] = [
   /\b(test|testing|sandbox|demo)\s+mode\b/i,
   /\b(test|sandbox)\s+environment\b/i,
@@ -266,18 +307,30 @@ const TEST_MODE_WORDS: readonly RegExp[] = [
   /\bpayments?\b[^.\n]{0,40}\bsimulated\b/i,
 ];
 
-/** Whether the page shows a payment provider's test mode, and whose. */
-export async function paymentTestMode(page: Page): Promise<{ shown: boolean; provider?: string; why: string }> {
-  const { html, text } = await page
-    .evaluate("({ html: document.documentElement ? document.documentElement.outerHTML.slice(0, 3000000) : '', text: document.body ? document.body.innerText.slice(0, 300000) : '' })")
-    .then((value) => value as { html: string; text: string })
-    .catch(() => ({ html: "", text: "" }));
+/** The text of the form an element is in, as a person reads it. Empty when it is in no form. Run in the page. */
+const FORM_TEXT = `
+  const form = el.closest("form, [role=form]") || (el.form instanceof HTMLFormElement ? el.form : null);
+  return form ? String(form.innerText || "").slice(0, 20000) : "";
+`;
+
+/**
+ * Whether the page shows a payment provider's test mode, and whose. A provider's test or live key, or its sandbox, is
+ * read anywhere in the page's source: that is the provider's own sign. Words that say the payments are not real, and
+ * a published test card number shown, count only inside the payment form itself (the form `element` is in), never
+ * anywhere else on the page: a page can say "test card" or "demo mode" about anything.
+ */
+export async function paymentTestMode(page: Page, element?: Locator): Promise<{ shown: boolean; provider?: string; why: string }> {
+  const html = await page
+    .evaluate("document.documentElement ? document.documentElement.outerHTML.slice(0, 3000000) : ''")
+    .then((value) => String(value))
+    .catch(() => "");
   if (PROVIDER_LIVE.test(html)) return { shown: false, why: "the page carries a payment provider's live key" };
   for (const [marker, provider] of PROVIDER_TEST_MODE) {
     if (marker.test(html)) return { shown: true, provider, why: `the page runs ${provider} in its test mode` };
   }
-  if (TEST_MODE_WORDS.some((words) => words.test(text))) return { shown: true, why: "the page says its payments are in a test mode or simulated" };
-  if (cardNumbersIn(text).some((n) => ANY_TEST_CARD.has(n))) return { shown: true, why: "the page shows a published test card number" };
+  const form = element ? await element.evaluate(new Function("el", FORM_TEXT) as (el: Element) => string).then(String).catch(() => "") : "";
+  if (TEST_MODE_WORDS.some((words) => words.test(form))) return { shown: true, why: "the payment form says its payments are in a test mode or simulated" };
+  if (cardNumbersIn(form).some((n) => ANY_TEST_CARD.has(n))) return { shown: true, why: "the payment form shows a published test card number" };
   return { shown: false, why: "the page shows no payment provider's test mode" };
 }
 
@@ -451,10 +504,70 @@ const INSPECT_FIELD = `
 const words = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.[\]]+/g, " ");
 
 /** Words of a control that deletes, removes or cancels something. */
-const DESTRUCTIVE = /\b(delete|remove|destroy|erase|discard|purge|deactivate|terminate|revoke|unsubscribe|cancel|unlink|disconnect|close\s+(my\s+|your\s+|the\s+)?account)\b/i;
+const DESTRUCTIVE = /\b(delete|remove|destroy|erase|discard|purge|trash|deactivate|terminate|revoke|unsubscribe|cancel|unlink|disconnect|close\s+(my\s+|your\s+|the\s+)?account)\b/i;
 /** A control that only closes what is open, or clears a filter: no write. Allowed when it submits no form with POST. */
 const DISMISS = /^\s*(cancel|close|dismiss|no|no,?\s+thanks|not\s+now|back|go\s+back|never\s*mind|keep(\s+it)?)\s*$/i;
-const CLEARS_A_FILTER = /\b(remove|clear|reset)\b.{0,25}\b(filters?|search|selection|sort|sorting)\b/i;
+/**
+ * A control whose whole name says it clears a filter, a search, a sort or what is selected: "Clear filters", "Reset
+ * search", "Remove filter". Only "remove" with a filter: "Remove selection" and "Remove saved search" can remove
+ * something that was kept.
+ */
+const CLEARS_A_FILTER = /^\s*((clear|reset)(\s+(all|the|my))?(\s+(filters?|search|selection|sort|sorting))?|remove(\s+(all|the))?\s+filters?)\s*$/i;
+/** A method that deletes, as an override names it (`_method`, `X-HTTP-Method-Override` and its kin). */
+const DESTRUCTIVE_METHOD = /^\s*(delete|destroy|remove|purge)\s*$/i;
+/** The headers with which a POST says it stands for another method. */
+const OVERRIDE_HEADERS = ["x-http-method-override", "x-http-method", "x-method-override"];
+/** The verbs a GraphQL operation's or field's name begins with when it deletes, removes, destroys or cancels. */
+const DESTRUCTIVE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "destroy", "erase", "purge", "trash", "cancel", "revoke", "unsubscribe", "deactivate", "terminate"]);
+/** Whether a name's first word is one of them: deleteItem, DeleteItem, remove_member, CANCEL_BOOKING; not removedAt. */
+const destructiveName = (name: string): boolean => DESTRUCTIVE_VERBS.has((name.replace(/([a-z\d])([A-Z])/g, "$1 $2").split(/[\s_-]+/)[0] ?? "").toLowerCase());
+
+/**
+ * Whether a write stands for a deletion although it is sent with another method: an override header or a `_method`
+ * field (in the address, a form body or a JSON body) that names DELETE, or a GraphQL mutation whose operation name or
+ * first field reads as delete, remove, destroy or cancel. The body is read here, in memory, to decide, and is never
+ * kept, recorded or reported.
+ */
+export function deletesUnderAnotherName(url: URL, headers: Record<string, string>, body: string): boolean {
+  if (OVERRIDE_HEADERS.some((name) => DESTRUCTIVE_METHOD.test(headers[name] ?? ""))) return true;
+  if (DESTRUCTIVE_METHOD.test(url.searchParams.get("_method") ?? "")) return true;
+  if (/(^|[&\s"'{,])_method"?\s*[=:]\s*"?(delete|destroy|remove|purge)\b/i.test(body)) return true;
+  // Multipart: the field named _method, then its value.
+  if (/name="_method"\r?\n\r?\n\s*(delete|destroy|remove|purge)\b/i.test(body)) return true;
+  return graphqlDeletes(url.searchParams.get("query") ?? "", url.searchParams.get("operationName") ?? "") || graphqlBodyDeletes(body);
+}
+
+/** The GraphQL operations a JSON body carries (one, or a batch), each with its operation name. */
+function graphqlBodyDeletes(body: string): boolean {
+  if (!/mutation/i.test(body)) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return /\bmutation\b/i.test(body) && graphqlDeletes(body, "");
+  }
+  const operations = Array.isArray(parsed) ? parsed : [parsed];
+  return operations.some((op) => {
+    if (op === null || typeof op !== "object") return false;
+    const { query, operationName } = op as { query?: unknown; operationName?: unknown };
+    return graphqlDeletes(typeof query === "string" ? query : "", typeof operationName === "string" ? operationName : "");
+  });
+}
+
+/** Whether a GraphQL document holds a mutation that deletes: by its operation name, or by a field of its selection. */
+function graphqlDeletes(query: string, operationName: string): boolean {
+  if (!/\bmutation\b/.test(query)) return false;
+  if (destructiveName(operationName)) return true;
+  for (const match of query.matchAll(/\bmutation\b\s*([A-Za-z_][\w]*)?\s*(\([^)]*\))?\s*(@[^{]*)?\{([^]*)/g)) {
+    if (match[1] && destructiveName(match[1])) return true;
+    // The fields the mutation selects: each name that begins a selection, aliases included ("gone: deleteItem").
+    for (const field of (match[4] ?? "").matchAll(/(?:^|[{\s,])(?:[A-Za-z_]\w*\s*:\s*)?([A-Za-z_]\w*)\s*[({]/g)) {
+      if (destructiveName(field[1]!)) return true;
+    }
+  }
+  return false;
+}
+
 /** The same, in an address: a path segment or query part that names the deletion. */
 const DESTRUCTIVE_PATH = /(^|[/_.\-?&=])(delete|remove|destroy|erase|purge|deactivate|terminate|revoke|unsubscribe|cancel|cancellation|unlink|disconnect|close-account)(?=$|[/_.\-?&=#])/i;
 /** A control that sends something to someone else. */
@@ -469,19 +582,19 @@ const PAYMENT_FIELD = /\bcc[-\s]?(number|csc|exp|exp[-\s]month|exp[-\s]year)\b|\
 /** An e-mail address in text. */
 const ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 
-/** The engine declined an action by one of these rules. Nothing was done. */
-export class SafeguardRefusal extends Error {}
-/** A safeguard ended the scenario, or the run. */
+/** A safeguard ended the scenario, or the run: it refused an action, or stopped one, and nothing more is done. */
 export class SafeguardStopped extends Error {}
-
-const refuse = (why: string): never => {
-  throw new SafeguardRefusal(`Refused by a safeguard: ${why} Nothing was done.`);
-};
 
 /** Actions the pace counts: what the run does to the website. */
 const ACTIONS: ReadonlySet<string> = new Set(["navigate", "click", "fill", "select", "press", "upload", "api_request"]);
 /** Actions after which a page may have loaded, and is checked for a bot challenge. */
 const PAGE_ACTIONS: ReadonlySet<string> = new Set(["navigate", "click", "fill", "select", "press", "upload"]);
+/** Tools that read the page for the verdict: the page is looked at for a bot challenge before each. */
+const READINGS: ReadonlySet<string> = new Set(["check", "observe"]);
+/** Methods that only read. */
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
+/** What a page sends by itself as it goes (a beacon, a ping, a report): never a submission of the run's. */
+const SENT_BY_ITSELF: ReadonlySet<string> = new Set(["ping", "beacon", "cspviolationreport", "csp_report"]);
 
 const isRefusal = (status: number) => status === 403 || status === 429 || (status >= 500 && status <= 599);
 
@@ -498,6 +611,8 @@ export class Safeguards {
   private readonly issued = new Set<string>();
   /** Addresses the manifest declares, of accounts or fixtures it supplies. Lower case. */
   private readonly declared = new Set<string>();
+  /** Addresses of the accounts counted, in memory only: the record holds their placeholders. Lower case. */
+  private readonly counted = new Set<string>();
 
   constructor(scope: Scope, manifest?: Pick<Manifest, "accounts">, options: { pacer?: Pacer; now?: () => number } = {}) {
     this.scope = scope;
@@ -571,17 +686,20 @@ export class Safeguards {
   uncountedIn(text: string): string | undefined {
     if (text === "") return undefined;
     const lower = text.toLowerCase();
-    const counted = new Set(this.record.created.accounts.map((a) => a.address));
     for (const address of this.issued) {
-      if (counted.has(address)) continue;
+      if (this.counted.has(address)) continue;
       if (lower.includes(address) || lower.includes(encodeURIComponent(address))) return address;
     }
     return undefined;
   }
 
-  /** Counts an account the run makes. False when the run has made as many as it may. */
-  admitAccount(account: CreatedAccount): boolean {
+  /**
+   * Counts an account the run makes, made with `address`, and records it as `account` (which names the address by its
+   * placeholder only). False when the run has made as many as it may.
+   */
+  admitAccount(address: string, account: CreatedAccount): boolean {
     if (this.record.created.accounts.length >= WRITE_LIMITS.accounts) return false;
+    this.counted.add(address.toLowerCase());
     this.record.created.accounts.push(account);
     return true;
   }
@@ -610,17 +728,26 @@ export class SessionGuard {
   stop?: SafeguardStop;
   private readonly origin: string;
   private action = 0;
+  /** The action being taken, from `before` on. */
+  private tool?: string;
   /** The submission the current action is making, if it has sent a write. */
   private current?: { action: number; submission: Submission };
-  /** A stop met while an action ran, in a place that cannot throw (the request filter). Raised when the action ends. */
+  /** A stop met where nothing can be thrown (the request filter, an answer). Raised when the action ends, or at the next step. */
   private pending?: SafeguardStop;
-  /** Writes refused while the current action ran. */
-  private refusedWrites: string[] = [];
-  /** Requests that started while an action of the run was being carried out. */
+  /** Whether the page the current action reached has begun to load: what it asks for from then on is its own. */
+  private loading = false;
+  /** Whether the page a page action left was not looked at for a bot challenge, because the action failed. */
+  private unlooked = false;
+  /** The request filter's policy (`networkFilter`), asked the same question the filter asks. */
+  private policy?: () => RequestPolicy;
+  /** Requests the run's current action set off: before the page it reached, if any, began to load. */
   private readonly acted = new WeakSet<Request>();
   private readonly answered = new WeakMap<Request, Submission["requests"][number]>();
   private readonly accounts: CreatedAccount[] = [];
   private readonly submissions: Submission[] = [];
+  private readonly interference: Interference[] = [];
+  /** Whether what this session sees decides a verdict. Discovery maps pages and compares nothing. */
+  private readonly judged: boolean;
 
   constructor(
     readonly run: Safeguards,
@@ -628,6 +755,7 @@ export class SessionGuard {
     readonly attempt: LiveAttempt,
   ) {
     this.origin = new URL(session.baseUrl).origin;
+    this.judged = attempt !== "discovery";
   }
 
   private where(): { scenario: string; attempt: LiveAttempt; step: number } {
@@ -639,8 +767,8 @@ export class SessionGuard {
   }
 
   /**
-   * This session's stop, taking over the run's when the run has stopped, and a limit met while a step ran that
-   * failed before it could end the scenario (`pending`).
+   * This session's stop, taking over the run's when the run has stopped, and a stop met while a step ran that failed
+   * before it could end the scenario (`pending`).
    */
   halted(): SafeguardStop | undefined {
     const pending = this.pending;
@@ -664,18 +792,71 @@ export class SessionGuard {
     throw new SafeguardStopped(`Stopped by a safeguard: ${kept.words} (${kept.detail}). The scenario ends here.`);
   }
 
-  /** Watches what the browser is answered, and in a functional run what it sends. Call once, after the request filter is in place. */
-  async watch(): Promise<void> {
-    const { context } = this.session;
-    context.on("request", (request) => {
-      if (this.session.acting !== undefined) this.acted.add(request);
-    });
-    context.on("response", (response) => this.answer(response));
-    // Registered after the request filter, so it sees each request first and hands it on (`route.fallback`).
-    if (this.run.scope === "functional") await context.route("**/*", (route, request) => this.send(route, request));
+  /**
+   * Refuses the action about to be taken: nothing is done, and the scenario ends as couldn't test. What the run would
+   * see after an action it meant to take and could not would say nothing about the requirement.
+   */
+  private refuse(kind: InterferenceKind, why: string): never {
+    this.interference.push({ kind, ...this.where(), ...(this.tool ? { tool: this.tool } : {}) });
+    const stop = this.end(this.stopOf("safeguard-interfered", `it refused ${INTERFERENCE[kind]}`));
+    throw new SafeguardStopped(`Refused by a safeguard: ${why} Nothing was done. The scenario ends here: ${stop.words}, so what would follow says nothing about the requirement.`);
   }
 
-  /** Counts a refusal or a challenge in an answer (S6). */
+  /**
+   * Notes a request a safeguard, or the request filter, stopped on its way out. In a scenario it ends the scenario as
+   * couldn't test when the current step is over (`pending`): what the page shows without that request is not what
+   * the application does. `stop` is the stop to end it with when it is not `safeguard-interfered`.
+   */
+  private interfere(kind: InterferenceKind, request: Interference["request"], stop?: SafeguardStop): void {
+    if (this.judged) {
+      const tool = this.session.acting;
+      this.interference.push({ kind, ...this.where(), ...(tool ? { tool } : {}), ...(request ? { request } : {}) });
+    }
+    if (stop) {
+      this.pending ??= stop;
+      return;
+    }
+    if (!this.judged) return;
+    const what = request ? `: ${request.method}${request.path ? ` ${request.path}` : " to another website"}` : "";
+    this.pending ??= this.stopOf("safeguard-interfered", `it stopped ${INTERFERENCE[kind]}${what}`);
+  }
+
+  /**
+   * Watches what the browser is answered and what it sends. Call once, after the request filter is in place, with the
+   * policy that filter asks (`networkFilter`).
+   */
+  async watch(policy: () => RequestPolicy): Promise<void> {
+    this.policy = policy;
+    const { context } = this.session;
+    context.on("request", (request) => this.started(request));
+    context.on("response", (response) => this.answer(response));
+    // Registered after the request filter, so it sees each request first and hands it on (`route.fallback`).
+    await context.route("**/*", (route, request) => this.send(route, request));
+  }
+
+  /** Whether a request loads a document into the page itself. */
+  private mainDocument(request: Request): boolean {
+    try {
+      return request.isNavigationRequest() && request.frame() === this.session.page.mainFrame();
+    } catch {
+      // A request with no frame (a service worker's) is not the page's.
+      return false;
+    }
+  }
+
+  /**
+   * Marks the requests the run's action sets off (S5, S6): what it sends while it is carried out, up to and including
+   * the page it reaches. What that page asks for as it loads, and whatever a page asks for while the run is not
+   * acting, is the page's own.
+   */
+  private started(request: Request): void {
+    if (this.session.acting === undefined || this.acted.has(request)) return;
+    const document = this.mainDocument(request);
+    if (!this.loading) this.acted.add(request);
+    if (document) this.loading = true;
+  }
+
+  /** Counts a refusal or a challenge in an answer (S6), and stops a scenario whose page the website refused. */
   private answer(response: Response): void {
     let request: Request;
     let url: URL;
@@ -685,67 +866,107 @@ export class SessionGuard {
     } catch {
       return;
     }
+    const status = response.status();
     const entry = this.answered.get(request);
-    if (entry) entry.status = response.status();
-    let page = false;
-    try {
-      page = request.isNavigationRequest() && request.frame() === this.session.page.mainFrame();
-    } catch {
-      // A request with no frame (a service worker's) is not the page's.
-    }
+    if (entry) entry.status = status;
+    const page = this.mainDocument(request);
     if (page && challengeHeader(response.headers())) {
       this.end(this.stopOf("bot-challenge", "the website answered a page load with a bot challenge"));
       return;
     }
-    if (!isRefusal(response.status())) return;
-    // The page itself, or the application answering what the run's own action set off. A script, an analytics call
-    // or an image of another origin, or one the page fetched by itself, does not count.
-    const own = url.origin === this.origin && ["xhr", "fetch"].includes(request.resourceType()) && (this.acted.has(request) || this.session.acting !== undefined);
-    if (page || own) this.run.noteRefusal(response.status(), this.where());
+    if (!isRefusal(status)) return;
+    // The page itself, or the application answering a request the run's own action set off. A script, an analytics
+    // call or an image of another origin, or a request the page made by itself (as it loaded, or later), does not count.
+    const own = url.origin === this.origin && ["xhr", "fetch"].includes(request.resourceType()) && this.acted.has(request);
+    if (page || own) this.run.noteRefusal(status, this.where());
+    // A page the website answered with 429 Too Many Requests is not the application's page: nothing read on it is
+    // evidence, and the scenario ends as couldn't test.
+    if (page && status === 429 && this.judged && this.halted() === undefined) {
+      this.end(this.stopOf("page-refused", "it answered a page load with 429 Too Many Requests"));
+    }
   }
 
-  /** A functional run's writes to the application: counted, limited and recorded, then handed on to the request filter. */
+  /**
+   * Each request on its way out, before the request filter: a write the filter will refuse, a deletion under any
+   * name, and in a functional run the accounts and submissions it makes, counted, limited and recorded. Then it is
+   * handed on to the filter.
+   */
   private async send(route: Route, request: Request): Promise<void> {
-    const method = request.method();
+    this.started(request);
     let url: URL;
     try {
       url = new URL(request.url());
     } catch {
       return route.fallback();
     }
-    if (method === "GET" || method === "HEAD" || method === "OPTIONS" || url.origin !== this.origin) return route.fallback();
-    const path = livePath(url.toString(), this.origin);
-    // Deleting and cancelling: this run cannot tell that what is deleted is its own, so nothing is.
-    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`)) {
-      this.refusedWrites.push(`${method} ${path ?? "/"}`);
+    const method = request.method().toUpperCase();
+    const same = url.origin === this.origin;
+    const acted = this.acted.has(request);
+    const path = same ? livePath(url.toString(), this.origin) : undefined;
+    const sent = { method, ...(path === undefined ? {} : { path }) };
+    // What the request filter will refuse, decided as the filter decides it: a refused write uses up nothing.
+    const allowed = this.policy === undefined || browserRequestAllowed(this.policy(), { url: url.toString(), method, resourceType: request.resourceType(), isNavigation: request.isNavigationRequest() });
+    if (!allowed) {
+      // It matters when the run's action set it off (a write anywhere, or the page it opens), or when it is a write
+      // to the application that the page sent by itself: either changes what the scenario sees next. A read of another
+      // origin, or a write to another origin that the page sent by itself (an analytics call), does not.
+      const write = !READ_METHODS.has(method);
+      if ((write && (same || acted)) || (!write && acted && this.mainDocument(request))) {
+        this.interfere(this.run.scope === "read_only" && write ? "read-only-write" : "request-filter", sent);
+      }
+      return route.fallback();
+    }
+    if (!same) return route.fallback();
+    if (READ_METHODS.has(method)) {
+      // A GraphQL mutation sent with GET is a write for all its method says.
+      if (graphqlDeletes(url.searchParams.get("query") ?? "", url.searchParams.get("operationName") ?? "")) {
+        this.interfere("deletes-or-cancels", sent);
+        return route.abort("blockedbyclient");
+      }
+      return route.fallback();
+    }
+    // Read in memory to decide, never kept, recorded or reported.
+    const body = request.postDataBuffer()?.toString("latin1") ?? "";
+    // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
+    if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), body)) {
+      this.interfere("deletes-or-cancels", sent);
       return route.abort("blockedbyclient");
     }
-    const acting = this.session.acting !== undefined || this.acted.has(request);
-    const body = request.postDataBuffer()?.toString("latin1") ?? "";
+    if (this.run.scope !== "functional") return route.fallback();
     const address = this.run.uncountedIn(body);
     if (address !== undefined && !this.admitAccount(address)) {
-      this.pending ??= this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`);
+      this.interfere("write-limit", sent, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
       return route.abort("blockedbyclient");
     }
-    if (acting) {
+    // A submission: a write the run's own action sent (the form it submitted, or what its click, typing or choice made
+    // the page send). Never one the page sent by itself, a beacon or a ping, nor anything while `navigate` opens a
+    // page. An action counts once, however many writes it sends.
+    if (acted && this.tool !== "navigate" && !SENT_BY_ITSELF.has(request.resourceType())) {
       if (this.current?.action !== this.action) {
-        const submission: Submission = { ...this.where(), tool: this.session.acting ?? "action", page: livePath(this.session.page.url(), this.origin), form: path, requests: [] };
+        const submission: Submission = { ...this.where(), tool: this.session.acting ?? "action", page: this.pathOf(this.session.page.url()), form: path, requests: [] };
         if (!this.admitSubmission(submission)) {
-          this.pending ??= this.stopOf("submission-limit", `the run has made ${WRITE_LIMITS.submissions} form submissions`);
+          this.interfere("write-limit", sent, this.stopOf("submission-limit", `the run has made ${WRITE_LIMITS.submissions} form submissions`));
           return route.abort("blockedbyclient");
         }
         this.current = { action: this.action, submission };
       }
-      const entry = { method, ...(path === undefined ? {} : { path }) };
+      const entry = { ...sent };
       this.current.submission.requests.push(entry);
       this.answered.set(request, entry);
     }
     return route.fallback();
   }
 
+  /** A page's path on the application, as the run records one: sanitised, and with nothing of the test data. */
+  private pathOf(address: string): string | undefined {
+    const path = livePath(address, this.origin);
+    return path === undefined ? undefined : this.session.vault.scrub(path);
+  }
+
   private admitAccount(address: string): boolean {
-    const account = { address, ...this.where() };
-    if (!this.run.admitAccount(account)) return false;
+    const shown = this.session.vault.scrub(address);
+    const account = { address: shown !== address ? shown : "a made-up address", ...this.where() };
+    if (!this.run.admitAccount(address, account)) return false;
     this.accounts.push(account);
     return true;
   }
@@ -770,64 +991,77 @@ export class SessionGuard {
     if (meanwhile) this.raise(meanwhile);
   }
 
+  /** Looks at the page for a bot challenge: one ends the run. */
+  private async lookForChallenge(): Promise<void> {
+    if (this.halted() !== undefined) return;
+    const challenge = await challengeOn(this.session.page);
+    if (challenge) this.end(this.stopOf("bot-challenge", `${challenge} on a page the run loaded`));
+  }
+
   /**
-   * Before a step: refuses an action the scope or the write limits do not allow, ends the scenario where a
-   * safeguard says so, and waits for the action's slot of the pace. Throws when the step must not be taken.
+   * Before a step: looks for a bot challenge on the page a reading is taken from, and on a page the last action left
+   * without being looked at; refuses an action the scope or the write limits do not allow, which ends the scenario;
+   * and waits for the action's slot of the pace. Throws when the step must not be taken.
    */
   async before(tool: string, input: unknown): Promise<void> {
     const stopped = this.halted();
     if (stopped) this.raise(stopped);
+    if (this.unlooked || READINGS.has(tool)) {
+      this.unlooked = false;
+      await this.lookForChallenge();
+      const challenged = this.halted();
+      if (challenged) this.raise(challenged);
+    }
     if (!ACTIONS.has(tool)) return;
-    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown };
+    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown; option?: unknown };
+    this.tool = tool;
     this.action += 1;
-    this.refusedWrites = [];
+    this.loading = false;
     if (tool === "navigate" && typeof given.path === "string") this.checkAddress(given.path);
     if (tool === "api_request") this.checkRequest(String(given.method), String(given.path), given.body);
     if (tool === "fill" && given.element && typeof given.text === "string") await this.checkTyping(given.element, given.text);
-    if ((tool === "click" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControl(given.element, tool === "press");
+    if (tool === "select" && given.element && typeof given.option === "string") await this.checkChoice(given.element, given.option);
+    if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControl(given.element, tool === "press");
+    if (PAGE_ACTIONS.has(tool)) this.unlooked = true;
     await this.pace();
   }
 
   /**
-   * After a step that ran: counts the answer to a request the run sent itself, ends the scenario where a write
-   * limit was met while it ran, and looks at the page for a bot challenge. Returns what the step reports, with a
-   * note of what was refused or stopped.
+   * After a step that ran: counts the answer to a request the run sent itself, ends the scenario where a request was
+   * stopped or a write limit met while it ran, and looks at the page for a bot challenge. Returns what the step
+   * reports, with a note of what stopped.
    */
   async after(tool: string, output: string): Promise<string> {
     if (tool === "api_request") this.answerOwn(output);
     const pending = this.pending;
     this.pending = undefined;
     if (pending) this.raise(pending);
-    if (PAGE_ACTIONS.has(tool) && this.halted() === undefined) {
-      const challenge = await challengeOn(this.session.page);
-      if (challenge) this.end(this.stopOf("bot-challenge", `${challenge} on a page the run loaded`));
+    if (PAGE_ACTIONS.has(tool)) {
+      this.unlooked = false;
+      await this.lookForChallenge();
     }
     const stopped = this.halted();
     if (stopped) {
       this.end(stopped);
       return `STOPPED by a safeguard: ${stopped.words} (${stopped.detail}). The scenario ends here; a challenge is never solved or bypassed.\n${output}`;
     }
-    const refused = this.refusedWrites;
-    this.refusedWrites = [];
-    return refused.length === 0
-      ? output
-      : `NOTE: a safeguard refused ${refused.join(", ")}: this run deletes and cancels nothing, because it cannot tell that what would be removed is its own.\n${output}`;
+    return output;
   }
 
   /** Discovery's own page loads: after each, the page is looked at for a challenge. True when the session must stop. */
   async afterPage(): Promise<boolean> {
-    if (this.halted() === undefined) {
-      const challenge = await challengeOn(this.session.page);
-      if (challenge) this.end(this.stopOf("bot-challenge", `${challenge} on a page the run loaded`));
-    }
+    await this.lookForChallenge();
     return this.halted() !== undefined;
   }
 
-  /** What this session's result records. */
-  result(): ScenarioSafeguards {
+  /** What this session's result records, with the comparisons set aside when a safeguard stopped it. */
+  result(setAside: AssertionResult[] = []): ScenarioSafeguards {
+    const stop = this.halted();
     return {
-      ...(this.halted() ? { stop: this.halted() } : {}),
+      ...(stop ? { stop } : {}),
       ...(this.accounts.length + this.submissions.length > 0 ? { created: { accounts: [...this.accounts], submissions: [...this.submissions] } } : {}),
+      ...(this.interference.length > 0 ? { interference: [...this.interference] } : {}),
+      ...(setAside.length > 0 ? { setAside } : {}),
     };
   }
 
@@ -859,7 +1093,7 @@ export class SessionGuard {
   private checkAddresses(text: string, what: string): void {
     const foreign = (text.match(ADDRESS) ?? []).filter((address) => !this.run.owns(address));
     if (foreign.length > 0) {
-      refuse(`${what} holds an e-mail address this run did not make. Only the addresses of the test identities in your test data may be used, so that nothing reaches a real person.`);
+      this.refuse("foreign-address", `${what} holds an e-mail address this run did not make. Only the addresses of the test identities in your test data may be used, so that nothing reaches a real person.`);
     }
   }
 
@@ -867,26 +1101,40 @@ export class SessionGuard {
   private checkCards(text: string, provider: string | undefined, what: string): void {
     const allowed = testCardsFor(provider);
     if (cardNumbersIn(text).some((n) => !allowed.has(n))) {
-      refuse(`${what} holds a card number that is not a published test card number${provider ? ` of ${provider}` : ""}. Only those are ever entered.`);
+      this.refuse("card-number", `${what} holds a card number that is not a published test card number${provider ? ` of ${provider}` : ""}. Only those are ever entered.`);
     }
   }
 
   private checkAddress(path: string): void {
-    if (DESTRUCTIVE_PATH.test(path)) refuse("the address names a deletion or cancellation, and this run cannot tell that what would be removed is its own.");
+    if (DESTRUCTIVE_PATH.test(path)) this.refuse("deletes-or-cancels", "the address names a deletion or cancellation, and this run cannot tell that what would be removed is its own.");
     this.checkAddresses(path, "The address");
     this.checkCards(path, undefined, "The address");
   }
 
   private checkRequest(method: string, path: string, body: unknown): void {
-    if (method === "DELETE") refuse("this run deletes nothing, because it cannot tell that what would be deleted is its own.");
-    this.checkAddress(path);
+    const upper = method.toUpperCase();
     const text = body === undefined ? "" : JSON.stringify(body);
+    let url: URL | undefined;
+    try {
+      url = new URL(path, this.origin);
+    } catch {
+      url = undefined;
+    }
+    if (upper === "DELETE" || (url !== undefined && !READ_METHODS.has(upper) && deletesUnderAnotherName(url, {}, text))) {
+      this.refuse("deletes-or-cancels", "this run deletes nothing, because it cannot tell that what would be deleted is its own.");
+    }
+    this.checkAddress(path);
     this.checkAddresses(text, "The request body");
-    if (cardNumbersIn(text).length > 0) refuse("card numbers are entered only in a page that shows a payment provider's test mode, never sent directly.");
-    if (method === "GET" || this.run.scope !== "functional") return;
+    if (cardNumbersIn(text).length > 0) this.refuse("card-number", "card numbers are entered only in a page that shows a payment provider's test mode, never sent directly.");
+    if (READ_METHODS.has(upper)) return;
+    if (this.run.scope === "read_only") this.refuse("read-only-write", `this would send ${upper}, which is a write, and this test is read-only.`);
+    // The run's settings refuse it (`requestAllowed`): refused here, as the filter refuses what a page sends.
+    if (url !== undefined && !requestAllowed(this.session.writes, upper, url.pathname)) this.refuse("request-filter", `${upper} ${url.pathname} is not among the writes this run may send.`);
+    if (this.run.scope !== "functional") return;
     const address = this.run.uncountedIn(text);
     if (address !== undefined && !this.admitAccount(address)) this.raise(this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
-    const submission: Submission = { ...this.where(), tool: "api_request", page: livePath(this.session.page.url(), this.origin), form: livePath(path, this.origin), requests: [{ method, ...(livePath(path, this.origin) === undefined ? {} : { path: livePath(path, this.origin) }) }] };
+    const form = url === undefined ? undefined : this.pathOf(url.toString());
+    const submission: Submission = { ...this.where(), tool: "api_request", page: this.pathOf(this.session.page.url()), form, requests: [{ method: upper, ...(form === undefined ? {} : { path: form }) }] };
     if (!this.admitSubmission(submission)) this.raise(this.stopOf("submission-limit", `the run has made ${WRITE_LIMITS.submissions} form submissions`));
     this.current = { action: this.action, submission };
   }
@@ -909,18 +1157,31 @@ export class SessionGuard {
 
   private async checkTyping(element: Parameters<typeof locate>[1], text: string): Promise<void> {
     this.checkAddresses(text, "The text");
-    const field = (await (await locate(this.session.page, element)).evaluate(new Function("el", INSPECT_FIELD) as (el: Element) => { type: string; text: string })) ?? { type: "", text: "" };
+    const located = await locate(this.session.page, element);
+    const field = (await located.evaluate(new Function("el", INSPECT_FIELD) as (el: Element) => { type: string; text: string })) ?? { type: "", text: "" };
     const payment = PAYMENT_FIELD.test(words(field.text));
     const cards = cardNumbersIn(text);
     if (!payment && cards.length === 0) return;
-    const mode = await paymentTestMode(this.session.page);
+    const mode = await paymentTestMode(this.session.page, located);
     if (payment && !mode.shown) this.raise(this.stopOf("real-payment", `card details were to be entered, and ${mode.why}`));
-    if (cards.length > 0 && !mode.shown) refuse("the text holds a card number, and the page shows no payment provider's test mode.");
+    if (cards.length > 0 && !mode.shown) this.refuse("card-number", "the text holds a card number, and the page shows no payment provider's test mode.");
     this.checkCards(text, mode.provider, "The text");
   }
 
+  /** Choosing an option: one that deletes, cancels or sends to someone else is refused as such a control would be. */
+  private async checkChoice(element: Parameters<typeof locate>[1], option: string): Promise<void> {
+    const named = DESTRUCTIVE.test(option) && !CLEARS_A_FILTER.test(option) && !DISMISS.test(option);
+    if (named) this.refuse("deletes-or-cancels", "this choice deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
+    if (TO_OTHERS.test(option)) this.refuse("sends-to-others", "this choice would send something to another person. This run sends nothing to anyone.");
+    if (PAYS.test(option)) {
+      const mode = await paymentTestMode(this.session.page, await locate(this.session.page, element));
+      if (!mode.shown) this.raise(this.stopOf("real-payment", `the choice would pay, and ${mode.why}`));
+    }
+  }
+
   private async checkControl(element: Parameters<typeof locate>[1], pressed: boolean): Promise<void> {
-    const facts = (await (await locate(this.session.page, element)).evaluate(new Function("el", "pressed", INSPECT_CONTROL) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
+    const located = await locate(this.session.page, element);
+    const facts = (await located.evaluate(new Function("el", "pressed", INSPECT_CONTROL) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals.
@@ -934,27 +1195,29 @@ export class SessionGuard {
         return false;
       }
     });
-    if (named || addressed) refuse("this control deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
+    // A form that stands for DELETE although it is sent with POST: its `_method` field says so.
+    const overridden = facts.submits && facts.fields.some((f) => /(^|\s)_method(\s|$)/.test(f.text) && DESTRUCTIVE_METHOD.test(f.value));
+    if (named || addressed || overridden) this.refuse("deletes-or-cancels", "this control deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
     // Messages to other people: a control or form that sends to someone else, or a form that holds an address the
     // run did not make.
     // A plain link only opens a page; what that page would send is judged there.
     const link = facts.href !== null && !facts.submits;
     if ((TO_OTHERS.test(facts.name) && !link) || (facts.submits && TO_OTHERS.test(words(facts.formName)))) {
-      refuse("this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
+      this.refuse("sends-to-others", "this control would send something to another person (an invitation, a share, a message to someone else). This run sends nothing to anyone.");
     }
     if (facts.submits) {
       const toOthers = facts.fields.some((f) => OTHERS_ADDRESS.test(words(f.text)) && (f.type === "email" || ADDRESS_FIELD.test(words(f.text))));
       const foreign = facts.fields.some((f) => (f.value.match(ADDRESS) ?? []).some((address) => !this.run.owns(address)));
-      if (toOthers || foreign) refuse("this form would send to an address the run did not make. This run sends nothing to anyone.");
+      if (toOthers || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
     if (this.run.scope === "read_only" && posts) {
-      refuse("this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
+      this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }
     // Payment: only where the page shows a payment provider's test mode.
     const pays = (PAYS.test(facts.name) && !link) || (facts.submits && facts.fields.some((f) => PAYMENT_FIELD.test(words(f.text))));
     if (pays) {
-      const mode = await paymentTestMode(this.session.page);
+      const mode = await paymentTestMode(this.session.page, located);
       if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`));
     }
     if (this.run.scope === "functional" && posts && this.run.submissionsLeft <= 0) {
