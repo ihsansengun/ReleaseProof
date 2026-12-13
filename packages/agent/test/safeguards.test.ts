@@ -35,7 +35,7 @@ import { runTool, type Session } from "../src/execute/tools.ts";
 import type { AuthorityInputs } from "../src/ingest/context.ts";
 import { needsEscalation, runPipeline } from "../src/pipeline.ts";
 import { renderRunReport } from "../src/report/run.ts";
-import { Manifest, type Assertion, type PullRequest, type ScenarioResult, type Ticket } from "../src/schema.ts";
+import { Manifest, type Assertion, type PullRequest, type RunReport, type ScenarioResult, type Ticket } from "../src/schema.ts";
 import { Authority } from "../src/sources.ts";
 
 // ---- a local website ---------------------------------------------------------------------------------------------
@@ -647,7 +647,7 @@ test("functional: at most 3 test accounts in a run, each recorded by its synthet
   }
 });
 
-test("functional: at most 20 form submissions in a run, each recorded by form and page path, never with its body", async () => {
+test("functional: at most 20 writes in a run, a form submission counting once, each recorded by form and page path, never with its body", async () => {
   const app = await site((hit, response) => {
     if (hit.method === "POST" && hit.path === "/contact/send") return page(response, `<title>Thanks</title><h1>Thanks</h1><a href="/contact">Again</a>`);
     if (hit.method !== "GET") return void response.writeHead(204).end();
@@ -669,21 +669,23 @@ test("functional: at most 20 form submissions in a run, each recorded by form an
     assert.deepEqual(form, { scenario: "S1", attempt: "first", step: 3, tool: "click", page: "/contact", form: "/contact/send", requests: [{ method: "POST", path: "/contact/send", status: 200 }] });
     assert.equal(notes!.requests.length, 2);
     assert.deepEqual(notes!.requests.map((r) => `${r.method} ${r.path}`), ["POST /notes", "PUT /notes/2"]);
-    // A write a click makes the page send, with no form submitted, is recorded and not counted.
+    // A write a click makes the page send, with no form submitted, is not a submission: it is recorded, and counted
+    // against the same limit.
     assert.equal((await s.run("click", { element: button("Like") })).ok, true);
     assert.equal(safeguards.record.created.submissions.length, 2);
-    assert.deepEqual(safeguards.record.created.writes.map((w) => [w.step, w.tool, w.method, w.path, w.status]), [[6, "click", "POST", "/likes", 204]]);
+    assert.deepEqual(safeguards.record.created.writes.map((w) => [w.step, w.tool, w.method, w.path, w.status, w.sentBy]), [[6, "click", "POST", "/likes", 204, undefined]]);
+    assert.equal(safeguards.submissionsLeft, WRITE_LIMITS.submissions - 3);
     assert.ok(!JSON.stringify(safeguards.record).includes("private message"), "no body is on record");
     // Up to the limit.
-    for (let i = safeguards.record.created.submissions.length; i < WRITE_LIMITS.submissions; i++) {
-      assert.equal((await s.run("api_request", { method: "POST", path: "/contact/send", body: { message: `n${i}` } })).ok, true);
+    while (safeguards.submissionsLeft > 0) {
+      assert.equal((await s.run("api_request", { method: "POST", path: "/contact/send", body: { message: `n${safeguards.submissionsLeft}` } })).ok, true);
     }
-    assert.equal(safeguards.record.created.submissions.length, 20);
+    assert.equal(safeguards.record.created.submissions.length + safeguards.record.created.writes.length, 20);
     const sent = app.hits.filter((h) => h.method !== "GET").length;
     await s.run("navigate", { path: "/contact" });
     const over = await s.run("click", { element: button("Send") });
     assert.equal(over.ok, false);
-    assert.match(over.output, /the run reached its limit of form submissions/);
+    assert.match(over.output, /the run reached its limit of form submissions \(the run has sent 19 form submissions and 1 other writes, 20 in all\)/);
     assert.equal(app.hits.filter((h) => h.method !== "GET").length, sent, "the 21st was not sent");
     const result = await s.close();
     assert.equal(result.verdict, "blocked");
@@ -693,7 +695,7 @@ test("functional: at most 20 form submissions in a run, each recorded by form an
   }
 });
 
-test("functional: what a page sends by itself as it loads, its beacons and its pings are not submissions; a write the run may not send uses none", async () => {
+test("functional: what a page sends by itself as it loads, and a link's ping, are not submissions but count as writes; a beacon is not sent; a write the run may not send uses none", async () => {
   const app = await site((hit, response) => {
     if (hit.method !== "GET") return void response.writeHead(204).end();
     page(response, `<title>Page</title><h1>Page</h1>
@@ -710,21 +712,34 @@ test("functional: what a page sends by itself as it loads, its beacons and its p
     if (request.method() === "POST" && new URL(request.url()).pathname === "/events") own += 1;
   });
   try {
-    for (let i = 0; i <= WRITE_LIMITS.submissions + 4; i++) assert.equal((await s.run("navigate", { path: `/p/${i}` })).ok, true);
-    assert.ok(own > WRITE_LIMITS.submissions, `the page sent its own write on each load (${own})`);
-    assert.equal(safeguards.record.created.submissions.length, 0, "opening a page is not a submission");
-    // A link's ping, and a beacon the page sends when it is clicked, are not submissions either.
+    for (let i = 0; i < 3; i++) assert.equal((await s.run("navigate", { path: `/p/${i}` })).ok, true);
+    assert.equal(own, 3, "the page sent its own write on each load");
+    // Opening a page is not a submission. What the page sent by itself as it loaded reached the application, so it is
+    // recorded as the page's, and counted.
+    assert.equal(safeguards.record.created.submissions.length, 0);
+    assert.deepEqual(safeguards.record.created.writes.map((w) => [w.step, w.tool, `${w.method} ${w.path}`, w.sentBy]), [1, 2, 3].map((step) => [step, "the page", "POST /events", "the page itself"]));
+    assert.equal(safeguards.submissionsLeft, WRITE_LIMITS.submissions - 3);
+    // A link's ping is not a submission either; it reached the application, and counts. A beacon sends nothing.
     assert.equal((await s.run("click", { element: link("Next") })).ok, true);
     assert.equal((await s.run("click", { element: button("Like") })).ok, true);
     assert.equal(safeguards.record.created.submissions.length, 0);
-    // A write the run's click makes the page send, with no form submitted, is recorded and not counted, without the
-    // beacon that went with it.
+    const pings = safeguards.record.created.writes.filter((w) => w.path === "/events/ping");
+    assert.deepEqual(pings.map((w) => [w.tool, w.sentBy]), [["click", undefined]]);
+    // A write the run's click makes the page send, with no form submitted, is recorded and counted, and the beacon
+    // that went with it is not sent.
     assert.equal((await s.run("click", { element: button("Save notes") })).ok, true);
     assert.equal(safeguards.record.created.submissions.length, 0);
-    assert.deepEqual(safeguards.record.created.writes.map((w) => [w.tool, `${w.method} ${w.path}`]), [["click", "POST /notes"]]);
+    assert.deepEqual(safeguards.record.created.writes.filter((w) => w.path === "/notes").map((w) => [w.tool, `${w.method} ${w.path}`]), [["click", "POST /notes"]]);
     // A form the run submits is a submission: once, and without the beacon that went with it.
     assert.equal((await s.run("click", { element: button("Send") })).ok, true);
     assert.deepEqual(safeguards.record.created.submissions.map((m) => [m.tool, m.requests.map((r) => `${r.method} ${r.path}`)]), [["click", ["POST /notes"]]]);
+    // A run held to safeguards takes the beacon from the page, also where the page is not confined: what it would send
+    // as the page is left could not be counted.
+    assert.equal(app.hits.filter((h) => h.path === "/events/beacon").length, 0, "no beacon was sent");
+    // Everything that reached the application is on record, and counted.
+    const written = app.hits.filter((h) => h.method !== "GET").length;
+    assert.equal(safeguards.record.created.submissions.length + safeguards.record.created.writes.length, written);
+    assert.equal(safeguards.submissionsLeft, WRITE_LIMITS.submissions - written);
     assert.equal(stopOf(safeguards), undefined);
     assert.equal((await s.close()).safeguards?.stop, undefined);
   } finally {
@@ -1080,7 +1095,7 @@ test("a deletion the guard stops can never leave a trusted failure, and the repl
 const greeting: Assertion = { id: "A1", description: "the greeting", kind: "text_equals", expected: { literal: "Welcome" }, requirementId: "R1" };
 const readGreeting = { assertionId: "A1", target: { source: "page", by: "testid", value: "h" } };
 
-test("the evidence rule: a request the request filter refuses ends the scenario, whoever sent it and wherever it went; a ping it refuses does not", async () => {
+test("the evidence rule: a request the request filter refuses ends the scenario, wherever it went; a write the page sends by itself, and a ping, do not", async () => {
   const api = await site((_hit, response) => {
     response.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
     response.end('{"name":"Welcome"}');
@@ -1097,20 +1112,23 @@ test("the evidence rule: a request the request filter refuses ends the scenario,
       <a href="/next" ping="/events/ping">Next</a>`);
   });
   try {
-    // Read-only, with nothing allowed from other origins. A write to the website itself, and one to another
-    // website, that the page sends by itself as it loads: what the page shows without them is not what the
-    // application shows.
-    for (const [where, request] of [["/telemetry", { method: "POST", path: "/monitoring" }], ["/elsewhere", { method: "POST" }]] as const) {
+    // Read-only, with nothing allowed from other origins. A write to the website itself, and one to another website,
+    // that the page sends by itself as it loads: each is refused, and recorded as the page's own. The run did not set
+    // it off, so the scenario goes on, and the check gives its own result.
+    for (const [where, address] of [["/telemetry", `${app.baseUrl}/monitoring`], ["/elsewhere", `${api.baseUrl}/1/queries`]] as const) {
       const s = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
       await s.run("navigate", { path: where });
       const checked = await s.run("check", readGreeting);
-      assert.equal(checked.ok, false, where);
+      assert.equal(checked.ok, true, `${where}: ${checked.output}`);
       const result = await s.close();
-      assert.equal(result.verdict, "blocked", where);
-      assert.match(result.reason, unchecked("a safeguard stopped one of the run's actions"), where);
-      assert.deepEqual(result.assertionResults, [], where);
-      assert.deepEqual(result.safeguards?.interference?.map((i) => [i.kind, i.tool, i.request]), [["read-only-write", "navigate", request]], where);
+      assert.equal(result.verdict, "passed", `${where}: ${result.reason}`);
+      assert.equal(result.safeguards?.stop, undefined, where);
+      assert.equal(result.safeguards?.interference, undefined, where);
+      assert.deepEqual(result.safeguards?.pageRequests?.map((p) => [p.step, p.sentBy, p.method, p.address, p.outcome]), [[1, "the page itself", "POST", address, "refused because this run only reads"]], where);
+      assert.equal(result.safeguards?.pageRefused, true, where);
     }
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "nothing was written");
+    assert.equal(api.hits.length, 0, "the other website was never reached");
     // A read of another website that the run's click sets off.
     const s = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
     assert.equal((await s.run("navigate", { path: "/" })).ok, true);
@@ -1345,6 +1363,239 @@ test("the evidence rule: a write the filter stops on its way to another website,
   }
 });
 
+// ---- what the page sends by itself -----------------------------------------------------------------------------------
+
+/** A run's report holding only these results and safeguards, for the words it renders. */
+const runReportOf = (results: ScenarioResult[], safeguards: Safeguards): RunReport =>
+  ({
+    ticketKey: "website",
+    pullRequest: { repo: "r", number: 0, headSha: "a".repeat(40), title: "t" },
+    environment: { baseUrl: "http://localhost:1", instances: "shared" },
+    driver: "test",
+    context: { docs: [], changedFiles: [], omitted: [] },
+    analysis: { featureSummary: "", requirements: [], ambiguities: [], risks: [], supersessions: [], contradictions: [], conflicts: [] },
+    analysisNotes: [],
+    plan: { scenarios: [], notes: [], clarifications: [] },
+    results,
+    confirmations: {},
+    timings: [],
+    startedAt: new Date(0).toISOString(),
+    ticketHash: "",
+    safeguards: safeguards.record,
+  }) as unknown as RunReport;
+
+/** Waits in real time, for what a page sends some time after an action. */
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A page that writes by itself some time after the run acts on it, or as a page the run opened loads: a save 1.5 s
+ * after typing stops, a save 1.5 s after a click (as a page that first waits for a token would), and a page that
+ * sends a write as it loads. None of them is tied to the run's action.
+ */
+const WRITES_LATER = `<title>Note</title><h1>Note</h1><p data-testid="h">Welcome</p>
+  <label>Note <input aria-label="Note"></label>
+  <button type="button" id="send">Send</button>
+  <a href="/accept">Join</a>
+  <script>
+    let typing;
+    document.querySelector("input").addEventListener("input", (event) => {
+      clearTimeout(typing);
+      typing = setTimeout(() => fetch("/autosave", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: event.target.value }) }).catch(() => {}), 1500);
+    });
+    document.getElementById("send").addEventListener("click", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      fetch("/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: "x" }) }).catch(() => {});
+    });
+  </script>`;
+const ACCEPTS_AS_IT_LOADS = `<title>Join</title><h1>Joining</h1><p data-testid="h">Welcome</p>
+  <script>fetch("/invitations/accept", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ accept: true }) }).catch(() => {})</script>`;
+
+/** Types, clicks and follows the link on `WRITES_LATER`, waiting after each for what the page sends later. */
+async function actOnWritesLater(s: Awaited<ReturnType<typeof open>>): Promise<void> {
+  assert.equal((await s.run("navigate", { path: "/" })).ok, true);
+  assert.equal((await s.run("fill", { element: field("Note"), text: "hello" })).ok, true);
+  await pause(2500);
+  assert.equal((await s.run("click", { element: button("Send") })).ok, true);
+  await pause(2500);
+  assert.equal((await s.run("click", { element: link("Join") })).ok, true);
+}
+
+test("read-only: a write the page sends by itself, as it loads, after typing, after a click or on a page the run opened, is refused and recorded as its own; none ends the scenario, and nothing is written", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    page(response, hit.path === "/accept" ? ACCEPTS_AS_IT_LOADS : WRITES_LATER);
+  });
+  try {
+    const s = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
+    await actOnWritesLater(s);
+    const checked = await s.run("check", readGreeting);
+    assert.equal(checked.ok, true, checked.output);
+    const result = await s.close();
+    assert.equal(result.verdict, "passed", result.reason);
+    assert.equal(result.safeguards?.stop, undefined);
+    assert.equal(result.safeguards?.interference, undefined);
+    assert.deepEqual(
+      result.safeguards?.pageRequests?.map((p) => [p.sentBy, p.method, p.address, p.outcome]),
+      ["/autosave", "/submit", "/invitations/accept"].map((path) => ["the page itself", "POST", `${app.baseUrl}${path}`, "refused because this run only reads"]),
+    );
+    assert.equal(result.safeguards?.pageRefused, true);
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "nothing was written");
+  } finally {
+    app.close();
+  }
+});
+
+test("functional: every write that reaches the application counts against the limit, whoever sent it: a save after typing, one after a click and one a page the run opened sends as it loads are recorded as the page's own", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    page(response, hit.path === "/accept" ? ACCEPTS_AS_IT_LOADS : WRITES_LATER);
+  });
+  const safeguards = quick("functional");
+  try {
+    const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
+    await actOnWritesLater(s);
+    const result = await s.close();
+    assert.equal(result.safeguards?.stop, undefined);
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET").map((h) => h.path), ["/autosave", "/submit", "/invitations/accept"]);
+    assert.equal(safeguards.record.created.submissions.length, 0, "none of them is a submission");
+    assert.deepEqual(
+      safeguards.record.created.writes.map((w) => [w.tool, w.method, w.path, w.status, w.sentBy]),
+      ["/autosave", "/submit", "/invitations/accept"].map((path) => ["the page", "POST", path, 204, "the page itself"]),
+    );
+    assert.deepEqual(result.safeguards?.created?.writes.map((w) => w.path), ["/autosave", "/submit", "/invitations/accept"]);
+    assert.equal(safeguards.submissionsLeft, WRITE_LIMITS.submissions - 3);
+    // The run's report names them as the page's own.
+    const report = renderRunReport(runReportOf([result], safeguards));
+    assert.match(report, /\| S1 \| first \| \d \| Write the page sent by itself \(not a submission\): POST \/autosave 204 \| \|/);
+    assert.match(report, /at most 3 test accounts and 20 writes to the application/);
+  } finally {
+    app.close();
+  }
+});
+
+test("after one of the page's own requests was refused, a check that does not match is couldn't test, never failed; one that did not match before it stays failed; a stronger model is not asked", async () => {
+  const other = await site((_hit, response) => void response.writeHead(204).end());
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    const own: Record<string, string> = {
+      "/noisy": `fetch('/monitoring', { method: 'POST', body: '{}' }).catch(() => {})`,
+      "/elsewhere": `fetch('${other.baseUrl}/collect', { method: 'POST', body: '{}' }).catch(() => {})`,
+    };
+    page(response, `<title>Home</title><h1>Home</h1><p data-testid="h">Hello</p><script>${own[hit.path] ?? ""}</script>
+      <button type="button" onclick="fetch('${other.baseUrl}/collect', { method: 'POST', body: '{}' }).catch(() => {})">Share</button>`);
+  });
+  try {
+    // A mismatch after the page's own write was refused.
+    const s = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
+    await s.run("navigate", { path: "/noisy" });
+    await s.run("check", readGreeting);
+    const undecided = await s.close();
+    assert.equal(undecided.verdict, "blocked");
+    assert.match(undecided.reason, /^Not checked: A1\. Couldn't test: a request the page made was refused because this run only reads, so the page may not have behaved as it does for a visitor\./);
+    assert.equal(undecided.safeguards?.stop, undefined);
+    assert.deepEqual(undecided.assertionResults, []);
+    assert.deepEqual(undecided.safeguards?.setAside?.map((r) => [r.assertionId, r.pass, r.actual]), [["A1", false, "Hello"]]);
+    assert.equal(needsEscalation(undecided, undefined), undefined, "a stronger model would meet the same refusal");
+    // A mismatch before it stays a failure.
+    const t = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
+    await t.run("navigate", { path: "/quiet" });
+    await t.run("check", readGreeting);
+    await t.run("navigate", { path: "/noisy" });
+    await t.run("check", readGreeting);
+    const failed = await t.close();
+    assert.equal(failed.verdict, "failed", failed.reason);
+    assert.equal(failed.safeguards?.pageRefused, true);
+    assert.equal(failed.safeguards?.setAside, undefined);
+    // Functional: the page's own write to another website is refused, recorded, and the same rule holds.
+    const u = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [greeting]);
+    await u.run("navigate", { path: "/elsewhere" });
+    await u.run("check", readGreeting);
+    const elsewhere = await u.close();
+    assert.equal(elsewhere.verdict, "blocked");
+    assert.match(elsewhere.reason, /^Not checked: A1\. Couldn't test: a request the page made was refused because this run sends no write to another website, so the page may not have behaved as it does for a visitor\./);
+    assert.deepEqual(elsewhere.safeguards?.pageRequests?.map((p) => [p.method, p.address, p.outcome]), [["POST", `${other.baseUrl}/collect`, "refused because this run sends no write to another website"]]);
+    // A write to another website that the run's click sets off ends the scenario, as before.
+    const v = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [greeting]);
+    await v.run("navigate", { path: "/" });
+    const shared = await v.run("click", { element: button("Share") });
+    assert.equal(shared.ok, false);
+    const stopped = await v.close();
+    assert.equal(stopped.safeguards?.stop?.kind, "safeguard-interfered");
+    assert.deepEqual(stopped.safeguards?.interference?.map((i) => [i.kind, i.tool, i.request]), [["request-filter", "click", { method: "POST" }]]);
+    assert.equal(other.hits.length, 0, "the other website was never reached");
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "nothing was written to the application in the read-only runs");
+  } finally {
+    app.close();
+    other.close();
+  }
+});
+
+test("a read the page sends by itself may go to a public https host of another website, a frame among them, and is recorded; a navigation of the page, a local or plain http address, a write, and what the run's action sets off are refused as before", async () => {
+  // Hosts under example.net, which resolve nowhere: the requests let through fail on the network, which is not a
+  // refusal and decides nothing.
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    const uses: Record<string, string> = {
+      "/": `<iframe title="map" src="https://frames.example.net/embed?key=1"></iframe><img alt="" src="https://img.example.net/p.png">
+        <script>fetch('https://data.example.net/feed').catch(() => {}); fetch('https://collect.example.net/e', { method: 'POST', body: '{}' }).catch(() => {})</script>`,
+      "/http-frame": `<iframe src="http://frames.example.net/embed"></iframe>`,
+      "/private-frame": `<iframe src="https://10.0.0.8/embed"></iframe>`,
+      "/internal-frame": `<iframe src="https://intranet.corp/embed"></iframe>`,
+      "/away": `<script>location.href = 'https://away.example.net/'</script>`,
+      "/later": `<button type="button" onclick="document.body.append(Object.assign(document.createElement('iframe'), { src: 'https://frames.example.net/later' }))">Show map</button>
+        <button type="button" onclick="fetch('https://collect.example.net/e', { method: 'POST', body: '{}' }).catch(() => {})">Share</button>`,
+    };
+    page(response, `<title>Home</title><h1>Home</h1><p data-testid="h">Welcome</p>${uses[hit.path] ?? ""}`);
+  });
+  const visit = async (path: string, act?: (s: Awaited<ReturnType<typeof open>>) => Promise<unknown>) => {
+    const s = await open(app.baseUrl, quick("read_only"), { ...READ_ONLY, thirdPartyAssets: true }, {}, [greeting]);
+    await s.run("navigate", { path });
+    await act?.(s);
+    await s.run("check", readGreeting);
+    return s.close();
+  };
+  try {
+    // The page's own reads of other websites, a frame among them, are let through and recorded; its own write there
+    // is refused and recorded; the scenario goes on.
+    const home = await visit("/");
+    assert.equal(home.verdict, "passed", home.reason);
+    assert.equal(home.safeguards?.interference, undefined);
+    assert.deepEqual(
+      new Set(home.safeguards?.pageRequests?.map((p) => `${p.method} ${p.address} ${p.outcome}`)),
+      new Set([
+        "GET https://frames.example.net/embed let through",
+        "GET https://img.example.net/p.png let through",
+        "GET https://data.example.net/feed let through",
+        "POST https://collect.example.net/e refused because this run only reads",
+      ]),
+    );
+    // Refused as before, and the scenario ends: a frame over plain http, or from a local or private address, and a
+    // navigation of the page itself to another website.
+    for (const [path, request] of [
+      ["/http-frame", { method: "GET" }],
+      ["/private-frame", { method: "GET" }],
+      ["/internal-frame", { method: "GET" }],
+      ["/away", { method: "GET" }],
+    ] as const) {
+      const result = await visit(path);
+      assert.equal(result.verdict, "blocked", path);
+      assert.equal(result.safeguards?.stop?.kind, "safeguard-interfered", path);
+      assert.deepEqual(result.safeguards?.interference?.map((i) => [i.kind, i.request]), [["request-filter", request]], path);
+      assert.equal(result.safeguards?.pageRequests, undefined, path);
+    }
+    // What the run's click sets off keeps the rules it had: a frame from another website is refused, and so is a
+    // write there; each ends the scenario.
+    for (const [control, kind] of [["Show map", "request-filter"], ["Share", "read-only-write"]] as const) {
+      const result = await visit("/later", (s) => s.run("click", { element: button(control) }));
+      assert.equal(result.verdict, "blocked", control);
+      assert.deepEqual(result.safeguards?.interference?.map((i) => [i.kind, i.tool]), [[kind, "click"]], control);
+    }
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "nothing was written");
+  } finally {
+    app.close();
+  }
+});
+
 test("the run's end counts what its actions set off while they are carried out, never what a page sends as it settles, and one address once in the window", async () => {
   const app = await site((hit, response) => {
     if (hit.path.startsWith("/api/")) return page(response, "", 503);
@@ -1401,14 +1652,14 @@ test("a query makes no new address for the run's end: a page's poll with a cache
   }
 });
 
-test("functional: a link whose page script sends a write is followed without making a submission; the write is recorded", async () => {
+test("functional: a link whose page script sends a write is followed without making a submission; the write is recorded and counted", async () => {
   const app = await site((hit, response) => {
     if (hit.method !== "GET") return void response.writeHead(204).end();
     page(response, `<title>Page</title><h1>Page</h1><a href="/p/next" onclick="fetch('/ingest/e', { method: 'POST', body: '{}' }).catch(() => {})">Next</a>`);
   });
   const safeguards = quick("functional");
-  // The run has one submission left.
-  for (let i = 1; i < WRITE_LIMITS.submissions; i++) safeguards.admitSubmission({ scenario: "S0", attempt: "first", step: 1, tool: "click", requests: [] });
+  // The run has three writes left.
+  for (let i = 3; i < WRITE_LIMITS.submissions; i++) safeguards.admitSubmission({ scenario: "S0", attempt: "first", step: 1, tool: "click", requests: [] });
   try {
     const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
     await s.run("navigate", { path: "/" });
@@ -1416,11 +1667,17 @@ test("functional: a link whose page script sends a write is followed without mak
       assert.equal((await s.run("click", { element: link("Next") })).ok, true, `click ${i}`);
       await s.run("navigate", { path: "/" });
     }
-    assert.equal(safeguards.submissionsLeft, 1, "none of them is a submission");
+    assert.equal(safeguards.record.created.submissions.length, WRITE_LIMITS.submissions - 3, "none of them is a submission");
+    assert.equal(safeguards.submissionsLeft, 0, "each of them counts");
     assert.equal(stopOf(safeguards), undefined);
+    // One more is past the limit: it is refused at the request, and the scenario ends.
+    const over = await s.run("click", { element: link("Next") });
+    assert.equal(over.ok, false);
+    assert.match(over.output, /the run reached its limit of form submissions/);
     const result = await s.close();
-    assert.equal(result.safeguards?.stop, undefined);
+    assert.equal(result.safeguards?.stop?.kind, "submission-limit");
     assert.deepEqual(result.safeguards?.created?.writes.map((w) => [w.tool, w.method, w.path]), Array.from({ length: 3 }, () => ["click", "POST", "/ingest/e"]));
+    assert.equal(app.hits.filter((h) => h.method === "POST").length, 3, "the fourth was not sent");
   } finally {
     app.close();
   }
@@ -1541,7 +1798,9 @@ test("a manifest that states no scope runs as it did before scopes existed: the 
 
 test("a run with a scope says who it is: the browser's own user-agent with ReleaseProof's suffix, and nothing else changed; a run with none sends the browser's own", async () => {
   assert.equal(USER_AGENT_TOKEN, "ReleaseProof");
-  assert.match(USER_AGENT_SUFFIX, /^ReleaseProof\/[\w.]+ \(\+https:\/\/\S+\)$/);
+  // The suffix names no address: there is no public page for a website's operator yet, and none is made up.
+  assert.match(USER_AGENT_SUFFIX, /^ReleaseProof\/[\w.]+$/);
+  assert.doesNotMatch(USER_AGENT_SUFFIX, /\(|\+|https?:|\.invalid/);
   const app = await site((hit, response) => {
     if (hit.path === "/ping") return void response.end("ok");
     page(response, hit.path === "/plain" ? "<title>Plain</title><h1>Plain</h1>" : "<title>Home</title><h1>Home</h1><script>fetch('/ping')</script>");

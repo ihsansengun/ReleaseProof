@@ -9,6 +9,11 @@ export type BrowserRequest = {
   resourceType: string;
   /** Whether the request loads a document into a frame (the page itself, or a frame in it). */
   isNavigation: boolean;
+  /**
+   * Set, in a run held to safeguards, for a GET or HEAD the page sends by itself, outside the run's actions, that does
+   * not load a document into a page itself (`SessionGuard.pageRead`). See `browserRequestAllowed`.
+   */
+  byPage?: boolean;
 };
 
 export type RequestPolicy = {
@@ -41,13 +46,19 @@ const LOCAL_SUFFIXES = ["localhost", "local", "localdomain", "internal", "intran
  * To any other origin: nothing, unless `thirdPartyAssets` is on. Then only a GET or HEAD of a script, stylesheet,
  * image, font or media file, or a GET made by fetch or XMLHttpRequest, and only over https on the default port to a
  * host that is a public name (see `publicHttpsAddress`). A navigation to another origin, a frame from another
- * origin, and every request to another origin that is not a GET or HEAD are refused, whatever the setting.
+ * origin, and every request to another origin that is not a GET or HEAD are refused.
+ *
+ * But for a read the page sends by itself in a run held to safeguards (`byPage`): with `thirdPartyAssets` on, it may
+ * be any GET or HEAD on the same terms, a frame from another origin among them. A navigation of a page itself to
+ * another origin, and every write to another origin, are refused whoever sends them.
  *
  * The same question is asked of the address a redirect sends a request on to, before the browser is given the
  * redirect: see `networkFilter`, which also says which redirects are not seen.
  *
- * What this cannot see: where a name resolves to (a public name can be pointed at a private address). That is for
- * the network the browser runs on.
+ * What this cannot see: where a name resolves to (a public name can be pointed at a private address). The engine
+ * resolves no name. That is for the network the browser runs on: the dashboard's hosted machines for test runs refuse
+ * every private address at their firewall, and its local runner's proxy lets through only the hosts it lists, and only
+ * where every address the name resolves to is public.
  */
 export function browserRequestAllowed(policy: RequestPolicy, request: BrowserRequest): boolean {
   let url: URL;
@@ -57,7 +68,7 @@ export function browserRequestAllowed(policy: RequestPolicy, request: BrowserReq
     return false;
   }
   if (url.origin === policy.origin) return requestAllowed(policy.writes, request.method, url.pathname);
-  return policy.thirdPartyAssets && crossOriginAllowed(url, request);
+  return policy.thirdPartyAssets && (crossOriginAllowed(url, request) || pageReadAllowed(url, request));
 }
 
 /** What the network filter tells of, beyond letting a request go or not. */
@@ -84,7 +95,7 @@ type FilterRoute = Pick<Route, "request" | "continue" | "abort" | "fetch" | "ful
 /**
  * The run's network filter, for `context.route("**\/*", ...)`. Each request is refused or let go by
  * `browserRequestAllowed`. The policy is asked for again on every request, so a session can be tightened while it
- * runs.
+ * runs. `byPage` tells a read the page sends by itself (`BrowserRequest.byPage`); without it, none is one.
  *
  * Redirects. Playwright hands a route only the first request of a chain: the browser follows a redirect without
  * asking the route again. So a navigation and every write are not let go to the browser's own network stack.
@@ -105,10 +116,10 @@ type FilterRoute = Pick<Route, "request" | "continue" | "abort" | "fetch" | "ful
  * `openSession`); the rest is for a network-layer filter. Requests sent from here leave from the engine's own
  * process, not the browser's, so such a filter has to hold that process too.
  */
-export function networkFilter(policy: () => RequestPolicy, notices: FilterNotices = {}) {
+export function networkFilter(policy: () => RequestPolicy, notices: FilterNotices = {}, byPage?: (request: Request) => boolean) {
   return async (route: FilterRoute): Promise<void> => {
     const request = route.request();
-    const seen: BrowserRequest = { url: request.url(), method: request.method(), resourceType: request.resourceType(), isNavigation: request.isNavigationRequest() };
+    const seen: BrowserRequest = { url: request.url(), method: request.method(), resourceType: request.resourceType(), isNavigation: request.isNavigationRequest(), ...(byPage?.(request) ? { byPage: true } : {}) };
     const current = policy();
     if (!browserRequestAllowed(current, seen)) {
       notices.refused?.(request, "policy");
@@ -167,7 +178,7 @@ export function redirectOf(response: { status(): number; headers(): Record<strin
   const method = at.method.toUpperCase();
   // As the browser does: 303 turns everything but HEAD into a GET, and 301 and 302 turn a POST into one.
   const next = status === 303 ? (method === "HEAD" ? "HEAD" : "GET") : (status === 301 || status === 302) && method === "POST" ? "GET" : at.method;
-  return { url, method: next, resourceType: at.resourceType, isNavigation: at.isNavigation };
+  return { url, method: next, resourceType: at.resourceType, isNavigation: at.isNavigation, ...(at.byPage ? { byPage: true } : {}) };
 }
 
 /**
@@ -257,6 +268,14 @@ export const UNSEEN_SENDS_REMOVED = `(() => {
     } });
   }
 })();`;
+
+/**
+ * A read the page sends by itself (`BrowserRequest.byPage`): a GET or HEAD of any kind, a frame's document among them,
+ * to a public https address. Never a navigation of a page itself: `byPage` is not set for one.
+ */
+function pageReadAllowed(url: URL, request: BrowserRequest): boolean {
+  return request.byPage === true && READS.has(request.method.toUpperCase()) && publicHttpsAddress(url);
+}
 
 function crossOriginAllowed(url: URL, request: BrowserRequest): boolean {
   if (request.isNavigation || request.resourceType === "document") return false;

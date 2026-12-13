@@ -11,7 +11,7 @@ import { manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
-import { Safeguards, stoppedRun } from "./execute/safeguards.ts";
+import { safeguardDecided, Safeguards, stoppedRun } from "./execute/safeguards.ts";
 import { fingerprint } from "./sources.ts";
 import { plan as makePlan } from "./plan.ts";
 import type { LiveAttempt, LiveLog } from "./live.ts";
@@ -75,9 +75,9 @@ export function needsEscalation(result: ScenarioResult, confirmation: string | u
   }
   // Stopped by the application itself: a stronger model would meet the same error.
   if (result.verdict === "errored") return undefined;
-  // Stopped by a safeguard (the website refused the run, paying would have been for real, a write limit was reached):
-  // a stronger model would be stopped by the same rule.
-  if (result.safeguards?.stop) return undefined;
+  // Stopped by a safeguard (the website refused the run, paying would have been for real, a write limit was reached),
+  // or couldn't test because one of the page's own requests was refused: a stronger model would meet the same rule.
+  if (safeguardDecided(result)) return undefined;
   if (result.verdict === "passed" || result.steps.length === 0) return undefined;
   // Stopped for lack of budget: a stronger model would only spend more.
   if (/budget exhausted|limit (of|would)/i.test(result.reason)) return undefined;
@@ -350,8 +350,9 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     // A scenario that got no verdict and met an error answer of the
     // application is repeated the same way. If the same steps meet the same
     // error, the application stopped the scenario: that is a finding, not a
-    // gap of the test. Seen once only, it stays on record and changes nothing.
-    for (const result of report.results.filter((r) => (r.verdict === "blocked" || r.verdict === "unverified") && r.applicationErrors?.length && !r.safeguards?.stop)) {
+    // gap of the test. Seen once only, it stays on record and changes nothing. Not where one of the page's own requests
+    // was refused for the run's scope: the error may be the refusal's doing, not the application's.
+    for (const result of report.results.filter((r) => (r.verdict === "blocked" || r.verdict === "unverified") && r.applicationErrors?.length && !r.safeguards?.stop && !r.safeguards?.pageRefused)) {
       const scenario = runnable.find((s) => s.id === result.scenarioId)!;
       const replay = await carryOut(scenario, path.join(outDir, "confirmations", scenario.id), { kind: "replay", steps: result.steps }, "repeat");
       const errored = erroredVerdict(result, replay);
@@ -471,8 +472,9 @@ export async function retestRun(options: {
               guard: safeguards && { safeguards, attempt: "repeat" },
             })
           : notExecuted(scenario, manifest, "the earlier run recorded no steps for it.");
-      // A scenario a safeguard stopped is not given to the model: it would be stopped by the same rule.
-      if ((after.verdict === "unverified" || after.verdict === "blocked") && !after.safeguards?.stop && !safeguards?.stop) {
+      // A scenario a safeguard stopped, or decided (`safeguardDecided`), is not given to the model: it would meet the
+      // same rule.
+      if ((after.verdict === "unverified" || after.verdict === "blocked") && !safeguardDecided(after) && !safeguards?.stop) {
         const over = budget.exceeded();
         if (over) {
           after = notExecuted(scenario, manifest, `its recording no longer fits, and the run's ${over}.`);

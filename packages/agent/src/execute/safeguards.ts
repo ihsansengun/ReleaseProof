@@ -27,15 +27,10 @@ export const USER_AGENT_TOKEN = "ReleaseProof";
 export const ENGINE_VERSION = "0.1";
 
 /**
- * The public page that explains these runs to a website's operator and gives a contact.
- *
- * AWAITING THE OWNER'S CHOICE: the page and its address are not decided yet. This placeholder is on a reserved name
- * (.invalid) that never resolves, so that nothing refers to an address nobody chose.
+ * What is added to the browser's own user-agent, after a space: `ReleaseProof/<version>`. It names no address: there is
+ * no public page for a website's operator yet, and none is made up in its place.
  */
-export const OPERATOR_PAGE_URL = "https://releaseproof.invalid/website-operators";
-
-/** What is added to the browser's own user-agent, after a space: `ReleaseProof/<version> (+<operator page>)`. */
-export const USER_AGENT_SUFFIX = `${USER_AGENT_TOKEN}/${ENGINE_VERSION} (+${OPERATOR_PAGE_URL})`;
+export const USER_AGENT_SUFFIX = `${USER_AGENT_TOKEN}/${ENGINE_VERSION}`;
 
 /**
  * The browser's real user-agent with the suffix added. Nothing in it is replaced: the browser still says which
@@ -69,7 +64,11 @@ export const REFUSALS = { count: 5, withinMs: 10_000 } as const;
  */
 export const ACTION_GRACE_MS = 1_000;
 
-/** What a functional run may make, in the whole run: test accounts made through sign-up, and form submissions. */
+/**
+ * What a functional run may make, in the whole run: test accounts made through sign-up (`accounts`), and writes to the
+ * application (`submissions`). A form submission counts once, however many writes it sends; every other write that
+ * reaches the application counts once as well, whether an action of the run set it off or the page sent it by itself.
+ */
 export const WRITE_LIMITS = { accounts: 3, submissions: 20 } as const;
 
 // ---- scope ---------------------------------------------------------------------------------------------------
@@ -81,7 +80,10 @@ export const WRITE_LIMITS = { accounts: 3, submissions: 20 } as const;
  *
  * Where the line is drawn in read_only: a form sent with GET (a search box, a filter, a sort) is a read, and
  * may be used. A form sent with POST is a write, and is not: the control that would send it is not clicked, and
- * Enter is not pressed in one of its fields. The request filter refuses every other write anyway (writes "none").
+ * Enter is not pressed in one of its fields. The request filter refuses every other write anyway (writes "none"),
+ * whoever sends it. One the page sends by itself, outside the run's actions, is refused all the same and recorded as
+ * the page's own (`PageRequest`), and the scenario goes on; a comparison made after it that does not match is then
+ * couldn't test, never failed (`SessionGuard.undecided`).
  */
 export type Scope = "read_only" | "functional";
 
@@ -141,7 +143,8 @@ export type CreatedAccount = { address: string; scenario: string; attempt: LiveA
 
 /**
  * What a safeguard kept from happening: an action it refused before anything was done, or a request it, or the run's
- * request filter, stopped on its way out. Each one ends its scenario as couldn't test (`safeguard-interfered`).
+ * request filter, stopped on its way out. Each one ends its scenario as couldn't test (`safeguard-interfered`). A
+ * write the page sent by itself that the run's scope refuses is not one of these: it is a `PageRequest`.
  */
 export const INTERFERENCE = {
   "deletes-or-cancels": "an action that deletes, removes or cancels something",
@@ -190,13 +193,52 @@ export type Submission = {
 };
 
 /**
- * A write an action of the run made the page send that is not a submission (`SessionGuard.send`): recorded by its
- * method and path, never its body, and not counted against `WRITE_LIMITS`.
+ * A write to the application that is not a submission (`SessionGuard.send`): one an action of the run made the page
+ * send, or one the page sent by itself (`sentBy`), as it loaded, as it settled or later. Recorded by its method and
+ * path, never its body, and counted against `WRITE_LIMITS.submissions`, once each.
  */
-export type ActionWrite = { scenario: string; attempt: LiveAttempt; step: number; tool: string; method: string; path?: string; status?: number };
+export type ActionWrite = {
+  scenario: string;
+  attempt: LiveAttempt;
+  step: number;
+  /** The action it came with, or "the page" for one the page sent by itself. */
+  tool: string;
+  method: string;
+  path?: string;
+  status?: number;
+  /** Set for a write that no action of the run is known to have set off. */
+  sentBy?: "the page itself";
+};
 
 /** What a run, or one scenario, wrote to the website. */
 export type Created = { accounts: CreatedAccount[]; submissions: Submission[]; writes: ActionWrite[] };
+
+/** What became of a request the page sent by itself, in fixed words. */
+export const PAGE_REQUEST_OUTCOMES = {
+  "let-through": "let through",
+  "read-only": "refused because this run only reads",
+  elsewhere: "refused because this run sends no write to another website",
+} as const;
+export type PageRequestOutcome = (typeof PAGE_REQUEST_OUTCOMES)[keyof typeof PAGE_REQUEST_OUTCOMES];
+
+/**
+ * A request the page sent by itself, outside the run's actions, as the run's record names it (`SessionGuard`): a read
+ * of another website that was let through, or a write that the run's scope refused. By its method, and its origin and
+ * path, decoded, with nothing of the test data and cut at 200 characters: never its query or its body.
+ */
+export type PageRequest = {
+  scenario: string;
+  attempt: LiveAttempt;
+  /** The step during or after which the page sent it. */
+  step: number;
+  sentBy: "the page itself";
+  method: string;
+  address: string;
+  outcome: PageRequestOutcome;
+};
+
+/** How many different requests the page sent by itself one scenario's record names. More are only counted. */
+export const PAGE_REQUESTS_KEPT = 100;
 
 /** What a run's report says about its safeguards. */
 export type RunSafeguards = {
@@ -222,10 +264,30 @@ export type ScenarioSafeguards = {
   /**
    * The comparisons the scenario recorded before a safeguard stopped it. They are not evidence (what followed the
    * stop, and what led to it, says nothing about the requirement), so the verdict is not computed from them and the
-   * result's own list of comparisons is empty.
+   * result's own list of comparisons is empty. With `pageRefused` and no stop: the comparisons that did not match after
+   * one of the page's own requests was refused (`SessionGuard.undecided`), left out of the result's list the same way.
    */
   setAside?: AssertionResult[];
+  /** What the page sent by itself that the record names, each once (`PageRequest`). */
+  pageRequests?: PageRequest[];
+  /** How many more different ones there were than `PAGE_REQUESTS_KEPT`. */
+  pageRequestsNotKept?: number;
+  /**
+   * One of the page's own requests was refused for the run's scope in this scenario: what the page showed after it may
+   * not be what a visitor sees. So a comparison made after it that did not match is set aside, and the scenario is
+   * couldn't test, never failed; nor is an application error it met taken as the application's own.
+   */
+  pageRefused?: true;
 };
+
+/**
+ * Whether a safeguard decided a scenario's verdict: one stopped it, or a comparison was set aside because one of the
+ * page's own requests was refused. A stronger model, or the same steps again, would meet the same rule.
+ */
+export function safeguardDecided(result: { safeguards?: ScenarioSafeguards }): boolean {
+  const safeguards = result.safeguards;
+  return safeguards?.stop !== undefined || (safeguards?.pageRefused === true && (safeguards.setAside?.length ?? 0) > 0);
+}
 
 // ---- pacing --------------------------------------------------------------------------------------------------
 
@@ -778,6 +840,8 @@ const PAGE_ACTIONS: ReadonlySet<string> = new Set(["navigate", "click", "fill", 
 const READINGS: ReadonlySet<string> = new Set(["check", "observe"]);
 /** Methods that only read. */
 const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
+/** The reads a page may send by itself to another website (`SessionGuard.pageRead`). */
+const PAGE_READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 /**
  * Requests whose answer the page cannot read (a ping, a beacon, a report). What the page shows cannot depend on one,
  * so a refused one does not end the scenario; nor is one ever a submission.
@@ -909,24 +973,33 @@ export class Safeguards {
     return true;
   }
 
-  /** Counts a submission. False when the run has made as many as it may. */
+  /** Counts a submission. False when the run has sent as many writes as it may. */
   admitSubmission(submission: Submission): boolean {
-    if (this.record.created.submissions.length >= WRITE_LIMITS.submissions) return false;
+    if (this.submissionsLeft <= 0) return false;
     this.record.created.submissions.push(submission);
     return true;
   }
 
-  /** Records a write of an action that is not a submission. It is not counted. */
-  noteWrite(write: ActionWrite): void {
+  /** Counts and records a write that is not a submission. False when the run has sent as many writes as it may. */
+  admitWrite(write: ActionWrite): boolean {
+    if (this.submissionsLeft <= 0) return false;
     this.record.created.writes.push(write);
+    return true;
   }
 
   get accountsLeft(): number {
     return WRITE_LIMITS.accounts - this.record.created.accounts.length;
   }
 
+  /** The writes the run may still send: form submissions and every other write, together (`WRITE_LIMITS`). */
   get submissionsLeft(): number {
-    return WRITE_LIMITS.submissions - this.record.created.submissions.length;
+    return WRITE_LIMITS.submissions - this.record.created.submissions.length - this.record.created.writes.length;
+  }
+
+  /** What a stop at the limit of writes says the run has sent. */
+  writesSent(): string {
+    const { submissions, writes } = this.record.created;
+    return `the run has sent ${submissions.length} form submissions and ${writes.length} other writes, ${WRITE_LIMITS.submissions} in all`;
   }
 }
 
@@ -939,8 +1012,10 @@ export class Safeguards {
  * in a scenario, each of these ends it as couldn't test, and what it compared is set aside:
  *
  * - a request refused on its way out, by the request filter (`refusedOnTheWay`) or by a safeguard (`send`), whatever
- *   its origin and method and whoever set it off. The one exception is a request whose answer the page cannot read
- *   (`UNREAD`): it is recorded, and the scenario goes on;
+ *   its origin and method and whoever set it off. Two exceptions. A request whose answer the page cannot read
+ *   (`UNREAD`): it is recorded, and the scenario goes on. And a write the page sends by itself, outside the run's
+ *   actions, that the run's scope refuses (`refusedQuietly`): it is recorded as the page's own, the scenario goes on,
+ *   and a comparison made after it that does not match is couldn't test, never failed (`undecided`);
  * - an answer of 429 Too Many Requests, a bot challenge or a firewall's block (`FIREWALL_BLOCKS`) to the page itself,
  *   or to anything the page uses (`USED`: a frame's document, a script, a style, a request for data), of any origin
  *   and at any moment, or to a request the run sends itself;
@@ -948,8 +1023,14 @@ export class Safeguards {
  *   the run set off.
  *
  * A page answered with a 5xx keeps the meaning it has elsewhere in the engine: it counts towards the run's end (S6),
- * and only that. No rule here asks whose doing a refused request was. That question is asked only where a wrong
- * answer cannot make a verdict: for the run's end (S6) and for the count of submissions.
+ * and only that.
+ *
+ * Whose doing a request was (`started`: an action of the run set it off, or the page sent it by itself) is asked for
+ * the run's end (S6), for what is a submission, for a read the page sends to another website (let through when it is
+ * the page's own: `pageRead`), and for a write the scope refuses (recorded without ending the scenario when it is the
+ * page's own: `refusedQuietly`). It decides no write: every write the scope does not allow is refused whoever sent
+ * it, and every write that reaches the application is counted whoever sent it. Nor can a wrong answer make a failure:
+ * after a refused request of the page's own, a mismatch is couldn't test.
  */
 export class SessionGuard {
   /** This session's stop, its own or the run's. */
@@ -972,8 +1053,13 @@ export class SessionGuard {
   private readonly reading = new Set<Promise<void>>();
   /** A stop met where nothing can be thrown (a refused request, an answer). Raised when the action ends, or at the next step. */
   private pending?: SafeguardStop;
-  /** Whether the page the current action reached has begun to load: what it asks for from then on is its own. */
+  /**
+   * Whether the page the current action reached has begun to load, and whether it has replaced the page the action was
+   * taken on (`framenavigated`): what it asks for from then on is its own. Until then, what the page the action was
+   * taken on still sends (a link's ping, a call its click handler makes) is the action's.
+   */
   private loading = false;
+  private committed = false;
   /** Whether the page a page action left was not looked at for a bot challenge, because the action failed. */
   private unlooked = false;
   /** The request filter's policy (`networkFilter`), asked the same question the filter asks. */
@@ -988,6 +1074,15 @@ export class SessionGuard {
   private readonly interference: Interference[] = [];
   /** Whether what this session sees decides a verdict. Discovery maps pages and compares nothing. */
   private readonly judged: boolean;
+  /** What the page sent by itself that the record names (`notePage`), and the keys of those it has named. */
+  private readonly pageRequests: PageRequest[] = [];
+  private readonly pageKeys = new Set<string>();
+  private pageRequestsNotKept = 0;
+  /**
+   * The first of the page's own requests that was refused (`refusedQuietly`): how many comparisons the scenario had
+   * recorded by then, and why it was refused.
+   */
+  private refusedSince?: { at: number; outcome: PageRequestOutcome };
 
   constructor(
     readonly run: Safeguards,
@@ -1089,8 +1184,75 @@ export class SessionGuard {
       return;
     }
     const method = request.method().toUpperCase();
+    if (why === "policy" && this.refusedQuietly(request, url, method)) return;
     const kind: InterferenceKind = why !== "policy" ? "redirect-away" : this.run.scope === "read_only" && !READ_METHODS.has(method) ? "read-only-write" : "request-filter";
     this.interfere(kind, this.sentOf(url, method), request.resourceType());
+  }
+
+  /**
+   * A write the page sent by itself, outside the run's actions, that the run's scope refuses: in a read-only run any
+   * write, in a functional run one to another website. It is refused all the same. It is recorded as the page's own
+   * (`PageRequest`), and the scenario goes on: the run did not set it off. But what the page shows after it may not be
+   * what a visitor sees, so a comparison made from then on that does not match is couldn't test (`undecided`). Not a
+   * request whose answer the page cannot read (`UNREAD`), which is recorded as before. True for such a write.
+   */
+  private refusedQuietly(request: Request, url: URL, method: string): boolean {
+    if (this.acted.has(request) || READ_METHODS.has(method) || UNREAD.has(request.resourceType())) return false;
+    const outcome = this.run.scope === "read_only" ? PAGE_REQUEST_OUTCOMES["read-only"] : url.origin !== this.origin ? PAGE_REQUEST_OUTCOMES.elsewhere : undefined;
+    if (outcome === undefined) return false;
+    this.notePage(url, method, outcome);
+    this.refusedSince ??= { at: this.session.assertionResults.length, outcome };
+    return true;
+  }
+
+  /**
+   * Whether a request is a read the page sends by itself, outside the run's actions, that may go to a public https host
+   * of another origin whatever it reads (`BrowserRequest.byPage`): a GET or HEAD, a frame's document among them, but
+   * never one that loads a document into a page itself, the run's or a window opened from it. Asked by the request
+   * filter, after `send` has seen the request.
+   */
+  pageRead(request: Request): boolean {
+    if (this.acted.has(request) || !PAGE_READS.has(request.method().toUpperCase())) return false;
+    if (!request.isNavigationRequest()) return true;
+    try {
+      return request.frame().parentFrame() !== null;
+    } catch {
+      // A request with no frame (a service worker's) is not the page's.
+      return false;
+    }
+  }
+
+  /** Puts a request the page sent by itself on record (`PageRequest`), each one once in the scenario. */
+  private notePage(url: URL, method: string, outcome: PageRequestOutcome): void {
+    const address = this.addressOf(url);
+    const key = `${outcome} ${method} ${address}`;
+    if (this.pageKeys.has(key)) return;
+    this.pageKeys.add(key);
+    if (this.pageRequests.length >= PAGE_REQUESTS_KEPT) {
+      this.pageRequestsNotKept += 1;
+      return;
+    }
+    this.pageRequests.push({ ...this.where(), sentBy: "the page itself", method, address, outcome });
+  }
+
+  /**
+   * Once one of the page's own requests was refused (`refusedQuietly`), a comparison made from then on that did not
+   * match says nothing about the requirement: the page may not have behaved as it does for a visitor. Such comparisons
+   * are set aside, with every other comparison of the same assertion, and the reason says why. The verdict is then
+   * computed from the rest: couldn't test, unless a comparison made before the refusal did not match. A comparison that
+   * matched stays as it is. Undefined when there is nothing to set aside.
+   */
+  undecided(results: AssertionResult[]): { kept: AssertionResult[]; setAside: AssertionResult[]; reason: string } | undefined {
+    const since = this.refusedSince;
+    if (since === undefined) return undefined;
+    const before = new Set(results.slice(0, since.at).filter((r) => !r.pass).map((r) => r.assertionId));
+    const after = new Set(results.slice(since.at).filter((r) => !r.pass && !before.has(r.assertionId)).map((r) => r.assertionId));
+    if (after.size === 0) return undefined;
+    return {
+      kept: results.filter((r) => !after.has(r.assertionId)),
+      setAside: results.filter((r) => after.has(r.assertionId)),
+      reason: `Couldn't test: a request the page made was ${since.outcome}, so the page may not have behaved as it does for a visitor. What did not match after it is set aside: it says nothing about whether the requirement is met.`,
+    };
   }
 
   /**
@@ -1101,6 +1263,9 @@ export class SessionGuard {
     this.policy = policy;
     const { context } = this.session;
     context.on("request", (request) => this.started(request));
+    this.session.page.on("framenavigated", (frame) => {
+      if (this.loading && frame === this.session.page.mainFrame()) this.committed = true;
+    });
     context.on("response", (response) => this.answer(response));
     // Registered after the request filter, so it sees each request first and hands it on (`route.fallback`).
     await context.route("**/*", (route, request) => this.send(route, request));
@@ -1119,11 +1284,11 @@ export class SessionGuard {
   /**
    * Marks the requests an action of the run sets off (S6, and the count of submissions): what the page sends while the
    * browser carries the action out and for `ACTION_GRACE_MS` after, up to and including the page it opens. What that
-   * page asks for as it loads, what the page sends while it settles, and whatever it sends while the run is not
-   * acting, is the page's own.
+   * page asks for once it has replaced the page the action was taken on, what the page sends while it settles, and
+   * whatever it sends while the run is not acting, is the page's own.
    */
   private started(request: Request): void {
-    if (this.session.acting === undefined || this.loading || this.acted.has(request)) return;
+    if (this.session.acting === undefined || (this.loading && this.committed) || this.acted.has(request)) return;
     const settling = settlingSince.get(this.session.page);
     if (settling !== undefined && settling >= this.actionAt && Date.now() - settling > ACTION_GRACE_MS) return;
     this.acted.add(request);
@@ -1202,9 +1367,10 @@ export class SessionGuard {
   }
 
   /**
-   * Each request on its way out, before the request filter: a deletion or cancellation under any name is stopped, and
-   * in a functional run the accounts and submissions it makes are counted, limited and recorded. Then it is handed on
-   * to the filter, which decides the rest and tells what it refuses (`refusedOnTheWay`).
+   * Each request on its way out, before the request filter: a deletion or cancellation under any name is stopped; a
+   * read of another website that the page sends by itself is put on record; and in a functional run the accounts,
+   * submissions and other writes it makes are counted, limited and recorded. Then it is handed on to the filter, which
+   * decides the rest and tells what it refuses (`refusedOnTheWay`).
    */
   private async send(route: Route, request: Request): Promise<void> {
     this.started(request);
@@ -1214,23 +1380,29 @@ export class SessionGuard {
     } catch {
       return route.fallback();
     }
-    if (url.origin !== this.origin) return route.fallback();
     const method = request.method().toUpperCase();
     const type = request.resourceType();
     const sent = this.sentOf(url, method);
     if (READ_METHODS.has(method)) {
-      // A GraphQL operation sent with GET that deletes is a write for all its method says.
+      // A GraphQL operation sent with GET that deletes is a write for all its method says, wherever it goes.
       if (graphqlAddressDeletes(url)) {
         this.interfere("deletes-or-cancels", sent, type);
         return route.abort("blockedbyclient");
       }
+      // A read of another website that the page sends by itself, and that the request filter lets through as such.
+      const byPage = url.origin !== this.origin && this.policy !== undefined && this.pageRead(request);
+      if (byPage && browserRequestAllowed(this.policy!(), { url: url.toString(), method, resourceType: type, isNavigation: request.isNavigationRequest(), byPage: true })) {
+        this.notePage(url, method, PAGE_REQUEST_OUTCOMES["let-through"]);
+      }
       return route.fallback();
     }
+    // A write to another website: the request filter refuses it, whoever sends it (`refusedOnTheWay`).
+    if (url.origin !== this.origin) return route.fallback();
     // Read in memory to decide, never kept, recorded or reported.
     const body = request.postDataBuffer()?.toString("latin1") ?? "";
     // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
     if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), body) || setsEndedState(body)) {
-      this.interfere("deletes-or-cancels", sent, type);
+      if (!this.refusedQuietly(request, url, method)) this.interfere("deletes-or-cancels", sent, type);
       return route.abort("blockedbyclient");
     }
     if (this.run.scope !== "functional") return route.fallback();
@@ -1242,18 +1414,19 @@ export class SessionGuard {
       this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
       return route.abort("blockedbyclient");
     }
-    if (UNREAD.has(type)) return route.fallback();
     // A submission: a write of a form the run's action submitted (by its control, or by Enter in one of its fields),
-    // or a POST that loads a document into the page. An action counts once, however many writes it sends. Any other
-    // write an action of the run sets off (a page's own call as a link is followed, say) is recorded, not counted.
+    // or a POST that loads a document into the page. An action counts once, however many writes it sends. Every other
+    // write that reaches the application counts once on its own: one an action of the run sets off (a page's own call
+    // as a link is followed, say, or a link's ping), and one the page sends by itself, as it loads, as it settles or
+    // later, which is recorded as the page's (`sentBy`). Whose doing a write is cannot always be told, so none is left
+    // out of the count.
     const acted = this.acted.has(request);
     const loads = method === "POST" && request.isNavigationRequest() && this.mainDocument(request);
-    const tool = this.session.acting ?? "the page";
-    if ((acted && this.submitting) || loads) {
+    if ((acted && this.submitting && !UNREAD.has(type)) || loads) {
       if (this.current?.action !== this.action) {
-        const submission: Submission = { ...this.where(), tool, page: this.pathOf(this.session.page.url()), form: sent.path, requests: [] };
+        const submission: Submission = { ...this.where(), tool: this.session.acting ?? "the page", page: this.pathOf(this.session.page.url()), form: sent.path, requests: [] };
         if (!this.admitSubmission(submission)) {
-          this.interfere("write-limit", sent, type, this.stopOf("submission-limit", `the run has made ${WRITE_LIMITS.submissions} form submissions`));
+          this.interfere("write-limit", sent, type, this.stopOf("submission-limit", this.run.writesSent()));
           return route.abort("blockedbyclient");
         }
         this.current = { action: this.action, submission };
@@ -1261,13 +1434,28 @@ export class SessionGuard {
       const entry = { ...sent };
       this.current.submission.requests.push(entry);
       this.answered.set(request, entry);
-    } else if (acted) {
-      const write: ActionWrite = { ...this.where(), tool, ...sent };
-      this.writes.push(write);
-      this.run.noteWrite(write);
-      this.answered.set(request, write);
+      return route.fallback();
     }
+    const write: ActionWrite = acted ? { ...this.where(), tool: this.session.acting ?? "the page", ...sent } : { ...this.where(), tool: "the page", ...sent, sentBy: "the page itself" };
+    if (!this.run.admitWrite(write)) {
+      this.interfere("write-limit", sent, type, this.stopOf("submission-limit", this.run.writesSent()));
+      return route.abort("blockedbyclient");
+    }
+    this.writes.push(write);
+    this.answered.set(request, write);
     return route.fallback();
+  }
+
+  /** A request's origin and path as the record names them: decoded, nothing of the test data, at most 200 characters. */
+  private addressOf(url: URL): string {
+    let path: string;
+    try {
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      path = ` ${HIDDEN_PATH}`;
+    }
+    const shown = this.session.vault.scrub(`${url.origin}${path}`);
+    return shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
   }
 
   /**
@@ -1345,6 +1533,7 @@ export class SessionGuard {
     this.action += 1;
     this.actionAt = Date.now();
     this.loading = false;
+    this.committed = false;
     this.submitting = false;
     this.own = undefined;
     this.ownAddress = undefined;
@@ -1387,7 +1576,10 @@ export class SessionGuard {
     return this.halted() !== undefined;
   }
 
-  /** What this session's result records, with the comparisons set aside when a safeguard stopped it. */
+  /**
+   * What this session's result records, with the comparisons set aside when a safeguard stopped it or one of the
+   * page's own requests was refused (`undecided`).
+   */
   result(setAside: AssertionResult[] = []): ScenarioSafeguards {
     const stop = this.halted();
     return {
@@ -1395,6 +1587,9 @@ export class SessionGuard {
       ...(this.accounts.length + this.submissions.length + this.writes.length > 0 ? { created: { accounts: [...this.accounts], submissions: [...this.submissions], writes: [...this.writes] } } : {}),
       ...(this.interference.length > 0 ? { interference: [...this.interference] } : {}),
       ...(setAside.length > 0 ? { setAside } : {}),
+      ...(this.pageRequests.length > 0 ? { pageRequests: [...this.pageRequests] } : {}),
+      ...(this.pageRequestsNotKept > 0 ? { pageRequestsNotKept: this.pageRequestsNotKept } : {}),
+      ...(this.refusedSince !== undefined ? { pageRefused: true as const } : {}),
     };
   }
 
@@ -1474,7 +1669,7 @@ export class SessionGuard {
     const address = this.run.uncountedIn(text);
     if (address !== undefined && !this.admitAccount(address)) this.raise(this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
     const submission: Submission = { ...this.where(), tool: "api_request", page: this.pathOf(this.session.page.url()), form, requests: [{ ...this.own }] };
-    if (!this.admitSubmission(submission)) this.raise(this.stopOf("submission-limit", `the run has made ${WRITE_LIMITS.submissions} form submissions`));
+    if (!this.admitSubmission(submission)) this.raise(this.stopOf("submission-limit", this.run.writesSent()));
     this.current = { action: this.action, submission };
   }
 
@@ -1585,7 +1780,7 @@ export class SessionGuard {
       if (!mode.shown) this.raise(this.stopOf("real-payment", `the step would pay, and ${mode.why}`));
     }
     if (this.run.scope === "functional" && posts && this.run.submissionsLeft <= 0) {
-      this.raise(this.stopOf("submission-limit", `the run has made ${WRITE_LIMITS.submissions} form submissions`));
+      this.raise(this.stopOf("submission-limit", this.run.writesSent()));
     }
   }
 }

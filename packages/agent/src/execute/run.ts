@@ -40,7 +40,8 @@ export type SessionOptions = {
   expectedSha?: string;
   /**
    * State-changing requests allowed out of the browser. Default: all. With anything but "all", no WebSocket is
-   * opened, and the page is not given the ways of sending that the request filter cannot see (`UNSEEN_SENDS_REMOVED`).
+   * opened, and the page is not given the ways of sending that the request filter cannot see (`UNSEEN_SENDS_REMOVED`),
+   * as in a run held to safeguards (`guard`).
    */
   writes?: Session["writes"];
   /**
@@ -55,9 +56,11 @@ export type SessionOptions = {
   confine?: boolean;
   /**
    * Lets a page load the scripts, styles, images, fonts and media it renders with, and make GET reads, from other
-   * origins: see `browserRequestAllowed`. Navigation stays on the application, and nothing but a GET or HEAD goes
-   * anywhere else. Off unless asked for. Either way a redirect in the answer to a read is followed by the browser
-   * unchecked (`networkFilter`).
+   * origins: see `browserRequestAllowed`. In a run held to safeguards (`guard`), a read the page sends by itself,
+   * outside the run's actions, may be any GET or HEAD, a frame from another origin among them
+   * (`SessionGuard.pageRead`). Navigation stays on the application, and nothing but a GET or HEAD goes anywhere else.
+   * Off unless asked for. Either way a redirect in the answer to a read that is not a frame's is followed by the
+   * browser unchecked (`networkFilter`).
    */
   thirdPartyAssets?: boolean;
   /** For a run whose plan is not the engine's own: see `Session.untrustedPlan`. */
@@ -133,8 +136,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // A worker shared between pages, a request put by for later, a beacon and a request kept alive past its page are
   // sent where the request filter below does not see them, and so is anything a page sends as it is being left.
   // Where the run limits what may be sent, the page is not given them, and is not told that it is being left: see
-  // `UNSEEN_SENDS_REMOVED`.
-  if ((options.writes ?? "all") !== "all" || options.confine) await context.addInitScript(UNSEEN_SENDS_REMOVED);
+  // `UNSEEN_SENDS_REMOVED`. So in every run held to safeguards too, whose every write is refused or counted.
+  if ((options.writes ?? "all") !== "all" || options.confine || options.guard) await context.addInitScript(UNSEEN_SENDS_REMOVED);
   // A browser trace holds pictures and copies of every page, with nothing covered. A run that collects what may
   // leave the machine does not record one, so that there is none to upload or expose by mistake.
   if (!options.capture) await context.tracing.start({ screenshots: true, snapshots: true });
@@ -187,7 +190,11 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   const policy = () => ({ origin, writes: session.writes, thirdPartyAssets });
   // A request it refuses is also told to the run's safeguards, for a run that has them (below): what the page shows
   // without it is not what the application shows, and the scenario cannot be tested (`SessionGuard.refusedOnTheWay`).
-  await context.route("**/*", networkFilter(policy, { redirectRefused: pageSentAway, refused: (request, why) => session.guard?.refusedOnTheWay(request, why) }));
+  // The safeguards also tell it which reads the page sends by itself (`SessionGuard.pageRead`); without them, none is.
+  await context.route(
+    "**/*",
+    networkFilter(policy, { redirectRefused: pageSentAway, refused: (request, why) => session.guard?.refusedOnTheWay(request, why) }, (request) => session.guard?.pageRead(request) ?? false),
+  );
 
   // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only
   // where every write may go: with writes "all", to the application's own host when the page is confined, and
@@ -349,8 +356,15 @@ export async function closeSession(
   // What it compared is set aside: it is not evidence, so the verdict is computed from no comparisons, with the stop
   // as its obstacle. It is "blocked", whatever was compared before or after the stop: never "failed", never "passed".
   const stop = session.guard?.halted();
-  const compared = stop ? [] : session.assertionResults;
-  const obstacle = stop ? { kind: "blocked" as const, reason: `Couldn't test: ${stop.words} (${stop.detail}). What the scenario compared is set aside: it says nothing about whether the requirement is met.` } : outcome;
+  // Without a stop: a comparison that did not match after one of the page's own requests was refused for the run's
+  // scope is set aside as well, and the scenario is couldn't test, never failed (`SessionGuard.undecided`).
+  const undecided = stop ? undefined : session.guard?.undecided(session.assertionResults);
+  const compared = stop ? [] : (undecided?.kept ?? session.assertionResults);
+  const obstacle = stop
+    ? { kind: "blocked" as const, reason: `Couldn't test: ${stop.words} (${stop.detail}). What the scenario compared is set aside: it says nothing about whether the requirement is met.` }
+    : undecided
+      ? { kind: "blocked" as const, reason: undecided.reason }
+      : outcome;
   const computed = computeVerdict(session.scenario.assertions, compared, obstacle);
   // A confined session whose page was somewhere else at any moment does not
   // pass, also when every comparison had been made before it left; nor does a
@@ -382,7 +396,7 @@ export async function closeSession(
     usage: info.usage,
     startedAt: open.startedAt.toISOString(),
     durationMs: Date.now() - open.startedAt.getTime(),
-    ...(session.guard ? { safeguards: session.guard.result(stop ? session.assertionResults : []) } : {}),
+    ...(session.guard ? { safeguards: session.guard.result(stop ? session.assertionResults : (undecided?.setAside ?? [])) } : {}),
   };
   await writeFile(path.join(session.outDir, "result.json"), JSON.stringify(result, null, 2));
   await writeFile(path.join(session.outDir, "report.md"), renderReport(session.scenario, result));

@@ -519,7 +519,8 @@ export type ScenarioResult = {
   durationMs: number;
   /**
    * For a run held to safeguards (`Manifest.scope`): the safeguard that stopped this scenario, if one did (its verdict
-   * is then "blocked": couldn't test), and what it created on the website.
+   * is then "blocked": couldn't test), what it created on the website, and what the page sent by itself that the
+   * record names (`PageRequest`).
    */
   safeguards?: import("./execute/safeguards.ts").ScenarioSafeguards;
 };
