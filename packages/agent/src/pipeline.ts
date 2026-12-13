@@ -63,7 +63,10 @@ export type PipelineOptions = {
  * or by a second comparison of the same requirement through another target,
  * is evidence and stays a failure. A scenario that never started (the
  * application did not come up, the commit could not be established) is not a
- * matter of model ability either.
+ * matter of model ability either, and nor is one left unverified only because
+ * its checks of a list's direction are recorded as observations: no attempt
+ * can verify those. Unverified or blocked for any other reason beside such an
+ * observation, it escalates as before.
  */
 export function needsEscalation(result: ScenarioResult, confirmation: string | undefined, assertions?: Assertion[]): string | undefined {
   if (result.verdict === "failed") {
@@ -77,7 +80,22 @@ export function needsEscalation(result: ScenarioResult, confirmation: string | u
   if (result.verdict === "passed" || result.steps.length === 0) return undefined;
   // Stopped for lack of budget: a stronger model would only spend more.
   if (/budget exhausted|limit (of|would)/i.test(result.reason)) return undefined;
+  // Left without a verdict only by checks of a list's direction, recorded as observations: no run, on any model, verifies those.
+  if (result.verdict === "unverified" && assertions && unverifiedOnlyByObservations(assertions, result)) return undefined;
   return result.verdict === "unverified" ? "it ended without completing its comparisons" : "the executor could not get through it";
+}
+
+/**
+ * Whether the only assertions of a scenario without a result are checks of a list's direction whose values were
+ * recorded as an observation (`SEQUENCE_OBSERVED`): every other assertion was compared. Such a scenario is unverified
+ * by the owner's decision of 13 December 2026, not for want of a better attempt. One assertion that was refused, or
+ * never reached, makes it false.
+ */
+function unverifiedOnlyByObservations(assertions: Assertion[], result: ScenarioResult): boolean {
+  const compared = new Set(result.assertionResults.map((r) => r.assertionId));
+  const observed = new Set((result.sequenceObservations ?? []).map((o) => o.assertionId));
+  const open = assertions.filter((a) => !compared.has(a.id));
+  return open.length > 0 && open.every((a) => observed.has(a.id));
 }
 
 /**

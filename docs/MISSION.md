@@ -573,6 +573,9 @@ table, in the sequence the page shows them, with every refusal of the reading in
 read, each with its unit, as an observation. It is never compared: the assertion gets no result, so it makes no
 assertion, scenario or run passed or failed, and a scenario whose only checks are of this kind ends unverified. This is
 the owner's decision of 13 December 2026, in the record below. Verification may be revisited after the competition.
+A scenario left unverified only because its checks of this kind were recorded as observations is not escalated to a
+stronger model, which could not verify them either; one left unverified or blocked for any other reason still escalates
+as before.
 
 An independent review found that reading "each item's value" from arbitrary page markup can misread ordinary pages.
 The known misreadings:

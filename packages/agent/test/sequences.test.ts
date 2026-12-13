@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { attribute } from "../src/analyse.ts";
+import { needsEscalation } from "../src/pipeline.ts";
 import { closeSession, forgetShownInRun, openSession, runScenario } from "../src/execute/run.ts";
 import { readNumbers, readOne, shownOutOfSequence, type Box } from "../src/execute/sequence.ts";
 import { runTool, testDataOf, type Session } from "../src/execute/tools.ts";
@@ -1529,6 +1530,8 @@ test("a sequence assertion is read from one list: once its reading is refused, n
     ["refused", "refused", "form", "ok", "not-found", "ok"],
   );
   assert.equal(result.verdict, "unverified", "no assertion has a result, so the scenario does not pass");
+  // A1 was refused, not observed: another attempt might read it, so the scenario is escalated as before.
+  assert.match(needsEscalation(result, undefined, ["A1", "A2", "A3"].map((id) => sequence(id, "numbers_ascending")))!, /without completing its comparisons/);
 });
 
 /** A list sorted by a control: the page waits 400 ms after the choice, asks for the sorted list, and draws it. */
@@ -1669,6 +1672,8 @@ test("a scenario whose only checks are of a list's order cannot pass, though eve
   const report = readFileSync(path.join(dir, "report.md"), "utf8");
   assert.match(report, /\| A1 \| A1 \| `numbers_ascending` \| {2}\| 5, 9, 14 \| observed only, direction not verified \|/);
   assert.match(report, /\| A2 \| A2 \| `numbers_descending` \| {2}\| 30, 12, 8 \| observed only, direction not verified \|/);
+  // No stronger model can verify what is only observed: the scenario is not escalated.
+  assert.equal(needsEscalation(result, undefined, [sequence("A1", "numbers_ascending"), sequence("A2", "numbers_descending")]), undefined);
 });
 
 test("a scenario whose only checks are of a list's order cannot fail, though every list read runs against the plan", async () => {
@@ -1694,4 +1699,7 @@ test("a scenario whose only checks are of a list's order cannot fail, though eve
   assert.deepEqual(blocked.result.assertionResults, []);
   assert.equal(blocked.result.verdict, "blocked");
   assert.match(blocked.result.reason, notVerified("A1, A2"));
+  // Unverified only by its observations, a scenario is not escalated; blocked by an obstacle, it is, as before.
+  assert.equal(needsEscalation(completed.result, undefined, assertions), undefined);
+  assert.match(needsEscalation(blocked.result, undefined, assertions)!, /could not get through it/);
 });
