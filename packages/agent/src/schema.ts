@@ -35,7 +35,7 @@ export const AssertionKind = z.enum([
    * The numbers shown by the items of one list or table, one from each item, in the sequence the page shows them in, each
    * no smaller (ascending) or no larger (descending) than the one before. No expected value: the direction is the
    * expectation, and the requirement must state it. For now the values read are recorded as an observation only, and
-   * their order is not verified (`SequenceObservation`): such an assertion is never passed or failed.
+   * the direction they run in is not verified (`SequenceObservation`): such an assertion is never passed or failed.
    */
   "numbers_ascending",
   "numbers_descending",
@@ -419,8 +419,8 @@ export type Evidence = z.infer<typeof Evidence>;
 export const SEQUENCE_KEPT = 100;
 
 /**
- * What a check of a list's order read, recorded as an observation and never compared (owner's decision of 13 December
- * 2026): reading a value from each item of arbitrary markup can take the wrong one, so the order is not verified. The
+ * What a check of a list's direction read, recorded as an observation and never compared (owner's decision of 13 December
+ * 2026): reading a value from each item of arbitrary markup can take the wrong one, so the direction is not verified. The
  * assertion has no result, so it can make no scenario passed or failed. The picture is of the list.
  */
 export const SequenceObservation = z.object({
@@ -519,7 +519,7 @@ export type ScenarioResult = {
   };
   assertionResults: AssertionResult[];
   /**
-   * Checks of a list's order, each recorded as an observation of the values read and not compared: their assertions
+   * Checks of a list's direction, each recorded as an observation of the values read and not compared: their assertions
    * are not in `assertionResults`, and the verdict's reason says so.
    */
   sequenceObservations?: SequenceObservation[];

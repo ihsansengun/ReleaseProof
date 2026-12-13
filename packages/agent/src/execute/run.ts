@@ -329,7 +329,7 @@ export async function closeSession(
   await open.browser.close();
 
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
-  // Checks the engine refused as not evidence of the behaviour, and checks of a list's order recorded as an
+  // Checks the engine refused as not evidence of the behaviour, and checks of a list's direction recorded as an
   // observation only: not compared, and said so, with why.
   const notCompared = {
     ...Object.fromEntries(session.uninformative ?? []),

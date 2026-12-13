@@ -79,7 +79,7 @@ export type Session = {
    */
   sequenceRefused?: Map<string, number>;
   /**
-   * Checks of a list's order whose reading was made, each recorded as an observation and not compared
+   * Checks of a list's direction whose reading was made, each recorded as an observation and not compared
    * (`observeSequence`). Like a result, an observation is final: the assertion is not read again.
    */
   sequenceObservations?: SequenceObservation[];
@@ -298,7 +298,7 @@ const descriptions: Record<ToolName, string> = {
   observe:
     "Read a number from the page or from an API response and store it under a name, for use in assertion formulas. Read it at the moment it is meaningful; it is not re-read later.",
   check:
-    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers; the values read are recorded as an observation only, and their order is not compared. Each assertion can be checked once; the first result is final.',
+    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers; the values read are recorded as an observation only, and the direction they run in is not compared. Each assertion can be checked once; the first result is final.',
   finish:
     'End the scenario. Use "blocked" with a specific reason and its cause if something outside your control prevented a check. You do not decide pass or fail.',
 };
@@ -644,7 +644,7 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
 
 /**
  * One value from each item of one list, table or section, in the sequence the page shows the items, for a check of
- * a list's order, whose values are recorded as an observation (`observeSequence`). Nothing is compared here, and
+ * a list's direction, whose values are recorded as an observation (`observeSequence`). Nothing is compared here, and
  * nothing is guessed. A reading that could be of
  * the wrong value or the wrong row is refused, and a refusal records nothing:
  *
@@ -1569,19 +1569,19 @@ function requireInformative(s: Session, assertion: Scenario["assertions"][number
 }
 
 /**
- * Why a check of a list's order has no result: the words the verdict gives after the assertion's id. The values it
- * read are recorded as an observation (`observeSequence`), and the order is not verified.
+ * Why a check of a list's direction has no result: the words the verdict gives after the assertion's id. The values it
+ * read are recorded as an observation (`observeSequence`), and the direction is not verified.
  */
-export const SEQUENCE_OBSERVED = "recorded the values a list shows as an observation only, without verifying their order";
+export const SEQUENCE_OBSERVED = "recorded the values a list shows as an observation only, without verifying the direction they run in";
 
 /** What a reading of a list gave, once every rule of the reading let it through. */
 type SequenceRead = { values: SequenceValue[]; scope: string; container: Locator };
 
 /**
- * Records what a check of a list's order read as an observation, never as a comparison (the owner's decision of 13
+ * Records what a check of a list's direction read as an observation, never as a comparison (the owner's decision of 13
  * December 2026): the values as read, one from each item in the sequence the page shows them, each with its unit,
  * and nothing that says whether they run in the plan's direction. Reading "each item's value" from arbitrary markup
- * can take the wrong value on an ordinary page, so the order cannot be trusted to pass or fail anything. The
+ * can take the wrong value on an ordinary page, so the direction cannot be trusted to pass or fail anything. The
  * assertion gets no result: its scenario is not checked on it (`SEQUENCE_OBSERVED`), and so never passes or fails by
  * it. The observation is final, like a result: the assertion is not read again. What is recorded is held to the
  * rules of any check's evidence: secrets are scrubbed, and a value the run holds as a secret records nothing.
@@ -1606,7 +1606,7 @@ async function observeSequence(s: Session, assertion: Scenario["assertions"][num
   (s.sequenceObservations ??= []).push({ assertionId: id, evidence, ...(shot ?? {}) });
   const numbers = found.values.map((v) => v.value);
   const listed = `${numbers.slice(0, 40).join(", ")}${numbers.length > 40 ? `, … (${numbers.length} values in all)` : ""}`;
-  return `Observed ${id}, recorded as an observation only: the order of the values is not verified, so this is neither a match nor a mismatch, and no reading of another list would change that. ${numbers.length} values read, in the sequence the page shows them: ${listed}. This is final: do not check ${id} again, and do not read another list for it.`;
+  return `Observed ${id}, recorded as an observation only: the direction the values run in is not verified, so this is neither a match nor a mismatch, and no reading of another list would change that. ${numbers.length} values read, in the sequence the page shows them: ${listed}. This is final: do not check ${id} again, and do not read another list for it.`;
 }
 
 /**
@@ -2265,7 +2265,7 @@ const handlers: Handlers = {
     const observedAt = s.sequenceObservations?.find((o) => o.assertionId === assertionId)?.evidence.step;
     if (observedAt !== undefined) {
       throw new Error(
-        `Assertion ${assertionId} was read at step ${observedAt} and recorded as an observation only; the order of its values is not verified. A sequence is read once: it is not read again in this scenario, from that list or another. No result was recorded.`,
+        `Assertion ${assertionId} was read at step ${observedAt} and recorded as an observation only; the direction its values run in is not verified. A sequence is read once: it is not read again in this scenario, from that list or another. No result was recorded.`,
       );
     }
 

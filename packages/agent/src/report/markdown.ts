@@ -41,12 +41,12 @@ export function renderReport(scenario: Scenario, result: ScenarioResult): string
       : "literal" in assertion.expected
         ? assertion.expected.literal
         : assertion.expected.formula;
-    // A check of a list's order: the values read, recorded as an observation and never compared.
+    // A check of a list's direction: the values read, recorded as an observation and never compared.
     const o = r ? undefined : result.sequenceObservations?.find((x) => x.assertionId === assertion.id);
     const seen = o?.evidence.sequence ? `${o.evidence.sequence.values.map((v) => v.value).join(", ")}${o.evidence.sequence.read > o.evidence.sequence.values.length ? `, … (${o.evidence.sequence.read} values in all)` : ""}` : "";
     const picture = r?.screenshot ?? o?.screenshot;
     lines.push(
-      `| ${assertion.id} | ${cell(assertion.description)} | \`${cell(planned)}\` | ${r ? cell(r.expected) : ""} | ${r ? cell(r.actual) : cell(seen)} | ${r ? (r.pass ? "match" : "**MISMATCH**") : o ? "observed only, order not verified" : "not checked"} | ${picture ? `[${picture}](${picture})` : ""} |`,
+      `| ${assertion.id} | ${cell(assertion.description)} | \`${cell(planned)}\` | ${r ? cell(r.expected) : ""} | ${r ? cell(r.actual) : cell(seen)} | ${r ? (r.pass ? "match" : "**MISMATCH**") : o ? "observed only, direction not verified" : "not checked"} | ${picture ? `[${picture}](${picture})` : ""} |`,
     );
   }
   const observed = Object.entries(result.observations);

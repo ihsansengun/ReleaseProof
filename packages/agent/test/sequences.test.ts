@@ -86,13 +86,13 @@ const failuresOf = (result: ScenarioResult) =>
   Object.fromEntries(result.steps.map((s) => [(s.input as { assertionId?: string; name?: string }).assertionId ?? (s.input as { name: string }).name, s.failure ?? "ok"]));
 /** The reply of a check of a list's order that was read: an observation, neither a match nor a mismatch. */
 const OBSERVED =
-  /^Observed (A\d+), recorded as an observation only: the order of the values is not verified, so this is neither a match nor a mismatch, and no reading of another list would change that\. (\d+) values read, in the sequence the page shows them: (.*)\. This is final: do not check \1 again, and do not read another list for it\.$/;
+  /^Observed (A\d+), recorded as an observation only: the direction the values run in is not verified, so this is neither a match nor a mismatch, and no reading of another list would change that\. (\d+) values read, in the sequence the page shows them: (.*)\. This is final: do not check \1 again, and do not read another list for it\.$/;
 /** The values a check recorded as an observation, as its reply lists them; undefined where it recorded none. */
 const observed = (output: string) => OBSERVED.exec(output)?.[3];
 /** The scenario's observations of lists, by assertion. */
 const observationsOf = (result: ScenarioResult) => Object.fromEntries((result.sequenceObservations ?? []).map((o) => [o.assertionId, o]));
 /** The reason a scenario gives for checks of a list's order that it read. */
-const notVerified = (ids: string) => new RegExp(`^Not checked: ${ids}\\. ${ids} recorded the values a list shows as an observation only, without verifying their order\\.`);
+const notVerified = (ids: string) => new RegExp(`^Not checked: ${ids}\\. ${ids} recorded the values a list shows as an observation only, without verifying the direction they run in\\.`);
 
 test("one value from each item of a list, a table or a section, in the order shown, is recorded as an observation and never compared", async () => {
   const page = [
@@ -1659,7 +1659,7 @@ test("a scenario whose only checks are of a list's order cannot pass, though eve
   }));
   assert.equal(observed(value.up.output), "5, 9, 14");
   assert.equal(observed(value.down.output), "30, 12, 8");
-  assert.match(value.again.output, /Assertion A1 was read at step 1 and recorded as an observation only; the order of its values is not verified\. A sequence is read once/);
+  assert.match(value.again.output, /Assertion A1 was read at step 1 and recorded as an observation only; the direction its values run in is not verified\. A sequence is read once/);
   assert.deepEqual(result.steps.map((s) => s.failure ?? "ok"), ["ok", "ok", "refused"]);
   assert.deepEqual(result.assertionResults, []);
   assert.deepEqual(Object.keys(observationsOf(result)), ["A1", "A2"]);
@@ -1667,8 +1667,8 @@ test("a scenario whose only checks are of a list's order cannot pass, though eve
   assert.match(result.reason, notVerified("A1, A2"));
   // The scenario's report shows the values read beside each check, and says that their order was not verified.
   const report = readFileSync(path.join(dir, "report.md"), "utf8");
-  assert.match(report, /\| A1 \| A1 \| `numbers_ascending` \| {2}\| 5, 9, 14 \| observed only, order not verified \|/);
-  assert.match(report, /\| A2 \| A2 \| `numbers_descending` \| {2}\| 30, 12, 8 \| observed only, order not verified \|/);
+  assert.match(report, /\| A1 \| A1 \| `numbers_ascending` \| {2}\| 5, 9, 14 \| observed only, direction not verified \|/);
+  assert.match(report, /\| A2 \| A2 \| `numbers_descending` \| {2}\| 30, 12, 8 \| observed only, direction not verified \|/);
 });
 
 test("a scenario whose only checks are of a list's order cannot fail, though every list read runs against the plan", async () => {
