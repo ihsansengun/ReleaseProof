@@ -48,6 +48,7 @@ export function renderRunReport(run: RunReport): string {
     `- Environment: ${run.environment.baseUrl}, commit \`${run.environment.deployedSha ?? "not reported by the application"}\`${!run.environment.deployedSha && run.environment.commitEstablished ? `; established otherwise: ${run.environment.commitEstablished}` : ""}`,
     ...(run.environment.instances === "per-scenario" ? ["- Every scenario, and every repeat of one, ran against its own freshly started application."] : []),
     ...(run.browserPolicy ? [`- The browser was held to: ${policyWords(run.browserPolicy)}`] : []),
+    ...(run.safeguards ? [`- Safeguards: ${safeguardWords(run.safeguards)}`] : []),
     `- Execution mode: ${MODES[run.executionMode ?? "recorded"]}`,
     `- Model work done by: ${run.driver}`,
   );
@@ -65,6 +66,17 @@ export function renderRunReport(run: RunReport): string {
   }
   if (run.stopped) lines.push(`- **Ended early:** ${run.stopped}`);
   lines.push("");
+
+  const created = run.safeguards?.created;
+  if (created && created.accounts.length + created.submissions.length > 0) {
+    lines.push("## What the run created on the website", "", "| Scenario | Attempt | Step | What | Where |", "|---|---|---|---|---|");
+    for (const a of created.accounts) lines.push(`| ${cell(a.scenario)} | ${a.attempt} | ${a.step} | Test account ${cell(a.address)} | |`);
+    for (const s of created.submissions) {
+      const sent = s.requests.map((r) => `${r.method} ${r.path ?? "(another address)"}${r.status === undefined ? "" : ` ${r.status}`}`).join(", ");
+      lines.push(`| ${cell(s.scenario)} | ${s.attempt} | ${s.step} | Submission by ${s.tool}: ${cell(sent || "nothing sent")} | ${cell(s.page ?? "")} |`);
+    }
+    lines.push("");
+  }
 
   if (run.retestOf) {
     lines.push("## Change since the previous run", "", "| Scenario | Before | Now | Re-run by |", "|---|---|---|---|");
@@ -181,6 +193,13 @@ export function renderRunReport(run: RunReport): string {
 }
 
 /** The browser policy a run was held to, in words. */
+function safeguardWords(safeguards: NonNullable<RunReport["safeguards"]>): string {
+  const scope = safeguards.scope === "functional" ? "functional testing" : "read-only";
+  const { pacing, refusals, writes } = safeguards.limits;
+  const limits = safeguards.scope === "functional" ? `, at most ${writes.accounts} test accounts and ${writes.submissions} form submissions` : "";
+  return `${scope}; at most ${pacing.perSecond} actions a second with bursts of ${pacing.burst}${limits}; the run ends after ${refusals.count} refusals within ${refusals.withinMs / 1000} seconds or a bot challenge. ${safeguards.actions} actions, ${safeguards.refusals} refusals counted. The browser's user-agent ended with \`${safeguards.userAgent}\`.`;
+}
+
 function policyWords(policy: NonNullable<RunReport["browserPolicy"]>): string {
   const writes = policy.writes === "all" ? "every write to the application allowed" : policy.writes === "none" ? "no write to the application" : `only these writes to the application: ${policy.writes.map((w) => `\`${w}\``).join(", ")}`;
   const confine = policy.confine ? "the page confined to the application" : "the page not confined to the application";

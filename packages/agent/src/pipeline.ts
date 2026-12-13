@@ -11,6 +11,7 @@ import { manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
+import { Safeguards, stoppedRun } from "./execute/safeguards.ts";
 import { fingerprint } from "./sources.ts";
 import { plan as makePlan } from "./plan.ts";
 import type { LiveAttempt, LiveLog } from "./live.ts";
@@ -74,6 +75,9 @@ export function needsEscalation(result: ScenarioResult, confirmation: string | u
   }
   // Stopped by the application itself: a stronger model would meet the same error.
   if (result.verdict === "errored") return undefined;
+  // Stopped by a safeguard (the website refused the run, paying would have been for real, a write limit was reached):
+  // a stronger model would be stopped by the same rule.
+  if (result.safeguards?.stop) return undefined;
   if (result.verdict === "passed" || result.steps.length === 0) return undefined;
   // Stopped for lack of budget: a stronger model would only spend more.
   if (/budget exhausted|limit (of|would)/i.test(result.reason)) return undefined;
@@ -220,12 +224,14 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   const timings: RunReport["timings"] = [];
   const live = options.live;
   const timed = stageTimer(budget, timings, live);
+  // One set of safeguards for every browser the run opens, discovery's included (`safeguards.ts`).
+  const safeguards = Safeguards.of(manifest);
   const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
   const assume = options.questions === "assume";
   // Every scenario the run carries out, first attempts and repeats alike, is held to what the manifest says its
   // browser may do: the writes it may send, whether its page stays on the application, what it may load from elsewhere.
   const carryOut = (scenario: Scenario, dir: string, mode: RunOptions["mode"], attempt: LiveAttempt) =>
-    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, ...manifestPolicy(manifest), ...(live ? { live: { log: live, attempt } } : {}) });
+    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, ...manifestPolicy(manifest), guard: safeguards && { safeguards, attempt }, ...(live ? { live: { log: live, attempt } } : {}) });
 
   const report: RunReport = {
     ticketKey: options.ticket.key,
@@ -244,6 +250,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     executionMode: driver.live ? "autonomous" : "recorded",
     questions: options.questions ?? "ask",
     browserPolicy: manifestPolicy(manifest),
+    ...(safeguards ? { safeguards: safeguards.record } : {}),
     context: { docs: [], changedFiles: [], omitted: [] },
     analysis: { featureSummary: "", requirements: [], ambiguities: [], risks: [] },
     analysisNotes: [],
@@ -280,8 +287,10 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     // Changes whenever an authoritative source changes, and only then.
     report.ticketHash = fingerprint(context.sources);
 
-    const appMap = await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live));
+    const appMap = await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live, safeguards));
     await save("appmap.json", appMap);
+    // The website refused the run, or challenged it, while it was being mapped: nothing more is asked of it or of a model.
+    if (safeguards?.stop) return finish(stoppedRun(safeguards.stop));
 
     const analysed = await timed("analyse", () => analyse(context, appMap, manifest, driver, { assume }));
     report.analysis = analysed.analysis;
@@ -320,6 +329,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     pool(runnable, options.concurrency, async (scenario) => {
       const over = budget.exceeded();
       if (over) return notExecuted(scenario, manifest, `the run's ${over}.`);
+      if (safeguards?.stop) return notExecuted(scenario, manifest, stoppedRun(safeguards.stop));
       return carryOut(scenario, path.join(outDir, "scenarios", scenario.id), { kind: "agent", driver }, "first");
     }),
   );
@@ -329,6 +339,8 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   // locators. It does not show that the locators were right, so it is reported
   // as repeatability and never as confirmation of a defect.
   await timed("confirm", async () => {
+    // A website that refused the run is not asked again.
+    if (safeguards?.stop) return;
     for (const result of report.results.filter((r) => r.verdict === "failed")) {
       const scenario = runnable.find((s) => s.id === result.scenarioId)!;
       const replay = await carryOut(scenario, path.join(outDir, "confirmations", scenario.id), { kind: "replay", steps: result.steps }, "repeat");
@@ -339,7 +351,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     // application is repeated the same way. If the same steps meet the same
     // error, the application stopped the scenario: that is a finding, not a
     // gap of the test. Seen once only, it stays on record and changes nothing.
-    for (const result of report.results.filter((r) => (r.verdict === "blocked" || r.verdict === "unverified") && r.applicationErrors?.length)) {
+    for (const result of report.results.filter((r) => (r.verdict === "blocked" || r.verdict === "unverified") && r.applicationErrors?.length && !r.safeguards?.stop)) {
       const scenario = runnable.find((s) => s.id === result.scenarioId)!;
       const replay = await carryOut(scenario, path.join(outDir, "confirmations", scenario.id), { kind: "replay", steps: result.steps }, "repeat");
       const errored = erroredVerdict(result, replay);
@@ -355,7 +367,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   // budget. Whatever comes back is judged by the same code as any other run:
   // an escalated run can end passed or failed only through its own recorded
   // comparisons, and if it settles nothing the first result stands as it was.
-  if (options.escalation && driver.live) {
+  if (options.escalation && driver.live && !safeguards?.stop) {
     await timed("escalate", async () => {
       report.escalations = [];
       for (const first of [...report.results]) {
@@ -412,6 +424,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   }
 
   const over = budget.exceeded();
+  if (safeguards?.stop) return finish(stoppedRun(safeguards.stop));
   return finish(over ? `The run's ${over}; scenarios not started by then are listed as unverified.` : undefined);
 }
 
@@ -438,6 +451,8 @@ export async function retestRun(options: {
   const timed = stageTimer(budget, timings);
   const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
   const rows: NonNullable<RunReport["retestOf"]>["rows"] = [];
+  // Held to the same safeguards as a run: one pace, one count of refusals, one record of what it created.
+  const safeguards = Safeguards.of(manifest);
 
   const results = await timed("retest", () =>
     pool(previous.results, options.concurrency, async (before) => {
@@ -446,14 +461,18 @@ export async function retestRun(options: {
       const base = { scenario, manifest, expectedSha, app: options.app, ...manifestPolicy(manifest) };
       let how: "replay" | "model" = "replay";
       let after =
-        before.steps.length > 0
+        safeguards?.stop
+          ? notExecuted(scenario, manifest, stoppedRun(safeguards.stop))
+          : before.steps.length > 0
           ? await runScenario({
               ...base,
               outDir: path.join(outDir, "scenarios", scenario.id),
               mode: { kind: "replay", steps: before.steps },
+              guard: safeguards && { safeguards, attempt: "repeat" },
             })
           : notExecuted(scenario, manifest, "the earlier run recorded no steps for it.");
-      if (after.verdict === "unverified" || after.verdict === "blocked") {
+      // A scenario a safeguard stopped is not given to the model: it would be stopped by the same rule.
+      if ((after.verdict === "unverified" || after.verdict === "blocked") && !after.safeguards?.stop && !safeguards?.stop) {
         const over = budget.exceeded();
         if (over) {
           after = notExecuted(scenario, manifest, `its recording no longer fits, and the run's ${over}.`);
@@ -463,6 +482,7 @@ export async function retestRun(options: {
             ...base,
             outDir: path.join(outDir, "scenarios", scenario.id),
             mode: { kind: "agent", driver },
+            guard: safeguards && { safeguards, attempt: "first" },
           });
         }
       }
@@ -491,7 +511,8 @@ export async function retestRun(options: {
     timings,
     startedAt: new Date().toISOString(),
     usage: budget.summary(),
-    stopped: over ? `The run's ${over}.` : undefined,
+    stopped: safeguards?.stop ? stoppedRun(safeguards.stop) : over ? `The run's ${over}.` : undefined,
     retestOf: { headSha: previous.pullRequest.headSha, rows },
+    safeguards: safeguards?.record,
   });
 }

@@ -84,6 +84,8 @@ export type Session = {
    * log's text repeats them.
    */
   live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
+  /** The run's safeguards, for a run that has them: its scope, pace and write limits (`safeguards.ts`). */
+  guard?: import("./safeguards.ts").SessionGuard;
 };
 
 /** The executor's call was not in a form the tool takes. Nothing was done. */
@@ -336,7 +338,7 @@ function buildLocator(page: Page, ref: ElementRef): Locator {
   return buildIn(ref.within ? buildIn(page, ref.within) : page, ref);
 }
 
-async function locate(page: Page, ref: ElementRef): Promise<Locator> {
+export async function locate(page: Page, ref: ElementRef): Promise<Locator> {
   const locator = buildLocator(page, ref);
 
   // Pages may still be rendering after an action, so give the element a
@@ -1534,6 +1536,8 @@ export async function runTool(
     if (!parsed.success) throw new FormError(`Invalid input: ${z.prettifyError(parsed.error)}`);
     // Placeholders become real values only here, on the way into the browser.
     const resolved = session.vault.resolve(parsed.data);
+    // Before anything is done: what the run's scope and limits allow, and the action's turn at the run's pace.
+    await session.guard?.before(tool, resolved);
     const before = session.appErrors?.length ?? 0;
     session.acting = USER_ACTIONS.has(tool) ? tool : undefined;
     session.enteringSecret = tool === "fill" && JSON.stringify(input ?? null).includes("{{secret:");
@@ -1574,6 +1578,8 @@ export async function runTool(
         output = `NOTE: after this step the page newly shows text that reads like an error of the application: "${clip(fresh[0]!, 300)}". Nothing is concluded from the words alone. If the application did fail and that keeps you from the checks, call finish with outcome "blocked", cause "application-error" and "error" pointing at the element that shows this text. If it is ordinary content, carry on.\n${output}`;
       }
     }
+    // After the step: a refusal or a bot challenge the website answered with, and a write limit met while it ran.
+    if (session.guard) output = await session.guard.after(tool, output);
   } catch (error) {
     ok = false;
     failure = failureOf(error);

@@ -2,6 +2,7 @@ import path from "node:path";
 import type { Driver } from "./drivers/driver.ts";
 import { liveFrame } from "./execute/capture.ts";
 import { closeSession, openSession } from "./execute/run.ts";
+import type { Safeguards } from "./execute/safeguards.ts";
 import { livePath, type LiveLog } from "./live.ts";
 import { describePage, partOfAPage, settle, type Session } from "./execute/tools.ts";
 import type { AppMap, Manifest, Outcome, Scenario } from "./schema.ts";
@@ -93,10 +94,19 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
   const skipped = new Set<string>();
   // Pages the application lists for crawlers come after what its own links lead to: a page no link reaches is still
   // found, as a visitor's search engine would find it, but a long sitemap does not crowd out the navigation.
-  const listed = (await listedPaths(session.context.request, origin)).filter((p) => linkIsSafe("", p, manifest.discovery.deny));
+  // Each read of robots.txt and the sitemaps is an action of the run, at its pace.
+  const paced = {
+    get: async (url: string, options?: { maxRedirects?: number; timeout?: number }) => {
+      await session.guard?.pace();
+      return session.context.request.get(url, options);
+    },
+  };
+  const listed = session.guard?.halted() ? [] : (await listedPaths(paced, origin)).filter((p) => linkIsSafe("", p, manifest.discovery.deny));
   const shapes = new Map<string, number>();
 
   while ((queue.length > 0 || listed.length > 0) && view.pages.length < manifest.discovery.maxPages) {
+    // A safeguard stopped the run (the website refused it, or challenged it): nothing more is loaded.
+    if (session.guard?.halted()) break;
     const next = queue.length > 0 ? queue.shift()! : listed.shift()!;
     if (seen.has(next)) continue;
     seen.add(next);
@@ -105,11 +115,14 @@ async function crawl(session: Session, manifest: Manifest, view: View): Promise<
     if ((shapes.get(shape) ?? 0) >= PER_SHAPE) continue;
     let part: string | undefined;
     try {
+      await session.guard?.pace();
       part = await partOfAPage(await session.page.goto(new URL(next, origin).toString(), { waitUntil: "load" }));
       await settle(session.page);
     } catch {
       continue;
     }
+    // A page that is a bot challenge is not mapped, and ends the run.
+    if (await session.guard?.afterPage()) break;
     const landed = new URL(session.page.url());
     const landedPath = landed.pathname + landed.search;
     if (landed.origin !== origin || (landedPath !== next && seen.has(landedPath))) continue;
@@ -158,6 +171,7 @@ async function discoverView(
   outDir: string,
   account?: { alias: string; type: string },
   live?: LiveLog,
+  safeguards?: Safeguards,
 ): Promise<View> {
   const as = account?.alias ?? "anonymous";
   const scenario: Scenario = {
@@ -184,6 +198,7 @@ async function discoverView(
     confine: manifest.confine,
     thirdPartyAssets: manifest.thirdPartyAssets,
     ...(live ? { live: { log: live, attempt: "discovery" as const } } : {}),
+    ...(safeguards ? { guard: { safeguards, attempt: "discovery" as const } } : {}),
   });
   const { session } = open;
   const view: View = { as, signedIn: false, pages: [], requests: [], skippedLinks: [] };
@@ -215,7 +230,7 @@ async function discoverView(
     }
     // From here on nothing that could change state can leave the browser.
     session.writes = "none";
-    await crawl(session, manifest, view);
+    if (!session.guard?.halted()) await crawl(session, manifest, view);
     session.outcome = { kind: "completed", reason: "Discovery finished." };
   }
   await closeSession(open, { mode: "agent", driver: driver.label });
@@ -227,7 +242,7 @@ async function discoverView(
  * and what each kind of account sees after signing in. Read-only apart from
  * the sign-in requests the manifest allows.
  */
-export async function discover(manifest: Manifest, driver: Driver, outDir: string, live?: LiveLog): Promise<AppMap> {
+export async function discover(manifest: Manifest, driver: Driver, outDir: string, live?: LiveLog, safeguards?: Safeguards): Promise<AppMap> {
   const accounts = Object.entries(manifest.fixtures)
     .filter(([, fixture]) => fixture.account)
     .map(([type]) => ({ alias: type, type }))
@@ -236,8 +251,8 @@ export async function discover(manifest: Manifest, driver: Driver, outDir: strin
   // newly signed-up user sees it, with an identity it made up and registered through the sign-up form.
   if (accounts.length === 0 && manifest.testAccounts === "sign-up") accounts.push({ alias: "newAccount", type: NEW_ACCOUNT });
   const views = await Promise.all([
-    discoverView(manifest, driver, outDir, undefined, live),
-    ...accounts.map((account) => discoverView(manifest, driver, outDir, account, live)),
+    discoverView(manifest, driver, outDir, undefined, live, safeguards),
+    ...accounts.map((account) => discoverView(manifest, driver, outDir, account, live, safeguards)),
   ]);
   return { views };
 }

@@ -12,6 +12,7 @@ import { ApiDriver, type Driver } from "./drivers/driver.ts";
 import { routingFromEnv } from "./routing.ts";
 import { loadManifest } from "./env.ts";
 import { manifestPolicy, runScenario } from "./execute/run.ts";
+import { Safeguards } from "./execute/safeguards.ts";
 import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadPullRequestFile } from "./ingest/github.ts";
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
 import { retestRun, runPipeline } from "./pipeline.ts";
@@ -1132,8 +1133,9 @@ async function main(): Promise<number> {
     return 2;
   }
   const scenario = Scenario.parse(JSON.parse(await readFile(scenarioFile, "utf8")));
-  // One scenario is held to the manifest's policy as a whole run is.
-  const base = { scenario, manifest, expectedSha: values["expect-sha"], ...manifestPolicy(manifest) };
+  // One scenario is held to the manifest's policy as a whole run is, and to the same safeguards.
+  const safeguards = Safeguards.of(manifest);
+  const base = { scenario, manifest, expectedSha: values["expect-sha"], ...manifestPolicy(manifest), guard: safeguards && { safeguards, attempt: "first" as const } };
 
   if (command === "replay") {
     if (!values.steps) {
@@ -1142,7 +1144,7 @@ async function main(): Promise<number> {
     }
     const raw = JSON.parse(await readFile(values.steps, "utf8"));
     const steps = Step.array().parse(Array.isArray(raw) ? raw : raw.steps);
-    const result = await runScenario({ ...base, outDir: path.join(outDir, scenario.id), mode: { kind: "replay", steps } });
+    const result = await runScenario({ ...base, guard: safeguards && { safeguards, attempt: "repeat" }, outDir: path.join(outDir, scenario.id), mode: { kind: "replay", steps } });
     printScenario(result, " (replay)");
     return result.verdict === "passed" ? 0 : 1;
   }
@@ -1154,6 +1156,7 @@ async function main(): Promise<number> {
     if (values.confirm && result.verdict === "failed") {
       const confirmation = await runScenario({
         ...base,
+        guard: safeguards && { safeguards, attempt: "repeat" },
         outDir: path.join(outDir, `${scenario.id}-confirm`),
         mode: { kind: "replay", steps: result.steps },
       });

@@ -17,6 +17,7 @@ import { replaySteps } from "./replay.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
 import { ALL_TOOLS, noteResponse, suppliedOf, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
+import { identifiedUserAgent, SessionGuard, type Safeguards } from "./safeguards.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
 export type AppAccess = {
@@ -71,6 +72,11 @@ export type SessionOptions = {
   viewport?: { width: number; height: number };
   /** Says whether the time allowed has run out. A replay asks before every step. */
   expired?: () => boolean;
+  /**
+   * The run's safeguards, shared by all its scenarios, and which attempt this is (`safeguards.ts`). Absent for a run
+   * whose manifest means none, which keeps the behaviour it had.
+   */
+  guard?: { safeguards: Safeguards; attempt: LiveAttempt };
 };
 
 export type OpenSession = {
@@ -113,7 +119,10 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // nothing the engine holds (model key, tokens) is in a process that parses
   // content from the application under test.
   const browser = await chromium.launch({ env: browserEnv(process.env) });
-  const context = await browser.newContext({ baseURL: manifest.baseUrl, ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}) });
+  // The browser says who it is: its own user-agent, unchanged, with ReleaseProof's suffix added. Nothing else the
+  // browser says about itself changes, and it never claims to be another browser.
+  const userAgent = identifiedUserAgent(await realUserAgent(browser));
+  const context = await browser.newContext({ baseURL: manifest.baseUrl, userAgent, ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}) });
   const origin = new URL(manifest.baseUrl).origin;
   // A page the request filter answers itself (a navigation: see `networkFilter`) comes from no network address, so
   // Chromium counts it as public and keeps it from local and private addresses (Local Network Access), its own
@@ -194,6 +203,12 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     void socket.close({ code: 1008, reason: session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
   });
 
+  // The run's safeguards see each request before the filter above does, and every answer.
+  if (options.guard) {
+    session.guard = new SessionGuard(options.guard.safeguards, session, options.guard.attempt);
+    await session.guard.watch();
+  }
+
   if (options.confine) {
     // Every address the page commits to is seen here, also one it left again
     // before a step ended. The first that is elsewhere is remembered for good.
@@ -257,7 +272,10 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   const commitEstablished = manifest.version ? undefined : options.app?.commitEstablished;
   try {
     sha = await deployedSha(context.request, manifest);
-    const header = (await context.request.get(manifest.baseUrl, { maxRedirects: 0 })).headers()["date"];
+    await session.guard?.pace();
+    const home = await context.request.get(manifest.baseUrl, { maxRedirects: 0 });
+    session.guard?.answeredOwn(home.status());
+    const header = home.headers()["date"];
     if (header && !Number.isNaN(Date.parse(header))) serverDate = new Date(header).toISOString().slice(0, 10);
     if (options.expectedSha && sha !== options.expectedSha && !commitEstablished) {
       session.outcome = {
@@ -278,9 +296,14 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
       );
       fixtures = session.vault.maskFixtures(raw, extra);
       // A fresh identity on every attempt, its address and password behind placeholders: a repeat of the same steps
-      // then signs up a new account of its own instead of the one the first attempt already registered.
+      // then signs up a new account of its own instead of the one the first attempt already registered. Where the run
+      // has made as many test accounts as it may, a scenario that needs another is not started.
+      session.guard?.declare(raw);
+      session.guard?.needAccounts(madeUp.length);
       for (const [alias] of madeUp) {
-        const masked = session.vault.maskFixtures({ [alias]: newIdentity() }, { [alias]: ["email"] })[alias] as Record<string, unknown>;
+        const identity = newIdentity();
+        session.guard?.issue(identity.email);
+        const masked = session.vault.maskFixtures({ [alias]: identity }, { [alias]: ["email"] })[alias] as Record<string, unknown>;
         fixtures[alias] = { ...masked, note: NEW_ACCOUNT_NOTE };
       }
       for (const [alias, type] of wanted) {
@@ -292,6 +315,16 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     session.outcome = { kind: "blocked", reason: `Environment error: ${(error as Error).message.split("\n")[0]}` };
   }
   return { session, browser, manifest, fixtures, sha, expectedSha: options.expectedSha, commitEstablished, serverDate, startedAt };
+}
+
+/** The user-agent the browser itself sends, as it reports it. */
+async function realUserAgent(browser: Browser): Promise<string> {
+  const cdp = await browser.newBrowserCDPSession();
+  try {
+    return (await cdp.send("Browser.getVersion")).userAgent;
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
 }
 
 /** Stops the browser, computes the verdict and writes result.json and report.md. */
@@ -315,13 +348,18 @@ export async function closeSession(
     (session.leftTo !== undefined || session.sentAway !== undefined) && computed.verdict === "passed"
       ? { verdict: "blocked" as const, reason: `${outcome.reason}${sentAway} The comparisons made before that matched.` }
       : computed;
+  // A scenario a safeguard stopped (the website refused the run or challenged it, paying would have been for real, a
+  // write limit was reached) could not be tested: its verdict is "blocked", whatever was compared before the stop,
+  // never "failed" and never "passed".
+  const stop = session.guard?.halted();
+  const stopped = stop ? `Couldn't test: ${stop.words} (${stop.detail}). This says nothing about whether the requirement is met.` : undefined;
   const result: ScenarioResult = {
     scenarioId: session.scenario.id,
     title: session.scenario.title,
     mode: info.mode,
     driver: info.driver,
-    verdict,
-    reason: session.vault.scrub(reason),
+    verdict: stopped ? "blocked" : verdict,
+    reason: session.vault.scrub(stopped ?? reason),
     ...(outcome.kind !== "stopped" && outcome.byExecutor ? { executorReason: session.vault.scrub(outcome.reason) } : {}),
     environment: { baseUrl: session.baseUrl, deployedSha: open.sha, expectedSha: open.expectedSha, commitEstablished: open.commitEstablished },
     assertionResults: session.assertionResults,
@@ -336,6 +374,7 @@ export async function closeSession(
     usage: info.usage,
     startedAt: open.startedAt.toISOString(),
     durationMs: Date.now() - open.startedAt.getTime(),
+    ...(session.guard ? { safeguards: session.guard.result() } : {}),
   };
   await writeFile(path.join(session.outDir, "result.json"), JSON.stringify(result, null, 2));
   await writeFile(path.join(session.outDir, "report.md"), renderReport(session.scenario, result));
