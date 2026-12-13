@@ -18,6 +18,7 @@ import type { Driver } from "../src/drivers/driver.ts";
 import { createFixtures, deployedSha } from "../src/env.ts";
 import { networkFilter, type RequestPolicy } from "../src/execute/request-policy.ts";
 import { closeSession, forgetShownInRun, manifestPolicy, openSession, runScenario } from "../src/execute/run.ts";
+import { Pacer, Safeguards } from "../src/execute/safeguards.ts";
 import { runTool, scrubbed } from "../src/execute/tools.ts";
 import type { AuthorityInputs } from "../src/ingest/context.ts";
 import { LiveLog } from "../src/live.ts";
@@ -414,10 +415,12 @@ const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
  * A preview behind deployment protection, as Vercel's works. A request with the right bypass header (`secret`) that
  * asks for the cookie (`x-vercel-set-bypass-cookie: true`) is answered with a redirect to the same address that sets
  * the cookie; one with the right bypass header alone, or with that cookie, is let through to the application; any
- * other is refused. With `echo`, the application shows the bypass value it was sent, as an application could.
+ * other is refused. With `echo`, the application shows the bypass value it was sent, as an application could. With
+ * `ownReads`, its page reads nothing of another origin by itself.
  */
-function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: string } = {}) {
+function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: string; ownReads?: boolean } = {}) {
   const secret = options.secret ?? SECRET;
+  const readsElsewhere = !options.ownReads;
   return serve((request, response, entry) => {
     const byHeader = entry.bypass === secret;
     if (!byHeader && !entry.cookie) {
@@ -448,7 +451,7 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
           `<h1>Inside</h1><p data-testid="echo">Sent ${shown}</p><p data-testid="encoded">${encodeURIComponent(shown)}</p><p data-testid="count">1</p>
           <p data-testid="cookies">Cookies ${cookiesShown}</p>
           <img alt="" src="/pixel.png" onload="document.body.dataset.picture = 'loaded'">
-          <img alt="" src="${elsewhere}/elsewhere.png">
+          ${readsElsewhere ? `<img alt="" src="${elsewhere}/elsewhere.png">` : ""}
           <script src="/app.js"></script>
           <iframe title="framed" src="/framed"></iframe>
           <a href="/hop">Hop</a> <a href="/away">Away</a> <a href="/popup" target="_blank">Popup</a>
@@ -457,7 +460,7 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
           <form method="post" action="/write-away"><button type="submit">Send away</button></form>`,
         );
       case "GET /app.js":
-        return send(200, "text/javascript", `document.body.dataset.script = "ran"; fetch("/data.json").then((r) => r.json()).then((d) => { document.body.dataset.read = d.state; }); fetch("${elsewhere}/read").catch(() => {});`);
+        return send(200, "text/javascript", `document.body.dataset.script = "ran"; fetch("/data.json").then((r) => r.json()).then((d) => { document.body.dataset.read = d.state; }); ${readsElsewhere ? `fetch("${elsewhere}/read").catch(() => {});` : ""}`);
       case "GET /data.json":
         return send(200, "application/json", JSON.stringify({ state: "read" }));
       case "GET /pixel.png":
@@ -602,6 +605,73 @@ test("in the browser: headers for another origin than the run's are sent nowhere
     assert.deepEqual(elsewhere.seen, []);
     // With no access of its own, a run records its trace as before.
     assert.equal(result.evidence.trace, "trace.zip");
+  } finally {
+    app.close();
+    elsewhere.close();
+  }
+});
+
+test("in the browser: a run held to safeguards and given access sends the headers to its own origin alone, paced, and its stop rules still hold", async () => {
+  /** The run's pace, counting the slots taken, too fast to notice. */
+  class Counted extends Pacer {
+    taken = 0;
+    override async take(): Promise<number> {
+      this.taken += 1;
+      return super.take();
+    }
+  }
+  const elsewhere = await elsewhereServer();
+  // A page that reads nothing of another origin by itself: a run held to safeguards stops at such a read, which the
+  // request filter refuses here, as the other origin is no public https address.
+  const app = await protectedApp(elsewhere.origin, { ownReads: true });
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-access-"));
+  try {
+    const manifest = Manifest.parse({ baseUrl: app.origin, writes: "all", scope: "functional" });
+    const access = targetAccessOf({ origin: app.origin, headers: { [BYPASS]: SECRET, [SET_COOKIE]: "true" } }, manifest.baseUrl);
+    const pacer = new Counted(1000, 1000);
+    const safeguards = new Safeguards("functional", undefined, { pacer });
+    const open = await openSession({ scenario, manifest, outDir: dir, app: { access }, guard: { safeguards, attempt: "first" }, ...manifestPolicy(manifest) });
+    let result;
+    try {
+      assert.equal(open.session.outcome, undefined, "the engine's own first look got through");
+      // The engine's own first look at the application took a slot of the pace, and carried the header.
+      assert.equal(pacer.taken, 1);
+      assert.ok(app.seen.some((s) => s.method === "GET" && s.url === "/" && s.bypass === SECRET && !s.askedCookie), JSON.stringify(app.seen));
+      const run = (tool: string, input: unknown) => runTool(open.session, tool, input);
+      const opened = await run("navigate", { path: "/" });
+      assert.ok(opened.ok, opened.output);
+      await open.session.page.locator("body[data-script='ran'][data-read='read'][data-picture='loaded']").waitFor({ timeout: 5_000 });
+      // A write carried on by a 307 on the application: counted by the safeguards as the run's one submission.
+      assert.ok((await run("click", { element: { by: "role", role: "button", value: "Send" } })).ok);
+      await open.session.page.getByRole("heading", { name: "Done" }).waitFor({ timeout: 5_000 });
+      assert.equal(safeguards.record.created.submissions.length, 1);
+      assert.equal(pacer.taken, 3, "each action took a slot of the pace");
+      // A redirect elsewhere is not followed, and stops the scenario as in any run held to safeguards.
+      await run("navigate", { path: "/away" });
+      const before = app.seen.length;
+      const after = await run("navigate", { path: "/" });
+      assert.equal(after.ok, false, "nothing more is done once the scenario is stopped");
+      assert.equal(app.seen.length, before, "nor sent");
+    } finally {
+      result = await closeSession(open, { mode: "agent" });
+    }
+    assert.equal(result.safeguards?.stop?.kind, "safeguard-interfered");
+    assert.deepEqual(result.safeguards?.interference?.map((i) => i.kind), ["redirect-away"]);
+    // Nothing of the application's was refused by its protection.
+    assert.deepEqual(app.seen.filter((s) => s.status === 401), [], "nothing was refused by the protection");
+    // What the engine sent itself carried the header: page loads, the frame, and the write and the 307 it followed.
+    const engineSent = app.seen.filter((s) => s.method !== "GET" || ["/", "/away", "/framed"].includes(s.url));
+    for (const url of ["/", "/away", "/framed", "/write", "/written"]) assert.ok(engineSent.some((s) => s.url === url), `${url} was sent`);
+    for (const s of engineSent) assert.equal(s.bypass, SECRET, `${s.method} ${s.url} carried the header`);
+    // The browser's own reads went on the cookie, with no header.
+    for (const url of ["/app.js", "/data.json", "/pixel.png", "/done"]) {
+      const reads = app.seen.filter((s) => s.url === url);
+      assert.ok(reads.length > 0, `${url} was read`);
+      for (const s of reads) assert.deepEqual([s.bypass, s.cookie], [undefined, true], `${url}: the browser's own read, on the cookie`);
+    }
+    // The other origin heard nothing: the redirect to it was not followed.
+    assert.deepEqual(elsewhere.seen, [], "nothing was sent elsewhere");
+    assert.equal(result.evidence.trace, "not recorded");
   } finally {
     app.close();
     elsewhere.close();
