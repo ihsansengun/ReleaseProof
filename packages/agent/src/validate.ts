@@ -163,11 +163,16 @@ export function validatePlan(
         else expected = { literal: a.expectedText };
       } else if (a.kind === "numbers_ascending" || a.kind === "numbers_descending") {
         // The direction is the expected result, so it is the requirement's and never the plan's, in every run: the
-        // approved text must state it in so many words. Text that states only the other direction, or none, does not.
-        // A sentence that names the direction beside a negation ("by relevance, not lowest price first") does not
-        // state it, and leaves the text unclear however the rest reads: the plan asks which way the values run instead.
+        // approved text must state it in so many words, as what the application must do, about the values the check
+        // reads. Text that states only the other direction, or none, does not. Nor does a sentence that names the
+        // direction beside a negation ("by relevance, not lowest price first"), which leaves the text unclear however
+        // the rest reads; nor one that tells how the application behaves now or behaved before ("Actual result: the
+        // cheapest first", "used to show the lowest price first"); nor one that names it only about other values
+        // ("the reviews tab shows the highest rated first", for a check of prices). The plan asks which way the values
+        // run instead.
         const direction = a.kind === "numbers_ascending" ? "ascending" : "descending";
-        const naming = sequenceClauses(source.quote).filter((clause) => SEQUENCE_WORDING[direction].test(clause));
+        const sentences = sequenceClauses(source.quote);
+        const naming = sentences.filter((clause) => SEQUENCE_WORDING[direction].test(clause));
         const way = direction === "ascending" ? "from the smallest up" : "from the largest down";
         if (naming.length === 0) {
           fault = `checks that values run ${way}, and the approved text it cites does not state that direction ("${source.quote.slice(0, 200)}")`;
@@ -175,6 +180,12 @@ export function validatePlan(
         } else if (naming.some((clause) => SEQUENCE_NEGATION.test(clause))) {
           fault = `checks that values run ${way}, and the approved text it cites names that direction beside a negation ("${source.quote.slice(0, 200)}")`;
           clarifications.push({ scenarioId: d.id, question: `Which way should the values run: ${a.description}? The approved text cited names the direction beside a negation.` });
+        } else if (describesBehaviour(sentences, naming)) {
+          fault = `checks that values run ${way}, and the approved text it cites names that direction in describing how the application behaves now or behaved before, not what it must do ("${source.quote.slice(0, 200)}")`;
+          clarifications.push({ scenarioId: d.id, question: `Which way should the values run: ${a.description}? The approved text cited names the direction only in describing how the application behaves now or behaved before.` });
+        } else if (!naming.some((sentence) => directionUnits(sentence, direction).some((unit) => sharesSubject(unit, a.description)))) {
+          fault = `checks that values run ${way}, and the approved text it cites names that direction only about something other than the values the check describes ("${source.quote.slice(0, 200)}")`;
+          clarifications.push({ scenarioId: d.id, question: `Which way should the values run: ${a.description}? The approved text cited names the direction only about something else.` });
         }
       }
       if (!fault && options.quoted === true) {
@@ -358,10 +369,10 @@ export const WORDING = {
 const SEQUENCE_WORDING = {
   /** Values running from the smallest up. "Increasing" alone is not enough: a total can be increasing. */
   ascending:
-    /\b(ascending|(?:in|by) increasing|low(?:est)?(?:\s*[-\u2013]\s*|\s+to\s+)high(?:est)?|(?:lowest|smallest|cheapest|least)(?: \w+)? first|from (?:the )?(?:lowest|smallest|cheapest|least)|smallest to (?:largest|biggest)|least to most|cheapest to (?:most expensive|dearest))\b/,
+    /\b(ascending|(?:in|by) increasing|low(?:est)?(?:\s*[-\u2013]\s*|\s+to\s+)high(?:est)?|(?:lowest|smallest|cheapest|least)(?: \w+)? first|(?:from )?(?:the )?smallest to (?:the )?(?:largest|biggest)|least to most|cheapest to (?:the )?(?:most expensive|dearest))\b/,
   /** Values running from the largest down. */
   descending:
-    /\b(descending|(?:in|by) decreasing|high(?:est)?(?:\s*[-\u2013]\s*|\s+to\s+)low(?:est)?|(?:highest|largest|biggest|greatest|dearest|most expensive)(?: \w+)? first|from (?:the )?(?:highest|largest|biggest|greatest|most expensive)|(?:largest|biggest) to smallest|most to least|(?:most expensive|dearest) to cheapest)\b/,
+    /\b(descending|(?:in|by) decreasing|high(?:est)?(?:\s*[-\u2013]\s*|\s+to\s+)low(?:est)?|(?:highest|largest|biggest|greatest|dearest|most expensive)(?: \w+)? first|(?:from )?(?:the )?(?:largest|biggest) to (?:the )?smallest|most to least|(?:most expensive|dearest) to (?:the )?cheapest)\b/,
 } as const;
 
 /**
@@ -370,6 +381,101 @@ const SEQUENCE_WORDING = {
  */
 const SEQUENCE_NEGATION =
   /\b(not|no|never|neither|nor|without|cannot|can't|isn't|aren't|don't|doesn't|won't|wasn't|weren't|shouldn't|mustn't|rather than|instead of|previously|formerly|no longer|remove[sd]?|removing|stop(?:s|ped|ping)?|except)\b/;
+
+/**
+ * Words that tell how an application behaves now, or how it was seen to: a sentence that names a direction with one
+ * of these describes, and does not require. A heading such as "Current behaviour:" or "Actual result:" holds for the
+ * sentences after it as well, up to one that says what is expected (`SEQUENCE_EXPECTED`).
+ */
+const SEQUENCE_OBSERVED =
+  /\b(currently|current(?:ly)? (?:behaviou?r|state|result|outcome|situation|status|version|implementation)|actual(?:ly)?(?: (?:behaviou?r|state|result|outcome|situation))?|at the moment|at present|presently|right now|nowadays|as (?:it|things) stands?|observed|noticed|we see|i see|is seen|are seen)\b/;
+/** Words that tell how an application behaved before. Only in the sentence that names the direction. */
+const SEQUENCE_PAST = /\b(used to|was|were|had been|did)\b/;
+/** Words that say what is expected or required: after a heading of `SEQUENCE_OBSERVED`, such a sentence requires again. */
+const SEQUENCE_EXPECTED = /\b(expected|expect|expects|should|must|shall|needs? to|has to|have to|required|requires?|requirement|acceptance criteria)\b/;
+
+/**
+ * Whether a sentence that names the direction describes behaviour rather than requiring it: it says how the
+ * application behaves now, behaved before or was seen to behave, or follows a heading that says so with no word of
+ * what is expected between.
+ */
+function describesBehaviour(sentences: readonly string[], naming: readonly string[]): boolean {
+  let observing = false;
+  for (const sentence of sentences) {
+    const observed = SEQUENCE_OBSERVED.test(sentence);
+    if (observed) observing = true;
+    else if (SEQUENCE_EXPECTED.test(sentence)) observing = false;
+    if (naming.includes(sentence) && (observed || observing || SEQUENCE_PAST.test(sentence))) return true;
+  }
+  return false;
+}
+
+/**
+ * Words of a sequence check's text that do not say which values run: words any sentence has, words for lists, pages
+ * and their parts, for showing and sorting, and the words of a direction itself. What is left names the values:
+ * "price" in "search results sorted by price show the cheapest first"; "reviews" and "rated" in "the reviews tab
+ * shows the highest rated first".
+ */
+const SEQUENCE_GENERIC = new Set([
+  // Words any sentence has.
+  "the", "and", "but", "nor", "for", "from", "with", "into", "onto", "per", "via", "than", "then", "when", "whenever", "while", "whilst",
+  "whereas", "are", "been", "being", "its", "this", "that", "these", "those", "they", "them", "their", "there", "here", "which", "who",
+  "whom", "whose", "what", "where", "how", "also", "only", "always", "should", "must", "shall", "will", "would", "can", "could", "may",
+  "might", "does", "did", "has", "have", "had", "not", "our", "your", "you", "each", "every", "all", "any", "both", "one", "ones", "some",
+  "other", "others", "same", "own", "after", "before", "under", "over", "about", "within", "between", "upon", "default", "expected",
+  "result", "results", "behaviour", "behavior", "requirement", "required", "user", "users", "visitor", "visitors", "people", "person",
+  // Lists, pages and their parts.
+  "list", "lists", "listed", "listing", "listings", "item", "items", "entry", "entries", "page", "pages", "search", "searches", "searched",
+  "table", "tables", "row", "rows", "column", "columns", "tab", "tabs", "card", "cards", "grid", "view", "views", "section", "screen",
+  "panel", "menu", "dropdown", "option", "options", "select", "selected", "filter", "filters", "filtered", "app", "application", "site",
+  "website", "system", "feature",
+  // Showing and sorting.
+  "show", "shows", "shown", "showing", "display", "displays", "displayed", "displaying", "appear", "appears", "appeared", "see", "sees",
+  "seen", "visible", "return", "returns", "returned", "sort", "sorts", "sorted", "sorting", "ordered", "ordering", "arrange", "arranges",
+  "arranged", "rank", "ranks", "ranked", "ranking", "sequence", "run", "runs", "running", "value", "values", "number", "numbers",
+  "first", "last", "top", "bottom", "start", "starts", "end", "ends",
+  // The words of a direction.
+  "ascending", "descending", "increasing", "decreasing", "increase", "decrease", "low", "lower", "lowest", "high", "higher", "highest",
+  "small", "smaller", "smallest", "large", "larger", "largest", "big", "bigger", "biggest", "great", "greater", "greatest", "least",
+  "most", "more", "less", "fewest", "upward", "upwards", "downward", "downwards",
+]);
+/** Words that name the value along with a direction: the cheapest is the lowest price. */
+const SEQUENCE_IMPLIED: Readonly<Record<string, string>> = {
+  cheap: "price", cheaper: "price", cheapest: "price", dear: "price", dearer: "price", dearest: "price", expensive: "price", pricey: "price",
+  costly: "price",
+};
+/** A word without one ending of the forms of a word ("prices", "priced" and "price" alike), if three letters are left. */
+const stemOf = (word: string) => {
+  for (const end of ["ings", "ing", "ed", "es", "s", "e"]) if (word.endsWith(end) && word.length - end.length >= 3) return word.slice(0, -end.length);
+  return word;
+};
+/** The words of a text that may name the values that run: none of `SEQUENCE_GENERIC`, at least three letters long. */
+const subjectsOf = (text: string): Set<string> =>
+  new Set(
+    (text.toLowerCase().replace(/\bin (?:ascending|descending|increasing|decreasing) \p{L}+/gu, " ").match(/\p{L}+/gu) ?? [])
+      .map((word) => SEQUENCE_IMPLIED[word] ?? word)
+      .filter((word) => word.length >= 3 && !SEQUENCE_GENERIC.has(word))
+      .map(stemOf),
+  );
+/** Whether a part of the approved text and the check's description name the same values. */
+const sharesSubject = (unit: string, description: string) => {
+  const wanted = subjectsOf(description);
+  return [...subjectsOf(unit)].some((word) => wanted.has(word));
+};
+/**
+ * The parts of a sentence a direction is tied to the values in: the sentence, or, where it names more than one
+ * direction, each part of it that commas and joining words set apart and that names this one. "Sorted by price, the
+ * cheapest first, and the highest rated reviews first" ties the descending direction to reviews alone. (The pattern
+ * of either direction is made here, not once for the module, so that a bundle of the module's other rules does not
+ * carry it.)
+ */
+const directionUnits = (sentence: string, direction: "ascending" | "descending"): string[] =>
+  (sentence.match(new RegExp(`${SEQUENCE_WORDING.ascending.source}|${SEQUENCE_WORDING.descending.source}`, "g")) ?? []).length <= 1
+    ? [sentence]
+    : sentence
+        .split(/,|\s(?:and|but|while|whilst|whereas)\s/)
+        .map((part) => part.trim())
+        .filter((part) => SEQUENCE_WORDING[direction].test(part));
 
 /**
  * The sentences of a text, in lower case: what full stops, semicolons, question and exclamation marks and line breaks

@@ -1,5 +1,6 @@
 import path from "node:path";
-import { errors as browserErrors, type BrowserContext, type Locator, type Page } from "playwright";
+import vm from "node:vm";
+import { errors as browserErrors, type BrowserContext, type Locator, type Page, type Request } from "playwright";
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
@@ -72,6 +73,13 @@ export type Session = {
    * the assertion is not compared again in the scenario.
    */
   uninformative?: Map<string, string>;
+  /**
+   * Checks of a sequence whose reading was refused, with the step that refused it. A sequence is read once, from the
+   * list it was first pointed at: such a refusal is final, and the assertion is not read again from any list.
+   */
+  sequenceRefused?: Map<string, number>;
+  /** How many of the page's requests for data or a document are still unanswered (`watchRequests`). */
+  openRequests?: () => number;
   /**
    * Values entered hidden, in this session and (where the run shares its list) in the run's earlier scenarios. A
    * later entry of the same value is hidden too.
@@ -533,8 +541,64 @@ const SEQUENCE_LIMIT = 200;
  * chance as often as not.
  */
 const SEQUENCE_LEAST = 3;
-/** How long a sequence's values must hold still between the two readings that must agree. */
+/** How long apart a sequence's values are read while they are waited on to settle. */
 const VALUES_PAUSE_MS = 250;
+/** How long a sequence's values must stay the same, with none of the page's requests for data open, to be read. */
+const SEQUENCE_STILL_MS = 1_500;
+/** The longest a sequence's values are waited on to settle. One that has not settled by then is not read. */
+const SEQUENCE_SETTLE_MS = 10_000;
+/** The most text, in characters, the target's regular expression is run over in one reading of a sequence. */
+const SEQUENCE_TEXT_LIMIT = 2_000_000;
+/** The longest a regular expression the executor wrote may run in one go before it is stopped. */
+const SUPPLIED_PATTERN_MS = 1_000;
+
+/**
+ * Runs code that uses a regular expression the executor wrote, in a context of its own that is stopped after
+ * SUPPLIED_PATTERN_MS: an expression that backtracks without end on some text then refuses the call rather than
+ * hang the run. It is never run in the page, where nothing could stop it. The code returns JSON.
+ */
+function runSupplied(code: string, input: Record<string, unknown>): unknown {
+  let out: unknown;
+  try {
+    out = vm.runInNewContext(code, input, { timeout: SUPPLIED_PATTERN_MS });
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") {
+      throw new FormError(`A regular expression of this target took longer than ${SUPPLIED_PATTERN_MS / 1000} second to run over the items' text and was stopped. Write a simpler one, without nested repetition. Nothing was read.`);
+    }
+    throw error;
+  }
+  return JSON.parse(String(out));
+}
+
+/** Which of the texts a regular expression the executor wrote matches, as their indexes. */
+const suppliedHits = (match: { source: string; flags: string }, texts: readonly string[]): number[] =>
+  runSupplied(
+    "(() => { const re = new RegExp(source, flags); const hits = []; for (let i = 0; i < texts.length; i++) { re.lastIndex = 0; if (re.test(texts[i])) hits.push(i); } return JSON.stringify(hits); })()",
+    { source: match.source, flags: match.flags, texts },
+  ) as number[];
+
+/** Where a regular expression the executor wrote fits in a text: at most 50 places, each with where its first group is. */
+const suppliedFits = (source: string, flags: string, text: string): { index: number; whole: string; group: [number, number] | null }[] =>
+  runSupplied(
+    "(() => { const re = new RegExp(source, flags); const out = []; for (const m of text.matchAll(re)) { out.push({ index: m.index, whole: m[0], group: m[1] === undefined ? null : m.indices ? m.indices[1] : [m.index + m[0].indexOf(m[1]), m.index + m[0].indexOf(m[1]) + m[1].length] }); if (out.length >= 50) break; } return JSON.stringify(out); })()",
+    { source, flags, text },
+  ) as { index: number; whole: string; group: [number, number] | null }[];
+
+/**
+ * Keeps count of the page's own requests for data and for documents that have not been answered yet, for a reading
+ * of a sequence to wait on (`readSequence`). A stream (an event source, a socket) stays open by design and is not
+ * counted. Set up once, when the session opens.
+ */
+export function watchRequests(session: Session): void {
+  const open = new Set<Request>();
+  const counted = (request: Request) => ["fetch", "xhr", "document"].includes(request.resourceType());
+  session.page.on("request", (request) => {
+    if (counted(request)) open.add(request);
+  });
+  session.page.on("requestfinished", (request) => open.delete(request));
+  session.page.on("requestfailed", (request) => open.delete(request));
+  session.openRequests = () => open.size;
+}
 
 /** What a sequence is read from: a list's items, a table's rows. */
 const LIST = 'ul, ol, menu, [role="list"]';
@@ -595,7 +659,13 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
  * - What the item shows (for a table, the value's cell) is read as a person sees it, line by line, and must state
  *   one value of the kind read: a second amount of that kind beside it is refused (`valueInItem`). The unit of the
  *   value runs from its number to the next separator on its line, whatever element holds it.
- * - The values must hold still: two readings a moment apart must agree, or nothing is read.
+ * - The values must have settled: the same for SEQUENCE_STILL_MS, with none of the page's requests for data open,
+ *   within SEQUENCE_SETTLE_MS, or nothing is read. A list sorted a moment after the step that sorts it (after a
+ *   pause for typing, or once an answer arrives) is read once it is sorted. Before that, the last step that acts on
+ *   the page must have completed.
+ * - The target's regular expression is the executor's, and is run apart from the page with a time limit.
+ * - A refusal says which item, and of what kind its trouble is, and never quotes what the page shows: a list may be
+ *   of people, and a message goes to the run's logs, its results and the model.
  * - The items must be laid out in the sequence the page holds them in: a list drawn reversed, or in columns, shows
  *   another sequence than its text, and which one a person reads cannot be told.
  *
@@ -628,6 +698,16 @@ async function readSequence(
     match = { source: words.source, flags: words.flags };
   }
   const pattern = sequencePattern(target.pattern);
+
+  // The list is read as the steps before left it. Where the last of them that acts on the page did not complete,
+  // what it was to change may not have changed, and the list shows another state than the one the check is about.
+  let lastAction = session.steps.length - 1;
+  while (lastAction >= 0 && !USER_ACTIONS.has(session.steps[lastAction]!.tool)) lastAction -= 1;
+  if (lastAction >= 0 && !session.steps[lastAction]!.ok) {
+    throw new Error(
+      `Not read: the step before the reading did not complete (step ${lastAction + 1}, ${session.steps[lastAction]!.tool}), so the list may not show the state the check is about. Nothing was read.`,
+    );
+  }
 
   const page = session.page;
   const container = buildIn(page, target.within);
@@ -675,7 +755,7 @@ async function readSequence(
 
   // The function below runs in the page. It is written without named helpers,
   // which a transpiler may wrap in code the page does not have.
-  const readItems = () => items.evaluateAll(
+  const readItems = (verdicts: { tested: string[]; hits: number[] } | undefined) => items.evaluateAll(
     (els, a) => {
       for (let i = 0; i < els.length; i++) {
         for (let j = 0; j < els.length; j++) {
@@ -703,11 +783,14 @@ async function readSequence(
           names.push((c.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase());
         }
         const matches = names.map((n, i) => (n === wanted ? i : -1)).filter((i) => i >= 0);
-        if (matches.length !== 1) return { error: `${matches.length} columns are headed "${a.column}"; the headers are: ${names.join(" | ")}` };
+        if (matches.length !== 1) return { error: `${matches.length === 0 ? "none" : matches.length} of the table's ${names.length} columns ${matches.length === 1 ? "is" : "are"} headed as by="cell" names (a header is matched whole, in any case)` };
         column = matches[0]!;
         width = names.length;
       }
-      const re = a.match ? new RegExp(a.match.source, a.match.flags) : null;
+      // Which texts the target's regular expression matches was worked out apart from the page; a text not among
+      // those tested is one the page wrote since.
+      const known = a.tested ? new Map<string, boolean>(a.tested.map((t) => [t, false])) : null;
+      if (known && a.tested) for (const i of a.hits) known.set(a.tested[i]!, true);
       const earlier = new RegExp(a.earlier, "iu");
       // The groups of rows the rows read lie in, in the sequence they are met.
       const groups: Element[] = [];
@@ -754,7 +837,7 @@ async function readSequence(
             continue;
           }
           value = cells[column];
-        } else if (re) {
+        } else if (known) {
           const hits: Element[] = [];
           for (const el of [item, ...item.querySelectorAll("*")]) {
             if (!(el instanceof HTMLElement)) continue;
@@ -762,8 +845,10 @@ async function readSequence(
             if (box.width <= 1 || box.height <= 1 || box.right + window.scrollX <= 0 || box.bottom + window.scrollY <= 0) continue;
             if (getComputedStyle(el).visibility !== "visible") continue;
             const text = el.innerText.replace(/[ \t\r\n]+/g, " ").trim();
-            re.lastIndex = 0;
-            if (text !== "" && re.test(text)) hits.push(el);
+            if (text === "") continue;
+            const verdict = known.get(text);
+            if (verdict === undefined) return { error: "the items changed while they were read" };
+            if (verdict) hits.push(el);
           }
           let smallest = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
           // An element whose own text introduces its amount as an earlier one or a saving ("Was $24.00") is not the
@@ -781,10 +866,7 @@ async function readSequence(
               error:
                 smallest.length === 0
                   ? "holds no element whose text the target matches"
-                  : `holds ${smallest.length} elements whose text the target matches (${smallest
-                      .slice(0, 3)
-                      .map((el) => JSON.stringify((el as HTMLElement).innerText.replace(/[ \t\r\n]+/g, " ").trim().slice(0, 40)))
-                      .join(", ")})`,
+                  : `holds ${smallest.length} elements whose text the target matches`,
             });
             continue;
           }
@@ -887,7 +969,11 @@ async function readSequence(
         let group = -1;
         if (row) {
           cells = Array.from(item.querySelectorAll(a.cells))
-            .map((c) => `${c.getAttribute("role") || c.tagName.toLowerCase()}${Number(c.getAttribute("colspan") ?? 1) > 1 ? ` across ${c.getAttribute("colspan")} columns` : ""}`)
+            .map((c) => {
+              const role = c.getAttribute("role") ?? "";
+              const span = Number(c.getAttribute("colspan") ?? 1);
+              return `${/^[a-z]{1,20}$/.test(role) ? role : c.tagName.toLowerCase()}${span > 1 ? ` across ${Number.isInteger(span) && span < 1000 ? span : "several"} columns` : ""}`;
+            })
             .join(", ");
           if (item.parentElement) {
             group = groups.indexOf(item.parentElement);
@@ -895,19 +981,25 @@ async function readSequence(
           }
         }
         const path: string[] = [];
-        for (let el: Element | null = value; el && el !== item; el = el.parentElement) path.unshift(`${el.tagName.toLowerCase()}${el.getAttribute("role") ? ` (role ${el.getAttribute("role")})` : ""}`);
+        // Tags and roles only: a role that is not one word is named as "another role", so nothing the page writes is quoted.
+        for (let el: Element | null = value; el && el !== item; el = el.parentElement) {
+          const role = el.getAttribute("role");
+          path.unshift(`${el.tagName.toLowerCase()}${role ? ` (role ${/^[a-z]{1,20}$/.test(role) ? role : "another role"})` : ""}`);
+        }
+        const itemRole = item.getAttribute("role");
         out.push({
           text,
           start,
           end,
           box: { top: rect.top + window.scrollY, left: rect.left + window.scrollX, bottom: rect.bottom + window.scrollY, right: rect.right + window.scrollX },
-          built: { item: `${item.tagName.toLowerCase()}${item.getAttribute("role") ? ` with the role ${item.getAttribute("role")}` : ""}`, cells, group, holder: path.join(" > ") },
+          built: { item: `${item.tagName.toLowerCase()}${itemRole ? ` with the role ${/^[a-z]{1,20}$/.test(itemRole) ? itemRole : "another role"}` : ""}`, cells, group, holder: path.join(" > ") },
         });
       }
       return { out };
     },
     {
-      match,
+      tested: verdicts?.tested,
+      hits: verdicts?.hits ?? [],
       column: target.by === "cell" ? target.value : undefined,
       rows: ROWS,
       cell: CELL,
@@ -920,24 +1012,63 @@ async function readSequence(
       unread: UNREAD,
     },
   );
-  // What was read must hold still: a list redrawn in another sequence, with as many items as before, is read once
-  // it has settled, and not at all if it keeps changing. Positions on the page may shift; what is read may not.
+  // One reading. The texts of the items' elements are taken from the page first, and the target's regular expression
+  // is run over them here, apart from the page (`runSupplied`); the page is then read with what it matched.
+  const readOnce = async () => {
+    let verdicts: { tested: string[]; hits: number[] } | undefined;
+    if (match) {
+      const texts = await items.evaluateAll(
+        (els, a) => {
+          const seen = new Set<string>();
+          let size = 0;
+          for (const item of els) {
+            for (const el of [item, ...item.querySelectorAll("*")]) {
+              if (!(el instanceof HTMLElement)) continue;
+              const box = el.getBoundingClientRect();
+              if (box.width <= 1 || box.height <= 1 || box.right + window.scrollX <= 0 || box.bottom + window.scrollY <= 0) continue;
+              if (getComputedStyle(el).visibility !== "visible") continue;
+              const text = el.innerText.replace(/[ \t\r\n]+/g, " ").trim();
+              if (text === "" || seen.has(text)) continue;
+              seen.add(text);
+              size += text.length;
+              if (size > a.limit) return null;
+            }
+          }
+          return [...seen];
+        },
+        { limit: SEQUENCE_TEXT_LIMIT },
+      );
+      if (texts === null) throw new Error(`Not read: the items of ${describeRef(target.within!)} hold more than ${SEQUENCE_TEXT_LIMIT} characters of text, more than a regular expression is run over. Nothing was read.`);
+      verdicts = { tested: texts, hits: suppliedHits(match, texts) };
+    }
+    return readItems(verdicts);
+  };
+  // What is read must have settled: the same for SEQUENCE_STILL_MS, with none of the page's requests for data open
+  // all that while, so that a list the page sorts a moment after the step (after a pause for typing, or once an
+  // answer arrives) is read once it is sorted. One that does not settle within SEQUENCE_SETTLE_MS is not read.
+  // Positions on the page may shift; what is read may not.
   const readOf = (read: Awaited<ReturnType<typeof readItems>>) =>
     JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? [entry.text, entry.start, entry.end, entry.built] : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
-  const valuesDeadline = Date.now() + LOCATE_TIMEOUT_MS;
-  let found = await readItems();
+  const began = Date.now();
+  let found = await readOnce();
+  let still = Date.now();
   for (;;) {
-    await page.waitForTimeout(VALUES_PAUSE_MS);
-    const again = await readItems();
-    const same = readOf(again) === readOf(found);
-    found = again;
-    if (same) break;
-    if (Date.now() >= valuesDeadline) {
-      throw new Error(`Not read: the values of the ${named} in ${describeRef(target.within)} were still changing after ${LOCATE_TIMEOUT_MS / 1000} seconds. Nothing was read.`);
+    if ((session.openRequests?.() ?? 0) > 0) still = Date.now();
+    if (Date.now() - still >= SEQUENCE_STILL_MS) break;
+    if (Date.now() - began >= SEQUENCE_SETTLE_MS) {
+      throw new Error(
+        `Not read: the ${named} in ${describeRef(target.within)} were still changing, or the page was still waiting for data, after ${SEQUENCE_SETTLE_MS / 1000} seconds. Nothing was read.`,
+      );
     }
+    await page.waitForTimeout(VALUES_PAUSE_MS);
+    const again = await readOnce();
+    if (readOf(again) !== readOf(found)) still = Date.now();
+    found = again;
   }
   if ("error" in found) throw new Error(`Not read: in ${describeRef(target.within)}, ${found.error}. Nothing was read.`);
-  if (found.out.length !== count || (await items.count()) !== count) throw new Error(`Not read: the ${named} in ${describeRef(target.within)} changed while they were read. Nothing was read.`);
+  count = found.out.length;
+  if ((await items.count()) !== count) throw new Error(`Not read: the ${named} in ${describeRef(target.within)} changed while they were read. Nothing was read.`);
+  if (count > SEQUENCE_LIMIT) throw new Error(`Not read: ${describeRef(target.within)} shows ${count} ${named}; at most ${SEQUENCE_LIMIT} are read as one sequence. Nothing was read.`);
 
   const written: Written[] = [];
   const raws: string[] = [];
@@ -966,14 +1097,14 @@ async function readSequence(
     const own = entry.text.slice(entry.start, entry.end).replace(/\n/g, " ");
     let number: Place | undefined;
     if (pattern) {
-      const fits = [...own.matchAll(pattern)].filter((m) => m[1] !== undefined);
+      const fits = suppliedFits(pattern.source, pattern.flags, own).filter((m) => m.group !== null);
       if (fits.length !== 1) {
         throw new Error(
-          `Not read: the pattern ${clip(target.pattern!, 80)} fits ${fits.length === 0 ? "nowhere" : `${fits.length} places`} in item ${position}, "${redact(clip(own, 80))}". It must pick out exactly one number in every item. Nothing was read.`,
+          `Not read: the pattern ${clip(target.pattern!, 80)} fits ${fits.length === 0 ? "nowhere" : `${fits.length} places`} in item ${position} of ${describeRef(target.within!)}. It must pick out exactly one number in every item. Nothing was read.`,
         );
       }
       // Spaces the capture takes around the number are not part of it.
-      let [from, to] = fits[0]!.indices![1]!;
+      let [from, to] = fits[0]!.group!;
       while (from < to && /\s/.test(own[from]!)) from += 1;
       while (to > from && /\s/.test(own[to - 1]!)) to -= 1;
       number = { start: entry.start + from, end: entry.start + to };
@@ -982,8 +1113,8 @@ async function readSequence(
       // regular expression fits in it ("$18.00" of "$18.00 · 2 left"), as a pattern's capture would pick it.
       let only = onlyNumber(own);
       if (!only && target.by === "matching") {
-        const fits = [...own.matchAll(new RegExp(target.value, "g"))].filter((m) => m[0] !== "");
-        const inside = fits.length === 1 ? onlyNumber(fits[0]![0]) : undefined;
+        const fits = suppliedFits(target.value, "g", own).filter((m) => m.whole !== "");
+        const inside = fits.length === 1 ? onlyNumber(fits[0]!.whole) : undefined;
         if (inside) only = { start: fits[0]!.index + inside.start, end: fits[0]!.index + inside.end };
       }
       if (only) number = { start: entry.start + only.start, end: entry.start + only.end };
@@ -2078,6 +2209,12 @@ const handlers: Handlers = {
     if (refused !== undefined) {
       throw new NotInformative(`Assertion ${assertionId} was refused earlier in this scenario: it ${refused}. That refusal is final; the assertion is not compared again, by any target or reading. No result was recorded.`);
     }
+    const sequenceRefusedAt = s.sequenceRefused?.get(assertionId);
+    if (sequenceRefusedAt !== undefined) {
+      throw new Error(
+        `Assertion ${assertionId} was refused at step ${sequenceRefusedAt}: a sequence is read once, from the list the check was first pointed at, and a refusal of that reading is final. The assertion is not compared again in this scenario, by any target. No result was recorded.`,
+      );
+    }
 
     if (assertion.actual) return checkObservation(s, assertion, assertion.actual.observation, target);
     if (!target) throw new Error(`Assertion ${assertionId} needs a target: say where its actual value is.`);
@@ -2098,55 +2235,62 @@ const handlers: Handlers = {
         throw new FormError(`Assertion ${assertionId} is about the sequence of several numbers: point it at a page target with "all": true that matches each of them. No result was recorded.`);
       }
       const direction = assertion.kind === "numbers_ascending" ? "ascending" : "descending";
-      const read = await readSequence(s, target);
-      const numbers = readNumbers(read.written, read.language);
-      if ("refused" in numbers) {
-        throw new Error(
-          `Assertion ${assertionId} was not compared: ${numbers.refused}. A value that cannot be read as one number of the same kind as the others is not guessed. No result was recorded.`,
-        );
+      // A reading refused, by any rule of the reading or the comparison below, is final for the assertion: pointed at
+      // another list, it could read one that happens to run the right way. Only a call in a form the tool does not
+      // take, or a list the page does not have, reads nothing and may be made again.
+      try {
+        const read = await readSequence(s, target);
+        const numbers = readNumbers(read.written, read.language);
+        if ("refused" in numbers) {
+          throw new Error(
+            `Assertion ${assertionId} was not compared: ${numbers.refused}. A value that cannot be read as one number of the same kind as the others is not guessed. No result was recorded.`,
+          );
+        }
+        const counted = numbers.values;
+        if (new Set(counted).size < 2) {
+          throw new Error(
+            `Assertion ${assertionId} was not compared: all ${counted.length} values read were the same, which is not evidence of the direction: the list would read as sorted either way. No result was recorded.`,
+          );
+        }
+        // 11, 12, 13 … up or down in steps of one, from wherever they start: the items' numbers, as a column headed "#"
+        // gives them on any page of a list. That runs one way whatever the values beside it do, so it is not a reading
+        // of them. A list of sizes or years that happens to count by one is refused as well.
+        const step = counted[1]! - counted[0]!;
+        if (Math.abs(step) === 1 && counted.every((v, i) => i === 0 || v - counted[i - 1]! === step)) {
+          throw new Error(
+            `Assertion ${assertionId} was not compared: the ${counted.length} values read run ${step > 0 ? "up" : "down"} in steps of one, which numbers the items rather than giving a value of each: such a column runs one way whatever the list holds. No result was recorded.`,
+          );
+        }
+        // The one value out of the direction is the first or the last, and adds up the others: a total, not an item.
+        const decimals = Math.max(0, ...read.raws.map((r) => /\d[.,](\d{1,2})(?!\d)/.exec(r)?.[1]?.length ?? 0));
+        const total = totalAtEnd(counted, direction, decimals);
+        if (total !== undefined) {
+          throw new Error(
+            `Assertion ${assertionId} was not compared: the only value out of the direction, the ${total}, is the sum of the others, as a total is, and a total is not one of the list's items. No result was recorded.`,
+          );
+        }
+        // Each value as the item shows it: its number and its unit, and nothing else of the item.
+        const values = read.raws.map((raw, i) => ({ raw: redact(clip(raw, 40)), value: counted[i]! }));
+        const broken = firstBreak(numbers.values, direction);
+        expected = direction;
+        pass = broken === undefined;
+        actual = `${numbers.values.slice(0, 40).join(", ")}${values.length > 40 ? `, … (${values.length} values in all)` : ""}`;
+        raw = values.map((v) => v.raw).join(" | ");
+        matched = values.length;
+        scope = `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`;
+        // The picture marks where the direction breaks, or else the place the values were read in.
+        locator = broken === undefined ? read.container : read.items.nth(read.picks[broken + 1]!);
+        sequence = {
+          direction,
+          read: values.length,
+          values: values.slice(0, SEQUENCE_KEPT),
+          ...(broken === undefined ? {} : { firstOutOfSequence: { position: broken + 1, before: values[broken]!, after: values[broken + 1]! } }),
+        };
+      } catch (error) {
+        const kind = failureOf(error);
+        if (kind !== "form" && kind !== "not-found") (s.sequenceRefused ??= new Map()).set(assertionId, s.steps.length + 1);
+        throw error;
       }
-      const counted = numbers.values;
-      // Not final: another reading, of the value the requirement is about, may be compared.
-      if (new Set(counted).size < 2) {
-        throw new Error(
-          `Assertion ${assertionId} was not compared: every value read was the same (${counted[0]}), which is not evidence of the direction: the list would read as sorted either way. No result was recorded.`,
-        );
-      }
-      // 11, 12, 13 … up or down in steps of one, from wherever they start: the items' numbers, as a column headed "#"
-      // gives them on any page of a list. That runs one way whatever the values beside it do, so it is not a reading
-      // of them. A list of sizes or years that happens to count by one is refused as well; the refusal is not final.
-      const step = counted[1]! - counted[0]!;
-      if (Math.abs(step) === 1 && counted.every((v, i) => i === 0 || v - counted[i - 1]! === step)) {
-        throw new Error(
-          `Assertion ${assertionId} was not compared: the values read run ${counted.slice(0, 6).join(", ")}${counted.length > 6 ? ", …" : ""} in steps of one, which numbers the items rather than giving a value of each: such a column runs one way whatever the list holds. Point the check at the value the requirement is about. No result was recorded.`,
-        );
-      }
-      // The one value out of the direction is the first or the last, and adds up the others: a total, not an item.
-      const decimals = Math.max(0, ...read.raws.map((r) => /\d[.,](\d{1,2})(?!\d)/.exec(r)?.[1]?.length ?? 0));
-      const total = totalAtEnd(counted, direction, decimals);
-      if (total !== undefined) {
-        const at = total === "first" ? 0 : counted.length - 1;
-        throw new Error(
-          `Assertion ${assertionId} was not compared: the only value out of the direction, the ${total} (${counted[at]}), is the sum of the others, as a total is, and a total is not one of the list's items. Point the check at the items alone. No result was recorded.`,
-        );
-      }
-      // Each value as the item shows it: its number and its unit, and nothing else of the item.
-      const values = read.raws.map((raw, i) => ({ raw: redact(clip(raw, 40)), value: counted[i]! }));
-      const broken = firstBreak(numbers.values, direction);
-      expected = direction;
-      pass = broken === undefined;
-      actual = `${numbers.values.slice(0, 40).join(", ")}${values.length > 40 ? `, … (${values.length} values in all)` : ""}`;
-      raw = values.map((v) => v.raw).join(" | ");
-      matched = values.length;
-      scope = `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`;
-      // The picture marks where the direction breaks, or else the place the values were read in.
-      locator = broken === undefined ? read.container : read.items.nth(read.picks[broken + 1]!);
-      sequence = {
-        direction,
-        read: values.length,
-        values: values.slice(0, SEQUENCE_KEPT),
-        ...(broken === undefined ? {} : { firstOutOfSequence: { position: broken + 1, before: values[broken]!, after: values[broken + 1]! } }),
-      };
     } else if (assertion.kind === "present" || assertion.kind === "absent") {
       // Existence is the question, so a target that matches nothing is an
       // answer here and not a tool error.

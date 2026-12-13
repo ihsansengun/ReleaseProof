@@ -259,8 +259,14 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   const finish = async (stopped?: string) => {
     // A value one scenario showed and a later one entered hidden is hidden in the whole report, and in each
     // scenario's own result.json.
+    // The replays that confirm a failure, and the escalated runs, are not all held: their files are rewritten too.
     const ran = [...report.results, ...(report.escalations ?? []).flatMap((e) => (e.other ? [e.other] : []))];
-    await forgetShownInRun(ran, ran.map((r) => r.evidence?.dir), hidden);
+    const replays = report.results.flatMap((r) => [
+      path.join(outDir, "confirmations", r.scenarioId),
+      path.join(outDir, "escalations", r.scenarioId),
+      path.join(outDir, "escalations", `${r.scenarioId}-repeat`),
+    ]);
+    await forgetShownInRun(ran, ran.map((r) => r.evidence?.dir), hidden, replays);
     const written = await writeRun(outDir, { ...report, stopped, usage: budget.summary() });
     live?.emit({ kind: "ended", ...(stopped === undefined ? {} : { stopped }) });
     return written;

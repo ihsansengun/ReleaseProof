@@ -5,7 +5,7 @@
 //  - the value a step typed or chose is shown only in a field where it cannot be anyone's details, and only where
 //    code decided it is not a secret, test data or personal.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -24,6 +24,14 @@ type Run = (tool: string, input: Record<string, unknown>) => Promise<{ ok: boole
 
 async function serve(body: string): Promise<{ baseUrl: string; server: Server }> {
   const server: Server = createServer((request, response) => {
+    // A list sorted on request, answered a second later.
+    if (request.url?.startsWith("/sorted")) {
+      setTimeout(() => {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify([["Nail", 5], ["Rug", 12], ["Hinge", 18], ["Lamp", 30]]));
+      }, 1_000);
+      return;
+    }
     // An API that answers a search with an empty list, and one list that is not empty.
     if (request.url?.startsWith("/api/")) {
       response.setHeader("content-type", "application/json");
@@ -177,18 +185,18 @@ test("a sequence that cannot be read is no verdict: the wrong kind of target, to
     badPattern: await check(run, "A16", { by: "matching", value: PRICE, pattern: "((\\d)", all: true, within: inList("Settled") }),
   }));
   assert.match(value.two.output, /Not read: role list "Two" shows only 2 list items with a value, and a direction is checked on at least 3/);
-  assert.match(value.free.output, /A2 was not compared: value 2 of 3, "Free", states no number/);
-  assert.match(value.either.output, /A3 was not compared: value 1 of 3, "\$1,299", may be 1299 or 1\.299, and no other value, nor a language the page declares, shows which mark/);
+  assert.match(value.free.output, /A2 was not compared: value 2 of 3 states no number/);
+  assert.match(value.either.output, /A3 was not compared: value 1 of 3 writes one mark that may group its digits or mark its decimals, and no other value, nor a language the page declares, shows which mark/);
   assert.match(value.single.output, /point it at a page target with "all": true/);
   assert.match(value.noList.output, /Not read: expected exactly one container .* found 0/);
   assert.match(value.observed.output, /"all": true reads a sequence of values; it is only for a check/);
   assert.match(value.counted.output, /by=matching reads every element whose text matches/);
   // Where another value shows the list's decimal mark, the same "$1,299" is read, and compared.
   assert.match(value.settled.output, /Recorded A6: expected ascending, actual 1299, 12\.5, 999 -> MISMATCH/);
-  assert.match(value.from.output, /value 2 of 3, "From \$5\.00", has "from" just before its amount where value 1, "\$8\.00", has none/);
+  assert.match(value.from.output, /value 2 of 3 has a qualifying word just before its amount where value 1 has none/);
   assert.match(value.subset.output, /Not read: item 2 of role list "Subset" holds no element whose text the target matches\. An item whose value cannot be read is not left out/);
   // The earlier price, which its line introduces with "Was", is not the value; the starting price of item 4 is not read as one.
-  assert.match(value.broad.output, /A9 was not compared: value 4 of 5, "From \$5\.00", has "from" just before its amount where value 1, "\$8\.00", has none/);
+  assert.match(value.broad.output, /A9 was not compared: value 4 of 5 has a qualifying word just before its amount where value 1 has none/);
   assert.match(value.noWithin.output, /give "within", pointing at that list or table itself/);
   assert.match(value.byRole.output, /by=role is not how a sequence finds its values/);
   assert.match(value.group.output, /is not a list or a table, so its items cannot be told from its structure\. Name them with "items"/);
@@ -242,25 +250,26 @@ test("what a person does not see, or could read two ways, is never read into a s
     german: await check(run, "A13", { by: "matching", value: "\\d", all: true, within: inList("German") }),
     noLanguage: await check(run, "A14", { by: "matching", value: "\\d", all: true, within: inList("No language") }),
     same: await check(run, "A15", { by: "matching", value: "\\d", all: true, within: inList("Ratings") }),
-    // The same value in every item is no evidence, and the refusal is not final: another reading is compared.
+    // The same value in every item is no evidence, and the refusal is final: pointed at another list, the same
+    // assertion is not read again, though that list would read as sorted.
     sameAgain: await check(run, "A15", { by: "matching", value: "\\d", all: true, within: inList("German") }),
   }));
   assert.match(value.main.output, /Recorded A1: expected descending, actual 30, 12, 8 -> match/);
-  assert.match(value.long.output, /value 1 of 3, "\$1,299", writes a longer number than the "1" the pattern picks out of it/);
+  assert.match(value.long.output, /value 1 of 3 writes a longer number than the one the pattern picks out of it/);
   assert.match(value.reversed.output, /Not read: item 2 of role list "Reversed" is shown before item 1, though the page holds it after/);
   assert.match(value.doubled.output, /Recorded A4: expected ascending, actual 8, 12, 30 -> match/);
   assert.match(value.unseen.output, /Recorded A5: expected ascending, actual 2, 5, 9 -> match/);
   assert.match(value.typed.output, /item 1 of role list "Typed" has its value in a form control/);
   assert.match(value.boxes.output, /item 1 of role list "Boxes" has its value in a form control/);
   assert.match(value.cents.output, /item 1 of role list "Cents" writes part of its number raised or lowered/);
-  assert.match(value.signs.output, /value 1 of 3, "-\$5\.00", has "-" before its amount across a currency sign or a space/);
-  assert.match(value.sizes.output, /value 2 of 3, "1\.5 GB", is written with other words or another unit around its number than value 1/);
-  assert.match(value.dots.output, /value 1 of 3, "\.5", writes "\.5", which is a decimal part with no whole number/);
-  assert.match(value.scale.output, /value 1 of 3, "\$950K", writes "950" against letters/);
+  assert.match(value.signs.output, /value 1 of 3 has a dash, a minus sign or a bracket before its amount across a currency sign or a space/);
+  assert.match(value.sizes.output, /value 2 of 3 is written with other words or another unit around its number than value 1/);
+  assert.match(value.dots.output, /value 1 of 3 writes its number directly after a point or a number sign, which makes it a decimal part with no whole number/);
+  assert.match(value.scale.output, /value 1 of 3 writes its number against letters/);
   assert.match(value.german.output, /Recorded A13: expected ascending, actual 1234, 2345, 3456 -> match/);
-  assert.match(value.noLanguage.output, /may be 1234 or 1\.234/);
-  assert.match(value.same.output, /A15 was not compared: every value read was the same \(0\), which is not evidence of the direction/);
-  assert.match(value.sameAgain.output, /Recorded A15: expected ascending, actual 1234, 2345, 3456 -> match/);
+  assert.match(value.noLanguage.output, /value 1 of 3 writes one mark that may group its digits or mark its decimals/);
+  assert.match(value.same.output, /A15 was not compared: all 4 values read were the same, which is not evidence of the direction/);
+  assert.match(value.sameAgain.output, /Assertion A15 was refused at step 15: a sequence is read once, from the list the check was first pointed at, and a refusal of that reading is final/);
 
   const byId = Object.fromEntries(result.assertionResults.map((r) => [r.assertionId, r]));
   assert.match(byId.A5!.evidence!.target.scope!, /; 1 more in the page but not shown, and not read$/);
@@ -268,10 +277,10 @@ test("what a person does not see, or could read two ways, is never read into a s
   const failures = failuresOf(result);
   assert.deepEqual(
     ids.filter((id) => failures[id] !== "ok"),
-    ["A2", "A3", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "A14"],
+    ["A2", "A3", "A6", "A7", "A8", "A9", "A10", "A11", "A12", "A14", "A15"],
   );
   const fifteen = result.steps.filter((s) => (s.input as { assertionId?: string }).assertionId === "A15").map((s) => s.failure ?? "ok");
-  assert.deepEqual(fifteen, ["refused", "ok"]);
+  assert.deepEqual(fifteen, ["refused", "refused"]);
   assert.equal(result.verdict, "unverified");
 });
 
@@ -302,7 +311,7 @@ test("reading numbers: one per value, marks read only where they cannot be read 
     assert.equal(readOne(text).kind, "none", text);
   }
   // A capture must take the whole number: not the "1" of "1,299".
-  assert.match((readOne("$1,299", { start: 1, end: 2 }) as { why: string }).why, /writes a longer number than the "1"/);
+  assert.match((readOne("$1,299", { start: 1, end: 2 }) as { why: string }).why, /writes a longer number than the one the pattern picks out of it/);
   const either = readOne("1.234");
   assert.ok(either.kind === "either");
   assert.deepEqual([either.asDecimal, either.asGrouping], [1.234, 1234]);
@@ -315,21 +324,22 @@ test("reading numbers: one per value, marks read only where they cannot be read 
   assert.match(refused(readNumbers(["1 KB", "2 GB", "3 MB"])), /other words or another unit/);
   assert.match(refused(readNumbers(["5 minutes ago", "2 days ago"])), /other words or another unit/);
   // The whole text after the number counts, not only its first word.
-  assert.match(refused(readNumbers(["$10 per month", "$100 per year", "$12 per month"])), /value 2 of 3, "\$100 per year", is written with other words or another unit/);
+  assert.match(refused(readNumbers(["$10 per month", "$100 per year", "$12 per month"])), /value 2 of 3 is written with other words or another unit/);
   assert.match(refused(readNumbers(["£800 per month", "£250 per week", "£900 per month"])), /value 2 of 3/);
   assert.match(refused(readNumbers(["$8.00 / kg", "$9.00 / lb", "$10.00 / kg"])), /value 2 of 3/);
-  assert.match(refused(readNumbers(["Monthly $10", "Yearly $100", "Monthly $12"])), /has "yearly" just before its amount where value 1, "Monthly \$10", has "monthly"/);
+  assert.match(refused(readNumbers(["Monthly $10", "Yearly $100", "Monthly $12"])), /value 2 of 3 has another qualifying word just before its amount than value 1/);
   assert.deepEqual(readNumbers(["$10 per month", "$12 per month", "$15 per month"]), { values: [10, 12, 15] });
   assert.match(refused(readNumbers(["$5.00 cr", "$3.00", "$4.00"])), /marks its amount as a credit or a debit/);
   assert.match(refused(readNumbers(["$5.00 Dr", "$3.00", "$4.00"])), /marks its amount as a credit or a debit/);
-  assert.match(refused(readNumbers(["$8.00", "From $5.00", "$17.00"])), /has "from" just before its amount/);
-  assert.match(refused(readNumbers(["$8.00", "Starting at $5.00", "$17.00"])), /has "at" just before its amount/);
+  assert.match(refused(readNumbers(["$8.00", "From $5.00", "$17.00"])), /value 2 of 3 has a qualifying word just before its amount where value 1 has none/);
+  assert.match(refused(readNumbers(["$8.00", "Starting at $5.00", "$17.00"])), /value 2 of 3 has a qualifying word just before its amount where value 1 has none/);
+  assert.match(refused(readNumbers(["From $8.00", "$5.00", "$17.00"])), /value 2 of 3 has no qualifying word just before its amount where value 1 has one/);
   assert.deepEqual(readNumbers(["Lamp $8.00", "Hinge $17.00", "Rug $42.00"]), { values: [8, 17, 42] }, "other names, one unit");
   assert.deepEqual(readNumbers(["From $8", "From $17", "From $42"]), { values: [8, 17, 42] }, "the same word before every value");
   assert.deepEqual(readNumbers(["1 star", "4 stars", "5 stars"]), { values: [1, 4, 5] });
   assert.deepEqual(readNumbers(["1.234", "2.345"], "de"), { values: [1234, 2345], settledBy: "language" });
   assert.deepEqual(readNumbers(["1.234", "2.345"], "en-GB"), { values: [1.234, 2.345], settledBy: "language" });
-  assert.match(refused(readNumbers(["1.234", "2.345"], "fr")), /may be 1234 or 1\.234/, "a mark the language uses for neither");
+  assert.match(refused(readNumbers(["1.234", "2.345"], "fr")), /value 1 of 2 writes one mark that may group its digits or mark its decimals/, "a mark the language uses for neither");
   assert.match(refused(readNumbers(["1.234", "2.345"], "not a language!")), /nor a language the page declares/);
   assert.deepEqual([firstBreak([1, 2, 2, 3], "ascending"), firstBreak([1, 3, 2], "ascending"), firstBreak([3, 3, 1], "descending"), firstBreak([3, 4], "descending")], [undefined, 1, undefined, 0]);
 
@@ -702,13 +712,13 @@ const PLAN: PlanDraft = {
       id: "S1", title: "Sorted", basis: "requirement", requirementIds: ["R1", "R2", "R3", "R4", "R5", "R6", "R7"], riskIds: [], intent: "Sort the list by amount and read it.", setup: "", fixtures: [],
       observations: [{ name: "before", what: "first amount", when: "before sorting", unit: "plain" }], status: "runnable", blockedReason: "", ambiguityIds: [],
       assertions: [
-        drafted("A1", "numbers_ascending", "R1"),
+        drafted("A1", "numbers_ascending", "R1", { description: "amounts run lowest first" }),
         drafted("A2", "numbers_descending", "R1"),
         drafted("A3", "numbers_ascending", "R2"),
-        drafted("A4", "numbers_ascending", "R1", { actualObservation: "before" }),
-        drafted("A5", "numbers_descending", "R3"),
+        drafted("A4", "numbers_ascending", "R1", { description: "amounts run lowest first", actualObservation: "before" }),
+        drafted("A5", "numbers_descending", "R3", { description: "prices run highest first" }),
         drafted("A6", "numbers_ascending", "R4"),
-        drafted("A7", "numbers_ascending", "R5"),
+        drafted("A7", "numbers_ascending", "R5", { description: "prices run smallest to largest" }),
         drafted("A8", "numbers_ascending", "R6"),
         drafted("A9", "numbers_ascending", "R7"),
       ],
@@ -775,9 +785,9 @@ test("a table's footer is not one of its items, and an item with a struck-out or
   assert.match(value.struck.output, /item 1 of role list "Struck" shows its value struck through/);
   assert.match(value.lined.output, /item 1 of role list "Lined" shows its value struck through/);
   assert.match(value.struckCells.output, /item 1 of role table "Struck cells" shows its value struck through/);
-  assert.match(value.numbered.output, /A8 was not compared: the values read run 1, 2, 3 in steps of one, which numbers the items rather than giving a value of each/);
-  assert.match(value.countedDown.output, /A9 was not compared: the values read run 3, 2, 1 in steps of one/);
-  assert.match(value.sizes.output, /A10 was not compared: the values read run 7, 8, 9 in steps of one/, "a run from any start numbers the items");
+  assert.match(value.numbered.output, /A8 was not compared: the 3 values read run up in steps of one, which numbers the items rather than giving a value of each/);
+  assert.match(value.countedDown.output, /A9 was not compared: the 3 values read run down in steps of one/);
+  assert.match(value.sizes.output, /A10 was not compared: the 3 values read run up in steps of one/, "a run from any start numbers the items");
   const failures = failuresOf(result);
   assert.deepEqual(ids.filter((id) => failures[id] !== "ok"), ["A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"]);
   assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A1", "A2"], "a refused reading records nothing");
@@ -793,7 +803,7 @@ test("a sequence is read once its values hold still: a list redrawn in another s
     restless: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: inList("Restless") }),
   }));
   assert.match(value.settling.output, /Recorded A1: expected ascending, actual 10, 20, 30 -> match/);
-  assert.match(value.restless.output, /Not read: the values of the list items in role list "Restless" were still changing after 3 seconds/);
+  assert.match(value.restless.output, /Not read: the list items in role list "Restless" were still changing, or the page was still waiting for data, after 10 seconds/);
   assert.equal(failuresOf(result).A2, "refused");
 });
 
@@ -970,14 +980,14 @@ for (const [label, tag] of [["Split", "span"], ["Split struck", "del"]]) {
   }));
   // The value read and a second amount beside it, which nothing introduces as an earlier one: which one the item
   // states cannot be told.
-  assert.match(value.split.output, /Not read: item 1 of role list "Split" shows a second amount of the kind read, "\$10", beside the value read, "\$90"/);
-  assert.match(value.splitLoosely.output, /Not read: item 1 of role list "Split" shows a second amount of the kind read, "\$10", beside the value read, "\$90"/);
+  assert.match(value.split.output, /Not read: item 1 of role list "Split" shows a second amount of the kind read beside the value read, and nothing on its line introduces it as an earlier one/);
+  assert.match(value.splitLoosely.output, /Not read: item 1 of role list "Split" shows a second amount of the kind read beside the value read/);
   assert.match(value.splitStruck.output, /item 1 of role list "Split struck" shows its value struck through/);
-  assert.match(value.bare.output, /item 1 of role list "Bare" shows a second amount of the kind read, "\$10", beside the value read, "\$60"/);
-  assert.match(value.now.output, /item 1 of role list "Now" shows a second amount of the kind read, "\$15\.00", beside the value read, "\$90\.00"/);
+  assert.match(value.bare.output, /item 1 of role list "Bare" shows a second amount of the kind read beside the value read/);
+  assert.match(value.now.output, /item 1 of role list "Now" shows a second amount of the kind read beside the value read/);
   assert.match(value.twoLines.output, /item 1 of role list "Two lines" holds 2 elements whose text the target matches/);
-  assert.match(value.otherWords.output, /item 2 of role list "Other words" shows a second amount of the kind read, "\$24\.00", beside the value read, "\$18\.00"/);
-  assert.match(value.earlierRead.output, /item 1 of role list "Earlier read" reads an amount its line introduces as an earlier one or a saving \("was"\)/);
+  assert.match(value.otherWords.output, /item 2 of role list "Other words" shows a second amount of the kind read beside the value read/);
+  assert.match(value.earlierRead.output, /item 1 of role list "Earlier read" reads an amount its line introduces as an earlier one or a saving, not the amount the item states/);
   // An amount its own line introduces as an earlier one is not the value, and does not stand in its way.
   assert.match(value.earlierFirst.output, /Recorded A7: expected ascending, actual 15, 20, 25 -> match/);
   assert.match(value.cards.output, /Recorded A8: expected ascending, actual 12, 18, 30 -> match/);
@@ -1013,14 +1023,14 @@ test("the unit of a value runs from its number to the next separator, whatever e
     resultsApart: await check(run, "A7", { by: "matching", value: PRICE, all: true, within: inList("Results apart") }),
     ranges: await check(run, "A8", { by: "matching", value: "^\\$\\d+$", all: true, within: inList("Ranges") }),
   }));
-  assert.match(value.periods.output, /A1 was not compared: value 2 of 3, "\$10\/month", is written with other words or another unit around its number than value 1, "\$100\/year"/);
-  assert.match(value.periodsInARow.output, /A2 was not compared: value 2 of 3, "\$10\/month", is written with other words or another unit/);
+  assert.match(value.periods.output, /A1 was not compared: value 2 of 3 is written with other words or another unit around its number than value 1/);
+  assert.match(value.periodsInARow.output, /A2 was not compared: value 2 of 3 is written with other words or another unit/);
   assert.match(value.samePeriod.output, /Recorded A3: expected ascending, actual 10, 25, 60 -> match/);
   assert.match(value.stock.output, /Recorded A4: expected ascending, actual 12, 18, 30 -> match/);
   assert.match(value.stockApart.output, /Recorded A5: expected ascending, actual 12, 18, 30 -> match/);
   assert.match(value.results.output, /Recorded A6: expected ascending, actual 12, 18, 30 -> match/);
   assert.match(value.resultsApart.output, /Recorded A7: expected ascending, actual 12, 18, 30 -> match/);
-  assert.match(value.ranges.output, /item 1 of role list "Ranges" shows a second amount of the kind read, "\$5", beside the value read, "\$10"/);
+  assert.match(value.ranges.output, /item 1 of role list "Ranges" shows a second amount of the kind read beside the value read/);
 });
 
 test("every row read is built like the others: a total, a heading or another group of rows is refused wherever it is found", async () => {
@@ -1057,24 +1067,26 @@ test("every row read is built like the others: a total, a heading or another gro
   assert.match(value.footItems.output, /Recorded A1: expected descending, actual 30, 20, 10 -> match/);
   assert.match(value.headAndFootItems.output, /Recorded A2: expected descending, actual 30, 20, 10 -> match/);
   assert.match(value.totalHeading.output, /Not read: item 4 of role table "Total heading" is not built like item 1: its cells are th, td where item 1's are td, td/);
-  assert.match(value.totalRow.output, /A4 was not compared: the only value out of the direction, the last \(60\), is the sum of the others/);
-  assert.match(value.totalFirst.output, /A5 was not compared: the only value out of the direction, the first \(60\), is the sum of the others/);
+  assert.match(value.totalRow.output, /A4 was not compared: the only value out of the direction, the last, is the sum of the others/);
+  assert.match(value.totalFirst.output, /A5 was not compared: the only value out of the direction, the first, is the sum of the others/);
   assert.match(value.notATotal.output, /Recorded A6: expected descending, actual 30, 20, 10, 45 -> MISMATCH/);
   assert.match(value.grid.output, /Not read: item 4 of role grid "Grid" is not built like item 1: it lies in another group of rows/);
   assert.match(value.groups.output, /Not read: item 4 of role table "Groups" is a row of headings after the first row of values/);
   assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A1", "A2", "A6"]);
 });
 
-test("values that count up or down in steps of one, from any start, number the items and are not a reading; the refusal is not final", async () => {
+test("values that count up or down in steps of one, from any start, number the items and are not a reading; the refusal is final", async () => {
   const rows = (cells: [string, string][]) => cells.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
   const page = `<table aria-label="Second page"><thead><tr><th>#</th><th>Price</th></tr></thead><tbody>${rows([["11", "$5"], ["12", "$9"], ["13", "$12"]])}</tbody></table>`;
   const { value, result } = await withPage(page, [sequence("A1", "numbers_ascending")], async (run) => ({
     numbers: await check(run, "A1", { by: "cell", value: "#", all: true, within: { by: "role", role: "table", value: "Second page" } }),
     prices: await check(run, "A1", { by: "cell", value: "Price", all: true, within: { by: "role", role: "table", value: "Second page" } }),
   }));
-  assert.match(value.numbers.output, /A1 was not compared: the values read run 11, 12, 13 in steps of one, which numbers the items rather than giving a value of each/);
-  assert.match(value.prices.output, /Recorded A1: expected ascending, actual 5, 9, 12 -> match/);
-  assert.equal(result.verdict, "passed");
+  assert.match(value.numbers.output, /A1 was not compared: the 3 values read run up in steps of one, which numbers the items rather than giving a value of each/);
+  // The same assertion pointed at the column beside, which runs the right way, is not read: the refusal is final.
+  assert.match(value.prices.output, /Assertion A1 was refused at step 1: a sequence is read once/);
+  assert.deepEqual(result.assertionResults, []);
+  assert.equal(result.verdict, "unverified");
 });
 
 test("the evidence of a sequence keeps each number with its unit, and none of the rest of its item", async () => {
@@ -1188,7 +1200,7 @@ test("a direction the approved text states beside a negation anywhere in the sam
     scenarios: [
       {
         id: "S1", title: "Sorted", basis: "requirement", requirementIds: quotes.map((_, i) => `R${i + 1}`), riskIds: [], intent: "x", setup: "", fixtures: [], observations: [], status: "runnable", blockedReason: "", ambiguityIds: [],
-        assertions: quotes.map((_, i) => drafted(`A${i + 1}`, "numbers_ascending", `R${i + 1}`)),
+        assertions: quotes.map((_, i) => drafted(`A${i + 1}`, "numbers_ascending", `R${i + 1}`, i === 8 ? { description: "prices run lowest first" } : {})),
       },
     ],
   };
@@ -1293,7 +1305,7 @@ const ORDINARY: Shape[] = [
     html: (n) => `<ul aria-label="${n}">${["12.00", "18.00", "30.00"].map((p, i) => `<li><h3>Item</h3><p>$${p}</p>${i === 1 ? "<p>Free delivery over $50</p>" : ""}</li>`).join("")}</ul>`,
     target: (n) => ({ by: "matching", value: PRICE, within: inList(n) }),
     // A known over-refusal: a second amount of the kind read that no word of the list introduces as an earlier one.
-    refused: /item 2 of role list "Delivery threshold" shows a second amount of the kind read, "\$50"/,
+    refused: /item 2 of role list "Delivery threshold" shows a second amount of the kind read beside the value read/,
   },
   {
     name: "A saving",
@@ -1306,7 +1318,7 @@ const ORDINARY: Shape[] = [
     html: (n) => `<section aria-label="${n}">${PLANS.map(([m, y]) => `<article><h3>Plan</h3><p><span>$${m}</span><span>/month</span></p><p>Billed $${y} yearly</p></article>`).join("")}</section>`,
     target: (n) => ({ by: "matching", value: "^\\$\\d+$", within: { by: "role", role: "region", value: n }, items: { by: "role", role: "article", value: "" } }),
     // A known over-refusal, as above.
-    refused: /item 1 of role region "Yearly billing" shows a second amount of the kind read, "\$120"/,
+    refused: /item 1 of role region "Yearly billing" shows a second amount of the kind read beside the value read/,
   },
   {
     name: "Plans",
@@ -1421,4 +1433,193 @@ test("of 30 ordinary lists and tables all but the 2 known over-refusals read; of
   t.diagnostic(`ordinary: ${ordinary.length - refusedOrdinary.length} of ${ordinary.length} read; refused: ${refusedOrdinary.join("; ")}`);
   t.diagnostic(`probes: ${probes.length - readProbes.length} of ${probes.length} refused; read rightly: ${readProbes.join("; ") || "none"}; read wrongly: none`);
   assert.deepEqual(refusedOrdinary, ["Delivery threshold", "Yearly billing"]);
+});
+
+// ---- The fourth review: what a refusal says, one reading per assertion, the direction's sentence, a settled list ----
+
+test("a refusal of a sequence names positions, counts and kinds, never what the page shows, in a signed-in session", async () => {
+  const PERSON = ["jane.doe@example.com", "07700 900123"];
+  const page = [
+    plain("Customers", ["jane.doe@example.com, 07700 900123: 12 orders", "Bob Smith, 07700 900456: no orders", "Amy Lee, 07700 900789: 30 orders"].map((t) => `<span>${t}</span>`)),
+    plain("Two spans", ["<span>jane.doe@example.com 12</span><span>07700 900123 5</span>", "<span>a 13</span><span>b 6</span>", "<span>c 14</span><span>d 7</span>"]),
+    tableOf("Headed", ["jane.doe@example.com", "07700 900123"], [["1", "2"], ["3", "4"], ["5", "6"]]),
+    plain("Spent", ["jane.doe@example.com 07700 900123 <span>$12.00</span> refund $3.00", "<span>$14.00</span>", "<span>$16.00</span>"]),
+  ].join("");
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-seq-person-"));
+  const live = path.join(dir, "live");
+  const ids = ["A1", "A2", "A3", "A4", "A5"];
+  const { value, result, dir: scenarioDir } = await withPage(
+    page,
+    ids.map((id) => sequence(id, "numbers_ascending")),
+    async (run, session) => ({
+      credentialed: session.credentialed === true,
+      outputs: [
+        await check(run, "A1", { by: "text", value: "orders", all: true, within: inList("Customers") }),
+        await check(run, "A2", { by: "matching", value: "\\d$", all: true, within: inList("Two spans") }),
+        await check(run, "A3", { by: "cell", value: "Orders", all: true, within: inTable("Headed") }),
+        await check(run, "A4", { by: "text", value: "orders", pattern: "(\\d+) items", all: true, within: inList("Customers") }),
+        await check(run, "A5", { by: "matching", value: PRICE, all: true, within: inList("Spent") }),
+      ].map((r) => r.output),
+    }),
+    undefined,
+    {
+      scenario: { fixtures: { admin: "admin" } },
+      manifest: { accounts: { admin: { description: "An admin", username: "admin", password: "s3cret-pass-1" } } },
+      live: { log: new LiveLog(live), attempt: "first" },
+    },
+  );
+  assert.ok(value.credentialed, "the session holds a credential");
+  const [numbers, spans, headed, fits, second] = value.outputs as [string, string, string, string, string];
+  assert.match(numbers, /A1 was not compared: value 1 of 3 states 3 numbers\./);
+  assert.match(spans, /Not read: item 1 of role list "Two spans" holds 2 elements whose text the target matches\./);
+  assert.match(headed, /Not read: in role table "Headed", none of the table's 2 columns are headed as by="cell" names/);
+  assert.match(fits, /Not read: the pattern \(\\d\+\) items fits nowhere in item 1 of role list "Customers"\./);
+  assert.match(second, /Not read: item 1 of role list "Spent" shows a second amount of the kind read beside the value read/);
+  const events = readFileSync(path.join(live, "events.jsonl"), "utf8");
+  const written = readFileSync(path.join(scenarioDir, "result.json"), "utf8");
+  for (const shown of [...value.outputs, events, written, result.reason]) {
+    for (const part of [...PERSON, "07700", "900123", "$3.00", "$12.00"]) assert.ok(!shown.includes(part), `${part} is not quoted: ${shown.slice(0, 200)}`);
+  }
+});
+
+test("a sequence assertion is read from one list: once its reading is refused, no other list is read for it", async () => {
+  const cardOf = (price: string, extra = "") => `<li><h3>Item</h3><p>${price}</p>${extra}</li>`;
+  const page = `<h2>Results</h2><ul aria-label="Results">${cardOf("$30.00", "<p>or 4 payments of $7.50</p>")}${cardOf("$12.00", "<p>or 4 payments of $3.00</p>")}${cardOf("$18.00", "<p>or 4 payments of $4.50</p>")}</ul>
+  <h2>Top picks</h2><ul aria-label="Top picks">${cardOf("$5.00")}${cardOf("$9.00")}${cardOf("$14.00")}</ul>`;
+  const { value, result } = await withPage(page, ["A1", "A2", "A3"].map((id) => sequence(id, "numbers_ascending")), async (run) => ({
+    results: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Results") }),
+    swapped: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Top picks") }),
+    // A call in a form the tool does not take, or a list the page does not have, reads nothing: the call may be made again.
+    noWithin: await check(run, "A2", { by: "matching", value: PRICE, all: true }),
+    afterForm: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: inList("Top picks") }),
+    missing: await check(run, "A3", { by: "matching", value: PRICE, all: true, within: inList("Bestsellers") }),
+    afterMissing: await check(run, "A3", { by: "matching", value: PRICE, all: true, within: inList("Top picks") }),
+  }));
+  assert.match(value.results.output, /Not read: item 1 of role list "Results" shows a second amount of the kind read/);
+  assert.match(value.swapped.output, /Assertion A1 was refused at step 1: a sequence is read once, from the list the check was first pointed at, and a refusal of that reading is final\. The assertion is not compared again in this scenario, by any target/);
+  assert.match(value.noWithin.output, /give "within"/);
+  assert.match(value.afterForm.output, /Recorded A2: expected ascending, actual 5, 9, 14 -> match/);
+  assert.match(value.missing.output, /found 0/);
+  assert.match(value.afterMissing.output, /Recorded A3: expected ascending, actual 5, 9, 14 -> match/);
+  assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A2", "A3"]);
+  assert.deepEqual(
+    result.steps.map((s) => s.failure ?? "ok"),
+    ["refused", "refused", "form", "ok", "not-found", "ok"],
+  );
+  assert.equal(result.verdict, "unverified", "A1 has no result, so the scenario does not pass");
+});
+
+/** A list sorted by a control: the page waits 400 ms after the choice, asks for the sorted list, and draws it. */
+const SORTABLE = `<label for="sort">Sort by</label> <select id="sort"><option>Featured</option><option>Price: low to high</option></select>
+<ul aria-label="Sorted">${[["Lamp", 30], ["Rug", 12], ["Hinge", 18], ["Nail", 5]].map(([n, p]) => `<li><h3>${n}</h3><p>$${p}.00</p></li>`).join("")}</ul>
+<script>
+document.getElementById("sort").addEventListener("change", async () => {
+  await new Promise((r) => setTimeout(r, 400));
+  const items = await (await fetch("/sorted")).json();
+  document.querySelector('[aria-label="Sorted"]').innerHTML = items.map(([n, p]) => "<li><h3>" + n + "</h3><p>$" + p + ".00</p></li>").join("");
+});
+</script>`;
+
+test("a list sorted a moment after the step that sorts it is read once sorted, after a pause and an answer", async () => {
+  const { value, result } = await withPage(SORTABLE, [sequence("A1", "numbers_ascending")], async (run) => {
+    const selected = await run("select", { element: { by: "label", value: "Sort by" }, option: "Price: low to high" });
+    const began = Date.now();
+    const checked = await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Sorted") });
+    return { selected, checked, took: Date.now() - began };
+  });
+  assert.ok(value.selected.ok, value.selected.output);
+  assert.match(value.checked.output, /Recorded A1: expected ascending, actual 5, 12, 18, 30 -> match/);
+  assert.ok(value.took >= 1_500, "the list is read only once it has stayed the same for a while");
+  assert.equal(result.verdict, "passed");
+});
+
+test("a list is not read where the step before the reading did not complete", async () => {
+  const { value, result } = await withPage(SORTABLE, ["A1", "A2"].map((id) => sequence(id, "numbers_ascending")), async (run) => ({
+    failed: await run("select", { element: { by: "label", value: "Sort by" }, option: "Price: high to low" }),
+    afterFailed: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Sorted") }),
+    selected: await run("select", { element: { by: "label", value: "Sort by" }, option: "Price: low to high" }),
+    afterSelected: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: inList("Sorted") }),
+  }));
+  assert.equal(value.failed.ok, false);
+  assert.match(value.afterFailed.output, /Not read: the step before the reading did not complete \(step 1, select\), so the list may not show the state the check is about\. Nothing was read\./);
+  assert.match(value.afterSelected.output, /Recorded A2: expected ascending, actual 5, 12, 18, 30 -> match/);
+  assert.deepEqual(result.assertionResults.map((r) => r.assertionId), ["A2"], "nothing was recorded for A1, and so nothing failed");
+  assert.equal(result.verdict, "unverified");
+});
+
+test("a regular expression of the executor's runs with a time limit and a length limit, so it cannot hang the run", async () => {
+  const long = `$${"1".repeat(32)}x`;
+  const { value, result } = await withPage(plain("Codes", [long, long, long]), ["A1", "A2", "A3"].map((id) => sequence(id, "numbers_ascending")), async (run) => {
+    const began = Date.now();
+    const slow = await check(run, "A1", { by: "matching", value: "^(\\$?\\d+)+$", all: true, within: inList("Codes") });
+    const slowPattern = await check(run, "A2", { by: "matching", value: "x$", pattern: "^(\\$?\\d+)+$", all: true, within: inList("Codes") });
+    const took = Date.now() - began;
+    const tooLong = await check(run, "A3", { by: "matching", value: `^${"a?".repeat(100)}$`, all: true, within: inList("Codes") });
+    return { slow, slowPattern, took, tooLong };
+  });
+  assert.match(value.slow.output, /A regular expression of this target took longer than 1 second to run over the items' text and was stopped\. Write a simpler one/);
+  assert.match(value.slowPattern.output, /took longer than 1 second to run over the items' text and was stopped/);
+  assert.ok(value.took < 20_000, `both were stopped (${value.took} ms)`);
+  assert.match(value.tooLong.output, /by=matching needs a regular expression of at most 200 characters in value/);
+  assert.deepEqual(result.steps.map((s) => s.failure ?? "ok"), ["form", "form", "form"]);
+  assert.deepEqual(result.assertionResults, []);
+});
+
+test("the shown mark comes off the files of replays and escalated runs the run does not hold", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-seq-replays-"));
+  const step: Step = { tool: "fill", input: { element: { by: "label", value: "Search" }, text: "Brass hinge" }, ok: true, summary: "Filled", shown: true };
+  const dirs = [path.join(dir, "confirmations", "S1"), path.join(dir, "escalations", "S1"), path.join(dir, "escalations", "S1-repeat")];
+  for (const d of dirs) {
+    mkdirSync(d, { recursive: true });
+    writeFileSync(path.join(d, "result.json"), JSON.stringify({ scenarioId: "S1", steps: [step] }));
+  }
+  const held = { steps: [{ ...step }] };
+  await forgetShownInRun([held], [path.join(dir, "scenarios", "S1")], ["Brass hinge"], [...dirs, path.join(dir, "confirmations", "S2")]);
+  assert.equal(held.steps[0]!.shown, undefined);
+  for (const d of dirs) {
+    const written = JSON.parse(readFileSync(path.join(d, "result.json"), "utf8")) as { steps: Step[] };
+    assert.equal(written.steps[0]!.shown, undefined, `${d} shows it no more`);
+  }
+});
+
+test("a direction counts only where the approved text requires it, about the values the check reads", () => {
+  const cases: { quote: string; kind: "numbers_ascending" | "numbers_descending"; description: string; fault?: RegExp }[] = [
+    { quote: "Current behaviour: search results are shown lowest price first.", kind: "numbers_ascending", description: "prices in search results run lowest first", fault: /behaves now or behaved before/ },
+    { quote: "Actual result: the list shows the cheapest first. Expected result: newest first.", kind: "numbers_ascending", description: "prices run cheapest first", fault: /behaves now or behaved before/ },
+    { quote: "At the moment the catalogue lists the lowest price first.", kind: "numbers_ascending", description: "prices run lowest first", fault: /behaves now or behaved before/ },
+    { quote: "The list used to show the lowest price first.", kind: "numbers_ascending", description: "prices run lowest first", fault: /behaves now or behaved before/ },
+    { quote: "Search results sorted by price show the cheapest first; the reviews tab shows the highest rated first.", kind: "numbers_descending", description: "prices in search results run highest first", fault: /only about something other than the values the check describes/ },
+    { quote: "Delivery fees start from the lowest band for parcels under 2 kg.", kind: "numbers_ascending", description: "delivery fees in the list run lowest first", fault: /does not state that direction/ },
+    { quote: "Current behaviour:\nResults show the lowest price first.\nExpected: newest first.", kind: "numbers_ascending", description: "prices run lowest first", fault: /behaves now or behaved before/ },
+    { quote: "Sorted by price, the cheapest first, and the reviews with the highest rating first.", kind: "numbers_descending", description: "prices run highest first", fault: /only about something other than the values/ },
+    { quote: "Ratings are listed in ascending order.", kind: "numbers_ascending", description: "prices are in ascending order", fault: /only about something other than the values/ },
+    { quote: "Sort: low to high.", kind: "numbers_ascending", description: "prices run lowest first", fault: /only about something other than the values/ },
+    // What a requirement says, and about the values read, is kept.
+    { quote: "Search results sorted by price show the cheapest first; the reviews tab shows the highest rated first.", kind: "numbers_ascending", description: "prices in search results run lowest first" },
+    { quote: "Currently the results are unsorted.\nExpected: results sorted by price, lowest first.", kind: "numbers_ascending", description: "prices run lowest first" },
+    { quote: "When sorted by price, results run lowest first.", kind: "numbers_ascending", description: "prices run lowest first" },
+    { quote: "The reviews tab shows the highest rated first.", kind: "numbers_descending", description: "ratings run highest first" },
+    { quote: "Prices are shown from the smallest to the largest.", kind: "numbers_ascending", description: "prices run smallest to largest" },
+  ];
+  const sources: SourceRecord[] = [{ id: "T1", kind: "ticket-description", trust: "authoritative", origin: "ticket: description", basis: "test", text: cases.map((c) => c.quote).join("\n"), sha256: "" }];
+  const analysis: AnalysisDraft = { featureSummary: "x", requirements: cases.map((c, i) => requirement(`R${i + 1}`, c.quote)), ambiguities: [], risks: [], supersessions: [], contradictions: [] };
+  const plan: PlanDraft = {
+    scenarios: [
+      {
+        id: "S1", title: "Sorted", basis: "requirement", requirementIds: cases.map((_, i) => `R${i + 1}`), riskIds: [], intent: "x", setup: "", fixtures: [], observations: [], status: "runnable", blockedReason: "", ambiguityIds: [],
+        assertions: cases.map((c, i) => drafted(`A${i + 1}`, c.kind, `R${i + 1}`, { description: c.description })),
+      },
+    ],
+  };
+  for (const options of [{}, { quoted: true }]) {
+    const validated = validatePlan(plan, attribute(analysis, sources).analysis, Manifest.parse({ baseUrl: "http://localhost:1" }), 4, options);
+    const kept = validated.plan.scenarios[0]!.scenario.assertions.map((a) => a.id);
+    assert.deepEqual(kept, cases.flatMap((c, i) => (c.fault ? [] : [`A${i + 1}`])), JSON.stringify(options));
+    for (const [i, c] of cases.entries()) {
+      if (!c.fault) continue;
+      const problem = validated.problems.find((p) => p.includes(`A${i + 1} checks that values run`)) ?? "";
+      assert.match(problem, c.fault, `A${i + 1}: ${c.quote}`);
+      assert.ok(validated.plan.clarifications.some((q) => q.question.startsWith(`Which way should the values run: ${c.description}?`)), `A${i + 1} is asked about`);
+    }
+  }
 });

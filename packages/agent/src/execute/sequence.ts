@@ -13,6 +13,9 @@
  *    just before it, or none;
  *  - "1,234" alone, which may be one thousand two hundred and thirty-four or one point two three four, unless another
  *    value of the same list, or the language the page declares, shows which mark is the decimal one.
+ *
+ * A refusal says which value, and of what kind its trouble is, and never quotes what the page shows: a list may be
+ * of people, and a message goes to the run's logs, its results and the model.
  */
 
 /** Marks that group digits and nothing else: apostrophes and the narrow spaces some locales use. */
@@ -32,7 +35,6 @@ const DASH_OR_BRACKET = /^[-\u2010-\u2015\u2212(\uFF08]$/u;
 /** Dashes and minus signs after an amount. */
 const DASH = /^[-\u2010-\u2015\u2212]$/u;
 
-const clip = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const none = (why: string): Reading => ({ kind: "none", why });
 
 type Mark = "." | ",";
@@ -84,29 +86,29 @@ export function readOne(text: string, at?: Place, own?: Place): Reading {
   let end: number;
   if (at) {
     const written = text.slice(at.start, at.end);
-    if (!WHOLE_NUMBER.test(written)) return none(`gives "${clip(written)}" where the pattern picks the number, which is not one number as written`);
+    if (!WHOLE_NUMBER.test(written)) return none("gives something other than one number as written where the pattern picks the number");
     // The capture must take the whole number: not the "1" of "1,299", nor the "299" of it.
     const before = text[at.start - 1] ?? "";
     const after = text[at.end] ?? "";
     if (DIGIT.test(before) || (MARK.test(before) && DIGIT.test(text[at.start - 2] ?? "")) || DIGIT.test(after) || (MARK.test(after) && DIGIT.test(text[at.end + 1] ?? ""))) {
-      return none(`writes a longer number than the "${clip(written)}" the pattern picks out of it`);
+      return none("writes a longer number than the one the pattern picks out of it");
     }
     start = at.start;
     end = at.end;
   } else {
     const found = [...text.matchAll(NUMBER)];
     if (found.length === 0) return none("states no number");
-    if (found.length > 1) return none(`states ${found.length} numbers (${found.slice(0, 4).map((m) => m[0]).join(", ")})`);
+    if (found.length > 1) return none(`states ${found.length} numbers`);
     start = found[0]!.index;
     end = start + found[0]![0].length;
   }
   const written = text.slice(start, end);
   const against = text[start - 1] ?? "";
   const next = text[end] ?? "";
-  if (LETTER.test(against) || LETTER.test(next)) return none(`writes "${clip(written)}" against letters, which may make it part of a name or change its scale`);
-  if (against === "." || against === "#") return none(`writes "${against}${clip(written)}", which is a decimal part with no whole number or a reference`);
+  if (LETTER.test(against) || LETTER.test(next)) return none("writes its number against letters, which may make it part of a name or change its scale");
+  if (against === "." || against === "#") return none("writes its number directly after a point or a number sign, which makes it a decimal part with no whole number or a reference");
   if (((against === "/" || against === ":") && DIGIT.test(text[start - 2] ?? "")) || ((next === "/" || next === ":") && DIGIT.test(text[end + 1] ?? ""))) {
-    return none(`writes "${clip(written)}" as part of a fraction, a ratio, a time or a date`);
+    return none("writes its number as part of a fraction, a ratio, a time or a date");
   }
   // A sign or a bracket before the number, directly or across a currency sign or a space.
   let from = start;
@@ -117,16 +119,16 @@ export function readOne(text: string, at?: Place, own?: Place): Reading {
   if (MINUS.test(lead) && from === start) {
     const beforeSign = text[from - 2] ?? "";
     if (DIGIT.test(beforeSign)) return none("writes a range or a date");
-    if (LETTER.test(beforeSign)) return none(`writes "${clip(written)}" as part of a name or a reference`);
+    if (LETTER.test(beforeSign)) return none("writes its number as part of a name or a reference");
     sign = -1;
     numberStart = from - 1;
   } else if (DASH_OR_BRACKET.test(lead)) {
-    return none(`has "${lead}" before its amount${from === start ? "" : " across a currency sign or a space"}, which may make it negative or part of a range`);
+    return none(`has a dash, a minus sign or a bracket before its amount${from === start ? "" : " across a currency sign or a space"}, which may make it negative or part of a range`);
   }
   let to = end;
   while (to < text.length && BETWEEN.test(text[to]!)) to += 1;
   const trail = text[to] ?? "";
-  if (DASH.test(trail)) return none(`has "${trail}" after its amount, which may make it negative or part of a range`);
+  if (DASH.test(trail)) return none("has a dash or a minus sign after its amount, which may make it negative or part of a range");
   if (/^(?:cr|dr)\b/i.test(text.slice(to))) return none("marks its amount as a credit or a debit");
 
   // The unit: currency signs just before the number, else the word just before it; and everything after it, with
@@ -158,7 +160,7 @@ function parse(token: string): { kind: "number"; value: number; decimal?: Mark; 
   if (kinds.length === 2) {
     // Both marks: the last separator is the decimal one, and it is there once.
     const last = separators[separators.length - 1]!;
-    if (!isMark(last) || marks.filter((m) => m === last).length !== 1) return { kind: "none", why: `writes "${token}" with marks that do not group digits in one way` };
+    if (!isMark(last) || marks.filter((m) => m === last).length !== 1) return { kind: "none", why: "writes its number with marks that do not group digits in one way" };
     decimal = last;
   } else if (kinds.length === 1) {
     const mark = kinds[0]!;
@@ -167,7 +169,7 @@ function parse(token: string): { kind: "number"; value: number; decimal?: Mark; 
     if (marks.length > 1) {
       decimal = undefined; // a mark used more than once groups digits
     } else if (last !== mark) {
-      return { kind: "none", why: `writes "${token}" with a mark that does not group digits in one way` };
+      return { kind: "none", why: "writes its number with a mark that does not group digits in one way" };
     } else if (after.length !== 3 || separators.length > 1 || !/^[1-9]\d{0,2}$/.test(digits[0]!)) {
       // Not followed by a group of three, other marks already group the digits, or a whole part that no grouping
       // writes (0, a leading 0, or more than three digits): the mark is a decimal one.
@@ -181,10 +183,10 @@ function parse(token: string): { kind: "number"; value: number; decimal?: Mark; 
   // Every group after the first, up to a decimal mark, has three digits; the first has one to three and no leading 0.
   const groups = decimal ? digits.slice(0, -1) : digits;
   if (groups.length > 1 && (!/^[1-9]\d{0,2}$/.test(groups[0]!) || groups.slice(1).some((g) => g.length !== 3))) {
-    return { kind: "none", why: `writes "${token}", which groups digits unevenly` };
+    return { kind: "none", why: "writes its number with digits grouped unevenly" };
   }
   const value = Number(`${groups.join("")}${decimal ? `.${digits[digits.length - 1]}` : ""}`);
-  if (!Number.isFinite(value)) return { kind: "none", why: `writes "${token}", which is not a usable number` };
+  if (!Number.isFinite(value)) return { kind: "none", why: "writes a number too large to use" };
   return { kind: "number", value, ...(decimal ? { decimal } : {}), ...(grouping ? { grouping } : {}) };
 }
 
@@ -213,7 +215,7 @@ export function readNumbers(written: readonly Written[], language?: string): { v
   const texts = written.map((w) => (typeof w === "string" ? w : w.text));
   const readings = written.map((w) => (typeof w === "string" ? readOne(w) : readOne(w.text, w.at, w.own)));
   const none = readings.findIndex((r) => r.kind === "none");
-  if (none >= 0) return { refused: `value ${none + 1} of ${texts.length}, "${clip(texts[none]!)}", ${(readings[none] as { why: string }).why}` };
+  if (none >= 0) return { refused: `value ${none + 1} of ${texts.length} ${(readings[none] as { why: string }).why}` };
   const kinds = readings as Exclude<Reading, { kind: "none" }>[];
   // Of one kind: the same words around every number, or else the same unit next to every one.
   const sameRest = kinds.every((r) => r.rest === kinds[0]!.rest);
@@ -221,7 +223,7 @@ export function readNumbers(written: readonly Written[], language?: string): { v
   if (!sameRest && !sameUnit) {
     const other = kinds.findIndex((r) => r.rest !== kinds[0]!.rest || r.unit !== kinds[0]!.unit);
     return {
-      refused: `value ${other + 1} of ${texts.length}, "${clip(texts[other]!)}", is written with other words or another unit around its number than value 1, "${clip(texts[0]!)}", so the values may not be of one kind (a unit, a scale or a word such as "from" changes what a number means)`,
+      refused: `value ${other + 1} of ${texts.length} is written with other words or another unit around its number than value 1, so the values may not be of one kind (a unit, a scale or a word such as "from" changes what a number means)`,
     };
   }
   // The same unit everywhere, but other words: a word just before the amount such as "from" or "was" still changes it.
@@ -229,8 +231,9 @@ export function readNumbers(written: readonly Written[], language?: string): { v
   const unlike = kinds.findIndex((r) => qualifier(r) !== qualifier(kinds[0]!));
   if (!sameRest && unlike >= 0) {
     const [one, two] = [qualifier(kinds[unlike]!), qualifier(kinds[0]!)];
+    const which = !two ? "a qualifying word just before its amount where value 1 has none" : !one ? "no qualifying word just before its amount where value 1 has one" : "another qualifying word just before its amount than value 1";
     return {
-      refused: `value ${unlike + 1} of ${texts.length}, "${clip(texts[unlike]!)}", has ${one ? `"${one}"` : "no qualifying word"} just before its amount where value 1, "${clip(texts[0]!)}", has ${two ? `"${two}"` : "none"}, which changes what the amount means (a starting price, an earlier price, a limit)`,
+      refused: `value ${unlike + 1} of ${texts.length} has ${which}, which changes what the amount means (a starting price, an earlier price, a limit)`,
     };
   }
   // What the unambiguous values say about the list's decimal mark.
@@ -258,7 +261,7 @@ export function readNumbers(written: readonly Written[], language?: string): { v
       continue;
     }
     return {
-      refused: `value ${i + 1} of ${texts.length}, "${clip(texts[i]!)}", may be ${r.asGrouping} or ${r.asDecimal}, and ${decimals.size === 0 ? "no other value, nor a language the page declares, shows" : "the other values disagree about"} which mark the list uses for decimals`,
+      refused: `value ${i + 1} of ${texts.length} writes one mark that may group its digits or mark its decimals, and ${decimals.size === 0 ? "no other value, nor a language the page declares, shows" : "the other values disagree about"} which mark the list uses for decimals`,
     };
   }
   return { values, ...(settledBy ? { settledBy } : {}) };
@@ -325,15 +328,6 @@ function introOf(text: string, at: Place, numbers: readonly Place[]): string {
   return text.slice(from, at.start);
 }
 
-/** An amount as it is written, with the currency sign beside it: the most a message names of what a page shows. */
-const amountAt = (text: string, at: Place) => {
-  let start = at.start;
-  let end = at.end;
-  if (CURRENCY_BEFORE.test(text.slice(0, start))) start -= /[ \u00A0]$/.test(text.slice(0, start)) ? 2 : 1;
-  if (CURRENCY_AFTER.test(text.slice(end))) end += /^[ \u00A0]/.test(text.slice(end)) ? 2 : 1;
-  return text.slice(start, end);
-};
-
 /**
  * The value of one item, read from what the item shows (`shown`: its text, or for a table its cell's, line by line),
  * once the item is known to state one value of the kind read. `number` is where the number read stands in it.
@@ -353,14 +347,14 @@ export function valueInItem(shown: Shown, number: Place): { written: { text: str
   const value = numbers.find((n) => n.start <= number.start && n.end >= number.end) ?? number;
   const form = formOf(text, number);
   const earlier = EARLIER_AMOUNT.exec(introOf(text, value, numbers));
-  if (earlier) return { refused: `reads an amount its line introduces as an earlier one or a saving ("${earlier[0].toLowerCase()}"), not the amount the item states` };
+  if (earlier) return { refused: "reads an amount its line introduces as an earlier one or a saving, not the amount the item states" };
   for (const other of numbers) {
     if (other === value) continue;
     const kind = formOf(text, other);
     const same = form.currency ? kind.currency : !kind.currency && kind.decimals === form.decimals;
     if (!same || EARLIER_AMOUNT.test(introOf(text, other, numbers))) continue;
     return {
-      refused: `shows a second amount of the kind read, "${clip(amountAt(text, other), 40)}", beside the value read, "${clip(amountAt(text, number), 40)}", and nothing on its line introduces it as an earlier one, so which amount the item states cannot be told`,
+      refused: "shows a second amount of the kind read beside the value read, and nothing on its line introduces it as an earlier one, so which amount the item states cannot be told",
     };
   }
   let start = number.start;

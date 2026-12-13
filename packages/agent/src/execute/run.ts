@@ -15,7 +15,7 @@ import { typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
-import { ALL_TOOLS, forgetShown, noteResponse, suppliedOf, testDataOf, type Session } from "./tools.ts";
+import { ALL_TOOLS, forgetShown, noteResponse, suppliedOf, testDataOf, watchRequests, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
@@ -156,6 +156,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     // The scenario's own words count only when the plan is the engine's own: a recorded plan's are not approved text.
     approvedText: [...(options.untrustedPlan ? [] : [scenario.title, scenario.intent, scenario.setup ?? ""]), ...(options.approvedText ?? [])].filter((text) => text.trim() !== ""),
   };
+  // From the first request on, the page's open requests for data are counted, for a reading of a sequence to wait on.
+  watchRequests(session);
 
   // A redirect that sends the page itself to another origin: the scenario cannot pass. The filter refuses the first
   // such redirect it sees; one the browser follows without asking it (after a first redirect to the application)
@@ -369,15 +371,19 @@ export async function closeSession(
  * Takes the shown mark off every step of a run that entered a value hidden somewhere in the run, in the results held
  * (`forgetShown`) and in each scenario's result.json as written. A scenario's file is written when it ends, before a
  * later scenario may hide one of its values: once the run is over, no file of it shows what its report hides. `dirs`
- * says where each result's files are.
+ * says where each result's files are; `others`, where the files of runs that are not held are, such as the replays
+ * that confirm a failure (a directory without a result.json is passed over).
  */
-export async function forgetShownInRun(results: readonly { steps: Step[] }[], dirs: readonly (string | undefined)[], hidden: readonly string[]): Promise<void> {
+export async function forgetShownInRun(
+  results: readonly { steps: Step[] }[],
+  dirs: readonly (string | undefined)[],
+  hidden: readonly string[],
+  others: readonly string[] = [],
+): Promise<void> {
   if (hidden.length === 0) return;
-  for (const [i, result] of results.entries()) {
-    forgetShown(result.steps, hidden);
-    const dir = dirs[i];
-    if (!dir) continue;
-    const file = path.join(dir, "result.json");
+  for (const result of results) forgetShown(result.steps, hidden);
+  const files = new Set([...dirs, ...others].filter((dir): dir is string => dir !== undefined && dir !== "").map((dir) => path.join(dir, "result.json")));
+  for (const file of files) {
     let written: { steps?: Step[] };
     try {
       written = JSON.parse(await readFile(file, "utf8")) as { steps?: Step[] };
