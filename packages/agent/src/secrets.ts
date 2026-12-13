@@ -7,9 +7,97 @@
  */
 const SECRET_FIELD = /pass(word|phrase)?|secret|token|api[-_]?key|credential/i;
 
+/** How a character other than a letter or a digit can be written when a text is put into an address, a page or JSON. */
+const ENCODED: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  [..."+/=.~_-:;,@!$&'()*"].map((char) => {
+    const code = char.charCodeAt(0);
+    const hex = code.toString(16);
+    return [char, [`%${hex.toUpperCase()}`, `%${hex}`, `&#${code};`, `&#x${hex.toUpperCase()};`, `&#x${hex};`, `\\${char}`]];
+  }),
+);
+
+/**
+ * The forms a value can take when an application repeats it: as given; with each character that is neither a letter
+ * nor a digit written in one of the ways an address, a page or JSON writes it (percent-encoded, as an HTML character
+ * reference, escaped with a backslash), all of them the same way; and as `encodeURIComponent`, a form or query string
+ * (`URLSearchParams`) and JSON with its slashes escaped write it. A value an application wrote in another mixture of
+ * forms is not among them.
+ */
+export function secretForms(value: string): string[] {
+  const forms = new Set([value]);
+  if ([...value].some((char) => ENCODED[char] !== undefined)) {
+    for (let way = 0; way < 6; way += 1) forms.add([...value].map((char) => ENCODED[char]?.[way] ?? char).join(""));
+    forms.add(encodeURIComponent(value));
+    forms.add(new URLSearchParams([["v", value]]).toString().slice(2));
+    forms.add(value.replaceAll("/", "\\/"));
+  }
+  return [...forms].filter((form) => form !== "");
+}
+
+/** The mark the engine ends a text it cut short with. */
+const CUT_MARK = "\u2026";
+/** The fewest characters of a withheld value's start, left by a cut, that are taken out with it. */
+const CUT_LEAST = 4;
+
+/**
+ * Each form in `forms` (longest first) replaced by what is shown for it; and where the engine cut a text short in
+ * the middle of one, the start of it left before the cut mark (at least `CUT_LEAST` characters) replaced too: a cut
+ * made before the text was scrubbed would otherwise leave part of a withheld value.
+ */
+function withoutForms(text: string, forms: readonly (readonly [form: string, shown: string])[]): string {
+  let out = text;
+  for (const [form, shown] of forms) if (out.includes(form)) out = out.split(form).join(shown);
+  if (!out.includes(CUT_MARK)) return out;
+  const parts = out.split(CUT_MARK);
+  for (let at = 0; at < parts.length - 1; at += 1) {
+    const part = parts[at]!;
+    for (const [form, shown] of forms) {
+      let cut = Math.min(form.length - 1, part.length);
+      while (cut >= CUT_LEAST && !part.endsWith(form.slice(0, cut))) cut -= 1;
+      if (cut >= CUT_LEAST) {
+        parts[at] = `${part.slice(0, part.length - cut)}${shown}`;
+        break;
+      }
+    }
+  }
+  return parts.join(CUT_MARK);
+}
+
+/** Replaces each of `values`, in each of its forms (`secretForms`), with `[withheld]`. Longest first. */
+export function withheldScrubber(values: readonly string[], placeholder: (index: number) => string = () => "[withheld]"): (text: string) => string {
+  const forms = values.flatMap((value, index) => (value === "" ? [] : secretForms(value).map((form) => [form, placeholder(index)] as const)));
+  forms.sort((a, b) => b[0].length - a[0].length);
+  return (text) => withoutForms(text, forms);
+}
+
+/**
+ * A copy of a JSON-like value with `scrub` applied to every string in it, keys included, and to every number written
+ * out. A walk over the values, not a replacement in the JSON text, so a value that looks like a number or a piece of
+ * JSON cannot break the text.
+ */
+export function scrubStrings<T>(value: T, scrub: (text: string) => string): T {
+  if (typeof value === "string") return scrub(value) as T;
+  // A value of digits alone can be repeated as a number: such a number is given back as the scrubbed text.
+  if (typeof value === "number" || typeof value === "bigint") {
+    const text = String(value);
+    const shown = scrub(text);
+    return (shown === text ? value : shown) as T;
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubStrings(item, scrub)) as T;
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [scrub(key), scrubStrings(item, scrub)])) as T;
+  }
+  return value;
+}
+
 export class SecretVault {
   private byName = new Map<string, string>();
   private public = new Map<string, string>();
+  /**
+   * Values only scrubbed, each in all its forms (`secretForms`): no placeholder of theirs is ever resolved, so nothing
+   * can have one typed into a page.
+   */
+  private withheldForms: [name: string, form: string][] = [];
 
   private register(name: string, value: string): string {
     this.byName.set(name, value);
@@ -51,6 +139,31 @@ export class SecretVault {
     return `{{secret:${name}}}`;
   }
 
+  /**
+   * Registers a value the engine itself holds and never gives the model, such as the secret that lets the run past
+   * its target's deployment protection (`target-access.ts`): every text that is scrubbed has it replaced by
+   * `{{secret:<name>}}`, and that placeholder is never resolved, so the model cannot have it typed or sent anywhere.
+   */
+  withhold(name: string, value: string): void {
+    if (value === "" || this.withheldForms.some(([, form]) => form === value)) return;
+    for (const form of secretForms(value)) this.withheldForms.push([name, form]);
+  }
+
+  /** Whether any value is withheld (`withhold`). */
+  get withholds(): boolean {
+    return this.withheldForms.length > 0;
+  }
+
+  /** Replaces the withheld values alone with their placeholders (`withhold`): for text that holds nothing else of the vault's. */
+  scrubWithheld(text: string): string {
+    return withoutForms(text, this.withheldShown());
+  }
+
+  /** Each withheld form with its placeholder, longest first. */
+  private withheldShown(): [form: string, shown: string][] {
+    return this.withheldForms.map(([name, form]): [string, string] => [form, `{{secret:${name}}}`]).sort((a, b) => b[0].length - a[0].length);
+  }
+
   /** Replaces placeholders with real values, anywhere inside a JSON-like value. */
   resolve<T>(value: T): T {
     if (typeof value === "string") {
@@ -64,20 +177,22 @@ export class SecretVault {
   }
 
   /**
-   * Whether a text is, holds or is part of a value this vault keeps, declared ones included, in any case. Parts are
-   * looked for only from four characters on; shorter texts must be the whole value.
+   * Whether a text is, holds or is part of a value this vault keeps, declared and withheld ones included (a withheld
+   * value in each of its forms), in any case. Parts are looked for only from four characters on; shorter texts must be
+   * the whole value.
    */
   touches(text: string): boolean {
-    return overlaps(text, [...this.byName.values(), ...this.public.values()]);
+    return overlaps(text, [...this.byName.values(), ...this.public.values(), ...this.withheldForms.map(([, form]) => form)]);
   }
 
   /** Replaces real values with their placeholders in text about to leave the process. */
   scrub(text: string): string {
     let out = text;
     // Longest first, so a secret that contains another is replaced whole.
-    const entries = [...this.byName].sort((a, b) => b[1].length - a[1].length);
+    const entries = [...this.byName, ...this.withheldForms].sort((a, b) => b[1].length - a[1].length);
     for (const [name, value] of entries) out = out.split(value).join(`{{secret:${name}}}`);
-    return out;
+    // And the start of a withheld value that a cut left.
+    return this.withheldForms.length === 0 ? out : withoutForms(out, this.withheldShown());
   }
 }
 

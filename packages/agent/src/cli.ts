@@ -5,7 +5,7 @@ import { AUTHORITY_FILE, readProtectedRef, sameAsRevision } from "./protected.ts
 import { Authority, NO_AUTHORITY } from "./sources.ts";
 import { lstat, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { inspect, parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { BridgeDriver } from "./drivers/bridge.ts";
 import { ApiDriver, type Driver } from "./drivers/driver.ts";
@@ -17,6 +17,8 @@ import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadP
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
 import { retestRun, runPipeline } from "./pipeline.ts";
 import { LiveLog } from "./live.ts";
+import { ACCESS_FILE_MOST_BYTES, ACCESS_HEADER_NAMES, accessSecrets, loadTargetAccess, TargetAccessRefused, type TargetAccess } from "./target-access.ts";
+import { withheldScrubber } from "./secrets.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES, MODEL_PRICES } from "./budget.ts";
 import { RecordedDriver } from "./drivers/recorded.ts";
 import { headline } from "./report/readiness.ts";
@@ -42,6 +44,9 @@ import { ZodError } from "zod";
  * the one place the command reads that field for it. The owner's decision of 5 December 2026, for the current milestone.
  */
 const PAID_RUN_NEEDS_JOURNEY_WORDS = (takenAfter: { bindingSha256: string }) => `A paid run of an inventory taken after an approved check's journey is made only with that check given with --journey <file>: the approved check the inventory records, the SHA-256 of whose binding is ${takenAfter.bindingSha256}, which the engine's rules and the runner's must take. Without it the run is refused before any key is read or any request is built. This is a restriction of the current milestone, the initial Option F experiment (the owner's decision of 5 December 2026), not a lasting requirement of autonomous QA.`;
+
+/** Values the command never prints, whatever error carries them: a run's access secret, once it is read. */
+const NEVER_PRINTED: string[] = [];
 
 const USAGE = `Usage:
   releaseproof run --ticket <file|key> (--repo <owner/name> --pr <n> | --pr-file <json>) --manifest <file>
@@ -266,6 +271,27 @@ Options:
   --live <dir>          run: also write what the run does as it does it to <dir>/events.jsonl,
                         one event a line, with a covered picture of the browser after each
                         step in <dir>/frames. For someone watching; the report is the record
+  --target-access <file>   run: headers that let the run past the target's deployment
+                        protection, so that a protected preview is tested with its protection
+                        left on. A JSON file:
+                          {"origin": "<the run's target origin>",
+                           "headers": {"x-vercel-protection-bypass": "<secret>",
+                                       "x-vercel-set-bypass-cookie": "true"}}
+                        A regular file, not a link, of at most ${ACCESS_FILE_MOST_BYTES} bytes, mode 0600 or
+                        narrower. Nothing but "origin" and "headers". "origin" is exactly the
+                        origin of the run's target (after --base-url), and https (http only to
+                        this machine). Only the header names ${ACCESS_HEADER_NAMES.join(" and ")},
+                        in lower case and both together. The bypass value is 16 to 256
+                        letters, digits or . _ ~ + / = -, starting with a letter or a digit;
+                        the cookie value is "true". The
+                        headers go only to that exact origin, on the requests the engine sends
+                        itself, with no redirect followed; the page's own reads pass on the
+                        cookie. The secret is kept out of everything the run writes or shows.
+                        A file that breaks a rule is refused with exit status 2, after the
+                        manifest is read and before anything else is: the message names rules,
+                        never anything the file holds. Refused with any other command, and
+                        while DEBUG would turn on Playwright's own log (it prints the headers
+                        of every request)
   --steps <file>        replay: a step array, or a result.json containing steps
   --confirm             run-scenario: replay a failure once without the model
 
@@ -409,9 +435,22 @@ async function main(): Promise<number> {
       "inventory-after": { type: "string" },
       "inventory-paths": { type: "string" },
       "inventory-out": { type: "string" },
+      "target-access": { type: "string" },
     },
   });
   const [command, scenarioFile] = positionals;
+  // Taken by run alone, and refused before any command starts: nothing else is to go on without the access it was given.
+  if (values["target-access"] !== undefined) {
+    if (command !== "run") {
+      console.error("--target-access is taken by run alone.");
+      return 2;
+    }
+    // Playwright's own log, which DEBUG turns on ("pw:api", "pw:*", "*"), prints the headers of every request it sends.
+    if (/pw|\*/i.test(process.env.DEBUG ?? "")) {
+      console.error("--target-access is refused while DEBUG turns on Playwright's own log, which prints the headers of every request: unset DEBUG, or leave pw and * out of it.");
+      return 2;
+    }
+  }
 
   // A remote run. It takes no model driver, so nothing here can call a model:
   // decisions come from a recording, checked like any model's answer.
@@ -1068,6 +1107,18 @@ async function main(): Promise<number> {
       console.error(`--questions must be "ask" or "assume", not "${values.questions}"`);
       return 2;
     }
+    // Refused here, before anything is read or run. The message names fields and rules, never a value.
+    let access: TargetAccess | undefined;
+    if (values["target-access"] !== undefined) {
+      try {
+        access = await loadTargetAccess(values["target-access"], manifest.baseUrl);
+        for (const [, value] of accessSecrets(access)) NEVER_PRINTED.push(value);
+      } catch (error) {
+        if (!(error instanceof TargetAccessRefused)) throw error;
+        console.error(error.message);
+        return 2;
+      }
+    }
     const loaded = await loadTicketWithProvenance(values.ticket);
     const ticket = loaded.ticket;
     const pullRequest = values["pr-file"]
@@ -1098,6 +1149,7 @@ async function main(): Promise<number> {
         escalation: process.env.RELEASEPROOF_ESCALATION !== "off",
         questions: values.questions,
         ...(values.live ? { live: new LiveLog(values.live) } : {}),
+        ...(access ? { app: { access } } : {}),
       });
       const { documented, covered, assessment } = coverage(report);
       const count = (v: string) => report.results.filter((r) => r.verdict === v).length;
@@ -1182,7 +1234,11 @@ async function main(): Promise<number> {
 main().then(
   (code) => process.exit(code),
   (error) => {
-    console.error(error instanceof Anthropic.APIError ? `API error ${error.status}: ${error.message}` : error);
+    const shown = error instanceof Anthropic.APIError ? `API error ${error.status}: ${error.message}` : error;
+    // An error from a request the engine sent can carry the request's headers in its text: a run's access secret is
+    // never printed.
+    if (NEVER_PRINTED.length === 0) console.error(shown);
+    else console.error(withheldScrubber(NEVER_PRINTED)(typeof shown === "string" ? shown : inspect(shown)));
     process.exit(2);
   },
 );

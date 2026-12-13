@@ -4,8 +4,9 @@ import { errors as browserErrors, type BrowserContext, type Locator, type Page, 
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
-import { BlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
+import { ExecutorBlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
 import { overlaps, type SecretVault } from "../secrets.ts";
+import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
@@ -115,6 +116,10 @@ export type Session = {
    */
   sentAway?: string;
   vault: SecretVault;
+  /** Headers that let the run past the target's deployment protection: see `target-access.ts`. */
+  access?: TargetAccess;
+  /** Whether a browser trace is being recorded, to be written as trace.zip when the session closes. */
+  traced?: boolean;
   /**
    * Which state-changing requests may leave the browser: all of them, none,
    * or only those matching patterns such as "POST /sign-in" ("*" ends a prefix).
@@ -282,7 +287,7 @@ const schemas = {
   finish: z.object({
     outcome: z.enum(["completed", "blocked"]),
     reason: z.string(),
-    cause: BlockedCause.optional().describe(
+    cause: ExecutorBlockedCause.optional().describe(
       'With outcome "blocked": what stopped you. "application-error": the application answered a valid action with an error. "cannot-operate": you could not find or operate a control. "missing-capability": your tools cannot do what the step needs. "test-data": data the scenario needs is not there.',
     ),
     error: PageTarget.optional().describe('With cause "application-error", when the error is shown on the page: the element that shows the error text. It is read and kept as evidence.'),
@@ -1726,10 +1731,12 @@ function noteStep(session: Session, tool: string, input: unknown): void {
 }
 
 /**
- * A copy of a record with every text in it scrubbed of secrets, one text at a time. Scrubbing the record written as
- * JSON could break it apart where a secret holds a quote or a backslash, or reach into the JSON's own syntax.
+ * A copy of a record with every text in it scrubbed of secrets, one text at a time, the run's withheld values (its
+ * access secret, the bypass cookie) among them. Scrubbing the record written as JSON could break it apart where a
+ * secret holds a quote or a backslash, or reach into the JSON's own syntax: a backslash the page wrote, then a value
+ * whose first form starts with one, would leave an escape JSON does not have, and the comparison would be lost with it.
  */
-function scrubbed<T>(vault: SecretVault, value: T): T {
+export function scrubbed<T>(vault: SecretVault, value: T): T {
   if (typeof value === "string") return vault.scrub(value) as T;
   // A number stays a number: a check that reads a secret as one records nothing (`isSecretNumber`).
   if (Array.isArray(value)) return value.map((item) => scrubbed(vault, item)) as T;
@@ -2184,9 +2191,8 @@ const handlers: Handlers = {
     if (url.origin !== new URL(s.baseUrl).origin) throw new Error("path must stay on the application.");
     // Redirects are reported, not followed: the application must not be able
     // to send this request anywhere else.
-    const response = await s.context.request.fetch(url.toString(), {
+    const response = await engineFetch(s.context.request, url.toString(), s.access, {
       method,
-      maxRedirects: 0,
       data: body === undefined ? undefined : (body as object),
     });
     const text = await response.text();
@@ -2811,7 +2817,7 @@ async function reportLive(
       ...(failure === undefined ? {} : { failure }),
       ...(shown && entered !== undefined ? { shown: true as const, value: scrub(entered) } : {}),
       ...(typeof words === "string" && words.trim() !== "" ? { rationale: scrub(words) } : {}),
-      ...(where === undefined ? {} : { path: where }),
+      ...(where === undefined ? {} : { path: scrub(where) }),
       ...(frame === undefined ? {} : { frame }),
     });
     for (const result of session.assertionResults.slice(compared)) {
