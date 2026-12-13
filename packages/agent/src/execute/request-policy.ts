@@ -67,6 +67,12 @@ export type FilterNotices = {
    * stopped there: the browser was never given the redirect. `to` is the address it named.
    */
   redirectRefused?: (request: Request, to: string) => void;
+  /**
+   * The filter refused a request: the policy does not allow it ("policy"), its answer redirected it to an address the
+   * policy refuses ("redirect"), or it was carried on through too many redirects ("redirects"). Told after
+   * `redirectRefused`, for every refusal.
+   */
+  refused?: (request: Request, why: "policy" | "redirect" | "redirects") => void;
 };
 
 /** How many redirects that carry a write on with its body (307, 308) are followed before the write is stopped. */
@@ -104,7 +110,10 @@ export function networkFilter(policy: () => RequestPolicy, notices: FilterNotice
     const request = route.request();
     const seen: BrowserRequest = { url: request.url(), method: request.method(), resourceType: request.resourceType(), isNavigation: request.isNavigationRequest() };
     const current = policy();
-    if (!browserRequestAllowed(current, seen)) return route.abort();
+    if (!browserRequestAllowed(current, seen)) {
+      notices.refused?.(request, "policy");
+      return route.abort();
+    }
     if (!seen.isNavigation && READS.has(seen.method.toUpperCase())) return route.continue();
     return answerHere(route, current, seen, notices);
   };
@@ -121,10 +130,14 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
       if (next === undefined) break;
       if (!browserRequestAllowed(policy, next)) {
         notices.redirectRefused?.(route.request(), next.url);
+        notices.refused?.(route.request(), "redirect");
         return await route.abort();
       }
       if (READS.has(next.method)) break;
-      if (carried >= MOST_CARRIED) return await route.abort();
+      if (carried >= MOST_CARRIED) {
+        notices.refused?.(route.request(), "redirects");
+        return await route.abort();
+      }
       // The method and the body stay those of the request the browser made.
       response = await route.fetch({ url: next.url, maxRedirects: 0 });
       at = next;

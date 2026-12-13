@@ -68,12 +68,17 @@ export function renderRunReport(run: RunReport): string {
   lines.push("");
 
   const created = run.safeguards?.created;
-  if (created && created.accounts.length + created.submissions.length > 0) {
+  if (created && created.accounts.length + created.submissions.length + created.writes.length > 0) {
     lines.push("## What the run created on the website", "", "| Scenario | Attempt | Step | What | Where |", "|---|---|---|---|---|");
     for (const a of created.accounts) lines.push(`| ${cell(a.scenario)} | ${a.attempt} | ${a.step} | Test account ${cell(a.address)} | |`);
     for (const s of created.submissions) {
       const sent = s.requests.map((r) => `${r.method} ${r.path ?? "(another address)"}${r.status === undefined ? "" : ` ${r.status}`}`).join(", ");
       lines.push(`| ${cell(s.scenario)} | ${s.attempt} | ${s.step} | Submission by ${s.tool}: ${cell(sent || "nothing sent")} | ${cell(s.page ?? "")} |`);
+    }
+    // Writes an action of the run made the page send that were not a form's submission: recorded, not counted.
+    for (const w of created.writes) {
+      const sent = `${w.method} ${w.path ?? "(another address)"}${w.status === undefined ? "" : ` ${w.status}`}`;
+      lines.push(`| ${cell(w.scenario)} | ${w.attempt} | ${w.step} | Other write after ${w.tool} (not a submission): ${cell(sent)} | |`);
     }
     lines.push("");
   }

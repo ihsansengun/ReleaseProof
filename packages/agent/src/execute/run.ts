@@ -184,7 +184,9 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // their answer is checked before the browser follows it (`networkFilter`).
   const thirdPartyAssets = options.thirdPartyAssets === true;
   const policy = () => ({ origin, writes: session.writes, thirdPartyAssets });
-  await context.route("**/*", networkFilter(policy, { redirectRefused: pageSentAway }));
+  // A request it refuses is also told to the run's safeguards, for a run that has them (below): what the page shows
+  // without it is not what the application shows, and the scenario cannot be tested (`SessionGuard.refusedOnTheWay`).
+  await context.route("**/*", networkFilter(policy, { redirectRefused: pageSentAway, refused: (request, why) => session.guard?.refusedOnTheWay(request, why) }));
 
   // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only
   // where every write may go: with writes "all", to the application's own host when the page is confined, and

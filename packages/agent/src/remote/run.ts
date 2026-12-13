@@ -66,6 +66,7 @@ import path from "node:path";
 import { z } from "zod";
 import { attribute } from "../analyse.ts";
 import { manifestPolicy, runScenario } from "../execute/run.ts";
+import { scopeOf } from "../execute/safeguards.ts";
 import { AnalysisDraft, Manifest, PlanDraft, Step, type Analysis, type Plan, type ScenarioResult } from "../schema.ts";
 import type { SourceRecord } from "../sources.ts";
 import { validatePlan } from "../validate.ts";
@@ -309,6 +310,18 @@ const notExecuted = (scenario: Plan["scenarios"][number]["scenario"], baseUrl: s
 });
 
 /**
+ * Why a target manifest is refused for a remote run, if it is: it has a scope (`scopeOf`), stated or following from its
+ * settings (writes "none" is "read_only"), and a remote run does not hold a run to the safeguards a scope asks for.
+ * The engine cannot tell on its own that a manifest is a URL-first run's: the dashboard always states a scope for one.
+ */
+export function scopeRefusal(manifest: Pick<Manifest, "scope" | "writes" | "testAccounts">): string | undefined {
+  const scope = scopeOf(manifest);
+  if (scope === undefined) return undefined;
+  const how = manifest.scope === undefined ? `has the scope "${scope}" (its writes are "none")` : `states the scope "${scope}"`;
+  return `the target manifest ${how}, and a remote run does not hold a run to the safeguards a scope asks for: it is refused rather than run without them`;
+}
+
+/**
  * Runs a startable remote run from a recording and writes `remote-run.json`,
  * `result.json` and one directory per scenario into `outDir`. Calls no model.
  * Told to sign its result, it writes `run-key.pub` first and `envelope.json`
@@ -350,11 +363,11 @@ export async function runRemote(options: RemoteRunOptions, forTestsOnly?: Remote
   const started = now();
   const { request, snapshots } = options.run;
   const baseUrl = new URL(request.target.baseUrl).href;
-  // A remote run is not held to the safeguards a scope asks for (`safeguards.ts`): a target manifest that states one
-  // is refused, rather than run without them.
-  if (options.manifest?.scope !== undefined) {
-    throw new RemoteRequestRefused([`the target manifest states the scope "${options.manifest.scope}", and a remote run does not hold a run to the safeguards a scope asks for: it is refused rather than run without them`]);
-  }
+  // A remote run is not held to the safeguards a scope asks for (`safeguards.ts`): a target manifest that has one,
+  // stated or following from its settings, is refused rather than run without them. As the command refuses it before
+  // the run is claimed.
+  const scoped = options.manifest === undefined ? undefined : scopeRefusal(options.manifest);
+  if (scoped !== undefined) throw new RemoteRequestRefused([scoped]);
   // The run goes where the approved request says, whatever address a manifest carries.
   const manifest = Manifest.parse({ ...(options.manifest ?? {}), baseUrl });
 

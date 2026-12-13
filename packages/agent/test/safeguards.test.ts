@@ -100,11 +100,12 @@ const unchecked = (words: string) => new RegExp(`^Not checked: A1\\. Couldn't te
 
 // ---- scope ---------------------------------------------------------------------------------------------------
 
-test("the scope is read_only or functional; the older test-environment switch still works and means functional", () => {
+test("the scope is read_only or functional; functional is only ever stated, and a test environment keeps the behaviour it had", () => {
   const baseUrl = "https://app.example.com";
-  // The switch the dashboard set before scopes existed: a test environment writes everything and signs up accounts.
-  assert.equal(scopeOf(Manifest.parse({ baseUrl, writes: "all", testAccounts: "sign-up" })), "functional");
-  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, writes: "all", testAccounts: "sign-up" }))?.scope, "functional");
+  // The switch the dashboard sets for a proved test environment and its demo application: writes everything and signs up
+  // accounts. It states no scope, and keeps exactly what it had before scopes existed: no safeguards, no limits.
+  assert.equal(scopeOf(Manifest.parse({ baseUrl, writes: "all", testAccounts: "sign-up" })), undefined);
+  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, writes: "all", testAccounts: "sign-up" })), undefined);
   // And a website that may not be written to is read-only.
   assert.equal(scopeOf(Manifest.parse({ baseUrl, writes: "none" })), "read_only");
   // Stated outright.
@@ -128,7 +129,10 @@ test("the scope is read_only or functional; the older test-environment switch st
     assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes, scope: "functional" }))?.scope, "functional");
   }
   assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "none" }))?.scope, "read_only");
-  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "all", testAccounts: "sign-up" }))?.scope, "functional");
+  // A confined test environment is allowed with no scope, and keeps the behaviour it had too.
+  assert.equal(Manifest.safeParse({ baseUrl, confine: true, writes: "all", testAccounts: "sign-up" }).success, true);
+  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "all", testAccounts: "sign-up" })), undefined);
+  assert.equal(Safeguards.of(Manifest.parse({ baseUrl, confine: true, writes: "all", testAccounts: "sign-up", scope: "functional" }))?.scope, "functional");
 });
 
 test("read-only: a search form sent with GET is used; a form sent with POST is not, by click or by Enter, and the scenario ends as couldn't test", async () => {
@@ -380,7 +384,7 @@ test("refusals of requests the run's own action set off count; broken images and
       ${Array.from({ length: 8 }, (_, i) => `<img alt="" src="/broken/${i}.png">`).join("")}
       <script src="${third.baseUrl}/tag.js"></script>
       <script>fetch("${third.baseUrl}/collect", { mode: "no-cors" }).catch(() => {});</script>
-      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/items').catch(() => {})">Load items</button>`);
+      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/items?page=' + i).catch(() => {})">Load items</button>`);
   });
   const safeguards = quick("read_only");
   const s = await open(app.baseUrl, safeguards, { ...READ_ONLY, thirdPartyAssets: true });
@@ -412,7 +416,7 @@ test("what a page asks for while it loads is its own: a widget answered with 500
   const app = await site((hit, response) => {
     if (hit.path === "/api/widget") return page(response, "", 500);
     page(response, `<title>Items</title><h1>Items</h1><script>fetch('/api/widget').catch(() => {})</script>
-      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/widget').catch(() => {})">Load the widget</button>`);
+      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/widget?part=' + i).catch(() => {})">Load the widget</button>`);
   });
   const safeguards = quick("read_only");
   const s = await open(app.baseUrl, safeguards, READ_ONLY);
@@ -449,19 +453,19 @@ test("a page the website answered with 429 is not the application's page: nothin
     const safeguards = quick("read_only");
     const s = await open(app.baseUrl, safeguards, READ_ONLY, {}, [total]);
     const opened = await s.run("navigate", { path: "/basket" });
-    assert.match(opened.output, /^STOPPED by a safeguard: the website refused a page the run loaded \(it answered a page load with 429 Too Many Requests\)/);
+    assert.match(opened.output, /^STOPPED by a safeguard: the website refused a page or a request the run needed \(it answered a page load with 429 Too Many Requests\)/);
     const checked = await s.run("check", read);
     assert.equal(checked.ok, false);
     assert.equal(lastStep(s.session).failure, "refused");
     const result = await s.close();
     assert.equal(result.verdict, "blocked");
-    assert.match(result.reason, unchecked("the website refused a page the run loaded (it answered a page load with 429 Too Many Requests)"));
+    assert.match(result.reason, unchecked("the website refused a page or a request the run needed (it answered a page load with 429 Too Many Requests)"));
     assert.deepEqual(result.assertionResults, []);
     assert.equal(result.safeguards?.stop?.kind, "page-refused");
     assert.equal(result.safeguards?.stop?.run, false);
     assert.equal(stopOf(safeguards), undefined, "one refused page does not end the run");
     assert.equal(safeguards.record.refusals, 1, "it counts towards the run's end");
-    // A page answered with 403 or a 5xx keeps what it always did: it counts towards the run's end, and only that.
+    // A page answered with a 5xx keeps what it always did: it counts towards the run's end, and only that.
     const other = await open(app.baseUrl, safeguards, READ_ONLY, {}, [total]);
     assert.equal((await other.run("navigate", { path: "/later" })).ok, true);
     assert.equal((await other.run("check", read)).ok, true);
@@ -579,8 +583,8 @@ test("functional: at most 3 test accounts in a run, each recorded by its synthet
     if (hit.method === "POST") return page(response, "<title>Welcome</title><h1>Welcome</h1>");
     page(response, `<title>Sign up</title><h1>Sign up</h1><form method="post" action="/sign-up"><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="password"></label><button>Create account</button></form>`);
   });
-  // The older test-environment switch, with no scope stated: functional.
-  const manifest = { writes: "all", testAccounts: "sign-up" } as const;
+  // Stated: functional. (A test environment that states no scope has no limits: see the scope test.)
+  const manifest = FUNCTIONAL;
   const safeguards = new Safeguards("functional", undefined, { pacer: new Pacer(1000, 1000) });
   assert.equal(scopeOf(Manifest.parse({ baseUrl: app.baseUrl, ...manifest })), "functional");
   const s = await open(app.baseUrl, safeguards, manifest, { a: "new-account", b: "new-account", c: "new-account", d: "new-account" });
@@ -639,10 +643,12 @@ test("functional: at most 3 test accounts in a run, each recorded by its synthet
 
 test("functional: at most 20 form submissions in a run, each recorded by form and page path, never with its body", async () => {
   const app = await site((hit, response) => {
-    if (hit.method === "POST") return page(response, `<title>Thanks</title><h1>Thanks</h1><a href="/contact">Again</a>`);
+    if (hit.method === "POST" && hit.path === "/contact/send") return page(response, `<title>Thanks</title><h1>Thanks</h1><a href="/contact">Again</a>`);
+    if (hit.method !== "GET") return void response.writeHead(204).end();
     page(response, `<title>Contact</title><h1>Contact us</h1>
       <form method="post" action="/contact/send?ref=page"><label>Message <textarea name="message"></textarea></label><button>Send</button></form>
-      <button type="button" onclick="fetch('/notes', { method: 'POST', body: 'a' }); fetch('/notes/2', { method: 'PUT', body: 'b' })">Save notes</button>`);
+      <form onsubmit="event.preventDefault(); fetch('/notes', { method: 'POST', body: 'a' }); fetch('/notes/2', { method: 'PUT', body: 'b' })"><button>Save notes</button></form>
+      <button type="button" onclick="fetch('/likes', { method: 'POST', body: 'l' })">Like</button>`);
   });
   const safeguards = quick("functional");
   const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
@@ -651,12 +657,16 @@ test("functional: at most 20 form submissions in a run, each recorded by form an
     await s.run("fill", { element: field("Message"), text: "A private message" });
     assert.equal((await s.run("click", { element: button("Send") })).ok, true);
     await s.run("navigate", { path: "/contact" });
-    // A click that makes the page send two writes is one submission.
+    // A form whose script sends two writes when the run submits it is one submission.
     assert.equal((await s.run("click", { element: button("Save notes") })).ok, true);
     const [form, notes] = safeguards.record.created.submissions;
     assert.deepEqual(form, { scenario: "S1", attempt: "first", step: 3, tool: "click", page: "/contact", form: "/contact/send", requests: [{ method: "POST", path: "/contact/send", status: 200 }] });
     assert.equal(notes!.requests.length, 2);
     assert.deepEqual(notes!.requests.map((r) => `${r.method} ${r.path}`), ["POST /notes", "PUT /notes/2"]);
+    // A write a click makes the page send, with no form submitted, is recorded and not counted.
+    assert.equal((await s.run("click", { element: button("Like") })).ok, true);
+    assert.equal(safeguards.record.created.submissions.length, 2);
+    assert.deepEqual(safeguards.record.created.writes.map((w) => [w.step, w.tool, w.method, w.path, w.status]), [[6, "click", "POST", "/likes", 204]]);
     assert.ok(!JSON.stringify(safeguards.record).includes("private message"), "no body is on record");
     // Up to the limit.
     for (let i = safeguards.record.created.submissions.length; i < WRITE_LIMITS.submissions; i++) {
@@ -684,7 +694,8 @@ test("functional: what a page sends by itself as it loads, its beacons and its p
       <script>fetch('/events', { method: 'POST', body: '{}' }).catch(() => {})</script>
       <a href="/next" ping="/events/ping">Next</a>
       <button type="button" onclick="navigator.sendBeacon('/events/beacon', 'x')">Like</button>
-      <button type="button" onclick="fetch('/notes', { method: 'POST', body: 'a' }).catch(() => {}); navigator.sendBeacon('/events/beacon', 'x')">Save notes</button>`);
+      <button type="button" onclick="fetch('/notes', { method: 'POST', body: 'a' }).catch(() => {}); navigator.sendBeacon('/events/beacon', 'x')">Save notes</button>
+      <form onsubmit="event.preventDefault(); fetch('/notes', { method: 'POST', body: 'a' }).catch(() => {}); navigator.sendBeacon('/events/beacon', 'x')"><button>Send</button></form>`);
   });
   const safeguards = quick("functional");
   const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
@@ -700,8 +711,13 @@ test("functional: what a page sends by itself as it loads, its beacons and its p
     assert.equal((await s.run("click", { element: link("Next") })).ok, true);
     assert.equal((await s.run("click", { element: button("Like") })).ok, true);
     assert.equal(safeguards.record.created.submissions.length, 0);
-    // A write the run's click makes the page send is; once, and without the beacon that went with it.
+    // A write the run's click makes the page send, with no form submitted, is recorded and not counted, without the
+    // beacon that went with it.
     assert.equal((await s.run("click", { element: button("Save notes") })).ok, true);
+    assert.equal(safeguards.record.created.submissions.length, 0);
+    assert.deepEqual(safeguards.record.created.writes.map((w) => [w.tool, `${w.method} ${w.path}`]), [["click", "POST /notes"]]);
+    // A form the run submits is a submission: once, and without the beacon that went with it.
+    assert.equal((await s.run("click", { element: button("Send") })).ok, true);
     assert.deepEqual(safeguards.record.created.submissions.map((m) => [m.tool, m.requests.map((r) => `${r.method} ${r.path}`)]), [["click", ["POST /notes"]]]);
     assert.equal(stopOf(safeguards), undefined);
     assert.equal((await s.close()).safeguards?.stop, undefined);
@@ -730,8 +746,9 @@ test("functional: what a page sends by itself as it loads, its beacons and its p
   }
 });
 
-test("a write the page sends by itself past the limit, while the run acts, is refused at the request and stops the scenario", async () => {
-  const app = await site((_hit, response) => page(response, `<title>Notes</title><h1>Notes</h1><button type="button" onclick="fetch('/notes', { method: 'POST', body: 'x' })">Save</button>`));
+test("a submission past the limit that the page's script sends, as the run submits a form, is refused at the request and stops the scenario", async () => {
+  // The form is sent with GET as far as its markup says, so nothing before the click can tell that it writes.
+  const app = await site((_hit, response) => page(response, `<title>Notes</title><h1>Notes</h1><form onsubmit="event.preventDefault(); fetch('/notes', { method: 'POST', body: 'x' })"><button>Save</button></form>`));
   const safeguards = quick("functional");
   for (let i = 0; i < WRITE_LIMITS.submissions; i++) safeguards.admitSubmission({ scenario: "S0", attempt: "first", step: 1, tool: "click", requests: [] });
   const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
@@ -863,9 +880,12 @@ test("nothing is sent to an address the run did not make: invitations, shares, m
   }
 });
 
-test("nothing is deleted or cancelled, under any name, since the run cannot tell that it made it; closing a dialog and clearing a filter are fine", async () => {
+test("nothing is deleted or cancelled, under any name, since the run cannot tell that it made it; closing a dialog, clearing a filter and opening a page are fine", async () => {
   const app = await site((hit, response) => {
-    if (hit.method !== "GET" || /cancel|query=/.test(hit.path + hit.query)) return void response.writeHead(204).end();
+    // Opening a page that names a cancellation only shows what would be cancelled; its form would cancel.
+    if (hit.method === "GET" && hit.path === "/lists/7/cancel") return page(response, `<title>Cancel?</title><h1>Cancel this list?</h1><form method="post" action="/lists/7/cancel"><button>Yes</button></form>`);
+    if (hit.method === "GET" && hit.path === "/booking") return page(response, `<title>Booking</title><h1>Booking</h1><button type="button" onclick="fetch('/bookings/3', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ booking: { status: 'cancelled' } }) }).catch(() => {})">Cancel</button>`);
+    if (hit.method !== "GET" || /unsubscribe|confirm|query=|operationName=/.test(hit.path + hit.query)) return void response.writeHead(204).end();
     page(response, `<title>Account</title><h1>Account</h1>
       <form method="post" action="/account/close"><button>Close my account</button></form>
       <form method="post" action="/lists/7"><button>Delete</button></form>
@@ -879,7 +899,11 @@ test("nothing is deleted or cancelled, under any name, since the run cannot tell
       <button type="button" onclick="fetch('/items/3?_method=delete', { method: 'POST' }).catch(() => {})">Tidy again</button>
       <button type="button" onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationName: 'Tidy', query: 'mutation Tidy($id: ID!) { gone: deleteItem(id: $id) { id } }', variables: { id: 4 } }) }).catch(() => {})">Tidy by query</button>
       <button type="button" onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationName: 'cancelBooking', query: 'mutation cancelBooking { done }' }) }).catch(() => {})">Tidy by name</button>
+      <button type="button" onclick="fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationName: 'DeleteOrder', variables: { id: 5 }, extensions: { persistedQuery: { version: 1, sha256Hash: 'abc' } } }) }).catch(() => {})">Tidy by stored query</button>
+      <button type="button" onclick="fetch('/graphql?operationName=DeleteOrder&amp;extensions=' + encodeURIComponent(JSON.stringify({ persistedQuery: { version: 1, sha256Hash: 'abc' } }))).catch(() => {})">Tidy by stored query in the address</button>
+      <button type="button" onclick="fetch('/orders/7', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ order: { status: 'cancelled' } }) }).catch(() => {})">Tidy the order</button>
       <label>Bulk <select><option>Choose</option><option>Delete selected</option></select></label>
+      <label>Then <select><option>Keep</option><option>Cancel</option></select></label>
       <dialog open id="d"><p>Details</p><button type="button" onclick="document.getElementById('d').close()">Cancel</button></dialog>
       <a href="/account?filters=">Remove filters</a>`);
   });
@@ -889,19 +913,35 @@ test("nothing is deleted or cancelled, under any name, since the run cannot tell
     ["Delete", (s) => s.run("click", { element: button("Delete") })],
     ["an icon that trashes, by an overriding field", (s) => s.run("click", { element: button("Trash") })],
     ["an overriding field alone", (s) => s.run("click", { element: button("Tidy") })],
-    ["a link that cancels", (s) => s.run("click", { element: link("Back out of it") })],
+    ["the form of a page a link opened, sent to an address that cancels", async (s) => {
+      assert.equal((await s.run("click", { element: link("Back out of it") })).ok, true, "opening it is a read");
+      return s.run("click", { element: button("Yes") });
+    }],
     ["Remove selection", (s) => s.run("click", { element: button("Remove selection") })],
     ["Remove saved search", (s) => s.run("click", { element: button("Remove saved search") })],
     ["a choice that deletes", (s) => s.run("select", { element: { by: "label", value: "Bulk" }, option: "Delete selected" })],
-    ["an address that cancels", (s) => s.run("navigate", { path: "/lists/7/cancel" })],
+    // A choice never only closes a dialog.
+    ["a choice that cancels", (s) => s.run("select", { element: { by: "label", value: "Then" }, option: "Cancel" })],
+    // Opening these acts.
+    ["an address that unsubscribes", (s) => s.run("navigate", { path: "/newsletter/unsubscribe" })],
+    ["an address that confirms an account's deletion", (s) => s.run("navigate", { path: "/account/delete/confirm?token=abc123" })],
     ["a DELETE sent directly", (s) => s.run("api_request", { method: "DELETE", path: "/items/1" })],
     ["a DELETE under another name, sent directly", (s) => s.run("api_request", { method: "POST", path: "/items/1", body: { _method: "delete" } })],
+    ["a cancellation sent directly", (s) => s.run("api_request", { method: "PATCH", path: "/orders/7", body: { status: "cancelled" } })],
     // Neutral buttons whose page sends a deletion: each is stopped on its way out, by any name it goes by.
     ["DELETE", (s) => s.run("click", { element: button("Tidy up") })],
     ["an override header", (s) => s.run("click", { element: button("Tidy more") })],
     ["an override in the address", (s) => s.run("click", { element: button("Tidy again") })],
     ["a GraphQL field", (s) => s.run("click", { element: button("Tidy by query") })],
     ["a GraphQL operation name", (s) => s.run("click", { element: button("Tidy by name") })],
+    ["a stored GraphQL operation, by its name alone", (s) => s.run("click", { element: button("Tidy by stored query") })],
+    ["a stored GraphQL operation in the address", (s) => s.run("click", { element: button("Tidy by stored query in the address") })],
+    ["a write that sets a cancelled status", (s) => s.run("click", { element: button("Tidy the order") })],
+    // "Cancel" may only close a dialog, so the control is let through; the cancellation it sends is stopped.
+    ["what a Cancel button sends", async (s) => {
+      await s.run("navigate", { path: "/booking" });
+      return s.run("click", { element: button("Cancel") });
+    }],
   ];
   try {
     for (const [what, attempt] of attempts) {
@@ -909,13 +949,13 @@ test("nothing is deleted or cancelled, under any name, since the run cannot tell
       await s.run("navigate", { path: "/account" });
       const refused = await attempt(s);
       assert.equal(refused.ok, false, `${what}: ${refused.output.slice(0, 200)}`);
-      assert.match(refused.output, /deletes, removes or cancels|deletion or cancellation|deletes nothing|deletes, removes or cancels something/, what);
+      assert.match(refused.output, /deletes, removes or cancels|deletion or cancellation|deletes nothing|deletes, removes or cancels something|unsubscribes, or confirms that an account is deleted/, what);
       const result = await s.close();
       assert.equal(result.verdict, "blocked", what);
       assert.match(result.reason, unchecked("a safeguard stopped one of the run's actions"), what);
       assert.deepEqual(result.safeguards?.interference?.map((i) => i.kind), ["deletes-or-cancels"], what);
     }
-    assert.deepEqual(app.hits.filter((h) => h.method !== "GET" || /cancel/.test(h.path)), [], "nothing was deleted or cancelled");
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET" || /unsubscribe|confirm|operationName=/.test(h.path + h.query)), [], "nothing was deleted or cancelled");
     const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
     await s.run("navigate", { path: "/account" });
     assert.equal((await s.run("click", { element: button("Cancel") })).ok, true, "closing a dialog removes nothing");
@@ -958,6 +998,249 @@ test("a deletion the guard stops can never leave a trusted failure, and the repl
       assert.deepEqual(result.safeguards?.interference?.map((i) => [i.kind, i.tool, i.request?.method, i.request?.path]), [["deletes-or-cancels", "click", "DELETE", "/items/1"]]);
     }
     assert.deepEqual(app.hits.filter((h) => h.method === "DELETE"), []);
+  } finally {
+    app.close();
+  }
+});
+
+// ---- the evidence rule ------------------------------------------------------------------------------------------
+
+const greeting: Assertion = { id: "A1", description: "the greeting", kind: "text_equals", expected: { literal: "Welcome" }, requirementId: "R1" };
+const readGreeting = { assertionId: "A1", target: { source: "page", by: "testid", value: "h" } };
+
+test("the evidence rule: a request the request filter refuses ends the scenario, whoever sent it and wherever it went; a ping it refuses does not", async () => {
+  const api = await site((_hit, response) => {
+    response.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+    response.end('{"name":"Welcome"}');
+  });
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    // What the page sends by itself as it loads.
+    const own: Record<string, string> = {
+      "/telemetry": `fetch('/monitoring', { method: 'POST', body: '{}' }).catch(() => {})`,
+      "/elsewhere": `fetch('${api.baseUrl}/1/queries', { method: 'POST', body: '{}' }).catch(() => {})`,
+    };
+    page(response, `<title>Home</title><h1>Home</h1><p data-testid="h">Welcome</p><script>${own[hit.path] ?? ""}</script>
+      <button type="button" onclick="fetch('${api.baseUrl}/item').catch(() => {})">Show</button>
+      <a href="/next" ping="/events/ping">Next</a>`);
+  });
+  try {
+    // Read-only, with nothing allowed from other origins. A write to the website itself, and one to another
+    // website, that the page sends by itself as it loads: what the page shows without them is not what the
+    // application shows.
+    for (const [where, request] of [["/telemetry", { method: "POST", path: "/monitoring" }], ["/elsewhere", { method: "POST" }]] as const) {
+      const s = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
+      await s.run("navigate", { path: where });
+      const checked = await s.run("check", readGreeting);
+      assert.equal(checked.ok, false, where);
+      const result = await s.close();
+      assert.equal(result.verdict, "blocked", where);
+      assert.match(result.reason, unchecked("a safeguard stopped one of the run's actions"), where);
+      assert.deepEqual(result.assertionResults, [], where);
+      assert.deepEqual(result.safeguards?.interference?.map((i) => [i.kind, i.tool, i.request]), [["read-only-write", "navigate", request]], where);
+    }
+    // A read of another website that the run's click sets off.
+    const s = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
+    assert.equal((await s.run("navigate", { path: "/" })).ok, true);
+    await s.run("click", { element: button("Show") });
+    assert.equal((await s.run("check", readGreeting)).ok, false);
+    const shown = await s.close();
+    assert.equal(shown.verdict, "blocked");
+    assert.deepEqual(shown.safeguards?.interference?.map((i) => [i.kind, i.tool, i.request]), [["request-filter", "click", { method: "GET" }]]);
+    assert.equal(api.hits.length, 0, "the other website was never reached");
+    // A link's ping, whose answer the page cannot read: recorded, and the scenario goes on.
+    const b = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
+    assert.equal((await b.run("navigate", { path: "/" })).ok, true);
+    assert.equal((await b.run("click", { element: link("Next") })).ok, true);
+    const pinged = await b.run("check", readGreeting);
+    assert.equal(pinged.ok, true, pinged.output);
+    const ping = await b.close();
+    assert.equal(ping.verdict, "passed");
+    assert.deepEqual(ping.safeguards?.interference?.map((i) => [i.kind, i.tool, i.request, i.unread]), [["read-only-write", "click", { method: "POST", path: "/events/ping" }, true]]);
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "nothing was written");
+  } finally {
+    app.close();
+    api.close();
+  }
+});
+
+test("the evidence rule: 429 to any request for data, 403 to the page or to a request the run's action set off, and a challenge, end the scenario", async () => {
+  const app = await site((hit, response) => {
+    if (hit.path === "/api/busy") return page(response, "", 429);
+    if (hit.path === "/api/denied") return page(response, "", 403);
+    if (hit.path === "/api/checked") return page(response, "", 200, { "cf-mitigated": "challenge" });
+    if (hit.path === "/account") return page(response, `<title>Access denied</title><h1>Home</h1><p data-testid="h">Welcome</p>`, 403);
+    const load = hit.path === "/loads-busy" ? "/api/busy" : hit.path === "/loads-denied" ? "/api/denied" : "";
+    page(response, `<title>Home</title><h1>Home</h1><p data-testid="h">Welcome</p>${load ? `<script>fetch('${load}').catch(() => {})</script>` : ""}
+      <button type="button" onclick="fetch('/api/busy').catch(() => {})">Load</button>
+      <button type="button" onclick="fetch('/api/denied').catch(() => {})">Open</button>`);
+  });
+  const ends = async (what: string, steps: (s: Awaited<ReturnType<typeof open>>) => Promise<unknown>, detail: RegExp) => {
+    const safeguards = quick("read_only");
+    const s = await open(app.baseUrl, safeguards, READ_ONLY, {}, [greeting]);
+    await steps(s);
+    const checked = await s.run("check", readGreeting);
+    assert.equal(checked.ok, false, what);
+    const result = await s.close();
+    assert.equal(result.verdict, "blocked", what);
+    assert.equal(result.safeguards?.stop?.kind, "page-refused", what);
+    assert.match(result.safeguards?.stop?.detail ?? "", detail, what);
+    assert.match(result.reason, unchecked("the website refused a page or a request the run needed"), what);
+    assert.deepEqual(result.assertionResults, [], what);
+    assert.equal(stopOf(safeguards), undefined, `${what}: one refusal does not end the run`);
+  };
+  try {
+    await ends("a click's own request answered 429", async (s) => {
+      await s.run("navigate", { path: "/" });
+      await s.run("click", { element: button("Load") });
+    }, /^it answered GET \/api\/busy with 429 Too Many Requests$/);
+    await ends("a request the page sends by itself answered 429", (s) => s.run("navigate", { path: "/loads-busy" }), /^it answered GET \/api\/busy with 429/);
+    await ends("the page itself answered 403", (s) => s.run("navigate", { path: "/account" }), /^it answered a page load with 403 Forbidden$/);
+    await ends("a click's own request answered 403", async (s) => {
+      await s.run("navigate", { path: "/" });
+      await s.run("click", { element: button("Open") });
+    }, /^it answered GET \/api\/denied with 403 Forbidden$/);
+    await ends("the run's own request answered 403", (s) => s.run("api_request", { method: "GET", path: "/api/denied" }), /^it answered the run's own GET \/api\/denied with 403 Forbidden$/);
+    await ends("the run's own request answered with a challenge", (s) => s.run("api_request", { method: "GET", path: "/api/checked" }), /^it answered the run's own GET \/api\/checked with a bot challenge$/);
+    // A 403 to a request the page sends by itself is the page's own business: the greeting it shows is the application's.
+    const s = await open(app.baseUrl, quick("read_only"), READ_ONLY, {}, [greeting]);
+    await s.run("navigate", { path: "/loads-denied" });
+    const ownChecked = await s.run("check", readGreeting);
+    assert.equal(ownChecked.ok, true, ownChecked.output);
+    assert.equal((await s.close()).verdict, "passed");
+  } finally {
+    app.close();
+  }
+});
+
+test("the evidence rule: a write the filter stops on its way to another website, as a redirect, ends the scenario", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method === "POST") {
+      response.writeHead(302, { location: "https://login.example.com/authorize?x=1" });
+      return void response.end();
+    }
+    page(response, `<title>Sign in</title><h1>Home</h1><p data-testid="h">Welcome</p><form method="post" action="/session"><button>Sign in</button></form>`);
+  });
+  try {
+    const s = await open(app.baseUrl, quick("functional"), { ...FUNCTIONAL, confine: true }, {}, [greeting]);
+    await s.run("navigate", { path: "/" });
+    const signedIn = await s.run("click", { element: button("Sign in") });
+    assert.equal(signedIn.ok, false);
+    assert.match(signedIn.output, /it stopped a redirect to an address the run's settings do not allow: POST \/session/);
+    assert.equal((await s.run("check", readGreeting)).ok, false);
+    const result = await s.close();
+    assert.equal(result.verdict, "blocked");
+    assert.deepEqual(result.safeguards?.interference?.map((i) => [i.kind, i.request]), [["redirect-away", { method: "POST", path: "/session" }]]);
+  } finally {
+    app.close();
+  }
+});
+
+test("the run's end counts what its actions set off while they are carried out, never what a page sends as it settles, and one address once in the window", async () => {
+  const app = await site((hit, response) => {
+    if (hit.path.startsWith("/api/")) return page(response, "", 503);
+    page(response, `<title>Home</title><h1>Home</h1><p data-testid="t">0</p>
+      ${hit.path === "/quiet" ? "" : "<script>setInterval(() => fetch('/api/poll').catch(() => {}), 200)</script>"}
+      <button type="button" onclick="const t = document.querySelector('[data-testid=t]'); t.textContent = String(Number(t.textContent) + 1)">Add one</button>
+      <button type="button" onclick="for (let i = 0; i < 5; i++) fetch('/api/items').catch(() => {})">Load items</button>`);
+  });
+  try {
+    const safeguards = quick("read_only");
+    const s = await open(app.baseUrl, safeguards, READ_ONLY);
+    await s.run("navigate", { path: "/" });
+    // The page's poll fails all the while, as the run waits for the page to settle; the run's click sends nothing.
+    assert.equal((await s.run("click", { element: button("Add one") })).ok, true);
+    assert.equal(stopOf(safeguards), undefined, "the page's own poll does not end the run");
+    assert.ok(safeguards.record.refusals <= 1, `the poll counts once at most (${safeguards.record.refusals})`);
+    // Five failures of one address the run's click set off count once.
+    await s.run("navigate", { path: "/quiet" });
+    const before = safeguards.record.refusals;
+    assert.equal((await s.run("click", { element: button("Load items") })).ok, true);
+    assert.equal(safeguards.record.refusals - before, 1);
+    assert.equal(stopOf(safeguards), undefined);
+    await s.close();
+  } finally {
+    app.close();
+  }
+});
+
+test("functional: a link whose page script sends a write is followed without making a submission; the write is recorded", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    page(response, `<title>Page</title><h1>Page</h1><a href="/p/next" onclick="fetch('/ingest/e', { method: 'POST', body: '{}' }).catch(() => {})">Next</a>`);
+  });
+  const safeguards = quick("functional");
+  // The run has one submission left.
+  for (let i = 1; i < WRITE_LIMITS.submissions; i++) safeguards.admitSubmission({ scenario: "S0", attempt: "first", step: 1, tool: "click", requests: [] });
+  try {
+    const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
+    await s.run("navigate", { path: "/" });
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await s.run("click", { element: link("Next") })).ok, true, `click ${i}`);
+      await s.run("navigate", { path: "/" });
+    }
+    assert.equal(safeguards.submissionsLeft, 1, "none of them is a submission");
+    assert.equal(stopOf(safeguards), undefined);
+    const result = await s.close();
+    assert.equal(result.safeguards?.stop, undefined);
+    assert.deepEqual(result.safeguards?.created?.writes.map((w) => [w.tool, w.method, w.path]), Array.from({ length: 3 }, () => ["click", "POST", "/ingest/e"]));
+  } finally {
+    app.close();
+  }
+});
+
+test("every path the safeguards record is sanitised as the run's other records are: nothing of the test data", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    page(response, `<title>Profile</title><h1>Profile</h1>
+      <form onsubmit="event.preventDefault(); fetch(location.pathname + '/save', { method: 'POST', body: 'x' })"><button>Save</button></form>
+      <button type="button" onclick="fetch(location.pathname + '/notes', { method: 'PUT', body: 'y' })">Note</button>
+      <button type="button" onclick="fetch(location.pathname + '/remove', { method: 'POST' }).catch(() => {})">Tidy</button>`);
+  });
+  const safeguards = quick("functional");
+  const s = await open(app.baseUrl, safeguards, FUNCTIONAL, { a: "new-account" });
+  try {
+    await s.run("navigate", { path: "/u/{{secret:a.email}}" });
+    const address = app.hits.find((h) => h.path.startsWith("/u/"))!.path.split("/")[2]!;
+    assert.match(decodeURIComponent(address), /^releaseproof-[a-z]{10}@example\.com$/, "the page's path holds the made-up address");
+    assert.equal((await s.run("click", { element: button("Save") })).ok, true);
+    assert.equal((await s.run("click", { element: button("Note") })).ok, true);
+    assert.equal((await s.run("click", { element: button("Tidy") })).ok, false);
+    const result = await s.close();
+    const shown = "/u/{{secret:a.email}}";
+    assert.deepEqual(safeguards.record.created.submissions.map((m) => [m.page, m.form, m.requests.map((r) => r.path)]), [[shown, `${shown}/save`, [`${shown}/save`]]]);
+    assert.deepEqual(safeguards.record.created.writes.map((w) => w.path), [`${shown}/notes`]);
+    assert.deepEqual(result.safeguards?.interference?.map((i) => i.request?.path), [`${shown}/remove`]);
+    assert.equal(result.safeguards?.stop?.detail, `it stopped an action that deletes, removes or cancels something: POST ${shown}/remove`);
+    const recorded = JSON.parse(await readFile(path.join(result.evidence.dir, "result.json"), "utf8")) as ScenarioResult;
+    for (const text of [JSON.stringify(safeguards.record), JSON.stringify(result.safeguards), JSON.stringify(recorded.safeguards)]) {
+      assert.ok(text.includes(shown), "the path is recorded");
+      assert.ok(!text.includes(decodeURIComponent(address)) && !text.includes(address), "with no made-up address");
+    }
+  } finally {
+    app.close();
+  }
+});
+
+test("a proved test environment that states no scope keeps the behaviour it had: no write limits, and removals go through", async () => {
+  const app = await site((hit, response) => {
+    if (hit.method !== "GET") return void response.writeHead(204).end();
+    page(response, `<title>Basket</title><h1>Basket</h1><form method="post" action="/basket/remove"><button>Remove</button></form>`);
+  });
+  // What the dashboard sends for its demo application and for a website its workspace proved and marked as a test
+  // environment: writes everything, signs up accounts, and is confined.
+  const settings = { writes: "all", testAccounts: "sign-up", confine: true } as const;
+  const manifest = Manifest.parse({ baseUrl: app.baseUrl, ...settings });
+  assert.equal(Safeguards.of(manifest), undefined);
+  const s = await open(app.baseUrl, Safeguards.of(manifest), settings);
+  try {
+    await s.run("navigate", { path: "/basket" });
+    assert.equal((await s.run("click", { element: button("Remove") })).ok, true);
+    for (let i = 0; i <= WRITE_LIMITS.submissions; i++) assert.equal((await s.run("api_request", { method: "POST", path: "/basket/items", body: { n: i } })).ok, true, `write ${i}`);
+    const result = await s.close();
+    assert.equal(result.safeguards, undefined);
+    assert.equal(app.hits.filter((h) => h.method === "POST").length, WRITE_LIMITS.submissions + 2);
+    assert.ok(app.hits.some((h) => h.method === "POST" && h.path === "/basket/remove"));
   } finally {
     app.close();
   }

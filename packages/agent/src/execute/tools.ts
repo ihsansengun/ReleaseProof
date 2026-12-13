@@ -24,7 +24,11 @@ export type Session = {
    * value belongs to an earlier moment, so no formula may use them any more.
    */
   contested?: Set<string>;
-  apiResponses: Map<string, { status: number; body: unknown }>;
+  /**
+   * The answers to the run's own requests (`api_request`). Their headers are kept in memory only, for the run's
+   * safeguards to see a bot challenge (`SessionGuard`), and never recorded or reported.
+   */
+  apiResponses: Map<string, { status: number; body: unknown; headers?: Record<string, string> }>;
   /**
    * What code noted along the way, for the evidence behind each comparison:
    * whose credentials were last entered, the last step that could change
@@ -623,12 +627,19 @@ async function requireSubject(locator: Locator | undefined, target: Target, subj
 }
 
 /**
+ * When each page last began to settle: the action before it had been carried out by then. What the page sends from
+ * a moment later on is its own, not the action's (`SessionGuard` in `safeguards.ts`).
+ */
+export const settlingSince = new WeakMap<Page, number>();
+
+/**
  * Waits until the page has stopped changing after an action. A click may
  * start a client-side transition that neither the "load" event nor network
  * idleness reports reliably, so after the network goes quiet the URL and the
  * accessibility tree must also read the same twice in a row.
  */
 export async function settle(page: Page): Promise<void> {
+  settlingSince.set(page, Date.now());
   await page.waitForTimeout(150);
   await page.waitForLoadState("networkidle", { timeout: SETTLE_TIMEOUT_MS }).catch(() => {});
   const read = async () => `${page.url()}\n${await page.locator("body").ariaSnapshot().catch(() => "")}`;
@@ -1201,7 +1212,7 @@ const handlers: Handlers = {
       // not JSON; keep the text
     }
     const id = `R${s.apiResponses.size + 1}`;
-    s.apiResponses.set(id, { status: response.status(), body: parsed });
+    s.apiResponses.set(id, { status: response.status(), body: parsed, headers: response.headers() });
     suppliedOf(s).requests[id] = { method, path: `${url.pathname}${url.search}${url.hash}`, status: response.status(), body: body !== undefined };
     if (method !== "GET" && response.status() < 400) suppliedOf(s).writes += 1;
     trailOf(s).requests[id] = { step: s.steps.length + 1, method, path: url.pathname };
