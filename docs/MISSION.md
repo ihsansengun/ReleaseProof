@@ -566,6 +566,36 @@ since. Nobody has proposed any of it, none of it is started, and it is the owner
 Not carried into the list of gates above: the review's shorter list of things that "should" be fixed. Some of it is done in
 the dashboard changes of the table above; it was not gone through item by item for this record.
 
+## Checks of a list's order: observation only (13 December 2026)
+
+A check of a list's order (`numbers_ascending`, `numbers_descending`) reads one number from each item of a list or
+table, in the sequence the page shows them, with every refusal of the reading in place. It records the values as
+read, each with its unit, as an observation. It is never compared: the assertion gets no result, so it makes no
+assertion, scenario or run passed or failed, and a scenario whose only checks are of this kind ends unverified. This is
+the owner's decision of 13 December 2026, in the record below. Verification may be revisited after the competition.
+A scenario left unverified only because its checks of this kind were recorded as observations is not escalated to a
+stronger model, and on a retest its replay is kept rather than run again with the model, since no model could verify
+them either; one left unverified or blocked for any other reason is still escalated, or run again, as before.
+
+An independent review found that reading "each item's value" from arbitrary page markup can misread ordinary pages.
+The known misreadings:
+
+- raised cents drawn other than with `sup`/`sub` or `vertical-align: super`/`sub`, which can be read into the whole
+  number;
+- sponsored or pinned cards built like the list's items, which are read as items;
+- dollar currencies that share "$", which are read as one unit;
+- a unit or a period on another line or in another element than the number, which is not seen;
+- a qualifier ("from", "was") in an element of its own, which is not seen;
+- a language the page declares, which can settle the decimal mark against the number format the page really uses;
+- a discount badge written with a minus sign;
+- a total that is not the exact sum of the items (tax or delivery added), which is read as an item;
+- cards outside the list that `items` collects, which are not read;
+- items scrolled off to the left, which are not read as a person sees them.
+
+The reading also over-refuses: much default storefront markup (an earlier or unit price that no listed word
+introduces, raised cents, a badge on the value's line, items built differently from one another) is refused rather
+than read. A refused reading records nothing and ends unverified, never Failed.
+
 ## The owner's decision record (settled: not to be put to the owner again)
 
 Each entry is settled. It is not to be presented to the owner as open, or as a blocker, unless genuinely new
@@ -575,6 +605,7 @@ on RPAI-32, the paid experiment's issue).
 
 | Date | Question | Decision |
 | --- | --- | --- |
+| 13 Dec 2026 | Checks of a list's order, after an independent review showed that reading "each item's value" from arbitrary page markup can misread ordinary pages | "Proceed with option B — observation only for now. Preserve the ordered collection reading capability and the other useful improvements from #153, including empty-result handling and appropriate redaction. Do not spend another development cycle trying to perfect numerical sequence verification. Record its limitations and revisit it after the competition if necessary." Built in #153: the list is read as before and its values are recorded as an observation, never compared, so they make nothing passed or failed. The known misreadings and over-refusals are listed under "Checks of a list's order: observation only (13 December 2026)" above. |
 | 11 Dec 2026 (evening) | Who runs the infrastructure | "Going forward, I expect you to handle all Supabase configuration, database migrations, GitHub Actions, Fly.io CLI commands and Vercel deployments wherever you have the necessary access. Only involve me when you genuinely need credentials, explicit approval, account access or a product decision. I want to focus on testing ReleaseProof as a customer, evaluating its capabilities and improving the UX, rather than manually executing infrastructure commands." This replaces, for staging, the 6 December rule that an AI agent never starts an apply run of "Promote to staging": the working session now starts staging plans and applies itself and reports what each applied. Production stays untouched, and the other standing rules on spending, credentials and production hold. Staging settings that were typed into the SQL editor are changed through a reviewed workflow (dashboard `docs/STAGING.md`, "Staging settings"). |
 | 11 Dec 2026 (evening) | Website registration and ownership proof | "Mandatory website registration and DNS/file ownership verification must not be prerequisites for ordinary authorised QA testing. We want a URL-first experience like Momentic, with proportionate security and abuse-prevention safeguards behind the scenes." "Record this for the upcoming UX overhaul, but do not interrupt your current development tasks." A direction for the UX overhaul, not yet designed or built: the hosted runner still requires a verified site, and which safeguards replace the proof is a design to put to the owner. |
 | 11 Dec 2026 (evening) | The public test shop | Deployed on Fly.io with planted defects chosen by the owner, registered and verified in the owner's staging workspace. The working session does not learn which defects are planted or where: "The AI must have no advance knowledge of their locations or expected outcomes." The owner asked for external website testing to be enabled on staging so the shop can be tested through the dashboard. |

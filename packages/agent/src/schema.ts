@@ -31,6 +31,14 @@ export const AssertionKind = z.enum([
   "text_contains",
   "present",
   "absent",
+  /**
+   * The numbers shown by the items of one list or table, one from each item, in the sequence the page shows them in, each
+   * no smaller (ascending) or no larger (descending) than the one before. No expected value: the direction is the
+   * expectation, and the requirement must state it. For now the values read are recorded as an observation only, and
+   * the direction they run in is not verified (`SequenceObservation`): such an assertion is never passed or failed.
+   */
+  "numbers_ascending",
+  "numbers_descending",
 ]);
 
 /** One value the executor records at one moment of a scenario, for use in formulas. */
@@ -325,9 +333,11 @@ export type Manifest = z.infer<typeof Manifest>;
  * done. "not-found": the page had no element, or more than one, that fits what the executor named, so nothing was
  * done. "timeout": the browser waited for the page and its time ran out. "browser": the browser could not do it on
  * the page. "refused": the engine declined the step, or found nothing it could record, by one of its own rules.
- * "internal": a fault of the engine itself. None of them is a finding about the application.
+ * "internal": a fault of the engine itself. "not-informative": the comparison would rest on two empty readings (a count
+ * of 0 compared with an expected value made only of counts that read 0), which says nothing about the behaviour under
+ * test, so nothing was recorded. None of them is a finding about the application.
  */
-export const StepFailure = z.enum(["form", "not-found", "timeout", "browser", "refused", "internal"]);
+export const StepFailure = z.enum(["form", "not-found", "timeout", "browser", "refused", "internal", "not-informative"]);
 export type StepFailure = z.infer<typeof StepFailure>;
 
 export const Step = z.object({
@@ -339,8 +349,18 @@ export const Step = z.object({
   rationale: z.string().optional(),
   /** For a step that did not work: what kind of failure it met. */
   failure: StepFailure.optional(),
+  /**
+   * Set by code on a fill or select step that worked, when the value it entered may be shown to people: it came from
+   * no secret or test account, the field is not one for personal details or credentials, and the value does not look
+   * like either. Absent means the value is hidden, which is the default.
+   */
+  shown: z.literal(true).optional(),
 });
 export type Step = z.infer<typeof Step>;
+
+/** One value of a sequence as it was read, and the number taken from it. */
+export const SequenceValue = z.object({ raw: z.string(), value: z.number() });
+export type SequenceValue = z.infer<typeof SequenceValue>;
 
 /**
  * What stands behind one comparison, assembled by code at the moment it was
@@ -380,8 +400,36 @@ export const Evidence = z.object({
   }),
   /** The text as read, before a pattern or a unit conversion. */
   raw: z.string().optional(),
+  /**
+   * For numbers_ascending and numbers_descending: the values read, one from each item, in the sequence the page shows
+   * the items, each as it is written (its number with its unit) and as a number. `read`: how many values were read;
+   * `values` keeps the first SEQUENCE_KEPT of them. An observation only: nothing in it says whether the values run in
+   * either direction.
+   */
+  sequence: z
+    .object({
+      read: z.number(),
+      values: z.array(SequenceValue),
+    })
+    .optional(),
 });
 export type Evidence = z.infer<typeof Evidence>;
+
+/** How many values of a sequence its evidence keeps. */
+export const SEQUENCE_KEPT = 100;
+
+/**
+ * What a check of a list's direction read, recorded as an observation and never compared (owner's decision of 13 December
+ * 2026): reading a value from each item of arbitrary markup can take the wrong one, so the direction is not verified. The
+ * assertion has no result, so it can make no scenario passed or failed. The picture is of the list.
+ */
+export const SequenceObservation = z.object({
+  assertionId: z.string(),
+  evidence: Evidence,
+  screenshot: z.string().optional(),
+  noScreenshot: z.string().optional(),
+});
+export type SequenceObservation = z.infer<typeof SequenceObservation>;
 
 export const AssertionResult = z.object({
   assertionId: z.string(),
@@ -470,6 +518,11 @@ export type ScenarioResult = {
     commitEstablished?: string;
   };
   assertionResults: AssertionResult[];
+  /**
+   * Checks of a list's direction, each recorded as an observation of the values read and not compared: their assertions
+   * are not in `assertionResults`, and the verdict's reason says so.
+   */
+  sequenceObservations?: SequenceObservation[];
   /**
    * Comparisons taken out of the verdict because two attempts, each locating
    * the value its own way, disagreed about them. They stay on record here.

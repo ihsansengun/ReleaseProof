@@ -7,7 +7,7 @@ import { analyse } from "./analyse.ts";
 import type { Budget } from "./budget.ts";
 import { discover } from "./discover.ts";
 import type { Driver } from "./drivers/driver.ts";
-import { manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
+import { approvedTextOf, forgetShownInRun, manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
@@ -63,7 +63,10 @@ export type PipelineOptions = {
  * or by a second comparison of the same requirement through another target,
  * is evidence and stays a failure. A scenario that never started (the
  * application did not come up, the commit could not be established) is not a
- * matter of model ability either.
+ * matter of model ability either, and nor is one left unverified only because
+ * its checks of a list's direction are recorded as observations: no attempt
+ * can verify those. Unverified or blocked for any other reason beside such an
+ * observation, it escalates as before.
  */
 export function needsEscalation(result: ScenarioResult, confirmation: string | undefined, assertions?: Assertion[]): string | undefined {
   if (result.verdict === "failed") {
@@ -77,7 +80,33 @@ export function needsEscalation(result: ScenarioResult, confirmation: string | u
   if (result.verdict === "passed" || result.steps.length === 0) return undefined;
   // Stopped for lack of budget: a stronger model would only spend more.
   if (/budget exhausted|limit (of|would)/i.test(result.reason)) return undefined;
+  // Left without a verdict only by checks of a list's direction, recorded as observations: no run, on any model, verifies those.
+  if (result.verdict === "unverified" && assertions && unverifiedOnlyByObservations(assertions, result)) return undefined;
   return result.verdict === "unverified" ? "it ended without completing its comparisons" : "the executor could not get through it";
+}
+
+/**
+ * Whether the only assertions of a scenario without a result are checks of a list's direction whose values were
+ * recorded as an observation (`SEQUENCE_OBSERVED`): every other assertion was compared. Such a scenario is unverified
+ * by the owner's decision of 13 December 2026, not for want of a better attempt. One assertion that was refused, or
+ * never reached, makes it false.
+ */
+function unverifiedOnlyByObservations(assertions: Assertion[], result: ScenarioResult): boolean {
+  const compared = new Set(result.assertionResults.map((r) => r.assertionId));
+  const observed = new Set((result.sequenceObservations ?? []).map((o) => o.assertionId));
+  const open = assertions.filter((a) => !compared.has(a.id));
+  return open.length > 0 && open.every((a) => observed.has(a.id));
+}
+
+/**
+ * Whether a retest runs a scenario again with the model after replaying its recording: when the replay ended
+ * unverified or blocked, the recording may no longer fit the application. Not when the replay is unverified only
+ * because its checks of a list's direction were recorded as observations: no model verifies those, so the replay's
+ * result stands. Blocked, or unverified for any other reason beside such an observation, it is run again as before.
+ */
+export function replayNeedsModel(replayed: ScenarioResult, assertions: Assertion[]): boolean {
+  if (replayed.verdict === "blocked") return true;
+  return replayed.verdict === "unverified" && !unverifiedOnlyByObservations(assertions, replayed);
 }
 
 /**
@@ -224,8 +253,10 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
   const assume = options.questions === "assume";
   // Every scenario the run carries out, first attempts and repeats alike, is held to what the manifest says its
   // browser may do: the writes it may send, whether its page stays on the application, what it may load from elsewhere.
+  // Values entered hidden in any scenario of the run: hidden in every later one, and not shown in the run's report.
+  const hidden: string[] = [];
   const carryOut = (scenario: Scenario, dir: string, mode: RunOptions["mode"], attempt: LiveAttempt) =>
-    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, ...manifestPolicy(manifest), ...(live ? { live: { log: live, attempt } } : {}) });
+    runScenario({ scenario, manifest, expectedSha, app: options.app, outDir: dir, mode, hidden, approvedText: approvedTextOf(report.analysis, scenario), ...manifestPolicy(manifest), ...(live ? { live: { log: live, attempt } } : {}) });
 
   const report: RunReport = {
     ticketKey: options.ticket.key,
@@ -255,6 +286,16 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     ticketHash: ticketHash(options.ticket),
   };
   const finish = async (stopped?: string) => {
+    // A value one scenario showed and a later one entered hidden is hidden in the whole report, and in each
+    // scenario's own result.json.
+    // The replays that confirm a failure, and the escalated runs, are not all held: their files are rewritten too.
+    const ran = [...report.results, ...(report.escalations ?? []).flatMap((e) => (e.other ? [e.other] : []))];
+    const replays = report.results.flatMap((r) => [
+      path.join(outDir, "confirmations", r.scenarioId),
+      path.join(outDir, "escalations", r.scenarioId),
+      path.join(outDir, "escalations", `${r.scenarioId}-repeat`),
+    ]);
+    await forgetShownInRun(ran, ran.map((r) => r.evidence?.dir), hidden, replays);
     const written = await writeRun(outDir, { ...report, stopped, usage: budget.summary() });
     live?.emit({ kind: "ended", ...(stopped === undefined ? {} : { stopped }) });
     return written;
@@ -418,8 +459,8 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
 /**
  * Re-runs a previous run's executed scenarios against the current build:
  * first by replaying the recorded steps, and with the model only where the
- * recording no longer fits the application. Produces a run report of the
- * same shape, carrying over the earlier analysis and plan.
+ * recording no longer fits the application (see `replayNeedsModel`). Produces
+ * a run report of the same shape, carrying over the earlier analysis and plan.
  */
 export async function retestRun(options: {
   previous: RunReport;
@@ -438,12 +479,14 @@ export async function retestRun(options: {
   const timed = stageTimer(budget, timings);
   const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
   const rows: NonNullable<RunReport["retestOf"]>["rows"] = [];
+  // As in a run: a value entered hidden in one scenario is hidden in every other, and in the report.
+  const hidden: string[] = [];
 
   const results = await timed("retest", () =>
     pool(previous.results, options.concurrency, async (before) => {
       const scenario = previous.plan.scenarios.find((s) => s.scenario.id === before.scenarioId)!.scenario;
       // A retest is held to the manifest's policy as the run it repeats was.
-      const base = { scenario, manifest, expectedSha, app: options.app, ...manifestPolicy(manifest) };
+      const base = { scenario, manifest, expectedSha, app: options.app, hidden, approvedText: approvedTextOf(previous.analysis, scenario), ...manifestPolicy(manifest) };
       let how: "replay" | "model" = "replay";
       let after =
         before.steps.length > 0
@@ -453,7 +496,7 @@ export async function retestRun(options: {
               mode: { kind: "replay", steps: before.steps },
             })
           : notExecuted(scenario, manifest, "the earlier run recorded no steps for it.");
-      if (after.verdict === "unverified" || after.verdict === "blocked") {
+      if (replayNeedsModel(after, scenario.assertions)) {
         const over = budget.exceeded();
         if (over) {
           after = notExecuted(scenario, manifest, `its recording no longer fits, and the run's ${over}.`);
@@ -471,6 +514,7 @@ export async function retestRun(options: {
     }),
   );
   rows.sort((a, b) => a.scenarioId.localeCompare(b.scenarioId, undefined, { numeric: true }));
+  await forgetShownInRun(results, results.map((r) => r.evidence?.dir), hidden);
 
   const over = budget.exceeded();
   return writeRun(outDir, {
