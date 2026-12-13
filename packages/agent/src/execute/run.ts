@@ -7,7 +7,8 @@ import type { Stage } from "../routing.ts";
 import { createFixtures, deployedSha } from "../env.ts";
 import { renderReport } from "../report/markdown.ts";
 import type { Analysis, Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
-import { SecretVault } from "../secrets.ts";
+import { scrubStrings, SecretVault } from "../secrets.ts";
+import { accessSecrets, engineFetch, type TargetAccess } from "../target-access.ts";
 import { isNewAccount, NEW_ACCOUNT_NOTE, newIdentity } from "../test-accounts.ts";
 import { briefing, SYSTEM } from "./briefing.ts";
 import { endCapture, startCapture, startCovering } from "./capture.ts";
@@ -28,6 +29,11 @@ export type AppAccess = {
   commitEstablished?: string;
   /** Starts an application of its own for one scenario; `release` stops it. */
   instance?: (label: string) => Promise<{ baseUrl: string; release: () => Promise<void> }>;
+  /**
+   * Headers that let the run past the target's deployment protection, for the target's origin alone
+   * (`target-access.ts`). A scenario whose application is elsewhere (an instance of its own) sends them nowhere.
+   */
+  access?: TargetAccess;
 };
 
 export type SessionOptions = {
@@ -125,6 +131,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   const browser = await chromium.launch({ env: browserEnv(process.env) });
   const context = await browser.newContext({ baseURL: manifest.baseUrl, ...(options.confine ? { serviceWorkers: "block" as const } : {}), ...(options.viewport ? { viewport: { ...options.viewport } } : {}) });
   const origin = new URL(manifest.baseUrl).origin;
+  // Access headers for this application's own origin, if it is theirs; sent nowhere otherwise.
+  const access = options.app?.access !== undefined && options.app.access.origin === origin ? options.app.access : undefined;
   // A page the request filter answers itself (a navigation: see `networkFilter`) comes from no network address, so
   // Chromium counts it as public and keeps it from local and private addresses (Local Network Access), its own
   // application's WebSocket among them. An application at a local or private address reached them before; its own
@@ -136,8 +144,10 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // `UNSEEN_SENDS_REMOVED`.
   if ((options.writes ?? "all") !== "all" || options.confine) await context.addInitScript(UNSEEN_SENDS_REMOVED);
   // A browser trace holds pictures and copies of every page, with nothing covered. A run that collects what may
-  // leave the machine does not record one, so that there is none to upload or expose by mistake.
-  if (!options.capture) await context.tracing.start({ screenshots: true, snapshots: true });
+  // leave the machine does not record one, so that there is none to upload or expose by mistake. Nor does a run with
+  // access headers: a trace records the headers of what is sent, and so would hold their secret.
+  const traced = !options.capture && access === undefined;
+  if (traced) await context.tracing.start({ screenshots: true, snapshots: true });
 
   const session: Session = {
     scenario,
@@ -152,9 +162,19 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     vault: new SecretVault(),
     writes: options.writes ?? "all",
     ...(options.untrustedPlan ? { untrustedPlan: true } : {}),
+    ...(access ? { access } : {}),
+    ...(traced ? { traced: true } : {}),
     hiddenEntries: options.hidden ?? [],
     // The scenario's own words count only when the plan is the engine's own: a recorded plan's are not approved text.
     approvedText: [...(options.untrustedPlan ? [] : [scenario.title, scenario.intent, scenario.setup ?? ""]), ...(options.approvedText ?? [])].filter((text) => text.trim() !== ""),
+  };
+  for (const [name, value] of accessSecrets(access)) session.vault.withhold(`access.${name}`, value);
+  // What the live log is given is scrubbed of the secret as it is written, whichever part of the engine wrote it.
+  options.live?.log.withhold(accessSecrets(access).map(([, value]) => value));
+  // So is the value of the cookie the target sets in answer to the access: it lets its holder past the protection.
+  const withholdCookies = (values: string[]): void => {
+    for (const value of values) session.vault.withhold("access.cookie", value);
+    options.live?.log.withhold(values);
   };
   // From the first request on, the page's open requests for data are counted, for a reading of a sequence to wait on.
   watchRequests(session);
@@ -189,7 +209,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // Navigations and writes are sent by the filter itself, so that a redirect in
   // their answer is checked before the browser follows it (`networkFilter`).
   const thirdPartyAssets = options.thirdPartyAssets === true;
-  await context.route("**/*", networkFilter(() => ({ origin, writes: session.writes, thirdPartyAssets }), { redirectRefused: pageSentAway }));
+  await context.route("**/*", networkFilter(() => ({ origin, writes: session.writes, thirdPartyAssets, ...(access ? { access } : {}) }), { redirectRefused: pageSentAway, accessCookies: withholdCookies }));
 
   // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only
   // where every write may go: with writes "all", to the application's own host when the page is confined, and
@@ -271,10 +291,20 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // Then the caller's own knowledge of what it started stands in, if it has any.
   const commitEstablished = manifest.version ? undefined : options.app?.commitEstablished;
   try {
-    sha = await deployedSha(context.request, manifest);
-    const header = (await context.request.get(manifest.baseUrl, { maxRedirects: 0 })).headers()["date"];
+    sha = await deployedSha(context.request, manifest, access);
+    const answer = await engineFetch(context.request, manifest.baseUrl, access);
+    const header = answer.headers()["date"];
     if (header && !Number.isNaN(Date.parse(header))) serverDate = new Date(header).toISOString().slice(0, 10);
-    if (options.expectedSha && sha !== options.expectedSha && !commitEstablished) {
+    if (access !== undefined && (answer.status() === 401 || answer.status() === 403)) {
+      // With access given, a refusal of the engine's own request is the protection turning the access away (a wrong,
+      // revoked or rotated secret), or the application refusing every visitor: either way nothing of the application
+      // can be tested, and nothing is said of it.
+      session.outcome = {
+        kind: "blocked",
+        cause: "target-access-refused",
+        reason: `The target answered HTTP ${answer.status()} to the engine's own request made with the target access given: the preview's protection refused that access (it may be wrong, revoked or rotated), or the application refuses every visitor. Nothing was executed.`,
+      };
+    } else if (options.expectedSha && sha !== options.expectedSha && !commitEstablished) {
       session.outcome = {
         kind: "blocked",
         reason: manifest.version
@@ -287,7 +317,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
       const wanted = Object.entries(scenario.fixtures);
       const madeUp = wanted.filter(([, type]) => isNewAccount(type, manifest.testAccounts));
       const created = Object.fromEntries(wanted.filter(([, type]) => !manifest.accounts[type] && !isNewAccount(type, manifest.testAccounts)));
-      const raw = await createFixtures(context.request, manifest, scenario.id, created);
+      // What the application answered can hold what it was sent: the withheld values are taken out before anything else sees it.
+      const raw = scrubStrings(await createFixtures(context.request, manifest, scenario.id, created, access), (text) => session.vault.scrubWithheld(text));
       const extra = Object.fromEntries(
         Object.entries(created).map(([alias, type]) => [alias, manifest.fixtures[type]?.secretFields ?? []]),
       );
@@ -325,7 +356,7 @@ export async function closeSession(
 ): Promise<ScenarioResult> {
   const { session } = open;
   const capture = endCapture(session);
-  if (!capture) await session.context.tracing.stop({ path: path.join(session.outDir, "trace.zip") });
+  if (session.traced) await session.context.tracing.stop({ path: path.join(session.outDir, "trace.zip") });
   await open.browser.close();
 
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
@@ -342,10 +373,13 @@ export async function closeSession(
   // A recorded mismatch stays a failure.
   const sentAway = session.sentAway === undefined ? "" : ` The application sent the page on to ${session.sentAway.slice(0, 200)} with a redirect.`;
   const { verdict, reason } =
-    (session.leftTo !== undefined || session.sentAway !== undefined) && computed.verdict === "passed"
-      ? { verdict: "blocked" as const, reason: `${outcome.reason}${sentAway} The comparisons made before that matched.` }
-      : computed;
-  const result: ScenarioResult = {
+    outcome.kind === "blocked" && outcome.cause === "target-access-refused"
+      ? // Nothing ran: blocked, also for a scenario with no comparison to miss.
+        { verdict: "blocked" as const, reason: outcome.reason }
+      : (session.leftTo !== undefined || session.sentAway !== undefined) && computed.verdict === "passed"
+        ? { verdict: "blocked" as const, reason: `${outcome.reason}${sentAway} The comparisons made before that matched.` }
+        : computed;
+  const made: ScenarioResult = {
     scenarioId: session.scenario.id,
     title: session.scenario.title,
     mode: info.mode,
@@ -363,11 +397,15 @@ export async function closeSession(
     ...(session.texts && Object.keys(session.texts).length > 0 ? { textObservations: session.texts } : {}),
     steps: session.steps,
     ...(capture ? { capture } : {}),
-    evidence: { trace: capture ? "not recorded" : "trace.zip", dir: session.outDir },
+    evidence: { trace: session.traced ? "trace.zip" : "not recorded", dir: session.outDir },
     usage: info.usage,
     startedAt: open.startedAt.toISOString(),
     durationMs: Date.now() - open.startedAt.getTime(),
   };
+  // A withheld value (the access secret) is the engine's own and never given out. The texts above are scrubbed where
+  // they are made; whatever else of the application's reached the result (an application can show what it was sent)
+  // is scrubbed of it here, whichever field holds it.
+  const result = session.vault.withholds ? scrubStrings(made, (text) => session.vault.scrubWithheld(text)) : made;
   await writeFile(path.join(session.outDir, "result.json"), JSON.stringify(result, null, 2));
   await writeFile(path.join(session.outDir, "report.md"), renderReport(session.scenario, result));
   return result;

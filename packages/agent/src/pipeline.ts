@@ -16,6 +16,8 @@ import { plan as makePlan } from "./plan.ts";
 import type { LiveAttempt, LiveLog } from "./live.ts";
 import { renderRunReport } from "./report/run.ts";
 import type { Assertion, Manifest, PullRequest, RunReport, Scenario, ScenarioResult, Ticket } from "./schema.ts";
+import { scrubStrings, withheldScrubber } from "./secrets.ts";
+import { accessSecrets } from "./target-access.ts";
 
 export type PipelineOptions = {
   ticket: Ticket;
@@ -223,7 +225,20 @@ function stageTimer(budget: Budget, timings: RunReport["timings"], live?: LiveLo
   };
 }
 
-async function writeRun(outDir: string, report: RunReport): Promise<RunReport> {
+/**
+ * Takes a run's withheld values (its access secret) out of every text of what it holds, in all their forms. With
+ * none, gives the value back as it is.
+ */
+function withheldOf(app: AppAccess | undefined): <T>(value: T) => T {
+  const values = accessSecrets(app?.access).map(([, value]) => value);
+  if (values.length === 0) return (value) => value;
+  const scrub = withheldScrubber(values);
+  return (value) => scrubStrings(value, scrub);
+}
+
+async function writeRun(outDir: string, written: RunReport, withheld: <T>(value: T) => T): Promise<RunReport> {
+  // Every file below is made from this report, scrubbed once here of what the run withholds.
+  const report = withheld(written);
   await writeFile(path.join(outDir, "run.json"), JSON.stringify(report, null, 2));
   await writeFile(path.join(outDir, "report.md"), renderRunReport(report));
   // The audit trail: source -> requirement -> assertion -> evidence.
@@ -245,9 +260,12 @@ async function writeRun(outDir: string, report: RunReport): Promise<RunReport> {
 export async function runPipeline(options: PipelineOptions): Promise<RunReport> {
   const { manifest, driver, budget, outDir } = options;
   await mkdir(outDir, { recursive: true });
-  const save = (name: string, data: unknown) => writeFile(path.join(outDir, name), JSON.stringify(data, null, 2));
+  // The run's access secret is withheld from every file it writes and from its live log, whichever stage gave it.
+  const withheld = withheldOf(options.app);
+  const save = (name: string, data: unknown) => writeFile(path.join(outDir, name), JSON.stringify(withheld(data), null, 2));
   const timings: RunReport["timings"] = [];
   const live = options.live;
+  live?.withhold(accessSecrets(options.app?.access).map(([, value]) => value));
   const timed = stageTimer(budget, timings, live);
   const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
   const assume = options.questions === "assume";
@@ -296,7 +314,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
       path.join(outDir, "escalations", `${r.scenarioId}-repeat`),
     ]);
     await forgetShownInRun(ran, ran.map((r) => r.evidence?.dir), hidden, replays);
-    const written = await writeRun(outDir, { ...report, stopped, usage: budget.summary() });
+    const written = await writeRun(outDir, { ...report, stopped, usage: budget.summary() }, withheld);
     live?.emit({ kind: "ended", ...(stopped === undefined ? {} : { stopped }) });
     return written;
   };
@@ -321,7 +339,8 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     // Changes whenever an authoritative source changes, and only then.
     report.ticketHash = fingerprint(context.sources);
 
-    const appMap = await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live));
+    // What discovery read is the model's input to analysis and planning: an application can show what it was sent.
+    const appMap = withheld(await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live, options.app?.access)));
     await save("appmap.json", appMap);
 
     const analysed = await timed("analyse", () => analyse(context, appMap, manifest, driver, { assume }));
@@ -537,5 +556,5 @@ export async function retestRun(options: {
     usage: budget.summary(),
     stopped: over ? `The run's ${over}.` : undefined,
     retestOf: { headSha: previous.pullRequest.headSha, rows },
-  });
+  }, withheldOf(options.app));
 }

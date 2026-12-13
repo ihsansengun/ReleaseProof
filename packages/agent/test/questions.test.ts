@@ -176,7 +176,7 @@ test("a sitemap adds the application's own listed pages, from its own origin onl
   };
   const asked: { url: string; maxRedirects?: number }[] = [];
   const request = {
-    async get(url: string, options?: { maxRedirects?: number }) {
+    async fetch(url: string, options?: { maxRedirects?: number }) {
       asked.push({ url, maxRedirects: options?.maxRedirects });
       const body = pages[url];
       return { ok: () => body !== undefined, text: async () => body ?? "" };
@@ -187,8 +187,8 @@ test("a sitemap adds the application's own listed pages, from its own origin onl
   assert.ok(asked.every((a) => a.url.startsWith(`${origin}/`) && a.maxRedirects === 0));
 
   // No robots.txt: the usual address is tried. Nothing there, or an error: nothing is added.
-  const fallback = { async get(url: string) { return { ok: () => url === `${origin}/sitemap.xml`, text: async () => "<loc>http://shop.test/about</loc>" }; } };
+  const fallback = { async fetch(url: string) { return { ok: () => url === `${origin}/sitemap.xml`, text: async () => "<loc>http://shop.test/about</loc>" }; } };
   assert.deepEqual(await listedPaths(fallback, origin), ["/about"]);
-  const failing = { async get(): Promise<never> { throw new Error("connection refused"); } };
+  const failing = { async fetch(): Promise<never> { throw new Error("connection refused"); } };
   assert.deepEqual(await listedPaths(failing, origin), []);
 });

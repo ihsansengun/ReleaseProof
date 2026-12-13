@@ -269,6 +269,166 @@ without downloading the artifact and cannot issue commands to the runner.
   an artifact for 14 days. Browser traces are excluded because they record
   typed values.
 
+### A protected preview (`run --target-access <file>`)
+
+A preview behind deployment protection is tested with its protection left
+on. Its owner makes Vercel's "Protection Bypass for Automation" secret in
+their own project and keeps it as a secret of their own CI. The caller of
+`run` writes it to a file:
+
+```json
+{
+  "origin": "https://<the run's target host>",
+  "headers": {
+    "x-vercel-protection-bypass": "<the secret>",
+    "x-vercel-set-bypass-cookie": "true"
+  }
+}
+```
+
+What the caller must do:
+
+- Take the file's `origin` from the trusted deployment record (the
+  deployment the hosting provider reports for the pull request's commit),
+  and the secret from its own CI secrets. Never take either from the
+  manifest, which the pull request can change. The engine checks that the
+  file's origin is exactly the run's target, but that check keeps the secret
+  on the right host only when the origin itself comes from a trusted source.
+- Put the file outside every directory that is uploaded or kept (evidence,
+  artifacts, the output directory), and remove it when the run ends. The
+  engine reads it where it is and never moves or removes it.
+
+`run` reads the manifest first, since the target's origin comes from it
+(after `--base-url`), then this file. Nothing else is read or run (not the
+ticket, the pull request or the application) until the file is taken. A file
+that breaks any rule below is refused with exit status 2. The message names
+the engine's own rules, fields and header names, and nothing the file holds.
+A field or header name the engine does not know is counted, never repeated,
+because a secret can stand where a name should. As a further guard, every
+text the file holds, and every word shaped like a secret, is taken out of the
+message.
+
+- The file is a regular file, not reached through a symbolic link, of at most
+  4096 bytes. Only its owner may read or write it: mode 0600 or narrower
+  (0400 is taken). It is read where it is, and never moved or removed.
+- It has nothing but `origin` and `headers`.
+- `origin` is exactly the origin of the run's target (its scheme, host and
+  port), and https. Plain http is taken only to this machine's loopback, for
+  trials.
+- `headers` names only `x-vercel-protection-bypass` and
+  `x-vercel-set-bypass-cookie`, in lower case, and both of them. The bypass
+  value is 16 to 256 letters, digits or `. _ ~ + / = -`, and starts with a
+  letter or a digit (so no written form of it starts with an escape). The
+  cookie value is
+  `true` alone: `samesitenone` is refused, because the target is always the
+  page itself (a frame from another origin is refused), so it would only
+  weaken the cookie.
+
+`--target-access` is taken by `run` alone. Every other command refuses it
+before doing anything, rather than run without the access it was given. `run`
+also refuses it while `DEBUG` names `pw` or `*`, because Playwright's own log
+then prints the headers of every request.
+
+Where the headers go: only to a request whose origin is exactly the
+target's, and only on the requests the engine sends itself with no redirect
+followed. The run's network filter sends page loads (the page itself, a frame
+of the application's own and a window it opens) and writes; see
+`networkFilter`. Every other request the engine makes of the application goes
+through one call, `engineFetch`: the version read, the server-date read,
+fixture creation, discovery's sitemap reads and the executor's `api_request`.
+That call works out the headers for each address on its own and always turns
+off redirect-following, because Playwright's request context otherwise
+follows a redirect and keeps the headers it was given wherever it leads. No
+redirect is followed with them except the cookie redirect described below
+(same address, same method, once, bypass header alone). A write carried on
+by a 307 or 308 to the same origin is sent on with the bypass header; one
+carried to any other origin is refused outright, and nothing is sent there.
+So no other host, redirect target or third party receives them. A scenario
+that runs against an application of its own (an instance) sends them
+nowhere.
+
+The cookie: only a page load carries `x-vercel-set-bypass-cookie`. Vercel
+answers it with a redirect to the same address that sets the bypass cookie.
+The network filter follows that redirect itself, once, with the bypass header
+alone, and gives the browser the page. The cookie lands in the browser
+context, because a request the filter sends shares the context's cookie
+store. The page's own reads (scripts, styles, images, fetches) go from the
+browser without the headers and pass on that cookie, which the browser keeps
+to that host. A write, and every request through `engineFetch`, carries the
+bypass header alone: asked for the cookie, Vercel would answer them with the
+redirect instead.
+
+The cookie is as good as the secret on that host while it lasts. So the
+value of each cookie the target sets in its answer to a page load that asked
+for the bypass cookie is withheld as the secret is, before anything of the
+page is read: a page that prints the cookies it is sent shows
+`{{secret:access.cookie}}` in its place to the model, the results, the
+reports and the live events. Only values of 16 characters or more are
+withheld; a shorter one carries too little to be a credential, and taking it
+out of every text would garble ordinary words.
+
+Access the target refuses: when the engine's read of the target's base address
+(the read it takes the server's date from, made with the bypass header) is
+answered with 401 or 403, the scenario is blocked, never failed or passed,
+also when it planned no comparison. Where the manifest names a version
+endpoint, the version read comes before it. Nothing of it is executed. The
+result carries the cause in `blockedCause` as `target-access-refused`, the
+field the executor's own causes use; the executor itself cannot give this
+cause. The plain reason is in `reason`: the preview's protection refused the
+access given (it may be wrong, revoked or rotated), or the application refuses
+every visitor. It holds no value. Discovery meets the same answer first, so a
+run with refused access still goes on to analysis and planning with an empty
+map of the application, and every scenario it plans is then blocked this way.
+The run's exit status does not change for it: the outcome is read from
+`run.json`.
+
+What keeps the secret in: the session's vault withholds it in every form an
+application is likely to write it. Those forms are: as given; percent-encoded;
+as an HTML character reference; escaped with a backslash; as
+`encodeURIComponent` and a form or query string write it; and as JSON writes
+it with its slashes escaped. Every text that is scrubbed shows
+`{{secret:access.x-vercel-protection-bypass}}` instead, and nothing ever
+resolves that placeholder. Evidence is scrubbed text by text, never as JSON
+text, so a backslash a page wrote just before the value cannot break it.
+Scrubbed texts include tool output and page descriptions a model is given, the
+addresses and titles discovery records, a fixture's answer before a briefing
+is made of it, evidence and a step's summary.
+
+The secret is also taken out centrally:
+
+- from every event the live log writes, before the event's texts are cut
+  short;
+- from the app map, before analysis and planning see it;
+- from every file the run writes (`run.json`, `appmap.json`, the reports) and
+  from each scenario's result, by a walk over every text and number in them.
+
+Where a text was cut short before it was scrubbed, the start of the secret
+that the cut left (four characters or more before the cut mark) is taken out
+too. No browser trace is recorded, because a trace holds the headers sent.
+Captured network entries hold no headers. An error the command prints has the
+value replaced, in all those forms.
+
+Limits:
+
+- A picture is of what the page shows. An application that writes the secret
+  it was sent onto its page shows it in a picture of that page, and pictures
+  are not scrubbed. Vercel's protection does not show it.
+- A form not listed above, such as a value written in a mixture of
+  encodings, is not recognised.
+- An application that itself answers 401 or 403 at its base address reads
+  as refused access. This fails safe (nothing is passed), and the reason
+  names both possibilities.
+- Only that first read is checked. A refusal partway through a run is not
+  taken as refused access: blocking on any 401 or 403 of the target would
+  also block scenarios that test the application's own refusals, such as a
+  failed sign-in.
+- The deployment under test can receive it. The header is sent with the
+  requests to the target, so if Vercel passes it on to the deployment, the
+  pull request's own code (the code being tested) can read it. Treat the
+  bypass secret as reaching the code of every preview tested with it. Rotate
+  it in the project if a pull request you do not trust was tested with it, and
+  use it for nothing else.
+
 ## The engine's own tests (`tests.yml`)
 
 Separate from the four stages above. On a pull request this workflow runs the pull request's own code, tests
