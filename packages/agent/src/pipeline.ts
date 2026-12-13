@@ -449,10 +449,10 @@ export async function retestRun(options: {
   await mkdir(outDir, { recursive: true });
   const timings: RunReport["timings"] = [];
   const timed = stageTimer(budget, timings);
-  const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
-  const rows: NonNullable<RunReport["retestOf"]>["rows"] = [];
   // Held to the same safeguards as a run: one pace, one count of refusals, one record of what it created.
   const safeguards = Safeguards.of(manifest);
+  const expectedSha = options.allowShaMismatch ? undefined : options.pullRequest.headSha;
+  const rows: NonNullable<RunReport["retestOf"]>["rows"] = [];
 
   const results = await timed("retest", () =>
     pool(previous.results, options.concurrency, async (before) => {
