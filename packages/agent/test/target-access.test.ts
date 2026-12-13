@@ -17,12 +17,12 @@ import { listedPaths } from "../src/discover.ts";
 import type { Driver } from "../src/drivers/driver.ts";
 import { createFixtures, deployedSha } from "../src/env.ts";
 import { networkFilter, type RequestPolicy } from "../src/execute/request-policy.ts";
-import { closeSession, manifestPolicy, openSession, runScenario } from "../src/execute/run.ts";
+import { closeSession, forgetShownInRun, manifestPolicy, openSession, runScenario } from "../src/execute/run.ts";
 import { runTool, scrubbed } from "../src/execute/tools.ts";
 import type { AuthorityInputs } from "../src/ingest/context.ts";
 import { LiveLog } from "../src/live.ts";
 import { runPipeline } from "../src/pipeline.ts";
-import { Manifest, type AnalysisDraft, type Evidence, type PlanDraft, type PullRequest, type Scenario, type Step, type Ticket } from "../src/schema.ts";
+import { Manifest, type AnalysisDraft, type Evidence, type PlanDraft, type PullRequest, type Scenario, type ScenarioResult, type Step, type Ticket } from "../src/schema.ts";
 import { scrubStrings, secretForms, SecretVault, withheldScrubber } from "../src/secrets.ts";
 import { Authority } from "../src/sources.ts";
 import {
@@ -440,7 +440,8 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
     // An application that prints the cookies it is sent, the bypass cookie among them.
     const cookiesShown = options.echo ? (request.headers.cookie ?? "none") : "";
     const at = new URL(request.url ?? "/", "http://x").pathname;
-    switch (`${request.method} ${at.startsWith("/landing/") ? "/landing/" : at.startsWith("/about/") ? "/about/" : at}`) {
+    const prefix = ["/landing/", "/about/", "/listed/"].find((start) => at.startsWith(start));
+    switch (`${request.method} ${prefix ?? at}`) {
       case "GET /":
         return html(
           `Inside ${shown}`,
@@ -477,6 +478,16 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
         return send(302, "text/plain", "", { location: `/landing/${shown}?seen=${encodeURIComponent(shown)}` });
       case "GET /landing/":
         return html("Landing", "<h1>Landing</h1>");
+      // An application that puts what it was sent, and the cookies it was sent, into the address of a page that lists
+      // numbers and has a search box and a field for a name.
+      case "GET /listing":
+        return send(302, "text/plain", "", { location: `/listed/${shown}?seen=${encodeURIComponent(shown)}&cookies=${encodeURIComponent(cookiesShown)}` });
+      case "GET /listed/":
+        return html(
+          "Listed",
+          `<form role="search"><input type="search" aria-label="Search"></form><label>Full name <input type="text"></label>
+          <ul aria-label="Prices"><li>$3.00</li><li>$12.00</li><li>$5.00</li></ul>`,
+        );
       case "GET /about/":
         return html("About", "<h1>About</h1>");
       case "GET /api-echo":
@@ -853,6 +864,119 @@ test("evidence is scrubbed text by text: a backslash a page writes before a with
     app.close();
     elsewhere.close();
   }
+});
+
+test("a list read as an observation, a value marked to be shown and a replay's rewritten files hold neither the secret nor the bypass cookie", async () => {
+  const elsewhere = await elsewhereServer();
+  const app = await protectedApp(elsewhere.origin, { echo: true });
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-access-"));
+  try {
+    const manifest = Manifest.parse({ baseUrl: app.origin });
+    const access = targetAccessOf({ origin: app.origin, headers: { [BYPASS]: SECRET, [SET_COOKIE]: "true" } }, manifest.baseUrl);
+    const step = (tool: string, input: Record<string, unknown>): Step => ({ tool, input, ok: true, summary: "recorded" });
+    const search = (text: string) => step("fill", { element: { by: "label", value: "Search" }, text });
+    const finish = step("finish", { outcome: "completed", reason: "Done." });
+    const prices: Scenario = { ...scenario, assertions: [{ id: "A1", description: "Prices run lowest first", kind: "numbers_ascending", requirementId: "R1" }] };
+    const hidden: string[] = [];
+
+    // A replay that confirms a failure: a run the report does not hold, kept only as its files. The page it reads a
+    // list on has the secret and the bypass cookie in its address.
+    const replayDir = path.join(dir, "confirmations", "S1");
+    const live = path.join(dir, "live");
+    const replay = await runScenario({
+      scenario: prices,
+      manifest,
+      outDir: replayDir,
+      app: { access },
+      hidden,
+      mode: {
+        kind: "replay",
+        steps: [
+          step("navigate", { path: "/" }),
+          step("navigate", { path: "/listing" }),
+          search("Brass hinge"),
+          // Parts of the secret and of the cookie, as a recording could hold them: before the whole values, so that
+          // only the vault can hide them, not a value entered hidden earlier.
+          search(SECRET.slice(0, 9)),
+          search(COOKIE.slice(0, 9)),
+          search(SECRET),
+          search(COOKIE),
+          search(PLACEHOLDER),
+          step("check", { assertionId: "A1", target: { source: "page", by: "matching", value: "^\\$[\\d,.]+$", all: true, within: { by: "role", role: "list", value: "Prices" } } }),
+          finish,
+        ],
+      },
+      live: { log: new LiveLog(live), attempt: "first" },
+      ...manifestPolicy(manifest),
+    });
+    assert.ok(app.seen.some((s) => s.url.startsWith("/listed/") && s.url.includes(SECRET) && s.url.includes(COOKIE) && s.status === 200), "the application put both into its address");
+    assert.ok(replay.steps.every((s) => s.ok), replay.steps.map((s) => s.summary).join("\n"));
+    // Only the plain search is shown; the secret, the cookie, a part of either and the placeholder are not.
+    assert.deepEqual(
+      replay.steps.filter((s) => s.tool === "fill").map((s) => s.shown === true),
+      [true, false, false, false, false, false],
+    );
+    const shownInLive = readFileSync(path.join(live, "events.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { kind: string; value?: string })
+      .filter((event) => event.kind === "step" && event.value !== undefined)
+      .map((event) => event.value);
+    assert.deepEqual(shownInLive, ["Brass hinge"], "the live log shows the plain search alone");
+    // The list was read, and recorded as an observation whose address holds both as their placeholders.
+    assert.equal(replay.verdict, "unverified", replay.reason);
+    const observation = replay.sequenceObservations?.[0];
+    assert.equal(observation?.assertionId, "A1");
+    assert.deepEqual(observation?.evidence.sequence?.values.map((v) => v.value), [3, 12, 5]);
+    const page = observation?.evidence.resource.page ?? "";
+    assert.ok(page.includes(PLACEHOLDER) && page.includes(COOKIE_PLACEHOLDER), page);
+    assert.equal(leakIn(JSON.stringify(replay), SECRET), undefined);
+    assert.equal(leakIn(JSON.stringify(replay), COOKIE), undefined);
+
+    // A scenario the run holds enters the shown value into a field for a name, which hides it in the whole run.
+    const held = await runScenario({
+      scenario,
+      manifest,
+      outDir: path.join(dir, "scenarios", "S1"),
+      app: { access },
+      hidden,
+      mode: { kind: "replay", steps: [step("navigate", { path: "/listing" }), step("fill", { element: { by: "label", value: "Full name" }, text: "Brass hinge" }), finish] },
+      ...manifestPolicy(manifest),
+    });
+    assert.ok(hidden.includes("Brass hinge"));
+    const file = path.join(replayDir, "result.json");
+    const before = readFileSync(file, "utf8");
+    assert.equal((JSON.parse(before) as ScenarioResult).steps[2]?.shown, true, "the replay's file was written before the value was hidden");
+    await forgetShownInRun([held], [held.evidence.dir], hidden, [replayDir]);
+    const rewritten = readFileSync(file, "utf8");
+    assert.notEqual(rewritten, before, "the replay's file was rewritten");
+    const after = JSON.parse(rewritten) as ScenarioResult;
+    assert.equal(after.steps[2]?.shown, undefined);
+    assert.equal(after.sequenceObservations?.[0]?.evidence.resource.page, page, "the observation is rewritten as it was, placeholders and all");
+
+    // Nothing written anywhere holds either: the replay's rewritten files, the held scenario's, the live events.
+    const files = [...textFilesUnder(path.join(dir, "confirmations")), ...textFilesUnder(path.join(dir, "scenarios")), ...textFilesUnder(live)];
+    for (const name of ["confirmations/S1/result.json", "confirmations/S1/report.md", "scenarios/S1/result.json", "events.jsonl"]) {
+      assert.ok(files.some(([written]) => written.endsWith(name)), name);
+    }
+    for (const [written, text] of files) {
+      assert.equal(leakIn(text, SECRET), undefined, `${path.relative(dir, written)} holds the secret`);
+      assert.equal(leakIn(text, COOKIE), undefined, `${path.relative(dir, written)} holds the bypass cookie`);
+    }
+  } finally {
+    app.close();
+    elsewhere.close();
+  }
+});
+
+test("the vault touches a withheld value, and any part of it, in each of its forms: an entry of one is never shown", () => {
+  const vault = new SecretVault();
+  vault.withhold(`access.${BYPASS}`, SPECIAL);
+  vault.withhold("access.cookie", COOKIE);
+  for (const text of [SPECIAL, encodeURIComponent(SPECIAL), SPECIAL.slice(0, 9), `see ${SPECIAL}`, COOKIE, COOKIE.slice(4, 13).toUpperCase()]) {
+    assert.ok(vault.touches(text), text);
+  }
+  for (const text of ["Brass hinge", "Prv", ""]) assert.ok(!vault.touches(text), text);
 });
 
 // A whole run with access given, against an application that repeats the secret in its pages, its addresses, its

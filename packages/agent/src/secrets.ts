@@ -177,11 +177,12 @@ export class SecretVault {
   }
 
   /**
-   * Whether a text is, holds or is part of a value this vault keeps, declared ones included, in any case. Parts are
-   * looked for only from four characters on; shorter texts must be the whole value.
+   * Whether a text is, holds or is part of a value this vault keeps, declared and withheld ones included (a withheld
+   * value in each of its forms), in any case. Parts are looked for only from four characters on; shorter texts must be
+   * the whole value.
    */
   touches(text: string): boolean {
-    return overlaps(text, [...this.byName.values(), ...this.public.values()]);
+    return overlaps(text, [...this.byName.values(), ...this.public.values(), ...this.withheldForms.map(([, form]) => form)]);
   }
 
   /** Replaces real values with their placeholders in text about to leave the process. */
