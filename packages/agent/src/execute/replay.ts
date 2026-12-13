@@ -40,6 +40,45 @@ function strayed(session: Session, confineTo: string | undefined): Stray | undef
   return origin === confineTo ? undefined : { origin, how: "was on" };
 }
 
+/** What a session held before a step: enough to take back everything the step read (`takeBack`). */
+export type Held = {
+  compared: number;
+  observed: number;
+  taken: number;
+  observations: Session["observations"];
+  texts: Session["texts"];
+  signals: number;
+  errors: number;
+};
+
+/** Notes what the session holds before a step, so that what the step reads can be taken back. */
+export function holdBefore(session: Session): Held {
+  return {
+    compared: session.assertionResults.length,
+    observed: session.sequenceObservations?.length ?? 0,
+    taken: session.steps.length,
+    observations: { ...session.observations },
+    texts: session.texts ? { ...session.texts } : undefined,
+    signals: session.errorSignals?.length ?? 0,
+    errors: session.appErrors?.length ?? 0,
+  };
+}
+
+/**
+ * Takes back everything a step read while the page was not on the application under test: its comparisons, the
+ * values of a list it recorded as an observation, the numbers and texts it observed and the errors it saw. Its steps
+ * stay in the record, each marked as not kept.
+ */
+export function takeBack(session: Session, held: Held): void {
+  session.assertionResults.length = held.compared;
+  if (session.sequenceObservations) session.sequenceObservations.length = held.observed;
+  session.observations = held.observations;
+  session.texts = held.texts;
+  if (session.errorSignals) session.errorSignals.length = held.signals;
+  if (session.appErrors) session.appErrors.length = held.errors;
+  for (const kept of session.steps.slice(held.taken)) kept.summary = "Not kept: the page was not on the application under test during this step.";
+}
+
 /**
  * Re-runs recorded tool calls with no model involved. Steps that failed when
  * recorded were dead ends and are skipped. If a step that used to work now
@@ -60,12 +99,7 @@ export async function replaySteps(session: Session, recorded: Step[], limits: Re
     }
     const before = strayed(session, limits.confineTo);
     if (before !== undefined) return left(before, `before ${step.tool}`);
-    const compared = session.assertionResults.length;
-    const taken = session.steps.length;
-    const observations = { ...session.observations };
-    const texts = session.texts ? { ...session.texts } : undefined;
-    const signals = session.errorSignals?.length ?? 0;
-    const errors = session.appErrors?.length ?? 0;
+    const held = holdBefore(session);
     const began = Date.now();
     const { ok, output } = await runTool(session, step.tool, step.input);
     const after = strayed(session, limits.confineTo);
@@ -73,12 +107,7 @@ export async function replaySteps(session: Session, recorded: Step[], limits: Re
     await captureStep(session, began, after === undefined ? { ok: true } : { ok: false, why: "The page was not on the application under test." });
     if (after !== undefined) {
       // What a step read while the page was somewhere else is not evidence about the application.
-      session.assertionResults.length = compared;
-      session.observations = observations;
-      session.texts = texts;
-      if (session.errorSignals) session.errorSignals.length = signals;
-      if (session.appErrors) session.appErrors.length = errors;
-      for (const kept of session.steps.slice(taken)) kept.summary = "Not kept: the page was not on the application under test during this step.";
+      takeBack(session, held);
       return left(after, `during ${step.tool}`);
     }
     if (!ok) {

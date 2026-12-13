@@ -176,6 +176,14 @@ export class SecretVault {
     return value;
   }
 
+  /**
+   * Whether a text is, holds or is part of a value this vault keeps, declared ones included, in any case. Parts are
+   * looked for only from four characters on; shorter texts must be the whole value.
+   */
+  touches(text: string): boolean {
+    return overlaps(text, [...this.byName.values(), ...this.public.values()]);
+  }
+
   /** Replaces real values with their placeholders in text about to leave the process. */
   scrub(text: string): string {
     let out = text;
@@ -185,4 +193,14 @@ export class SecretVault {
     // And the start of a withheld value that a cut left.
     return this.withheldForms.length === 0 ? out : withoutForms(out, this.withheldShown());
   }
+}
+
+/** Whether a text equals one of the values, or one holds the other, in any case. Parts count from four characters on. */
+export function overlaps(text: string, values: readonly string[]): boolean {
+  const t = text.trim().toLowerCase();
+  if (t === "") return false;
+  return values.some((value) => {
+    const v = value.trim().toLowerCase();
+    return v !== "" && (t === v || (v.length >= 4 && t.includes(v)) || (t.length >= 4 && v.includes(t)));
+  });
 }

@@ -10,10 +10,12 @@
  *
  * It leaves the machine, so it is kept clean and small:
  *
- *   - no value the executor typed or chose is written, secret or not: a step
- *     names the tool and the element it acted on, never the text it entered,
- *     and where the executor's own words repeat a value it typed, the value
- *     reads {{typed}};
+ *   - a value the executor typed or chose is written only where code decided it
+ *     may be shown (`shown` on the step: a search term, the name of a thing, an
+ *     option, never a secret, test account data or personal details). Every
+ *     other step names the tool and the element it acted on, never the text it
+ *     entered, and where the executor's own words repeat such a value, the
+ *     value reads {{typed}};
  *   - every text is passed through the session's vault, so a secret the page
  *     or the executor repeated is replaced by its placeholder;
  *   - a page is named by its path alone, without its query;
@@ -83,9 +85,10 @@ export type LiveEvent =
   /**
    * One step the executor took. `target`: what it acted on, never what it typed. `note`: the first line of what the
    * tool answered, for a step that failed, and `failure` what kind of failure it met. `rationale`: the executor's own
-   * words for why it took the step.
+   * words for why it took the step. `shown` and `value`: for a fill or select step whose value code decided may be
+   * shown, the value it entered. Absent for every other step: the value is hidden.
    */
-  | { kind: "step"; scenario: string; attempt: LiveAttempt; step: number; tool: string; target?: string; ok: boolean; note?: string; failure?: StepFailure; rationale?: string; path?: string; frame?: string }
+  | { kind: "step"; scenario: string; attempt: LiveAttempt; step: number; tool: string; target?: string; ok: boolean; note?: string; failure?: StepFailure; rationale?: string; path?: string; frame?: string; shown?: true; value?: string }
   /** One planned comparison was made, by code, against the expectation fixed in the plan. */
   | { kind: "check"; scenario: string; attempt: LiveAttempt; check: string; description: string; matched: boolean; expected: string; observed: string }
   /** The run ended. `stopped`: why it ended early, when it did. */
@@ -198,6 +201,7 @@ function clipped(event: LiveEvent): LiveEvent {
       return {
         ...event,
         ...(event.target === undefined ? {} : { target: clip(event.target, 160) }),
+        ...(event.value === undefined ? {} : { value: clip(event.value, 120) }),
         ...(event.note === undefined ? {} : { note: clip(event.note) }),
         ...(event.rationale === undefined ? {} : { rationale: clip(event.rationale) }),
       };

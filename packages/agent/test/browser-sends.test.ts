@@ -42,7 +42,18 @@ function server(handler: Handler) {
   );
 }
 
-const scenario: Scenario = { id: "S1", title: "t", basis: "exploratory", requirementIds: [], intent: "", fixtures: {}, assertions: [] };
+// One comparison, so that a session can pass: a scenario with nothing to compare never does. The tests that look at
+// the verdict record it as made and matched, and so see what the session itself does to the verdict.
+const scenario: Scenario = {
+  id: "S1",
+  title: "t",
+  basis: "exploratory",
+  requirementIds: [],
+  intent: "",
+  fixtures: {},
+  assertions: [{ id: "A1", description: "a comparison", kind: "number_equals", expected: { literal: 1 } }],
+};
+const compared = (open: Awaited<ReturnType<typeof openSession>>) => open.session.assertionResults.push({ assertionId: "A1", expected: 1, actual: 1, pass: true, target: {} });
 const writesOf = (seen: Seen[]) => seen.filter((s) => s.method !== "GET" && s.method !== "HEAD").map((s) => `${s.method} ${s.url}`);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -195,6 +206,7 @@ test("a redirect of the page to another origin is refused, and the scenario cann
       assert.match(failed, /net::ERR_FAILED/, `confine ${confine}`);
       assert.equal(open.session.sentAway, elsewhere.origin);
       open.session.outcome = { kind: "completed", reason: "Finished." };
+      compared(open);
       const result = await closeSession(open, { mode: "replay" });
       assert.equal(result.verdict, "blocked", `confine ${confine}`);
       assert.match(result.reason, new RegExp(`sent the page on to ${elsewhere.origin.replace(/[.:/]/g, "\\$&")} with a redirect`));
@@ -233,6 +245,7 @@ test("a write carried on to the application by a 307 is checked again, and a pag
     await open.session.page.waitForURL("**/c?**");
     assert.equal(new URL(open.session.page.url()).searchParams.get("got"), "v=carried");
     open.session.outcome = { kind: "completed", reason: "Finished." };
+    compared(open);
     assert.equal((await closeSession(open, { mode: "replay" })).verdict, "passed");
     assert.deepEqual(writesOf(app.seen), ["POST /a", "POST /b"]);
     // Not allowed: the list names /a but not /b, so the write stops at /a and /b hears nothing.
@@ -258,6 +271,7 @@ test("a page sent on by a redirect the browser follows without asking the filter
     await open.session.page.goto(`${app.origin}/hop1`).catch(() => {});
     assert.equal(open.session.sentAway, elsewhere.origin);
     open.session.outcome = { kind: "completed", reason: "Finished." };
+    compared(open);
     assert.equal((await closeSession(open, { mode: "replay" })).verdict, "blocked");
   } finally {
     close();
@@ -284,6 +298,7 @@ test("pages the filter sends for the browser keep their cookies and arrive decod
     await page.goto(`${cookies.origin}/zipped`);
     assert.equal(await page.locator("#z").innerText(), "unzipped");
     open.session.outcome = { kind: "completed", reason: "Finished." };
+    compared(open);
     assert.equal((await closeSession(open, { mode: "replay" })).verdict, "passed");
   } finally {
     cookies.close();

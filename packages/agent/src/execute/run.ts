@@ -1,12 +1,12 @@
 import { hostEnv } from "../hostenv.ts";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Request } from "playwright";
 import type { Driver } from "../drivers/driver.ts";
 import type { Stage } from "../routing.ts";
 import { createFixtures, deployedSha } from "../env.ts";
 import { renderReport } from "../report/markdown.ts";
-import type { Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
+import type { Analysis, Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
 import { scrubStrings, SecretVault } from "../secrets.ts";
 import { accessSecrets, engineFetch, type TargetAccess } from "../target-access.ts";
 import { isNewAccount, NEW_ACCOUNT_NOTE, newIdentity } from "../test-accounts.ts";
@@ -16,7 +16,7 @@ import { typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
-import { ALL_TOOLS, noteResponse, suppliedOf, type Session } from "./tools.ts";
+import { ALL_TOOLS, forgetShown, noteResponse, SEQUENCE_OBSERVED, suppliedOf, testDataOf, watchRequests, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
 
 /** What the caller provides about the application beyond its manifest. Built by trusted code. */
@@ -73,6 +73,16 @@ export type SessionOptions = {
   evidenceRoutes?: readonly EvidenceRoute[];
   /** Reports each step to a live log as it is taken, with a covered picture of the page (`live.ts`). */
   live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
+  /**
+   * The values entered hidden so far in the run, one list shared by every scenario it carries out: a value hidden in
+   * one scenario is hidden wherever a later one enters it (`Session.hiddenEntries`). Each scenario adds to it.
+   */
+  hidden?: string[];
+  /**
+   * The approved text the scenario rests on (its requirements as their sources state them). With the scenario's own
+   * words (unless the plan is untrusted), a value it states verbatim may be shown when entered (`Session.approvedText`).
+   */
+  approvedText?: string[];
   /** The size of the page. Left to the browser when absent. */
   viewport?: { width: number; height: number };
   /** Says whether the time allowed has run out. A replay asks before every step. */
@@ -154,6 +164,9 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     ...(options.untrustedPlan ? { untrustedPlan: true } : {}),
     ...(access ? { access } : {}),
     ...(traced ? { traced: true } : {}),
+    hiddenEntries: options.hidden ?? [],
+    // The scenario's own words count only when the plan is the engine's own: a recorded plan's are not approved text.
+    approvedText: [...(options.untrustedPlan ? [] : [scenario.title, scenario.intent, scenario.setup ?? ""]), ...(options.approvedText ?? [])].filter((text) => text.trim() !== ""),
   };
   for (const [name, value] of accessSecrets(access)) session.vault.withhold(`access.${name}`, value);
   // What the live log is given is scrubbed of the secret as it is written, whichever part of the engine wrote it.
@@ -163,6 +176,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     for (const value of values) session.vault.withhold("access.cookie", value);
     options.live?.log.withhold(values);
   };
+  // From the first request on, the page's open requests for data are counted, for a reading of a sequence to wait on.
+  watchRequests(session);
 
   // A redirect that sends the page itself to another origin: the scenario cannot pass. The filter refuses the first
   // such redirect it sees; one the browser follows without asking it (after a first redirect to the application)
@@ -322,6 +337,15 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   } catch (error) {
     session.outcome = { kind: "blocked", reason: `Environment error: ${(error as Error).message.split("\n")[0]}` };
   }
+  // What the scenario's test data says in the open (a test account's name, its user name): never shown when entered.
+  session.testData = testDataOf(fixtures);
+  // Any account the scenario is given signs the browser in, whatever its credential's fields are called (a PIN, a
+  // one-time code, a sign-in link): one the application ships with, a fixture of a kind the manifest marks as an
+  // account, or a made-up identity to sign up with. So does test data that holds a secret. From the first step on,
+  // nothing typed or chosen is shown (`Session.credentialed`). A page that signs the browser in by itself, with no
+  // account given (a one-click demo sign-in), is not detected.
+  const signsIn = Object.values(scenario.fixtures).some((type) => manifest.accounts[type] !== undefined || manifest.fixtures[type]?.account === true || isNewAccount(type, manifest.testAccounts));
+  if (signsIn || JSON.stringify(fixtures).includes("{{secret:")) session.credentialed = true;
   return { session, browser, manifest, fixtures, sha, expectedSha: options.expectedSha, commitEstablished, serverDate, startedAt };
 }
 
@@ -336,7 +360,13 @@ export async function closeSession(
   await open.browser.close();
 
   const outcome = session.outcome ?? { kind: "stopped" as const, reason: "No outcome recorded." };
-  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome);
+  // Checks the engine refused as not evidence of the behaviour, and checks of a list's direction recorded as an
+  // observation only: not compared, and said so, with why.
+  const notCompared = {
+    ...Object.fromEntries(session.uninformative ?? []),
+    ...Object.fromEntries((session.sequenceObservations ?? []).map((observed) => [observed.assertionId, SEQUENCE_OBSERVED])),
+  };
+  const computed = computeVerdict(session.scenario.assertions, session.assertionResults, outcome, notCompared);
   // A confined session whose page was somewhere else at any moment does not
   // pass, also when every comparison had been made before it left; nor does a
   // session whose page the application sent to another origin with a redirect.
@@ -359,6 +389,7 @@ export async function closeSession(
     ...(outcome.kind !== "stopped" && outcome.byExecutor ? { executorReason: session.vault.scrub(outcome.reason) } : {}),
     environment: { baseUrl: session.baseUrl, deployedSha: open.sha, expectedSha: open.expectedSha, commitEstablished: open.commitEstablished },
     assertionResults: session.assertionResults,
+    ...(session.sequenceObservations?.length ? { sequenceObservations: session.sequenceObservations } : {}),
     ...(session.appErrors?.length ? { applicationErrors: session.appErrors } : {}),
     ...(outcome.kind === "blocked" && outcome.cause ? { blockedCause: outcome.cause } : {}),
     ...(session.errorSignals?.length ? { errorSignals: session.errorSignals } : {}),
@@ -380,6 +411,35 @@ export async function closeSession(
   return result;
 }
 
+/**
+ * Takes the shown mark off every step of a run that entered a value hidden somewhere in the run, in the results held
+ * (`forgetShown`) and in each scenario's result.json as written. A scenario's file is written when it ends, before a
+ * later scenario may hide one of its values: once the run is over, no file of it shows what its report hides. `dirs`
+ * says where each result's files are; `others`, where the files of runs that are not held are, such as the replays
+ * that confirm a failure (a directory without a result.json is passed over).
+ */
+export async function forgetShownInRun(
+  results: readonly { steps: Step[] }[],
+  dirs: readonly (string | undefined)[],
+  hidden: readonly string[],
+  others: readonly string[] = [],
+): Promise<void> {
+  if (hidden.length === 0) return;
+  for (const result of results) forgetShown(result.steps, hidden);
+  const files = new Set([...dirs, ...others].filter((dir): dir is string => dir !== undefined && dir !== "").map((dir) => path.join(dir, "result.json")));
+  for (const file of files) {
+    let written: { steps?: Step[] };
+    try {
+      written = JSON.parse(await readFile(file, "utf8")) as { steps?: Step[] };
+    } catch {
+      continue;
+    }
+    const before = JSON.stringify(written.steps ?? []);
+    forgetShown(written.steps ?? [], hidden);
+    if (JSON.stringify(written.steps ?? []) !== before) await writeFile(file, JSON.stringify(written, null, 2));
+  }
+}
+
 /** A scenario whose application never came up: blocked, with nothing executed. */
 async function notStarted(options: RunOptions, reason: string): Promise<ScenarioResult> {
   await mkdir(options.outDir, { recursive: true });
@@ -399,6 +459,14 @@ async function notStarted(options: RunOptions, reason: string): Promise<Scenario
   };
   await writeFile(path.join(options.outDir, "result.json"), JSON.stringify(result, null, 2));
   return result;
+}
+
+/**
+ * The approved text a scenario rests on: the words copied exactly from an approved source for each documented
+ * requirement it cites. A requirement's own wording is the analyst's, and no approved text.
+ */
+export function approvedTextOf(analysis: Pick<Analysis, "requirements">, scenario: Pick<Scenario, "requirementIds">): string[] {
+  return analysis.requirements.filter((requirement) => requirement.kind === "documented" && scenario.requirementIds.includes(requirement.id)).map((requirement) => requirement.quote);
 }
 
 export type RunOptions = SessionOptions & {

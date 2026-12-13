@@ -18,7 +18,7 @@ import type { Driver } from "../src/drivers/driver.ts";
 import { createFixtures, deployedSha } from "../src/env.ts";
 import { networkFilter, type RequestPolicy } from "../src/execute/request-policy.ts";
 import { closeSession, manifestPolicy, openSession, runScenario } from "../src/execute/run.ts";
-import { runTool, scrubbedEvidence } from "../src/execute/tools.ts";
+import { runTool, scrubbed } from "../src/execute/tools.ts";
 import type { AuthorityInputs } from "../src/ingest/context.ts";
 import { LiveLog } from "../src/live.ts";
 import { runPipeline } from "../src/pipeline.ts";
@@ -822,7 +822,7 @@ test("evidence is scrubbed text by text: a backslash a page writes before a with
   vault.withhold(`access.${BYPASS}`, leading);
   const evidence = { target: { locatedBy: "x", element: { tag: "p", context: `Key \\${leading} 1` } } } as unknown as Evidence;
   assert.throws(() => JSON.parse(vault.scrub(JSON.stringify(evidence))), SyntaxError, "scrubbing the JSON text breaks it");
-  assert.deepEqual(scrubbedEvidence(vault, evidence), { target: { locatedBy: "x", element: { tag: "p", context: `Key ${PLACEHOLDER} 1` } } });
+  assert.deepEqual(scrubbed(vault, evidence), { target: { locatedBy: "x", element: { tag: "p", context: `Key ${PLACEHOLDER} 1` } } });
 
   // Through the check tool. A file is refused a value that starts so, but the engine does not rely on that.
   const elsewhere = await elsewhereServer();
