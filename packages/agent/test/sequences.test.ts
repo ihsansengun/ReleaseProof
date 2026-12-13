@@ -15,6 +15,7 @@ import { test } from "node:test";
 import { attribute } from "../src/analyse.ts";
 import { needsEscalation, replayNeedsModel } from "../src/pipeline.ts";
 import { closeSession, forgetShownInRun, openSession, runScenario } from "../src/execute/run.ts";
+import { holdBefore, takeBack } from "../src/execute/replay.ts";
 import { readNumbers, readOne, shownOutOfSequence, type Box } from "../src/execute/sequence.ts";
 import { runTool, testDataOf, type Session } from "../src/execute/tools.ts";
 import { LiveLog } from "../src/live.ts";
@@ -1736,4 +1737,44 @@ test("a retest keeps a replay left unverified only by observations of a list's o
   assert.equal(diverged.verdict, "unverified");
   assert.match(diverged.reason, /Replay diverged at check/);
   assert.equal(replayNeedsModel(diverged, assertions), true);
+});
+
+test("a list observation read during a step that is taken back (the page was not on the application) is kept nowhere", async () => {
+  const page = plain("Up", ["$5.00", "$9.00", "$14.00"]) + plain("Down", ["$30.00", "$12.00", "$8.00"]);
+  const { value, result, dir } = await withPage(page, [sequence("A1", "numbers_ascending"), sequence("A2", "numbers_descending")], async (run, session) => {
+    const up = await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Up") });
+    // The replay's discard, as when the page is found elsewhere after a step: what the step read is taken back.
+    const held = holdBefore(session);
+    const down = await check(run, "A2", { by: "matching", value: PRICE, all: true, within: inList("Down") });
+    const during = Object.keys(observationsOf({ sequenceObservations: session.sequenceObservations } as ScenarioResult));
+    takeBack(session, held);
+    return { up, down, during };
+  });
+  assert.equal(observed(value.up.output), "5, 9, 14");
+  assert.equal(observed(value.down.output), "30, 12, 8", "the step did read the list");
+  assert.deepEqual(value.during, ["A1", "A2"], "and recorded it, until it was taken back");
+  // Only the observation made before the step stands, in the result, in result.json and in the report.
+  assert.deepEqual(Object.keys(observationsOf(result)), ["A1"]);
+  assert.equal(result.steps[1]!.summary, "Not kept: the page was not on the application under test during this step.");
+  assert.match(result.reason, /^Not checked: A1, A2\. A1 recorded the values a list shows as an observation only, without verifying the direction they run in\./);
+  assert.doesNotMatch(result.reason, /A2 recorded|A1, A2 recorded/);
+  const written = JSON.parse(readFileSync(path.join(dir, "result.json"), "utf8")) as ScenarioResult;
+  assert.deepEqual((written.sequenceObservations ?? []).map((o) => o.assertionId), ["A1"]);
+  const report = readFileSync(path.join(dir, "report.md"), "utf8");
+  assert.match(report, /5, 9, 14/);
+  assert.doesNotMatch(report, /30, 12, 8/);
+  assert.doesNotMatch(report, /check-A2/);
+});
+
+test("taking back a step that recorded the session's first list observation leaves none", async () => {
+  const page = plain("Down", ["$30.00", "$12.00", "$8.00"]);
+  const { result, dir } = await withPage(page, [sequence("A1", "numbers_descending")], async (run, session) => {
+    const held = holdBefore(session);
+    await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Down") });
+    takeBack(session, held);
+  });
+  assert.equal(result.sequenceObservations, undefined);
+  assert.equal(result.verdict, "unverified");
+  assert.doesNotMatch(result.reason, /recorded the values a list shows/);
+  assert.equal((JSON.parse(readFileSync(path.join(dir, "result.json"), "utf8")) as ScenarioResult).sequenceObservations, undefined);
 });
