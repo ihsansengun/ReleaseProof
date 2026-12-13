@@ -12,6 +12,7 @@ import { ApiDriver, type Driver } from "./drivers/driver.ts";
 import { routingFromEnv } from "./routing.ts";
 import { loadManifest } from "./env.ts";
 import { manifestPolicy, runScenario } from "./execute/run.ts";
+import { Safeguards } from "./execute/safeguards.ts";
 import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadPullRequestFile } from "./ingest/github.ts";
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
 import { retestRun, runPipeline } from "./pipeline.ts";
@@ -31,9 +32,11 @@ import { afterJourneyProblems, INVENTORY_LIMITS, inventoryPages, pageInventorySh
 import { approvedJourney, holdsReadAfterJourney } from "./remote/approved-run.ts";
 import { remoteResult, RUN_KEY_FILE, SIGNED_ENVELOPE_FILE } from "./remote/result.ts";
 import { loadRemoteRecording, RemoteRunNotWritten, runRemote, unsupported, type InventoryNotTaken } from "./remote/run.ts";
+import { scopeRefusal } from "./remote/run.ts";
 import { RemoteResultNotSigned, RunKeyNotWritten } from "./remote/run-key.ts";
 import { loadRemoteRequest, RemoteRequestRefused, sha256Hex } from "./remote/request.ts";
 import { Scenario, Step, type RunReport, type ScenarioResult } from "./schema.ts";
+import { ZodError } from "zod";
 
 /**
  * What the command says of a paid run of an inventory taken after an approved check's journey: it needs that check,
@@ -537,10 +540,19 @@ async function main(): Promise<number> {
       let targetManifest: Awaited<ReturnType<typeof loadManifest>> | undefined;
       try {
         if (values["target-manifest"]) targetManifest = await loadManifest(values["target-manifest"], admitted.request.target.baseUrl);
-      } catch {
+      } catch (error) {
+        // A manifest refused for the scope it states (a read-only one that may write, say) is refused as a scope is
+        // (below), in the schema's own fixed words, not as unreadable.
+        const scope = error instanceof ZodError ? error.issues.filter((issue) => issue.path[0] === "scope") : [];
+        if (scope.length > 0) {
+          throw new RemoteRequestRefused(scope.map((issue) => `the target manifest is refused for its scope (${issue.message}), and a remote run does not hold a run to the safeguards a scope asks for`));
+        }
         console.error("The target manifest could not be read.");
         return 2;
       }
+      // A target manifest with a scope is refused here, before the run is claimed, as the run refuses it as it starts.
+      const scoped = targetManifest === undefined ? undefined : scopeRefusal(targetManifest);
+      if (scoped !== undefined) throw new RemoteRequestRefused([scoped]);
       try {
         await mkdir(values.out!, { recursive: true });
       } catch {
@@ -1184,8 +1196,9 @@ async function main(): Promise<number> {
     return 2;
   }
   const scenario = Scenario.parse(JSON.parse(await readFile(scenarioFile, "utf8")));
-  // One scenario is held to the manifest's policy as a whole run is.
-  const base = { scenario, manifest, expectedSha: values["expect-sha"], ...manifestPolicy(manifest) };
+  // One scenario is held to the manifest's policy as a whole run is, and to the same safeguards.
+  const safeguards = Safeguards.of(manifest);
+  const base = { scenario, manifest, expectedSha: values["expect-sha"], ...manifestPolicy(manifest), guard: safeguards && { safeguards, attempt: "first" as const } };
 
   if (command === "replay") {
     if (!values.steps) {
@@ -1194,7 +1207,7 @@ async function main(): Promise<number> {
     }
     const raw = JSON.parse(await readFile(values.steps, "utf8"));
     const steps = Step.array().parse(Array.isArray(raw) ? raw : raw.steps);
-    const result = await runScenario({ ...base, outDir: path.join(outDir, scenario.id), mode: { kind: "replay", steps } });
+    const result = await runScenario({ ...base, guard: safeguards && { safeguards, attempt: "repeat" }, outDir: path.join(outDir, scenario.id), mode: { kind: "replay", steps } });
     printScenario(result, " (replay)");
     return result.verdict === "passed" ? 0 : 1;
   }
@@ -1206,6 +1219,7 @@ async function main(): Promise<number> {
     if (values.confirm && result.verdict === "failed") {
       const confirmation = await runScenario({
         ...base,
+        guard: safeguards && { safeguards, attempt: "repeat" },
         outDir: path.join(outDir, `${scenario.id}-confirm`),
         mode: { kind: "replay", steps: result.steps },
       });

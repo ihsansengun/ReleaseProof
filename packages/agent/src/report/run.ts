@@ -48,6 +48,7 @@ export function renderRunReport(run: RunReport): string {
     `- Environment: ${run.environment.baseUrl}, commit \`${run.environment.deployedSha ?? "not reported by the application"}\`${!run.environment.deployedSha && run.environment.commitEstablished ? `; established otherwise: ${run.environment.commitEstablished}` : ""}`,
     ...(run.environment.instances === "per-scenario" ? ["- Every scenario, and every repeat of one, ran against its own freshly started application."] : []),
     ...(run.browserPolicy ? [`- The browser was held to: ${policyWords(run.browserPolicy)}`] : []),
+    ...(run.safeguards ? [`- Safeguards: ${safeguardWords(run.safeguards)}`] : []),
     `- Execution mode: ${MODES[run.executionMode ?? "recorded"]}`,
     `- Model work done by: ${run.driver}`,
   );
@@ -65,6 +66,48 @@ export function renderRunReport(run: RunReport): string {
   }
   if (run.stopped) lines.push(`- **Ended early:** ${run.stopped}`);
   lines.push("");
+
+  const created = run.safeguards?.created;
+  if (created && created.accounts.length + created.submissions.length + created.writes.length > 0) {
+    lines.push("## What the run created on the website", "", "| Scenario | Attempt | Step | What | Where |", "|---|---|---|---|---|");
+    for (const a of created.accounts) lines.push(`| ${cell(a.scenario)} | ${a.attempt} | ${a.step} | Test account ${cell(a.address)} | |`);
+    for (const s of created.submissions) {
+      const sent = s.requests.map((r) => `${r.method} ${r.path ?? "(another address)"}${r.status === undefined ? "" : ` ${r.status}`}`).join(", ");
+      lines.push(`| ${cell(s.scenario)} | ${s.attempt} | ${s.step} | Submission by ${s.tool}: ${cell(sent || "nothing sent")} | ${cell(s.page ?? "")} |`);
+    }
+    // Every other write that reached the application: one an action of the run made the page send, counted against the
+    // same limit, or one the page sent by itself, recorded and not counted.
+    for (const w of created.writes) {
+      const sent = `${w.method} ${w.path ?? "(another address)"}${w.status === undefined ? "" : ` ${w.status}`}`;
+      const what = w.sentBy === undefined ? `Other write after ${w.tool} (not a submission)` : "Write the page sent by itself (not counted)";
+      lines.push(`| ${cell(w.scenario)} | ${w.attempt} | ${w.step} | ${what}: ${cell(sent)} | |`);
+    }
+    lines.push("");
+  }
+
+  // What pages sent by themselves, outside the run's actions: reads of other websites let through, and writes the
+  // run's scope refused, after which a comparison that did not match is not counted as a failure.
+  const byPage = run.results.filter((r) => (r.safeguards?.pageRequests?.length ?? 0) > 0);
+  if (byPage.length > 0) {
+    lines.push(
+      "## What pages sent by themselves",
+      "",
+      "Requests a page sent outside the run's actions, as it loaded, as it settled or later. Its reads of other websites were let through. Its writes that the run's scope does not allow were refused; after one, a comparison that did not match is couldn't test, never a failure.",
+      "",
+      "| Scenario | Attempt | Reads of other websites let through | Writes refused |",
+      "|---|---|---|---|",
+    );
+    for (const r of byPage) {
+      const requests = r.safeguards?.pageRequests ?? [];
+      const through = requests.filter((p) => p.outcome === "let through").length;
+      const more = r.safeguards?.pageRequestsNotKept ? ` (and ${r.safeguards.pageRequestsNotKept} more requests not listed)` : "";
+      const refused = requests.filter((p) => p.outcome !== "let through");
+      const listed = refused.slice(0, 10).map((p) => `${p.method} ${p.address}`).join(", ");
+      const attempts = [...new Set(requests.map((p) => p.attempt))].join(", ");
+      lines.push(`| ${cell(r.scenarioId)} | ${attempts} | ${through}${more} | ${refused.length === 0 ? "none" : cell(`${listed}${refused.length > 10 ? `, and ${refused.length - 10} more` : ""}`)} |`);
+    }
+    lines.push("");
+  }
 
   if (run.retestOf) {
     lines.push("## Change since the previous run", "", "| Scenario | Before | Now | Re-run by |", "|---|---|---|---|");
@@ -178,6 +221,17 @@ export function renderRunReport(run: RunReport): string {
     "",
   );
   return lines.join("\n");
+}
+
+/** The safeguards a run was held to, in words. */
+function safeguardWords(safeguards: NonNullable<RunReport["safeguards"]>): string {
+  const scope = safeguards.scope === "functional" ? "functional testing" : "read-only";
+  const { pacing, refusals, writes } = safeguards.limits;
+  const limits =
+    safeguards.scope === "functional"
+      ? `, at most ${writes.accounts} test accounts and ${writes.submissions} writes the run's actions send (a form submission counts once, and so does every other write an action sets off); what pages write by themselves is recorded and not counted, and the run ends past ${safeguards.limits.pageWrites} of those`
+      : "";
+  return `${scope}; at most ${pacing.perSecond} actions a second with bursts of ${pacing.burst}${limits}; the run ends after ${refusals.count} refusals within ${refusals.withinMs / 1000} seconds or a bot challenge. ${safeguards.actions} actions, ${safeguards.refusals} refusals counted. The browser's user-agent ended with \`${safeguards.userAgent}\`.`;
 }
 
 /** The browser policy a run was held to, in words. */

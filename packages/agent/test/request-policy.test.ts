@@ -198,6 +198,62 @@ test("a redirect in the answer to a navigation or a write is checked before the 
   assert.deepEqual(await run({}, "GET", "document", true, [{ status: 302, location: "http://[bad" }]), [first, "abort"]);
 });
 
+test("a read the page sends by itself may be any GET or HEAD to a public https host elsewhere, a frame among them; never a write, a navigation of a page, or a local address", async () => {
+  const byPage = (url: string, method = "GET", resourceType = "fetch", isNavigation = false): BrowserRequest => ({ ...req(url, method, resourceType, isNavigation), byPage: true });
+  const on = policy({ thirdPartyAssets: true, writes: "none" });
+  // Let through, with the setting on: a frame from elsewhere, and reads of any kind.
+  for (const request of [
+    byPage(`${CDN}/frame`, "GET", "document", true),
+    byPage(`${CDN}/data.json`, "HEAD", "fetch"),
+    ...(["other", "manifest", "eventsource", "texttrack", "script", "image"] as const).map((type) => byPage(`${CDN}/x`, "GET", type)),
+    byPage("https://cdn.assets-host.net:443/frame", "GET", "document", true),
+  ]) {
+    assert.equal(browserRequestAllowed(on, request), true, `${request.method} ${request.url} (${request.resourceType})`);
+    assert.equal(browserRequestAllowed(policy({ writes: "none" }), request), false, `the setting off: ${request.url}`);
+    assert.equal(browserRequestAllowed(on, { ...request, byPage: false }), request.resourceType === "script" || request.resourceType === "image", `not the page's own: ${request.url} (${request.resourceType})`);
+  }
+  // Refused all the same: a write, whatever its kind, and an address that is not a public https one.
+  for (const request of [
+    ...(["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const).map((method) => byPage(`${CDN}/collect`, method)),
+    byPage(`${CDN}/b`, "POST", "ping"),
+    byPage(`${CDN}/form`, "POST", "document", true),
+    byPage("http://cdn.assets-host.net/frame", "GET", "document", true),
+    byPage("https://cdn.assets-host.net:8443/frame", "GET", "document", true),
+    byPage("https://u:p@cdn.assets-host.net/frame", "GET", "document", true),
+    ...["https://10.0.0.8/frame", "https://169.254.169.254/latest/meta-data", "https://[fdaa::3]/frame", "https://intranet.corp/frame", "https://metadata.google.internal/x", "https://localhost/frame"].map((url) => byPage(url, "GET", "document", true)),
+  ]) {
+    assert.equal(browserRequestAllowed(on, request), false, `${request.method} ${request.url} (${request.resourceType})`);
+  }
+  // The application's own origin keeps its write policy, whoever sends the request.
+  assert.equal(browserRequestAllowed(on, byPage(`${APP}/monitoring`, "POST")), false);
+  // In the filter: a frame the page loads by itself from elsewhere is sent from the filter, and a redirect in its
+  // answer is checked as the frame itself was, a redirect to a local address refused. The same frame, not the page's
+  // own read (a navigation of a page itself, or one an action of the run set off), is refused as before.
+  const refused: string[] = [];
+  const filter = (pageOwn: boolean) => networkFilter(() => on, { refused: (request) => void refused.push(request.url()) }, () => pageOwn);
+  const frame = (answers?: { status: number; location?: string }[]) => standIn(`${CDN}/frame`, "GET", "document", true, answers);
+  const first = `fetch ${CDN}/frame maxRedirects=0`;
+  const plain = frame();
+  await filter(true)(plain.route);
+  assert.deepEqual(plain.did, [first, "fulfill 200 x-kept"]);
+  const away = frame([{ status: 302, location: "https://10.0.0.8/inside" }]);
+  await filter(true)(away.route);
+  assert.deepEqual(away.did, [first, "abort"]);
+  const onward = frame([{ status: 302, location: "https://other.assets-host.net/frame" }]);
+  await filter(true)(onward.route);
+  assert.deepEqual(onward.did, [first, "fulfill 302 location,x-kept"]);
+  const notOwn = frame();
+  await filter(false)(notOwn.route);
+  assert.deepEqual(notOwn.did, ["abort"]);
+  const write = standIn(`${CDN}/collect`, "POST", "fetch", false);
+  await filter(true)(write.route);
+  assert.deepEqual(write.did, ["abort"]);
+  assert.deepEqual(refused, [`${CDN}/frame`, `${CDN}/frame`, `${CDN}/collect`]);
+  // Where a redirect sends such a read on, it is still the page's own.
+  const answer = { status: () => 302, headers: (): Record<string, string> => ({ location: "/next" }) };
+  assert.deepEqual(redirectOf(answer, byPage(`${CDN}/frame`, "GET", "document", true)), { ...byPage(`${CDN}/next`, "GET", "document", true) });
+});
+
 test("where a redirect sends a request, and with which method, as the browser would", () => {
   const at = req(`${APP}/a`, "POST", "document", true);
   const answer = (status: number, location?: string) => ({ status: () => status, headers: (): Record<string, string> => (location === undefined ? {} : { location }) });

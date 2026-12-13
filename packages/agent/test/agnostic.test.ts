@@ -26,15 +26,59 @@ const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src")
 const APPLICATION_TERMS =
   /\b(loyalty|cart|checkout|customers?|products?|orders?|payments?|welcome|shop|points|employees?|managers?|time-?off|leave requests?)\b|(?<!\/rest)\/api\/|\/login|data-testid|\b(kanban|kanboard|swimlanes?|boards?|subtasks?|php)\b|controller=|modal-content|csrf_token/i;
 
+// "payment" and "order" are allowed in one file only, execute/safeguards.ts,
+// with the owner's approval of 13 December 2026. The generic safeguards must
+// recognise real-payment and pay-button wording on any website, to stop before
+// a real payment, so there these words are the safeguard's subject, not an
+// application's vocabulary. In that file "payment" is allowed in any form on
+// any line, and "order" only on the line that defines the pay-button pattern
+// (PAYS). Every other term on those lines is still refused, and every other
+// file keeps the whole list.
+const SAFEGUARDS = path.join("execute", "safeguards.ts");
+const PAYMENT_WORDS = /\bpayments?\b/gi;
+const ORDER_WORDS = /\borders?\b/gi;
+/** The safeguards' pay-button pattern, found by what its line holds, not by its number. */
+const PAY_BUTTONS = /^const PAYS = \//;
+
+/** A line of the agent's source as the vocabulary check reads it: without the words allowed there. */
+function checked(file: string, line: string): string {
+  if (file !== SAFEGUARDS) return line;
+  const read = line.replace(PAYMENT_WORDS, " ");
+  return PAY_BUTTONS.test(line) ? read.replace(ORDER_WORDS, " ") : read;
+}
+
 test("agent source contains no application-specific vocabulary, routes or selectors", async () => {
   const files = (await readdir(SRC, { recursive: true })).filter((f) => f.endsWith(".ts"));
   assert.ok(files.length > 5);
   for (const file of files) {
     const lines = (await readFile(path.join(SRC, file), "utf8")).split("\n");
     lines.forEach((line, i) => {
-      assert.doesNotMatch(line, APPLICATION_TERMS, `${file}:${i + 1}`);
+      assert.doesNotMatch(checked(file, line), APPLICATION_TERMS, `${file}:${i + 1}`);
     });
   }
+});
+
+test("the words allowed in the safeguards are allowed there alone, and nothing else with them", async () => {
+  const flagged = (file: string, line: string) => APPLICATION_TERMS.test(checked(file, line));
+  const payButtons = String.raw`const PAYS = /^\s*(place\s+(your\s+|my\s+)?order|submit\s+(order|payment))\b/i;`;
+  // In the safeguards: "payment" in any form on any line, and "order" on the pay-button pattern.
+  for (const line of [`  "real-payment": "a real payment would be needed",`, "// Payments are refused.", "const PAYMENT = /payments/;", payButtons]) {
+    assert.equal(flagged(SAFEGUARDS, line), false, line);
+  }
+  // "order" on any other line of the safeguards, and any other term on any of its lines, are still refused.
+  for (const line of ["// the order of the steps", "const ORDERS = /orders?/;", "  // place your order", "a payment at checkout", `${payButtons} // shop`, "const PAY = /place order/i;"]) {
+    assert.equal(flagged(SAFEGUARDS, line), true, line);
+  }
+  // In every other file, both words are refused, on any line, the pay-button pattern's among them.
+  for (const file of [path.join("execute", "run.ts"), path.join("remote", "safeguard.ts"), "safeguards.ts", path.join("other", "execute", "safeguards.ts")]) {
+    for (const line of [`  "real-payment": "a real payment would be needed",`, "const payment = true;", payButtons]) {
+      assert.equal(flagged(file, line), true, `${file}: ${line}`);
+    }
+  }
+  // The pay-button pattern is one line of the safeguards, and the line the exemption is for.
+  const lines = (await readFile(path.join(SRC, SAFEGUARDS), "utf8")).split("\n").filter((line) => PAY_BUTTONS.test(line));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0]!, /\borders?\b/i);
 });
 
 test("fixture bodies are templates owned by the application's manifest", () => {

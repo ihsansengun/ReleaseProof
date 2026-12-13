@@ -289,6 +289,17 @@ export const Manifest = z.strictObject({
    * are "all": the manifest is refused otherwise. Default "none", as before this setting existed.
    */
   testAccounts: z.enum(["none", "sign-up"]).default("none"),
+  /**
+   * What the run may do on the website, as the person who started it stated it: "read_only" (pages are opened and
+   * read; nothing is submitted) or "functional" (the run may also make test accounts, sign in with them, submit forms
+   * and pay with a provider's test card, within the engine's write limits). Either one also paces the run's actions,
+   * stops it when the website refuses it or puts a bot challenge in its way, and keeps it from deleting, paying for
+   * real or sending to anyone (`safeguards.ts`). "read_only" needs writes "none" and no test accounts; "functional"
+   * needs writes other than "none". Absent: no safeguards, and exactly the behaviour a run had before scopes existed,
+   * whatever the other settings are (`scopeOf`): nothing is derived from them. The dashboard states a scope for every
+   * URL-first run, and checks that the engine held the run to it.
+   */
+  scope: z.enum(["read_only", "functional"]).optional(),
   discovery: z
     .object({
       /** Extra link text or path fragments never to follow. */
@@ -303,6 +314,12 @@ export const Manifest = z.strictObject({
   .superRefine((manifest, issues) => {
     if (manifest.testAccounts === "sign-up" && manifest.writes !== "all") {
       issues.addIssue({ code: "custom", path: ["testAccounts"], message: 'creating test accounts through sign-up needs writes "all": a test environment' });
+    }
+    if (manifest.scope === "read_only" && (manifest.writes !== "none" || manifest.testAccounts !== "none")) {
+      issues.addIssue({ code: "custom", path: ["scope"], message: 'a read-only run needs writes "none" and testAccounts "none": it submits nothing' });
+    }
+    if (manifest.scope === "functional" && manifest.writes === "none") {
+      issues.addIssue({ code: "custom", path: ["scope"], message: 'a functional run submits forms, which writes "none" refuses' });
     }
     if (manifest.writes === "all") return;
     for (const [name, fixture] of Object.entries(manifest.fixtures)) {
@@ -563,6 +580,12 @@ export type ScenarioResult = {
   usage?: Usage;
   startedAt: string;
   durationMs: number;
+  /**
+   * For a run held to safeguards (`Manifest.scope`): the safeguard that stopped this scenario, if one did (its verdict
+   * is then "blocked": couldn't test), what it created on the website, and what the page sent by itself that the
+   * record names (`PageRequest`).
+   */
+  safeguards?: import("./execute/safeguards.ts").ScenarioSafeguards;
 };
 
 // ---- ingestion --------------------------------------------------------------
@@ -939,4 +962,10 @@ export type RunReport = {
     headSha: string;
     rows: { scenarioId: string; before: string; after: string; how: "replay" | "model" }[];
   };
+  /**
+   * The safeguards every browser of the run was held to, for a run that has them (`Manifest.scope`): its scope, the
+   * limits, the user-agent suffix, how many actions and refusals there were, the stop that ended the run if one did,
+   * and everything the run created on the website, each with the step that made it.
+   */
+  safeguards?: import("./execute/safeguards.ts").RunSafeguards;
 };
