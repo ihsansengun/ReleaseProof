@@ -1,6 +1,6 @@
-// The engine as it is today, started the way the hosted job starts it for a test of a website address: the customer's
-// words as the criteria, a read-only run confined to the site, the same flags. What it writes is read back into the
-// benchmark's shared terms.
+// The engine, started the way the hosted job starts it for a test of a website address: the customer's words as the
+// criteria, a read-only run confined to the site, the same flags, on either of its cores. What it writes is read back
+// into the benchmark's shared terms.
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -33,7 +33,8 @@ const read = async <T>(file: string): Promise<T | undefined> => {
   }
 };
 
-export const pipelineEngine: Engine = async ({ url, prompt, dir, maxUsd, maxMinutes, env }) => {
+/** The engine's command line, with whatever chooses the core that carries the test out. */
+const cliEngine = (core: string[]): Engine => async ({ url, prompt, dir, maxUsd, maxMinutes, env }) => {
   const at = new URL(url);
   const inDir = path.join(dir, "in");
   const outDir = path.join(dir, "out");
@@ -54,6 +55,7 @@ export const pipelineEngine: Engine = async ({ url, prompt, dir, maxUsd, maxMinu
     "--max-usd", maxUsd.toFixed(2),
     "--max-minutes", String(maxMinutes),
     "--concurrency", "2",
+    ...core,
   ];
   const started = Date.now();
   const log: string[] = [];
@@ -90,3 +92,9 @@ export const pipelineEngine: Engine = async ({ url, prompt, dir, maxUsd, maxMinu
     ...(report.stopped ? { error: `The run ended early: ${report.stopped}`.slice(0, 300) } : {}),
   };
 };
+
+/** The engine as the hosted job runs it today: analyse, plan, discover, then a browser for each check. */
+export const pipelineEngine: Engine = cliEngine([]);
+
+/** The agent core: one agent that reads the instructions, then tests in one browser session. */
+export const agentEngine: Engine = cliEngine(["--core", "agent"]);

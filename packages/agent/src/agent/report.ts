@@ -195,7 +195,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   }
   if (agent.declined.length > 0) {
     lines.push(`Actions the run declined to carry out (${agent.declined.length}):`, "");
-    for (const declined of agent.declined.slice(0, 25)) lines.push(`- Step ${declined.step}: ${line(declined.words, 300)}`);
+    for (const declined of agent.declined.slice(0, 25)) lines.push(`- ${declined.step > 0 ? `Step ${declined.step}: ` : ""}${line(declined.words, 300)}`);
     lines.push("");
   }
 

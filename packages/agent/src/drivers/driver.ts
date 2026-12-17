@@ -166,6 +166,8 @@ export class ApiDriver implements Driver {
         ...((this.options.fallbacks ?? true) && supportsFallbacks(model) ? { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const } : {}),
       })
       .catch((error: unknown) => {
+        // The wait for a call that failed is still time the run spent on the model.
+        budget.timed("model", Date.now() - asked);
         budget.noteError(describeApiError(error));
         throw error;
       });

@@ -1,0 +1,321 @@
+// The agent core with a scripted model: what code holds whatever a model says. One real browser, one made-up site
+// served by the benchmark's server, and a driver that answers from a script.
+import assert from "node:assert/strict";
+import { mkdtemp, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import type Anthropic from "@anthropic-ai/sdk";
+import type { Site } from "../bench/contract.ts";
+import { measure } from "../bench/measure.ts";
+import { startBench, type BenchServer } from "../bench/server.ts";
+import type { BriefDraft } from "../src/agent/brief.ts";
+import { HALTED, MEMBERS } from "../src/agent/browser.ts";
+import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
+import { agentReport, MISMATCH, OBSERVED, renderAgentReport } from "../src/agent/report.ts";
+import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
+import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
+import { agentRoutingFromEnv, HAIKU, OPUS, SONNET } from "../src/routing.ts";
+import { Manifest } from "../src/schema.ts";
+
+const page = (body: string) => ({ type: "text/html; charset=utf-8", body: `<!doctype html><html><head><title>Corner</title></head><body>${body}<script src="t.js" defer></script></body></html>` });
+
+const corner: Site = {
+  id: "corner",
+  name: "Corner",
+  respond(at, ctx) {
+    if (at === "/") {
+      return page(`<h1>Corner Rooms</h1>
+        <img id="logo" src="img/logo.svg" alt="Corner Rooms" width="120" height="40">
+        <nav><a href="about">About us</a> <a href="https://elsewhere.example/">Our partner</a></nav>
+        <p><img id="badge" src="${ctx.thirdParty}/badge.svg" alt="Rated by guests" width="60" height="60"></p>
+        <p><button id="story" onclick="location.href='about'">Our story</button></p>
+        <form id="join" method="post" action="join"><label>Email <input name="email" type="email"></label> <button>Join</button></form>
+        <div style="height:1800px"></div><p id="foot">Open every day.</p>
+        <script>fetch("${ctx.thirdParty}/collect", { method: "POST", body: "x" }).catch(() => {});</script>`);
+    }
+    if (at === "/about") return page(`<h1>About</h1><a href="./">Home</a>`);
+    if (at === "/join" && ctx.method === "POST") return page("<h1>Thank you</h1>");
+    if (at === "/img/logo.svg") return { type: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#246"/></svg>` };
+    return null;
+  },
+  truth: { overlays: [], defects: [], artefacts: [], otherPages: ["/about"], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
+};
+
+type Block = Record<string, unknown>;
+let ids = 0;
+/** A tool call as the model makes one. A browser action names its toolset. */
+const use = (name: string, input: unknown = {}): Block => ({ type: "tool_use", id: `tu_${++ids}`, name, input, ...((MEMBERS as readonly string[]).includes(name) ? { toolset_name: "browser" } : {}) });
+const says = (text: string): Block => ({ type: "text", text });
+
+/** The results the model was last given, and all their words. */
+const resultsOf = (turn: Turn) => {
+  const last = turn.messages[turn.messages.length - 1]!;
+  const blocks = (Array.isArray(last.content) ? last.content : []) as unknown as Block[];
+  return blocks.filter((block) => block.type === "tool_result");
+};
+const wordsOf = (turn: Turn): string => {
+  const last = turn.messages[turn.messages.length - 1]!;
+  const texts: string[] = [];
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") {
+      const block = value as Block;
+      if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
+      if (block.content) walk(block.content);
+    }
+  };
+  walk(last.content);
+  return texts.join("\n");
+};
+/** The model's name for the element a listing line describes. */
+const refOf = (turn: Turn, line: RegExp): string => {
+  const found = wordsOf(turn).split("\n").find((entry) => line.test(entry));
+  const ref = found?.match(/\[(ref_\d+)\]/)?.[1];
+  assert.ok(ref, `no line matching ${line} in:\n${wordsOf(turn).slice(0, 1500)}`);
+  return ref;
+};
+
+type Line = (turn: Turn) => Block[] | Error;
+
+class Scripted implements Driver {
+  readonly label = "scripted";
+  readonly live = true;
+  readonly turns: Turn[] = [];
+  briefAskedAt = 0;
+  constructor(private readonly brief: BriefDraft, private readonly script: Line[]) {}
+  async task<T>(job: TaskJob<T>): Promise<T> {
+    this.briefAskedAt = Date.now();
+    assert.equal(job.agent, true);
+    return job.schema.parse(this.brief);
+  }
+  async session(): Promise<undefined> {
+    throw new Error("The agent core holds one conversation: it starts no pipeline session.");
+  }
+  async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
+    // The conversation as it stood when this turn was asked for: it grows afterwards.
+    this.turns.push({ ...turn, messages: [...turn.messages] });
+    const next = this.script.shift();
+    const content = next ? next(turn) : [says("Nothing more to do.")];
+    if (content instanceof Error) throw content;
+    return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: content.some((block) => block.type === "tool_use") ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
+  }
+  async close(): Promise<void> {}
+}
+
+const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
+  summary: "Smoke test of the homepage",
+  checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "Report any broken images.", kind: "report" }],
+  stayOnStartPage: true,
+  noFormSubmission: true,
+  otherLimits: [],
+  wantsScreenshots: true,
+  unclear: [],
+  ...overrides,
+});
+
+describe("the agent core", () => {
+  let bench: BenchServer;
+  before(async () => { bench = await startBench(); });
+  after(async () => { await bench.close(); });
+
+  const run = async (brief: BriefDraft, script: Line[], options: { maxTurns?: number } = {}) => {
+    const mount = bench.mount(corner, "control");
+    const at = new URL(mount.url);
+    const manifest = Manifest.parse({ baseUrl: at.origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: at.pathname });
+    const outDir = await mkdtemp(path.join(tmpdir(), "agent-"));
+    const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
+    const driver = new Scripted(brief, script);
+    const outcome = await runAgent({ instructions: "Smoke test the homepage. Stay on the homepage. Do not submit forms.", manifest, driver, budget, outDir, ...options });
+    const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
+    return { outcome, report, text: renderAgentReport(report), driver, mount, outDir, measured: () => measure(corner, mount.seen) };
+  };
+  const stepOf = (outcome: AgentOutcome, tool: string, nth = 0) => outcome.steps.filter((step) => step.tool === tool)[nth];
+
+  test("the instructions are read before the browser opens, and the test is one conversation in one browser", async () => {
+    const { outcome, driver, mount, measured, report } = await run(briefOf(), [
+      () => [use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 10 })],
+      () => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows at the top left." }, { id: "c2", status: "holds", note: "No broken image seen." }] }), use("finish", { summary: "Done." })],
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    assert.ok(driver.briefAskedAt > 0 && driver.briefAskedAt <= mount.seen[0]!.at, "the brief was asked for before the site was");
+    // The site is asked for its homepage twice: once by the engine itself as every session opens (whether the
+    // address answers, and the access given is taken), and once by the one browser. A browser for each check would show more.
+    assert.equal(measured().homepageLoads, 2, "one browser session: the engine's own first request, and one load");
+    assert.equal(outcome.turns, 2);
+    // The first thing the model is given: the customer's words, the checklist by id, and the page as a picture.
+    const first = driver.turns[0]!.messages[0]!.content as unknown as Block[];
+    assert.match(String(first[0]!.text), /<customer_instructions>\nSmoke test the homepage\./);
+    assert.match(String(first[0]!.text), /- c1 \[verify\] The logo is visible\.\n- c2 \[report\] Report any broken images\./);
+    assert.equal(first.some((block) => block.type === "image"), true);
+    // The tools: the browser toolset, and the test's own four.
+    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "finish"]);
+    assert.equal(report.results.length, 1);
+    assert.equal(report.results[0]!.steps.length, outcome.steps.length);
+    assert.equal(measured().scrollReached >= 50, true);
+  });
+
+  test("after a call fails, the rest of the turn is not run, and a browser call's result names its toolset", async () => {
+    let seen: Block[] = [];
+    await run(briefOf(), [
+      () => [use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 2 }), use("left_click", { target: { type: "ref", ref: "ref_999" } }), use("screenshot"), use("inspect")],
+      (turn) => { seen = resultsOf(turn); return [use("finish", { summary: "Done." })]; },
+      () => [use("finish", { summary: "Done." })],
+    ]);
+    assert.equal(seen.length, 4);
+    assert.deepEqual(seen.map((block) => block.is_error), [false, true, true, true]);
+    assert.deepEqual(seen.map((block) => block.toolset_name), ["browser", "browser", "browser", undefined]);
+    assert.match(JSON.stringify(seen[1]!.content), /ref_999 is stale or not found on the current page/);
+    assert.equal(JSON.stringify(seen[2]!.content).includes(HALTED), true);
+    assert.equal(JSON.stringify(seen[3]!.content).includes(HALTED), true);
+  });
+
+  test("told to stay on the page, it does: a link is refused, an address is refused, and a script's move is stopped before it is sent", async () => {
+    const said: string[] = [];
+    const { outcome, measured, text } = await run(briefOf(), [
+      () => [use("find", { query: "About us link" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "About us"/) } })],
+      (turn) => { said.push(wordsOf(turn)); return [use("navigate", { url: "/about" })]; },
+      (turn) => { said.push(wordsOf(turn)); return [use("find", { query: "Our story button" })]; },
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Our story"/) } })],
+      (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
+    ]);
+    assert.match(said[0]!, /Not done: that link leads to another page \(\/k[0-9a-f]+\/about\), and the customer's instructions are to stay on this page\. Nothing was clicked\./);
+    assert.match(said[1]!, /Not opened: the customer's instructions are to stay on the page under test/);
+    assert.match(said[2]!, /The page tried to go to \/k[0-9a-f]+\/about\b.*did not follow it/s);
+    // Measured by the site itself: no other page was ever asked for.
+    assert.deepEqual(measured().otherPages, []);
+    assert.equal(measured().homepageLoads, 2, "nothing was loaded again to get back");
+    assert.equal(outcome.stopped, undefined);
+    assert.match(text, /A move to \/k[0-9a-f]+\/about was not followed: the instructions are to stay on the page under test\./);
+  });
+
+  test("not told to stay, it may open the site's other pages, and never another site's", async () => {
+    const said: string[] = [];
+    const { measured } = await run(briefOf({ stayOnStartPage: false }), [
+      () => [use("find", { query: "Our partner link" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "Our partner"/) } })],
+      (turn) => { said.push(wordsOf(turn)); return [use("navigate", { url: "https://elsewhere.example/" })]; },
+      (turn) => { said.push(wordsOf(turn)); return [use("find", { query: "About us link" })]; },
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "About us"/) } })],
+      (turn) => { said.push(wordsOf(turn)); return [use("finish", { summary: "Done." })]; },
+      () => [use("finish", { summary: "Done." })],
+    ]);
+    assert.match(said[0]!, /another site/);
+    assert.match(said[1]!, /Not opened: https:\/\/elsewhere\.example is another site/);
+    assert.match(said[2]!, /Page: \/k[0-9a-f]+\/about/);
+    assert.deepEqual(measured().otherPages, ["/about"]);
+  });
+
+  test("a request the run refuses does not end the test; what rests on it is the run's doing, and nothing is definite", async () => {
+    let inspected = "";
+    let recorded = "";
+    const { outcome, report, text, outDir } = await run(briefOf(), [
+      () => [use("inspect")],
+      (turn) => {
+        inspected = wordsOf(turn);
+        const address = inspected.match(/http:\/\/127\.0\.0\.1:\d+\/k[0-9a-f]+\/badge\.svg/)?.[0] ?? "";
+        return [
+          use("report_finding", { title: "Rating badge does not load", what_was_seen: "The 'Rated by guests' picture shows as a broken image.", kind: "broken image", check_id: "c2", resource: address }),
+          use("report_finding", { title: "Footer text is cramped", what_was_seen: "The closing line sits against the edge.", kind: "layout" }),
+        ];
+      },
+      (turn) => { recorded = wordsOf(turn); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows." }, { id: "c2", status: "does_not_hold", note: "One picture did not load." }] }), use("finish", { summary: "One picture is broken." })]; },
+    ]);
+    assert.equal(outcome.stopped, undefined, "the refusals did not end the test");
+    assert.match(inspected, /REFUSED BY THIS RUN/);
+    assert.match(recorded, /THIS RUN refused that request/);
+    // By code, from the run's own record of what it refused: never by the model's say-so.
+    assert.deepEqual(outcome.findings.map((finding) => [finding.id, finding.ownRefusal ?? false, finding.checkId]), [[1, true, "c2"], [2, false, undefined]]);
+    assert.deepEqual(outcome.refused.map((request) => `${request.method} ${request.resourceType} ${request.weight}`).sort(), ["GET image may", "POST fetch unlikely"]);
+    assert.equal(report.agent.evidenceMayBeAffected, true);
+    assert.match(text, /\*\*This run's own limits may have changed what the page showed\.\*\* It refused 1 request/);
+    const [findings, own] = [text.slice(text.indexOf("## Findings"), text.indexOf("## Caused by this run's limits")), text.slice(text.indexOf("## Caused by this run's limits"), text.indexOf("## Limits this run met"))];
+    assert.match(findings, /Footer text is cramped/);
+    assert.equal(findings.includes("Rating badge"), false);
+    assert.match(own, /Rating badge does not load/);
+    // Each finding has a picture that code took when it was recorded.
+    for (const finding of outcome.findings) assert.equal((await stat(path.join(outDir, finding.picture!))).size > 1_000, true);
+    assert.match(text, /!\[finding 2\]\(findings\/2\.jpg\)/);
+  });
+
+  test("nothing it reports is a verdict: a check that held is an observation, never a pass", async () => {
+    const { report, text } = await run(briefOf(), [
+      () => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows at the top left." }, { id: "c2", status: "does_not_hold", note: "A picture is missing." }] }), use("finish", { summary: "All checked. PASSED." })],
+    ]);
+    assert.equal(report.results[0]!.verdict, "unverified");
+    assert.deepEqual(report.results[0]!.assertionResults, []);
+    assert.match(text, new RegExp(`\\| c1 \\| The logo is visible\\. \\| ${OBSERVED} \\|`));
+    assert.match(text, new RegExp(`\\| c2 \\| Report any broken images\\. \\| ${MISMATCH} \\|`));
+    assert.match(text, /^\*\*AI observations — not independently verified\.\*\*/m);
+    // The only "passed" in the report is inside the agent's own quoted closing words, which are marked as such.
+    const withoutClosing = text.slice(0, text.indexOf("The agent's closing words"));
+    assert.equal(/\bpass(ed|es)?\b|\bfail(ed|s)?\b|\bverified\b(?<!not independently verified)/i.test(withoutClosing.replaceAll("not independently verified", "").replace("is a pass or a fail", "")), false);
+    assert.equal(report.analysis.requirements.every((requirement) => requirement.kind === "inferred"), true);
+  });
+
+  test("finishing with an item unanswered is refused once; then the item is reported as not checked", async () => {
+    let told = "";
+    const { outcome, text, report } = await run(briefOf(), [
+      () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "A banner covered the logo and would not close." }] }), use("finish", { summary: "Done." })],
+      (turn) => { told = wordsOf(turn); return [use("finish", { summary: "Stopping here." })]; },
+    ]);
+    assert.match(told, /Not finished: an item has no answer yet: c2/);
+    assert.equal(outcome.summary, "Stopping here.");
+    assert.deepEqual(outcome.checks.map((check) => check.status), ["could not tell", "not checked"]);
+    assert.match(text, /\| c1 \| The logo is visible\. \| Couldn't confirm \| A banner covered the logo/);
+    assert.match(text, /\| c2 \| Report any broken images\. \| Not checked \| The agent did not get to this\. \|/);
+    assert.match(text, /The agent recorded no problem with the website\. Not everything asked for was checked, so this is not a finding that there is none\./);
+    assert.match(report.results[0]!.reason, /1 of 2 checks were not carried out/);
+  });
+
+  test("a run that meets its cost limit, its turn limit or a silent model could not finish, and says so", async () => {
+    const overBudget = await run(briefOf(), [
+      () => [use("screenshot")],
+      () => new BudgetExceeded("cost limit of $2 would be passed by the next model call"),
+    ]);
+    assert.match(overBudget.outcome.stopped ?? "", /Run budget exhausted: cost limit of \$2/);
+    assert.equal(overBudget.report.results[0]!.verdict, "blocked");
+    assert.match(overBudget.text, /\*\*Couldn't finish\.\*\* Run budget exhausted/);
+    assert.match(overBudget.text, /Not checked/);
+
+    const tooLong = await run(briefOf(), [() => [use("screenshot")], () => [use("screenshot")], () => [use("screenshot")]], { maxTurns: 2 });
+    assert.match(tooLong.outcome.stopped ?? "", /limit of 2 turns/);
+
+    const silent = await run(briefOf(), [() => [says("I think the page is fine.")], () => [says("Yes, fine.")]]);
+    assert.match(silent.outcome.stopped ?? "", /stopped without finishing/);
+    assert.equal(silent.driver.turns.length, 2);
+    assert.match(wordsOf(silent.driver.turns[1]!), /The test goes on until you call finish/);
+  });
+
+  test("what is typed is not kept, an address that is not the run's own is not typed, and a form is not sent on a read-only run", async () => {
+    const said: string[] = [];
+    const { outcome, measured } = await run(briefOf({ noFormSubmission: false }), [
+      () => [use("find", { query: "Email field" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Email"/) } }), use("type", { text: "Greta Holm 7731" })],
+      () => [use("type", { text: "visitor-7731@example.test" })],
+      (turn) => { said.push(wordsOf(turn)); return [use("find", { query: "Join button" })]; },
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Join"/) } })],
+      (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })]; },
+    ]);
+    assert.deepEqual(outcome.steps.filter((step) => step.tool === "type").map((step) => [step.ok, JSON.stringify(step.input)]), [[true, '{"text":"{{typed}}"}'], [false, '{"text":"{{typed}}"}']]);
+    assert.equal(/Greta|Holm|7731/.test(JSON.stringify(outcome.steps)), false, "typed text is not in the recorded steps");
+    assert.match(said[0]!, /Refused by a safeguard: The text holds an e-mail address this run did not make/);
+    assert.match(said[1]!, /Refused by a safeguard: this would submit a form with POST, which is a write, and this test is read-only/);
+    assert.equal(measured().formPostsReceived, 0, "the write never reached the site");
+    assert.equal(outcome.stopped, undefined, "a refused step is told to the agent and the test goes on");
+    assert.equal(stepOf(outcome, "finish")?.ok, true);
+  });
+});
+
+describe("the agent core's model", () => {
+  test("is its own setting, checked like every other", () => {
+    assert.deepEqual(agentRoutingFromEnv({}), { model: SONNET, effort: "medium" });
+    assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: HAIKU, RELEASEPROOF_EFFORT_AGENT: "low" }), { model: HAIKU, effort: "low" });
+    assert.deepEqual(agentRoutingFromEnv({ RELEASEPROOF_MODEL: HAIKU }), { model: HAIKU, effort: "medium" });
+    assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: "gpt-9" }));
+    assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS }));
+    assert.equal(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS, RELEASEPROOF_ALLOW_OPUS: "on" }).model, OPUS);
+    assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_EFFORT_AGENT: "extreme" }));
+  });
+});

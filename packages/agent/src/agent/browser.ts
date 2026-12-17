@@ -263,8 +263,26 @@ export class AgentBrowser {
     }
   }
 
+  /** Navigations of the window that were stopped because the customer said to stay on one page, as the report words them. */
+  readonly notFollowed: string[] = [];
+  /** Where the start address led: the page under test, when the site sends the start address on to another. */
+  private landed?: URL;
+
   /** Opens the address the test starts at. */
   async open(): Promise<Outcome> {
+    // The customer said to stay on one page: a navigation of the window to any other is stopped before it is sent,
+    // whatever began it (a script, a form, a link that did not look like one). The page stays as it is. Everything
+    // else goes on to the run's own request rules.
+    if (this.limits.stay) {
+      await this.page.route("**/*", async (route) => {
+        const request = route.request();
+        if (!this.landed || !request.isNavigationRequest() || request.frame() !== this.page.mainFrame() || this.isStart(request.url())) return route.fallback();
+        const where = this.shown(request.url()) || "another page";
+        this.notFollowed.push(`A move to ${where} was not followed: the instructions are to stay on the page under test.`);
+        this.notes.push(`The page tried to go to ${where}. The customer's instructions are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`);
+        await route.abort("aborted").catch(() => undefined);
+      });
+    }
     return this.run("navigate", { url: this.start.toString() });
   }
 
@@ -439,7 +457,7 @@ export class AgentBrowser {
   private isStart(address: string): boolean {
     try {
       const url = new URL(address);
-      return url.origin === this.start.origin && url.pathname === this.start.pathname && url.search === this.start.search;
+      return [this.start, ...(this.landed ? [this.landed] : [])].some((home) => url.origin === home.origin && url.pathname === home.pathname && url.search === home.search);
     } catch {
       return false;
     }
@@ -517,6 +535,15 @@ export class AgentBrowser {
   private async arrived(done: string): Promise<Outcome> {
     await this.calm(4_000);
     const said = (await this.session.guard?.after("navigate", done)) ?? done;
+    if (!this.landed) {
+      // Where the start address led is the page under test, if the site sent it on within itself.
+      try {
+        const at = new URL(this.page.url());
+        this.landed = at.origin === this.origin ? at : this.start;
+      } catch {
+        this.landed = this.start;
+      }
+    }
     const back = await this.returned();
     return { parts: [text(`${said} ${back ?? (await this.where())}`)], error: back !== undefined, ...(back ? { failure: "refused" as const } : {}), changed: true, target: this.shown(this.page.url()) };
   }

@@ -6,6 +6,8 @@
 // A configuration is an engine and, after a colon, the model settings it runs with:
 //   pipeline                       the engine as it is, with its default models
 //   pipeline:execute=claude-sonnet-5-5,discover=claude-sonnet-5-5
+//   agent                          the agent core on its default model
+//   agent:model=claude-haiku-5-5   the agent core on another
 //
 // --max-usd-total is a limit, not a mark to pass: a case is started only if it, and every case still running, could
 // each cost its full limit (--max-usd, and the judge's reading) without the sweep passing its own. A case whose engine
@@ -17,7 +19,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { STAGES } from "../src/routing.ts";
 import type { TaskKind } from "./contract.ts";
-import { pipelineEngine, type Engine } from "./engines/pipeline.ts";
+import { agentEngine, pipelineEngine, type Engine } from "./engines/pipeline.ts";
 import { judgeMostUsd, modelJudge, quoted, REPORT_LIMIT, type JudgeCall, type JudgeSpend } from "./judge.ts";
 import { measure } from "./measure.ts";
 import { renderScorecard, scoreCase, SILENT, summarise, type CaseResult, type NotRun } from "./score.ts";
@@ -28,7 +30,11 @@ import { casesOf, promptOf, type Case } from "./tasks.ts";
 export type Config = { label: string; engine: Engine; env: Record<string, string> };
 
 /** Each engine, and the settings it takes besides "model" and "effort": the stages that can be given a model of their own. */
-const ENGINES: Record<string, { engine: Engine; stages: readonly string[] }> = { pipeline: { engine: pipelineEngine, stages: STAGES } };
+const ENGINES: Record<string, { engine: Engine; stages: readonly string[] }> = {
+  pipeline: { engine: pipelineEngine, stages: STAGES },
+  // One model reads the instructions and drives the whole test: "agent:model=claude-haiku-5-5".
+  agent: { engine: agentEngine, stages: [] },
+};
 
 /** "pipeline:execute=claude-sonnet-5-5" as an engine and the variables that choose its models. */
 export function configOf(text: string): Config {
@@ -40,7 +46,7 @@ export function configOf(text: string): Config {
     const [key = "", value = ""] = setting.split("=");
     // A setting the engine does not read would leave it on its defaults under a label that says otherwise.
     if (!["model", "effort", ...known.stages].includes(key) || !/^[A-Za-z0-9._-]+$/.test(value)) {
-      throw new Error(`"${setting}" is not a model setting of ${name}: model, effort or one of ${known.stages.join(", ")}, then "=" and a value.`);
+      throw new Error(`"${setting}" is not a model setting of ${name}: ${["model", "effort", ...known.stages].join(", ")}, then "=" and a value.`);
     }
     env[key === "model" ? "RELEASEPROOF_MODEL" : key === "effort" ? "RELEASEPROOF_EFFORT" : `RELEASEPROOF_MODEL_${key.toUpperCase()}`] = value;
   }

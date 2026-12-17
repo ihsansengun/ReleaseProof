@@ -523,7 +523,10 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
       return { weight: weightOf(request), method: request.method, address: shown, resourceType: request.resourceType, why: request.why, step: request.step };
     });
     outcome.refusedNotListed = all?.notKept ?? 0;
-    outcome.declined = (session.guard?.declinedActions() ?? []).map((declined) => ({ step: declined.step, words: `${declined.kind}: ${declined.detail}` }));
+    outcome.declined = [
+      ...(session.guard?.declinedActions() ?? []).map((declined) => ({ step: declined.step, words: `${declined.kind}: ${declined.detail}` })),
+      ...browser.notFollowed.map((words) => ({ step: 0, words })),
+    ];
     outcome.steps = session.steps;
     if (safeguards) outcome.safeguards = safeguards.record;
     outcome.durationMs = Date.now() - startedAt.getTime();
