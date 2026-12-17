@@ -378,7 +378,11 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     report.ticketHash = fingerprint(context.sources);
 
     // What discovery read is the model's input to analysis and planning: an application can show what it was sent.
-    const appMap = withheld(await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live, safeguards, options.app?.access)));
+    // For a run on a website (one held to a scope), the criteria are read before any page is loaded, and lead
+    // discovery to the pages they bear on (`crawl`): the ticket's own words, as the requirements come from it, and
+    // nothing a model wrote. A run that states no scope maps as it did before.
+    const criteria = safeguards ? [context.ticket.summary, context.ticket.description].join("\n") : undefined;
+    const appMap = withheld(await timed("discover", () => discover(manifest, driver, path.join(outDir, "discovery"), live, safeguards, options.app?.access, criteria)));
     await save("appmap.json", appMap);
     // The website refused the run, or challenged it, while it was being mapped: nothing more is asked of it or of a model.
     if (safeguards?.stop) return finish(stoppedRun(safeguards.stop));

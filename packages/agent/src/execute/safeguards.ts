@@ -442,6 +442,17 @@ function testCardsFor(provider: string | undefined): ReadonlySet<string> {
   return own ? new Set(own) : ANY_TEST_CARD;
 }
 
+// ---- where discovery goes -------------------------------------------------------------------------------------
+
+/**
+ * Words of a link into the account areas of a website: signing in or up, registering, a password, an account, a
+ * profile, a saved list. Discovery guided by the criteria follows such a link only when the criteria themselves use
+ * one of these words (`discover.ts`): a run that tests something else has no business there, and those are the pages
+ * a website guards most closely. Areas that only a word of an application's own vocabulary would name are left to the
+ * criteria's guidance alone, and to the payment safeguards.
+ */
+export const ACCOUNT_AREA = /\b(sign|log)\s*[-_]?\s*(in|on|up)\b|\bsignin|\bsignup|\bregist(er|ration)\b|\baccounts?\b|\bpass\s*[-_]?\s*words?\b|\bprofiles?\b|\bwish\s*[-_]?\s*lists?\b/i;
+
 // ---- bot challenges (S6) ---------------------------------------------------------------------------------------
 
 /** Words with which a page asks the visitor to prove they are human, as a regular-expression list in the page's script. */
