@@ -26,7 +26,8 @@ async function app(): Promise<{ baseUrl: string; server: Server }> {
       response.writeHead(200, { "content-type": "text/html" });
       response.end(`<!doctype html><html><head><title>${title}</title></head><body style="margin:0">${body}</body></html>`);
     };
-    if (url.pathname === "/") return html("Home", `<h1>Home</h1><a href="/form">Form</a>`);
+    // The link names what the criteria are about: discovery, guided by them in every run, follows it.
+    if (url.pathname === "/") return html("Home", `<h1>Home</h1><a href="/form">Messages</a>`);
     if (url.pathname === "/boxed") {
       const at = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
       return html(

@@ -186,9 +186,12 @@ async function crawl(session: Session, manifest: Manifest, view: View, guide?: D
   const origin = new URL(manifest.baseUrl).origin;
   const here = new URL(session.page.url());
   // The address the run was given comes first (`Manifest.startPath`), then where signing in left the browser, then,
-  // unguided, the application's root, as it did before a start path could be given.
+  // unguided, the application's root, as it did before a start path could be given. Guided by criteria that do not
+  // speak of the account areas, where signing in left the browser is not loaded when it is one of them (a sign-in page
+  // that did not let the browser on, an account's own page): the address the run was given is, whatever it is.
   const start = startAddress(manifest)!;
-  const seeds = [...new Set([start.pathname + start.search, ...(here.origin === origin ? [here.pathname + here.search] : []), ...(guide ? [] : ["/"])])];
+  const landed = here.origin === origin && !(guide && !guide.accounts && ACCOUNT_AREA.test(`${here.pathname} ${here.search}`.replace(/[/_.?=&-]+/g, " ")));
+  const seeds = [...new Set([start.pathname + start.search, ...(landed ? [here.pathname + here.search] : []), ...(guide ? [] : ["/"])])];
   let found = 0;
   const candidates: Candidate[] = seeds.map((path) => ({ path, score: 0, seed: true, listed: false, found: found++ }));
   const consider = (path: string, score: number, listed: boolean) => {

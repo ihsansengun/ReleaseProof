@@ -2,16 +2,21 @@
 // links that bear on them most closely first, and never opens one that bears on them not at all, nor an account area
 // the criteria do not speak of. Local pages, a real browser; no model.
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
 import { discover, discoveryGuide, relevance, termsOf } from "../src/discover.ts";
 import type { Driver } from "../src/drivers/driver.ts";
 import { Pacer, Safeguards } from "../src/execute/safeguards.ts";
-import { Manifest } from "../src/schema.ts";
+import type { AuthorityInputs } from "../src/ingest/context.ts";
+import { runPipeline } from "../src/pipeline.ts";
+import { Manifest, type AppMap, type PullRequest, type Ticket } from "../src/schema.ts";
+import { Authority } from "../src/sources.ts";
 
 const link = (href: string, text: string) => `<a href="${href}">${text}</a> `;
 const PAGES: Record<string, string> = {
@@ -105,6 +110,68 @@ test("with no criteria to go by, discovery maps every safe link in the order fou
   try {
     const unguided = await map(app.baseUrl, {});
     assert.deepEqual(unguided.views[0]!.pages.map((p) => p.path), ["/", "/timetables", "/news", "/about", "/sign-in", "/board/departures", "/timetables/northern", "/timetables/southern", "/contact"]);
+  } finally {
+    app.close();
+  }
+});
+
+test("a run that states no scope is guided by its criteria as well: it starts where it was told and opens no account area", async () => {
+  const app = await site();
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-guided-run-"));
+  const manifestFile = path.join(dir, "releaseproof.yml");
+  await writeFile(manifestFile, "x");
+  const [summary, ...rest] = CRITERIA.split("\n");
+  const ticket: Ticket = { key: "website", summary: summary!, description: rest.join("\n"), comments: [] };
+  const pullRequest: PullRequest = { repo: "acme/site", number: 1, title: "t", body: "", headSha: "a".repeat(40), headRef: "f", baseRef: "main", files: [] };
+  const authority: AuthorityInputs = {
+    ticketProvenance: { via: "jira-api", site: "example.atlassian.net" },
+    authority: Authority.parse({ requirementOwners: { github: [], jira: [], fixtureAuthors: [] } }),
+    protectedRevision: "c".repeat(40),
+    approvedDocs: [],
+    commits: [pullRequest.headSha],
+    comments: [],
+  };
+  try {
+    // No scope, so no safeguards: discovery is still guided. The run ends at analysis, as no model is given.
+    const manifest = Manifest.parse({ baseUrl: app.baseUrl, startPath: "/timetables" });
+    await runPipeline({ ticket, pullRequest, manifest, manifestFile, authority, driver: noModel, budget: new Budget({ maxUsd: 1, maxTokens: 1_000_000, maxMinutes: 10 }, DEFAULT_PRICES), outDir: path.join(dir, "out"), maxScenarios: 5, concurrency: 1, allowShaMismatch: true });
+    const mapped = JSON.parse(readFileSync(path.join(dir, "out", "appmap.json"), "utf8")) as AppMap;
+    assert.deepEqual(mapped.views[0]!.pages.map((p) => p.path), ["/timetables", "/timetables/northern", "/timetables/southern"]);
+    assert.ok(!app.pages.includes("/sign-in"), "the sign-in page was not loaded");
+    assert.ok(!app.pages.includes("/news"), "an unrelated page was not loaded");
+  } finally {
+    app.close();
+  }
+});
+
+test("guided by criteria that do not speak of accounts, discovery does not load an account page signing in left the browser on", async () => {
+  const app = await site();
+  // Signing in, as a model would, leaves the browser on the sign-in page.
+  const signsIn = (baseUrl: string): Driver => ({
+    ...noModel,
+    async session(session) {
+      await session.page.goto(`${baseUrl}/sign-in`);
+      session.outcome = { kind: "completed", reason: "signed in" };
+      return undefined;
+    },
+  });
+  const signedIn = (criteria: string) =>
+    discover(
+      Manifest.parse({ baseUrl: app.baseUrl, writes: "none", scope: "read_only", startPath: "/timetables", accounts: { member: { description: "a member", username: "m@example.test", password: "secret-1" } } }),
+      signsIn(app.baseUrl),
+      mkdtempSync(path.join(tmpdir(), "rp-guided-")),
+      undefined,
+      new Safeguards("read_only", undefined, { pacer: new Pacer(1000, 1000) }),
+      undefined,
+      criteria,
+    );
+  try {
+    const quiet = await signedIn(CRITERIA);
+    const member = quiet.views.find((v) => v.as === "member")!;
+    assert.deepEqual(member.pages.map((p) => p.path), ["/timetables", "/timetables/northern", "/timetables/southern"]);
+    // Criteria that speak of signing in lead there as well.
+    const spoken = await signedIn(`${CRITERIA}\n2. A signed-in visitor sees the same timetables.`);
+    assert.ok(spoken.views.find((v) => v.as === "member")!.pages.some((p) => p.path === "/sign-in"));
   } finally {
     app.close();
   }
