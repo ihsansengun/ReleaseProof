@@ -9,7 +9,7 @@ import { discover } from "./discover.ts";
 import type { Driver } from "./drivers/driver.ts";
 import { approvedTextOf, forgetShownInRun, manifestPolicy, runScenario, type AppAccess, type RunOptions } from "./execute/run.ts";
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
-import { contradicted, restsOnSingleObservations, standings } from "./report/standing.ts";
+import { contradicted, restsOnSingleObservations, sameTarget, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
 import { safeguardDecided, Safeguards, stoppedRun } from "./execute/safeguards.ts";
 import { fingerprint } from "./sources.ts";
@@ -127,6 +127,12 @@ export function replayNeedsModel(replayed: ScenarioResult, assertions: Assertion
  * comparison it rests on is one the plan fixed, against the expected value the plan fixed (`keepsPlan`). A pass that
  * does not repeat, or that rests on anything else, settles nothing: the first result stands, or stays unverified.
  *
+ * Nor does an escalated run settle anything where it compared an assertion through another element than the first run
+ * did and came to the other outcome (one mismatch, one match, either way round, whatever stands behind either): two
+ * readings disagree, and neither settles it. And a pass replaces the first result only where every comparison the two runs both made was made
+ * through the same element: a pass read somewhere else than the first run read says nothing about what the first run
+ * saw there. Its repeat replays its own locator, so repeating does not answer that.
+ *
  * A failure has to carry more than its own repetition. Replaying it repeats
  * the same target at the same moment, so a wrong target, or a right one read
  * too late, repeats as faithfully as a defect does. An escalated failure
@@ -142,9 +148,23 @@ export function replayNeedsModel(replayed: ScenarioResult, assertions: Assertion
  * verdict; a person can read the attempt and decide.
  */
 export function escalatedRunSettles(assertions: Assertion[], first: ScenarioResult, second: ScenarioResult, confirmation: string | undefined): boolean {
-  if (second.verdict === "passed") return confirmation === "reproduced" && keepsPlan(assertions, second);
+  if (readOtherwiseElsewhere(first, second)) return false;
+  if (second.verdict === "passed") return confirmation === "reproduced" && keepsPlan(assertions, second) && readsWhereFirstRead(first, second);
   if (second.verdict !== "failed" || confirmation !== "reproduced") return false;
   return [...standings(assertions, second, first).values()].some((standing) => standing !== "single");
+}
+
+/** Whether the two runs compared an assertion through different targets and one matched where the other did not. */
+function readOtherwiseElsewhere(first: ScenarioResult, second: ScenarioResult): boolean {
+  return second.assertionResults.some((theirs) => first.assertionResults.some((mine) => mine.assertionId === theirs.assertionId && mine.pass !== theirs.pass && !sameTarget(mine.target, theirs.target)));
+}
+
+/**
+ * Whether every comparison the escalated run made of an assertion that the first run also compared was made through
+ * the same target: the same element read. An assertion the first run never compared is free to be read anywhere.
+ */
+function readsWhereFirstRead(first: ScenarioResult, second: ScenarioResult): boolean {
+  return second.assertionResults.every((theirs) => first.assertionResults.filter((mine) => mine.assertionId === theirs.assertionId).every((mine) => sameTarget(mine.target, theirs.target)));
 }
 
 /**
