@@ -15,8 +15,9 @@ import type { ApplicationError, Assertion, AssertionResult, Outcome, Verdict } f
  * unverified otherwise.
  *
  * `notCompared`: assertions the engine did not compare, each with why: those it refused because the comparison would
- * not be evidence of the behaviour (two empty readings), and checks of a list's direction, whose values are recorded as
- * an observation only. They have no result, so they are not checked, and the reason says why.
+ * not be evidence of the behaviour (two empty readings), and checks of a list's direction whose reading did not meet
+ * every safeguard, so that their values are recorded as an observation only. They have no result, so they are not
+ * checked, and the reason says why.
  */
 export function computeVerdict(
   assertions: Assertion[],

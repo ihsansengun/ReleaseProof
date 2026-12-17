@@ -45,7 +45,7 @@ export function renderRunReport(run: RunReport): string {
     ...(assessment.deferred > 0 ? [`- Scenarios planned and not run because of the scenario limit: ${assessment.deferred}`] : []),
     `- Documented requirements: ${assessment.counts.verified} verified, ${assessment.counts.failed} failed, ${assessment.counts.errored} stopped by an application error, ${assessment.counts.blocked} blocked, ${assessment.counts.unverified} unverified, ${assessment.counts.exercised} exercised only, ${assessment.counts.deferred} not run (limit), ${assessment.counts["not planned"]} not planned (of ${documented.length})`,
     `- Clarification requests: ${run.analysis.ambiguities.length + run.plan.clarifications.length}`,
-    `- Environment: ${run.environment.baseUrl}, commit \`${run.environment.deployedSha ?? "not reported by the application"}\`${!run.environment.deployedSha && run.environment.commitEstablished ? `; established otherwise: ${run.environment.commitEstablished}` : ""}`,
+    `- Environment: ${run.environment.baseUrl}${run.environment.startPath === undefined ? "" : `, started at ${run.environment.startPath}`}, commit \`${run.environment.deployedSha ?? "not reported by the application"}\`${!run.environment.deployedSha && run.environment.commitEstablished ? `; established otherwise: ${run.environment.commitEstablished}` : ""}`,
     ...(run.environment.instances === "per-scenario" ? ["- Every scenario, and every repeat of one, ran against its own freshly started application."] : []),
     ...(run.browserPolicy ? [`- The browser was held to: ${policyWords(run.browserPolicy)}`] : []),
     ...(run.safeguards ? [`- Safeguards: ${safeguardWords(run.safeguards)}`] : []),

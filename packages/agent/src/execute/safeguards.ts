@@ -1,4 +1,4 @@
-import type { Locator, Page, Request, Response, Route } from "playwright";
+import type { ElementHandle, Locator, Page, Request, Response, Route } from "playwright";
 import { livePath, type LiveAttempt } from "../live.ts";
 import type { AssertionResult, Manifest } from "../schema.ts";
 import { browserRequestAllowed, type RequestPolicy } from "./request-policy.ts";
@@ -120,6 +120,7 @@ export const STOP_WORDS = {
   "page-refused": "the website refused a page or a request the run needed",
   "safeguard-interfered": "a safeguard stopped one of the run's actions",
   "real-payment": "a real payment would be needed",
+  "human-check": "the form asks to prove the visitor is human",
   "account-limit": "the run reached its limit of test accounts",
   "submission-limit": `the run reached its limit of ${WRITE_LIMITS.submissions} writes`,
   "page-write-limit": "the website's pages sent more writes by themselves than a run lets through",
@@ -141,6 +142,11 @@ export type SafeguardStop = {
   words: string;
   /** What the engine saw, in its own words: never text of the website or anything typed. */
   detail: string;
+  /**
+   * For a bot challenge, a block, or a form that asks to prove the visitor is human: how the engine told, in the
+   * closed set of `CHALLENGE_SIGNALS`. Never an address, a path, a header or the page's text.
+   */
+  signal?: ChallengeSignal;
   /** Whether the whole run ended, or only the scenario. */
   run: boolean;
   scenario?: string;
@@ -185,6 +191,12 @@ export type Interference = {
    * depend on it, so it is recorded and the scenario goes on.
    */
   unread?: true;
+  /**
+   * The request was sent as the run answered a dialog that asks only for a visitor's preferences (cookies, a country
+   * or a language: `PREFERENCE_DIALOG_AT`), such as a consent tool's record of the answer. Where the dialog closed
+   * all the same, it is recorded and the scenario goes on (`SessionGuard.settleAnswer`).
+   */
+  dialog?: true;
 };
 
 /**
@@ -278,7 +290,9 @@ export type ScenarioSafeguards = {
    * The comparisons the scenario recorded before a safeguard stopped it. They are not evidence (what followed the
    * stop, and what led to it, says nothing about the requirement), so the verdict is not computed from them and the
    * result's own list of comparisons is empty. With `pageRefused` and no stop: the comparisons that did not match after
-   * one of the page's own requests was refused (`SessionGuard.undecided`), left out of the result's list the same way.
+   * one of the page's own requests was refused, and every comparison made after the run answered a dialog of a
+   * country, region, language or currency whose answer was refused (`SessionGuard.undecided`), left out of the
+   * result's list the same way.
    */
   setAside?: AssertionResult[];
   /** What the page sent by itself that the record names, each once (`PageRequest`). */
@@ -436,56 +450,21 @@ function testCardsFor(provider: string | undefined): ReadonlySet<string> {
   return own ? new Set(own) : ANY_TEST_CARD;
 }
 
-// ---- bot challenges (S6) ---------------------------------------------------------------------------------------
+// ---- where discovery goes -------------------------------------------------------------------------------------
 
 /**
- * Finds a bot challenge on the page: a challenge provider's frame or widget, a challenge page's own markers, or a
- * short page that asks the visitor to prove they are human. Only general markers of common providers and general
- * words: nothing that belongs to one website. Returns what was found, in the engine's words, or "".
+ * Words of a link into the account areas of a website: signing in or up, registering, a password, an account, a
+ * profile, a saved list. Discovery guided by the criteria follows such a link only when the criteria themselves use
+ * one of these words (`discover.ts`): a run that tests something else has no business there, and those are the pages
+ * a website guards most closely. Areas that only a word of an application's own vocabulary would name are left to the
+ * criteria's guidance alone, and to the payment safeguards.
  */
-const CHALLENGE_SCRIPT = `(() => {
-  const shown = (el) => {
-    const box = el.getBoundingClientRect();
-    if (box.width < 20 || box.height < 20) return false;
-    const style = getComputedStyle(el);
-    return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || "1") > 0.05;
-  };
-  const vendors = [
-    [/^https?:\\/\\/(www\\.)?(google\\.com|recaptcha\\.net)\\/recaptcha\\//i, "a reCAPTCHA challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*hcaptcha\\.com\\//i, "an hCaptcha challenge"],
-    [/^https?:\\/\\/challenges\\.cloudflare\\.com\\//i, "a Cloudflare challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*(arkoselabs\\.com|funcaptcha\\.com)\\//i, "an Arkose Labs challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha-delivery\\.com\\//i, "a DataDome challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*geetest\\.com\\//i, "a GeeTest challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*(friendlycaptcha\\.com|frcapi\\.com)\\//i, "a Friendly Captcha challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha\\.awswaf\\.com\\//i, "an AWS WAF challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*mtcaptcha\\.com\\//i, "an MTCaptcha challenge"],
-    [/\\/_Incapsula_Resource\\b/i, "an Imperva challenge"],
-    [/\\/_sec\\/cp_challenge\\//i, "an Akamai challenge"],
-  ];
-  for (const frame of Array.from(document.querySelectorAll("iframe, frame"))) {
-    let src = frame.getAttribute("src") || frame.getAttribute("data-src") || "";
-    try { src = new URL(src, document.baseURI).href; } catch (e) {}
-    if (/[?&#]size=invisible\\b/i.test(src)) continue;
-    for (const [pattern, what] of vendors) if (pattern.test(src) && shown(frame)) return what;
-  }
-  const widgets = document.querySelectorAll(".g-recaptcha[data-sitekey], .h-captcha[data-sitekey], .cf-turnstile[data-sitekey], .frc-captcha[data-sitekey]");
-  for (const widget of Array.from(widgets)) {
-    const size = (widget.getAttribute("data-size") || "").toLowerCase();
-    const appearance = (widget.getAttribute("data-appearance") || "").toLowerCase();
-    if (size === "invisible" || appearance === "interaction-only" || appearance === "execute") continue;
-    const style = getComputedStyle(widget);
-    if (widget.getClientRects().length === 0 || style.visibility === "hidden") continue;
-    return "a CAPTCHA widget";
-  }
-  const ids = ["challenge-form", "challenge-running", "challenge-stage", "cf-challenge-running", "challenge-error-text", "px-captcha", "sec-if-cpt-container", "sec-cpt-if"];
-  for (const id of ids) if (document.getElementById(id)) return "a challenge page";
-  if (window._cf_chl_opt || window.gokuProps) return "a challenge page";
-  const title = (document.title || "").replace(/\\s+/g, " ").trim();
-  if (/^(just a moment|attention required|human verification|security check(point)?|verify(ing)? you are (a )?human|are you a (robot|human))\\b/i.test(title)) return "a challenge page";
-  const text = document.body ? (document.body.innerText || "") : "";
-  if (text.length > 3000) return "";
-  const asks = [
+export const ACCOUNT_AREA = /\b(sign|log)\s*[-_]?\s*(in|on|up)\b|\bsignin|\bsignup|\bregist(er|ration)\b|\baccounts?\b|\bpass\s*[-_]?\s*words?\b|\bprofiles?\b|\bwish\s*[-_]?\s*lists?\b/i;
+
+// ---- bot challenges (S6) ---------------------------------------------------------------------------------------
+
+/** Words with which a page asks the visitor to prove they are human, as a regular-expression list in the page's script. */
+const HUMAN_CHECK_WORDS = `[
     /\\bverify(ing)?\\s+(that\\s+)?you\\s*(are|'re|\\u2019re)\\s+(a\\s+)?human\\b/i,
     /\\bare\\s+you\\s+(a\\s+)?(human|robot)\\s*\\?/i,
     /\\b(confirm|prove)\\s+(that\\s+)?you\\s*(are|'re|\\u2019re)\\s+not\\s+a\\s+(robot|bot)\\b/i,
@@ -497,16 +476,339 @@ const CHALLENGE_SCRIPT = `(() => {
     /\\b(solve|complete)\\s+(the|this)\\s+captcha\\b/i,
     /\\bunusual\\s+traffic\\s+from\\s+your\\s+(computer\\s+)?network\\b/i,
     /\\bpardon\\s+our\\s+interruption\\b/i,
+  ]`;
+
+/**
+ * How the engine told that the website challenged the run, in a closed set of words: never an address, a path, a
+ * header or anything the page says.
+ *
+ * - "challenge-header": the answer to a page load carried a provider's challenge header;
+ * - "firewall-block": a firewall or bot-management service blocked a page load (`FIREWALL_BLOCKS`);
+ * - "challenge-markers": the page carries a challenge page's own markers (its element ids, or its script's globals);
+ * - "challenge-title": the page's title is a challenge page's;
+ * - "human-check-words": the page asks the visitor to prove they are human, outside a long text and outside a form
+ *   with fields of its own;
+ * - "challenge-frame": a provider's challenge (the puzzle itself, not the box that opens it) is shown on the page;
+ * - "covering-frame": a provider's frame or widget covers most of the page;
+ * - "lone-human-check": a provider's checkbox or widget is shown on a page with next to nothing else on it;
+ * - "form-human-check": a form the scenario had to use asks to prove the visitor is human (`human-check`).
+ */
+export const CHALLENGE_SIGNALS = [
+  "challenge-header",
+  "firewall-block",
+  "challenge-markers",
+  "challenge-title",
+  "human-check-words",
+  "challenge-frame",
+  "covering-frame",
+  "lone-human-check",
+  "form-human-check",
+] as const;
+export type ChallengeSignal = (typeof CHALLENGE_SIGNALS)[number];
+
+/**
+ * The least text a page holds, outside the providers' frames, for a provider's checkbox on it to be one part of a page
+ * among others rather than all there is to the page.
+ */
+export const PAGE_CONTENT_LEAST = 200;
+
+/**
+ * What marks a CAPTCHA in a page, in the page's own script: the providers' frames by address, their widgets by class,
+ * and the fields their widgets fill in. General markers of common providers only, as in `CHALLENGE_SCRIPT`.
+ *
+ * A frame is of one of two kinds. "challenge": the provider's puzzle itself, or a provider whose every frame is one;
+ * shown, it is a challenge put in the run's way. "check": the small box that opens one (a checkbox, a widget); in or
+ * beside a form on a page with content of its own, it protects that form and challenges nobody until the form is used.
+ */
+const CAPTCHA_MARKERS = `
+  const FRAMES = [
+    [/^https?:\\/\\/(www\\.)?(google\\.com|recaptcha\\.net)\\/recaptcha\\/(api2|enterprise)\\/bframe\\b/i, "a reCAPTCHA challenge", "challenge"],
+    [/^https?:\\/\\/(www\\.)?(google\\.com|recaptcha\\.net)\\/recaptcha\\//i, "a reCAPTCHA challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*hcaptcha\\.com\\/.*[#&?]frame=challenge\\b/i, "an hCaptcha challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*hcaptcha\\.com\\//i, "an hCaptcha challenge", "check"],
+    [/^https?:\\/\\/challenges\\.cloudflare\\.com\\//i, "a Cloudflare challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*(friendlycaptcha\\.com|frcapi\\.com)\\//i, "a Friendly Captcha challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*mtcaptcha\\.com\\//i, "an MTCaptcha challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*(arkoselabs\\.com|funcaptcha\\.com)\\//i, "an Arkose Labs challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha-delivery\\.com\\//i, "a DataDome challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*geetest\\.com\\//i, "a GeeTest challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha\\.awswaf\\.com\\//i, "an AWS WAF challenge", "challenge"],
+    [/\\/_Incapsula_Resource\\b/i, "an Imperva challenge", "challenge"],
+    [/\\/_sec\\/cp_challenge\\//i, "an Akamai challenge", "challenge"],
   ];
-  for (const pattern of asks) if (pattern.test(text)) return "a page that asks to prove the visitor is human";
-  return "";
+  const WIDGETS = ".g-recaptcha, .h-captcha, .cf-turnstile, .frc-captcha, .mtcaptcha";
+  const ANSWERS = '[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"], [name="frc-captcha-solution"], [name="mtcaptcha-verifiedtoken"]';
+  const frameOf = (frame) => {
+    let src = frame.getAttribute("src") || frame.getAttribute("data-src") || "";
+    try { src = new URL(src, document.baseURI).href; } catch (e) {}
+    for (const [pattern, what, kind] of FRAMES) if (pattern.test(src)) return { src, what, kind };
+    return null;
+  };
+  const captchaIn = (root) => {
+    if (!root || !root.querySelector) return false;
+    if (root.matches && (root.matches(WIDGETS) || root.matches(ANSWERS))) return true;
+    if (root.querySelector(WIDGETS) || root.querySelector(ANSWERS)) return true;
+    return Array.from(root.querySelectorAll("iframe, frame")).some((frame) => frameOf(frame) !== null);
+  };
+`;
+
+/**
+ * Finds a bot challenge on the page: a challenge page's own markers or title, a provider's challenge shown on the page,
+ * a provider's frame or widget that covers the page or is all there is to it, or a short page that offers nothing to
+ * fill in and asks the visitor to prove they are human. Only general markers of common providers and general words:
+ * nothing that belongs to one website. Returns what was found, in the engine's words, and how (`ChallengeSignal`).
+ *
+ * A provider's checkbox or widget in or beside a form, on a page with content of its own, is not a challenge: it
+ * protects that form (a sign-up, a contact form) and asks nothing of a visitor who only reads the page. The page is
+ * read as any other; a scenario that has to use the form stops before it does (`human-check`). The form is the check's
+ * own form element, or else the nearest container that holds the check and a field, and it must have a field of its
+ * own to fill in other than a search of the whole website: a challenge set in the website's own layout, under a header
+ * that carries a search field, is still a challenge. Nor is a frame that is not shown a challenge: one with no size,
+ * hidden by its own style or a container's, clipped away, or moved off the page, as a provider keeps its challenge
+ * frame until it presents it. Where it is uncertain which, it is a challenge: the run stops, and nothing is decided.
+ */
+const CHALLENGE_SCRIPT = `(() => {
+  ${CAPTCHA_MARKERS}
+  const hidden = (node) => {
+    const style = getComputedStyle(node);
+    return style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity || "1") <= 0.05;
+  };
+  const shown = (el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width < 20 || box.height < 20) return false;
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      if (hidden(node)) return false;
+      if (node !== el) {
+        const style = getComputedStyle(node);
+        const clips = style.overflow !== "visible" || style.overflowX !== "visible" || style.overflowY !== "visible";
+        const room = node.getBoundingClientRect();
+        if (clips && (room.width < 20 || room.height < 20)) return false;
+      }
+    }
+    // On the page: across the viewport's width, and not above the top of the document, where a provider parks the frame
+    // it is not showing.
+    const top = box.top + window.scrollY;
+    return box.right > 0 && box.left < window.innerWidth && top + box.height > 0;
+  };
+  const covers = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.width >= window.innerWidth * 0.5 && box.height >= window.innerHeight * 0.5;
+  };
+  const text = document.body ? (document.body.innerText || "") : "";
+  // A field of the page's own that a visitor fills in: not a provider's, not hidden, not a button, and not a search of
+  // the whole website (a search field, or one in a search landmark), which a page's header carries on every page,
+  // a challenge put in the website's own layout included.
+  const searches = (field) => {
+    if ((field.getAttribute("type") || "").toLowerCase() === "search" || field.closest('[role="search"], search')) return true;
+    if ((field.getAttribute("name") || "") === "q") return true;
+    return /\\bsearch/i.test([field.getAttribute("name"), field.id, field.getAttribute("placeholder"), field.getAttribute("aria-label")].join(" "));
+  };
+  const fillableIn = (root) => Array.from(root.querySelectorAll("input, textarea, select")).some((field) => {
+    if (field.matches(ANSWERS) || field.closest(WIDGETS)) return false;
+    const type = (field.getAttribute("type") || "text").toLowerCase();
+    if (field.tagName === "INPUT" && ["hidden", "submit", "button", "reset", "image"].includes(type)) return false;
+    return field.getClientRects().length > 0 && !hidden(field) && !searches(field);
+  });
+  // The form a check belongs to: its own form element, where it has one, and otherwise the nearest container that holds
+  // both the check and a field to fill in. Only where that has fields of its own does the check protect a form.
+  const holds = (el) => {
+    const own = el.closest("form");
+    if (own) return fillableIn(own);
+    for (let node = el.parentElement; node && node !== document.documentElement; node = node.parentElement) if (fillableIn(node)) return true;
+    return false;
+  };
+  const content = text.replace(/\\s+/g, " ").trim().length >= ${PAGE_CONTENT_LEAST};
+  // In or beside a form with fields of its own, on a page with content of its own: a form's protection, not a challenge.
+  const protects = (el) => content && holds(el);
+  for (const frame of Array.from(document.querySelectorAll("iframe, frame"))) {
+    const found = frameOf(frame);
+    if (!found || /[?&#]size=invisible\\b/i.test(found.src) || !shown(frame)) continue;
+    if (found.kind === "challenge") return { what: found.what, signal: "challenge-frame" };
+    if (covers(frame)) return { what: found.what, signal: "covering-frame" };
+    if (!protects(frame)) return { what: found.what, signal: "lone-human-check" };
+  }
+  for (const widget of Array.from(document.querySelectorAll(WIDGETS))) {
+    if (!widget.hasAttribute("data-sitekey")) continue;
+    const size = (widget.getAttribute("data-size") || "").toLowerCase();
+    const appearance = (widget.getAttribute("data-appearance") || "").toLowerCase();
+    if (size === "invisible" || appearance === "interaction-only" || appearance === "execute") continue;
+    if (widget.getClientRects().length === 0 || hidden(widget)) continue;
+    if (covers(widget)) return { what: "a CAPTCHA widget", signal: "covering-frame" };
+    if (!protects(widget)) return { what: "a CAPTCHA widget", signal: "lone-human-check" };
+  }
+  const ids = ["challenge-form", "challenge-running", "challenge-stage", "cf-challenge-running", "challenge-error-text", "px-captcha", "sec-if-cpt-container", "sec-cpt-if"];
+  for (const id of ids) if (document.getElementById(id)) return { what: "a challenge page", signal: "challenge-markers" };
+  if (window._cf_chl_opt || window.gokuProps) return { what: "a challenge page", signal: "challenge-markers" };
+  const title = (document.title || "").replace(/\\s+/g, " ").trim();
+  if (/^(just a moment|attention required|human verification|security check(point)?|verify(ing)? you are (a )?human|are you a (robot|human))\\b/i.test(title)) return { what: "a challenge page", signal: "challenge-title" };
+  // Words that ask the visitor to prove they are human. Where they are is found by going down from the page to the
+  // smallest element that holds them; what they are part of is the landmark around them (the page's main content, a
+  // dialog, an article), or the page where there is none. A long one is a text that mentions a check; words in a form
+  // with fields of its own (as holds tells it) are that form's check. Anything else is a challenge, whatever the website's own
+  // layout (a header, a search, a footer) shows around it.
+  const patterns = ${HUMAN_CHECK_WORDS};
+  const asks = (el) => { const said = el.innerText || ""; return patterns.some((pattern) => pattern.test(said)); };
+  if (!document.body || !asks(document.body)) return null;
+  let words = document.body;
+  for (let deeper = true; deeper; ) {
+    deeper = false;
+    for (const child of Array.from(words.children)) {
+      if (child instanceof HTMLElement && asks(child)) { words = child; deeper = true; break; }
+    }
+  }
+  const part = words.closest('main, [role="main"], dialog, [role="dialog"], [role="alertdialog"], article') || document.body;
+  if ((part.innerText || "").length > 3000 || holds(words)) return null;
+  return { what: "a page that asks to prove the visitor is human", signal: "human-check-words" };
 })()`;
 
 /** Whether the page shows a bot challenge, and what kind. */
 export async function challengeOn(page: Page): Promise<string | undefined> {
-  const found = await page.evaluate(CHALLENGE_SCRIPT).catch(() => "");
-  return typeof found === "string" && found !== "" ? found : undefined;
+  return (await challengeFound(page))?.what;
 }
+
+/** The bot challenge the page shows, if it shows one: what it is, in the engine's words, and how it was told. */
+export async function challengeFound(page: Page): Promise<{ what: string; signal: ChallengeSignal } | undefined> {
+  const found = (await page.evaluate(CHALLENGE_SCRIPT).catch(() => null)) as { what?: unknown; signal?: unknown } | null;
+  if (found === null || typeof found !== "object" || typeof found.what !== "string") return undefined;
+  const signal = CHALLENGE_SIGNALS.find((known) => known === found.signal);
+  return signal === undefined ? undefined : { what: found.what, signal };
+}
+
+/**
+ * Where a check that the visitor is human meets the element a step acts on. `own`: the element is a CAPTCHA, holds
+ * one, lies inside one, or is a field named for one. `form`: the form the element belongs to holds a CAPTCHA (the
+ * markers of `CAPTCHA_MARKERS`), or its own text asks to prove the visitor is human. Where there is no form element, as
+ * on many pages built by script, the form is the nearest container of the element, short of the whole document, that
+ * holds a CAPTCHA and a field of its own to fill in. `sends`: the element is a button of any kind, which a page's
+ * script may send what the form holds with, whether or not it is a submit button. Run in the page.
+ */
+const HUMAN_CHECK_AT = `
+  ${CAPTCHA_MARKERS}
+  const attr = (name) => (el.getAttribute ? el.getAttribute(name) || "" : "");
+  const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText).join(" ") : "";
+  const named = !!(el.matches && el.matches("input, textarea")) && /captcha/i.test([attr("name"), attr("id"), attr("placeholder"), attr("aria-label"), labels].join(" "));
+  const own = captchaIn(el) || !!(el.closest && el.closest(WIDGETS)) || named;
+  const sends = !!(el.closest && el.closest('button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]'));
+  const fillable = (root) => Array.from(root.querySelectorAll("input, textarea, select")).some((field) => {
+    if (field.matches(ANSWERS) || field.closest(WIDGETS)) return false;
+    const type = (field.getAttribute("type") || "text").toLowerCase();
+    return !(field.tagName === "INPUT" && ["hidden", "submit", "button", "reset", "image"].includes(type));
+  });
+  let form = el.form instanceof HTMLFormElement ? el.form : el.closest ? el.closest("form") : null;
+  if (!form) {
+    for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (captchaIn(node) && fillable(node)) { form = node; break; }
+    }
+  }
+  if (!form) return { own, form: false, sends };
+  const text = form.innerText || "";
+  return { own, form: captchaIn(form) || ${HUMAN_CHECK_WORDS}.some((pattern) => pattern.test(text)) || /\\bcaptcha\\b/i.test(text), sends };
+`;
+
+/**
+ * Where a check that the visitor is human meets the element a step acts on (`HUMAN_CHECK_AT`). Where the page could
+ * not be asked (the element went, the page moved on), it is not known that no check is there, and it is taken as one:
+ * the form as one that holds a check, and the element as one that sends it (`unread`). Nothing is sent on a guess.
+ */
+export async function humanCheckAt(located: Locator): Promise<{ own: boolean; form: boolean; sends: boolean; unread?: true }> {
+  const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown; sends: unknown }).catch(() => null)) as { own: unknown; form: unknown; sends: unknown } | null;
+  if (found === null || typeof found !== "object") return { own: false, form: true, sends: true, unread: true };
+  return { own: found.own === true, form: found.form === true, sends: found.sends === true };
+}
+
+// ---- cookie and region dialogs ---------------------------------------------------------------------------------
+
+/**
+ * Markers of the dialogs of common consent tools, by the ids and classes the providers give them: general markers of
+ * the providers, as `CAPTCHA_MARKERS` are, and nothing that belongs to one website.
+ */
+const CONSENT_TOOLS = [
+  "#onetrust-banner-sdk",
+  "#onetrust-consent-sdk",
+  "#CybotCookiebotDialog",
+  "#didomi-host",
+  "#usercentrics-root",
+  "#usercentrics-cmp-ui",
+  "#qc-cmp2-container",
+  ".qc-cmp2-container",
+  "[id^='sp_message_container']",
+  "#iubenda-cs-banner",
+  ".osano-cm-window",
+  ".cky-consent-container",
+  "#truste-consent-track",
+  "#cmpbox",
+  ".cc-window",
+  "#cookiescript_injected",
+  ".fc-consent-root",
+  "#CookieConsent",
+];
+
+/**
+ * Words with which a dialog asks about cookies or consent to them, and words with which it asks which country, region,
+ * language or currency a visitor wants. Read only inside a dialog (`PREFERENCE_DIALOG_AT`).
+ */
+const CONSENT_WORDS = /\b(cookies?|consent)\b/i;
+const CHOICE_WORDS = /\b(country|countries|region|language|currency)\b/i;
+/**
+ * Words a dialog about anything may use (a privacy notice, a request to track an item, a store's location): they make a
+ * dialog one about a visitor's preferences only beside a chooser of a list of places (a select or a list box).
+ */
+const LOOSE_WORDS = /\b(privacy|tracking|location)\b/i;
+/** A chooser of one of a list (a country, a region), as a dialog that asks for one holds it. */
+const CHOOSER = 'select, [role="listbox"], [role="combobox"]';
+/** Every word of the three, as a scenario's assertion would name a dialog about a visitor's preferences. */
+const PREFERENCE_WORDS = new RegExp(`${CONSENT_WORDS.source}|${CHOICE_WORDS.source}|${LOOSE_WORDS.source}`, "i");
+
+/**
+ * The dialog an element lies in, when it is one that asks only for a visitor's preferences: a consent tool's
+ * (`CONSENT_TOOLS`), or a modal one (a dialog element shown as such, role "dialog" or "alertdialog", or
+ * aria-modal) whose words are about cookies, consent, or a country, region, language or currency, or that holds a
+ * chooser beside words about privacy, tracking or a location. Never one that asks to sign in, to pay, to subscribe or
+ * to prove the visitor is human: a dialog with a password, email, telephone or card field, or a CAPTCHA, is not one of
+ * these, whatever its words. Run in the page; null for any other element.
+ */
+const PREFERENCE_DIALOG_AT = `
+  ${CAPTCHA_MARKERS}
+  const tools = ${JSON.stringify(CONSENT_TOOLS.join(", "))};
+  const managed = el.closest ? el.closest(tools) : null;
+  const modal = el.closest ? el.closest('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]') : null;
+  const dialog = managed || modal;
+  if (!dialog) return null;
+  if (dialog.querySelector('input[type="password"], input[type="email"], input[type="tel"], [autocomplete^="cc-"]') || captchaIn(dialog)) return null;
+  const said = (dialog.innerText || "").slice(0, 5000);
+  const asks = ${CONSENT_WORDS}.test(said) || ${CHOICE_WORDS}.test(said) || (${LOOSE_WORDS}.test(said) && dialog.querySelector(${JSON.stringify(CHOOSER)}) !== null);
+  if (!managed && !asks) return null;
+  return dialog;
+`;
+
+/**
+ * Whether a dialog that asks for a visitor's preferences (`PREFERENCE_DIALOG_AT`) asks for more than consent to
+ * cookies: a country, region, language or currency, or a chooser of one. Its answer changes what the page shows; the
+ * answer to a consent tool's question about cookies alone does not. Run in the page, on the dialog.
+ */
+const CHOICE_DIALOG = `(dialog) => {
+  const said = (dialog.innerText || "").slice(0, 5000);
+  return ${CHOICE_WORDS}.test(said) || dialog.querySelector(${JSON.stringify(CHOOSER)}) !== null || !(${CONSENT_WORDS}.test(said) || dialog.matches(${JSON.stringify(CONSENT_TOOLS.join(", "))}));
+}`;
+
+/** Whether a dialog is still in the page and shown. Run in the page, on the dialog. */
+const STILL_SHOWN = `(dialog) => {
+  if (!dialog.isConnected || dialog.getClientRects().length === 0) return false;
+  for (let node = dialog; node && node.nodeType === 1; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity || "1") <= 0.05) return false;
+  }
+  return true;
+}`;
+
+/** The dialog that asks only for a visitor's preferences that an element lies in (`PREFERENCE_DIALOG_AT`), if any. */
+export async function preferenceDialogAt(located: Locator): Promise<ElementHandle<Element> | undefined> {
+  const handle = await located.evaluateHandle(new Function("el", PREFERENCE_DIALOG_AT) as (el: Element) => Element | null).catch(() => undefined);
+  const dialog = handle?.asElement() ?? undefined;
+  if (dialog === undefined) await handle?.dispose().catch(() => undefined);
+  return dialog as ElementHandle<Element> | undefined;
+}
+
 
 /** Answer headers with which common providers mark an answer that is a challenge, whatever its status. */
 function challengeHeader(headers: Record<string, string>): boolean {
@@ -1117,7 +1419,18 @@ export class SessionGuard {
    * The first of the page's own requests that was refused (`refusedQuietly`): how many comparisons the scenario had
    * recorded by then, and why it was refused.
    */
-  private refusedSince?: { at: number; outcome: PageRequestOutcome };
+  private refusedSince?: { at: number; outcome: string };
+  /**
+   * The first answer to a dialog of a country, region, language or currency whose request was refused, though the
+   * dialog closed (`settleAnswer`): how many comparisons the scenario had recorded by then.
+   */
+  private answeredSince?: { at: number };
+  /**
+   * The dialog the current action answers, when it asks only for a visitor's preferences (`preferenceDialogAt`);
+   * whether it asks for more than consent to cookies (`CHOICE_DIALOG`); and the stop that a request refused while it
+   * was answered would have made (`interfere`), held until it is known whether the dialog closed (`settleAnswer`).
+   */
+  private inDialog?: { dialog: ElementHandle<Element>; choice: boolean; held?: SafeguardStop };
 
   constructor(
     readonly run: Safeguards,
@@ -1132,8 +1445,8 @@ export class SessionGuard {
     return { scenario: this.session.scenario.id, attempt: this.attempt, step: this.session.steps.length + 1 };
   }
 
-  private stopOf(kind: StopKind, detail: string): SafeguardStop {
-    return { kind, words: STOP_WORDS[kind], detail, run: RUN_STOPS.has(kind), ...this.where() };
+  private stopOf(kind: StopKind, detail: string, signal?: ChallengeSignal): SafeguardStop {
+    return { kind, words: STOP_WORDS[kind], detail, ...(signal === undefined ? {} : { signal }), run: RUN_STOPS.has(kind), ...this.where() };
   }
 
   /**
@@ -1195,9 +1508,16 @@ export class SessionGuard {
    */
   private interfere(kind: InterferenceKind, sent: { method: string; path?: string }, resourceType: string, stop?: SafeguardStop): void {
     const unread = UNREAD.has(resourceType);
+    // A write the scope or the request filter refused as the run answered a cookie or region dialog: a consent
+    // tool recording the answer, most often. Held, not yet a stop: if the dialog closed, the scenario goes on.
+    const answer = this.inDialog !== undefined && stop === undefined && !unread && (kind === "read-only-write" || kind === "request-filter") && !READ_METHODS.has(sent.method);
     if (this.judged) {
       const tool = this.session.acting;
-      this.interference.push({ kind, ...this.where(), ...(tool ? { tool } : {}), request: sent, ...(unread ? { unread: true as const } : {}) });
+      this.interference.push({ kind, ...this.where(), ...(tool ? { tool } : {}), request: sent, ...(unread ? { unread: true as const } : {}), ...(answer ? { dialog: true as const } : {}) });
+    }
+    if (answer && this.judged) {
+      this.inDialog!.held ??= this.stopOf("safeguard-interfered", `it stopped ${INTERFERENCE[kind]}: ${this.named(sent)}`);
+      return;
     }
     if (stop) {
       this.pending ??= stop;
@@ -1275,18 +1595,39 @@ export class SessionGuard {
    * match says nothing about the requirement: the page may not have behaved as it does for a visitor. Such comparisons
    * are set aside, with every other comparison of the same assertion, and the reason says why. The verdict is then
    * computed from the rest: couldn't test, unless a comparison made before the refusal did not match. A comparison that
-   * matched stays as it is. Undefined when there is nothing to set aside.
+   * matched stays as it is.
+   *
+   * Once the run answered a dialog of a country, region, language or currency and its answer was refused
+   * (`answeredSince`), what the page shows from then on may be another country's or language's than the one answered,
+   * and a match says no more than a mismatch: every comparison made from then on is set aside, matches as well. Undefined
+   * when there is nothing to set aside.
    */
   undecided(results: AssertionResult[]): { kept: AssertionResult[]; setAside: AssertionResult[]; reason: string } | undefined {
     const since = this.refusedSince;
-    if (since === undefined) return undefined;
-    const before = new Set(results.slice(0, since.at).filter((r) => !r.pass).map((r) => r.assertionId));
-    const after = new Set(results.slice(since.at).filter((r) => !r.pass && !before.has(r.assertionId)).map((r) => r.assertionId));
+    const answered = this.answeredSince;
+    const failedBefore = (at: number) => new Set(results.slice(0, at).filter((r) => !r.pass).map((r) => r.assertionId));
+    const refused = new Set<string>();
+    if (since !== undefined) {
+      const before = failedBefore(since.at);
+      for (const r of results.slice(since.at)) if (!r.pass && !before.has(r.assertionId)) refused.add(r.assertionId);
+    }
+    const afterAnswer = new Set<string>();
+    if (answered !== undefined) {
+      const before = failedBefore(answered.at);
+      for (const r of results.slice(answered.at)) if (!before.has(r.assertionId)) afterAnswer.add(r.assertionId);
+    }
+    const after = new Set([...refused, ...afterAnswer]);
     if (after.size === 0) return undefined;
+    const reasons = [
+      ...(refused.size > 0 && since !== undefined ? [`a request the page made was ${since.outcome}, so the page may not have behaved as it does for a visitor. What did not match after it is set aside`] : []),
+      ...(afterAnswer.size > 0
+        ? ["the run answered a dialog of a country, region, language or currency, and what the answer sent was refused, so the page may not show what it shows a visitor who answered so. What was compared after it is set aside, matches as well"]
+        : []),
+    ];
     return {
       kept: results.filter((r) => !after.has(r.assertionId)),
       setAside: results.filter((r) => after.has(r.assertionId)),
-      reason: `Couldn't test: a request the page made was ${since.outcome}, so the page may not have behaved as it does for a visitor. What did not match after it is set aside: it says nothing about whether the requirement is met.`,
+      reason: `Couldn't test: ${reasons.join("; and ")}: it says nothing about whether the requirement is met.`,
     };
   }
 
@@ -1364,9 +1705,9 @@ export class SessionGuard {
     const method = request.method().toUpperCase();
     const what = page ? "a page load" : this.named(this.sentOf(url, method));
     const headers = response.headers();
-    if (challengeHeader(headers)) return this.blocked(page, used, what, "a bot challenge");
+    if (challengeHeader(headers)) return this.blocked(page, used, what, "a bot challenge", "challenge-header");
     const firewall = firewallBlock(status, headers);
-    if (firewall !== undefined) return this.blocked(page, used, what, `a block by ${firewall}`);
+    if (firewall !== undefined) return this.blocked(page, used, what, `a block by ${firewall}`, "firewall-block");
     if (used && (page || this.judged) && mayBeBlockPage(status, headers)) this.inspect(response, page, what);
     if (!isRefusal(status)) return;
     // The run's end (S6): the page itself, or the application answering a request an action of the run set off. A
@@ -1386,9 +1727,9 @@ export class SessionGuard {
    * challenge or a block: on the page itself it ends the run, as a challenge found on the page does; on anything else
    * the page uses, of any origin, it ends the scenario as couldn't test.
    */
-  private blocked(page: boolean, used: boolean, what: string, how: string): void {
-    if (page) this.end(this.stopOf("bot-challenge", `the website answered a page load with ${how}`));
-    else if (used && this.judged) this.end(this.stopOf("page-refused", `it answered ${what} with ${how}`));
+  private blocked(page: boolean, used: boolean, what: string, how: string, signal: ChallengeSignal): void {
+    if (page) this.end(this.stopOf("bot-challenge", `the website answered a page load with ${how}`, signal));
+    else if (used && this.judged) this.end(this.stopOf("page-refused", `it answered ${what} with ${how}`, signal));
   }
 
   /** Reads an answer that may be a firewall's block page (`FIREWALL_BLOCKS`), in memory, and applies `blocked`. */
@@ -1397,7 +1738,7 @@ export class SessionGuard {
       try {
         const body = await response.body();
         const found = firewallBlock(response.status(), response.headers(), body.subarray(0, BLOCK_PAGE.bytes).toString("latin1"));
-        if (found !== undefined) this.blocked(page, true, what, `a block by ${found}`);
+        if (found !== undefined) this.blocked(page, true, what, `a block by ${found}`, "firewall-block");
       } catch {
         // An answer whose page cannot be read (the browser has let it go): not a block page anyone can tell.
       }
@@ -1556,11 +1897,52 @@ export class SessionGuard {
   /**
    * Looks at the page for a bot challenge: one ends the run. Also on a page whose scenario a safeguard has stopped,
    * a page the website refused among them: a challenge there ends the run all the same.
+   *
+   * Wherever it is met, on the first page or on any other, in discovery or in a scenario: a challenge says that the
+   * website's bot protection has singled out this visitor, and every later request of the run would come from the
+   * visitor it challenged. Going on elsewhere would be going round it. The run is not left with nothing to test for
+   * it: discovery loads only the pages the criteria lead to, and a CAPTCHA that only protects a form is not a
+   * challenge (`CHALLENGE_SCRIPT`).
    */
   private async lookForChallenge(): Promise<void> {
     if (this.run.stop !== undefined) return;
-    const challenge = await challengeOn(this.session.page);
-    if (challenge) this.end(this.stopOf("bot-challenge", `${challenge} on a page the run loaded`));
+    const challenge = await challengeFound(this.session.page);
+    if (challenge) this.end(this.stopOf("bot-challenge", `${challenge.what} on a page the run loaded`, challenge.signal));
+  }
+
+  /**
+   * Once an action that answered a cookie or region dialog is over: where a request was refused as it was answered
+   * (`interfere`), the scenario goes on only if the dialog closed. Then the refused request changed nothing a visitor
+   * would see but the dialog's going, which is what was asked of it; still, what the page shows from then on may not be
+   * what a visitor sees, so a comparison that does not match is couldn't test (`undecided`). Where the dialog is still
+   * shown, the refusal ends the scenario as any other does.
+   */
+  private async settleAnswer(): Promise<void> {
+    const answering = this.inDialog;
+    this.inDialog = undefined;
+    if (answering === undefined) return;
+    const open = await answering.dialog.evaluate(new Function(`return (${STILL_SHOWN})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => false);
+    await answering.dialog.dispose().catch(() => undefined);
+    if (answering.held === undefined) return;
+    if (open) this.pending ??= answering.held;
+    else if (answering.choice) this.answeredSince ??= { at: this.session.assertionResults.length };
+    else this.refusedSince ??= { at: this.session.assertionResults.length, outcome: "refused as the run answered a cookie or region dialog" };
+  }
+
+  /**
+   * Whether an assertion of the scenario is about a dialog: one names cookies, consent, privacy, tracking, a country,
+   * region, location, language or currency, or expects text the dialog shows. The dialog is then what is under test,
+   * and is not answered as one that only asks for a visitor's preferences.
+   */
+  private async aboutDialog(dialog: ElementHandle<Element>): Promise<boolean> {
+    const assertions = this.session.scenario.assertions;
+    const expected = (a: (typeof assertions)[number]) => (a.expected !== undefined && "literal" in a.expected ? String(a.expected.literal) : "");
+    if (assertions.some((a) => PREFERENCE_WORDS.test(`${a.description} ${expected(a)}`))) return true;
+    const texts = assertions.map((a) => expected(a).replace(/\s+/g, " ").trim().toLowerCase()).filter((t) => t.length >= 3);
+    if (texts.length === 0) return false;
+    const said = await dialog.evaluate((el) => ((el as HTMLElement).innerText || "").replace(/\s+/g, " ").toLowerCase()).catch(() => undefined);
+    // Unread, it may be about the dialog: it is not taken as one only for preferences.
+    return said === undefined || texts.some((t) => said.includes(t));
   }
 
   /**
@@ -1570,6 +1952,8 @@ export class SessionGuard {
    */
   async before(tool: string, input: unknown): Promise<void> {
     await this.settled();
+    // The last action failed before it was over: whether the dialog it answered closed is decided now.
+    await this.settleAnswer();
     if (this.unlooked || READINGS.has(tool)) {
       this.unlooked = false;
       await this.lookForChallenge();
@@ -1586,6 +1970,17 @@ export class SessionGuard {
     this.submitting = false;
     this.own = undefined;
     this.ownAddress = undefined;
+    // An action in a dialog that asks only for a visitor's preferences: what its answer sends is judged once it is over.
+    if ((tool === "click" || tool === "select" || tool === "press") && given.element) {
+      const located = await locate(this.session.page, given.element).catch(() => undefined);
+      const dialog = located === undefined ? undefined : await preferenceDialogAt(located);
+      if (dialog !== undefined && (await this.aboutDialog(dialog))) await dialog.dispose().catch(() => undefined);
+      else if (dialog !== undefined) {
+        // Unread, it is taken as one whose answer changes what the page shows.
+        const choice = await dialog.evaluate(new Function(`return (${CHOICE_DIALOG})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => true);
+        this.inDialog = { dialog, choice };
+      } else this.inDialog = undefined;
+    }
     if (tool === "navigate" && typeof given.path === "string") this.checkAddress(given.path);
     if (tool === "api_request") this.checkRequest(String(given.method), String(given.path), given.body);
     if (tool === "fill" && given.element && typeof given.text === "string") await this.checkTyping(given.element, given.text);
@@ -1603,6 +1998,7 @@ export class SessionGuard {
   async after(tool: string, output: string): Promise<string> {
     if (tool === "api_request") this.answerOwn(output);
     await this.settled();
+    await this.settleAnswer();
     const pending = this.pending;
     this.pending = undefined;
     if (pending) this.raise(pending);
@@ -1630,6 +2026,9 @@ export class SessionGuard {
    * page's own requests was refused (`undecided`).
    */
   result(setAside: AssertionResult[] = []): ScenarioSafeguards {
+    // An answer whose dialog was never looked at again (the scenario ended with the action that answered it): what
+    // was refused as it was answered ends the scenario, as a refusal does.
+    if (this.inDialog?.held) this.end(this.inDialog.held);
     const stop = this.halted();
     return {
       ...(stop ? { stop } : {}),
@@ -1638,7 +2037,7 @@ export class SessionGuard {
       ...(setAside.length > 0 ? { setAside } : {}),
       ...(this.pageRequests.length > 0 ? { pageRequests: [...this.pageRequests] } : {}),
       ...(this.pageRequestsNotKept > 0 ? { pageRequestsNotKept: this.pageRequestsNotKept } : {}),
-      ...(this.refusedSince !== undefined ? { pageRefused: true as const } : {}),
+      ...(this.refusedSince !== undefined || this.answeredSince !== undefined ? { pageRefused: true as const } : {}),
     };
   }
 
@@ -1652,9 +2051,13 @@ export class SessionGuard {
     this.run.declare(data);
   }
 
-  /** Counts the answer to a request the engine sent itself for this session, such as its first look at the website. */
-  answeredOwn(status: number): void {
-    if (isRefusal(status)) this.run.noteRefusal(status, this.where());
+  /**
+   * Counts the answer to a request the engine sent itself for this session, such as its first look at the website. Given
+   * its address (method, origin and path), a refusal of it counts once in the window, however many sessions send it, as
+   * a page's refusal does.
+   */
+  answeredOwn(status: number, address?: string): void {
+    if (isRefusal(status)) this.run.noteRefusal(status, this.where(), address);
   }
 
   /** Ends a scenario that would need a new account when the run has made all it may, before anything is done. */
@@ -1757,6 +2160,9 @@ export class SessionGuard {
   private async checkTyping(element: Parameters<typeof locate>[1], text: string): Promise<void> {
     this.checkAddresses(text, "The text");
     const located = await locate(this.session.page, element);
+    // A CAPTCHA's own field is never answered for the visitor. Other fields of a form that has one may be filled in;
+    // sending the form is what is refused (`checkControl`).
+    if ((await humanCheckAt(located)).own) this.raise(this.stopOf("human-check", "the step would answer a CAPTCHA", "form-human-check"));
     const field = (await located.evaluate(new Function("el", INSPECT_FIELD) as (el: Element) => { type: string; text: string })) ?? { type: "", text: "" };
     const payment = PAYMENT_FIELD.test(words(field.text));
     const cards = cardNumbersIn(text);
@@ -1786,6 +2192,14 @@ export class SessionGuard {
     const facts = (await located.evaluate(new Function("el", "pressed", INSPECT_CONTROL) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;
+    // A CAPTCHA is never clicked, and a form that holds one, or asks to prove the visitor is human, is never sent: that
+    // would be answering the check for the visitor. What the form would do is left untested, as couldn't test. Sent is
+    // taken broadly: a submit button, but also any button of the form, which a page's script may send it with, and
+    // Enter in any of its fields.
+    const check = await humanCheckAt(located);
+    if (check.own) this.raise(this.stopOf("human-check", "the step would act on a CAPTCHA", "form-human-check"));
+    if (check.unread) this.raise(this.stopOf("human-check", "whether the form the step would send asks to prove the visitor is human could not be told", "form-human-check"));
+    if ((facts.submits || check.sends || pressed) && check.form) this.raise(this.stopOf("human-check", "the step would send a form that asks to prove the visitor is human", "form-human-check"));
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals. ("Cancel" that
     // only closes a dialog is let through; a cancellation it sends all the same is stopped on its way, `send`.)
@@ -1819,6 +2233,12 @@ export class SessionGuard {
       if (toOthers || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
+    // In a dialog that asks only for a visitor's preferences, the step is refused and nothing is done, and the
+    // scenario goes on: the answer to the dialog is not what is under test, and it may be closed instead.
+    if (this.run.scope === "read_only" && posts && this.inDialog !== undefined) {
+      await this.settleAnswer();
+      throw new Error("Refused by a safeguard: this would send the dialog's answer with POST, which is a write, and this test is read-only. Nothing was done. Close the dialog instead, or choose an answer that sends nothing.");
+    }
     if (this.run.scope === "read_only" && posts) {
       this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }

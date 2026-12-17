@@ -1,6 +1,9 @@
+import type { SequenceSafeguard } from "../schema.ts";
+
 /**
- * Numbers taken from a sequence of texts as a page shows them. They are recorded as an observation: whether they run
- * in one direction is not judged (the owner's decision of 13 December 2026).
+ * Numbers taken from a sequence of texts as a page shows them. Code decides whether they run in one direction only
+ * where the reading meets every safeguard (`decideSequence`); otherwise they are recorded as an observation, and the
+ * direction is not judged.
  *
  * Each text gives one number: the only number it writes, or the one a pattern's capture marks. What cannot be read
  * without a guess is refused, never guessed:
@@ -288,6 +291,18 @@ export const EARLIER_AMOUNT_WORDS: readonly string[] = ["was", "save", "rrp", "m
 /** Any of `EARLIER_AMOUNT_WORDS`, as a whole word, in any case. */
 export const EARLIER_AMOUNT = new RegExp(`(?<!\\p{L})(?:${EARLIER_AMOUNT_WORDS.join("|")})(?!\\p{L})`, "iu");
 
+/**
+ * Words with which a page marks an item it was paid to show, in the generic terms any page uses, as a whole word. An
+ * item carries the mark where a label of its own says only one of these words, where its accessible name or title
+ * holds one, or where an attribute of it or inside it is named for one (`data-` and the word). Such an item is not one
+ * of the list's own, and a list's direction is decided without it (`decideSequence`).
+ *
+ * The list only ever holds a decision back: a marked item is left out only where leaving it out does not change the
+ * outcome, so a word missing from it, or an item marked that is the list's own, can never turn a reading into a verdict
+ * it would not otherwise have.
+ */
+export const ADVERTISING_WORDS: readonly string[] = ["sponsored", "ad", "ads", "advert", "advertisement", "promoted"];
+
 /** What one item shows, line by line, and where the text of the element that holds its value is. */
 export type Shown = { text: string; own: Place };
 
@@ -417,4 +432,108 @@ export function shownOutOfSequence(boxes: readonly Box[], rightToLeft: boolean):
     if (!after) return i;
   }
   return undefined;
+}
+
+/** A safeguard a reading of a list did not meet, with fixed words that say why and quote nothing the page shows. */
+export type SequenceUnmet = { safeguard: SequenceSafeguard; detail: string };
+
+/** At least this many values before a direction is decided: two values run one way or the other whatever the list does. */
+export const SEQUENCE_DECIDED_LEAST = 3;
+
+/**
+ * What code decides of the values read from one list for a check of its direction (owner's decision of 14 December
+ * 2026). The direction is the expectation, and the requirement states it; code compares each value with the one before
+ * it, and nothing else decides. Decided only where the reading meets every safeguard:
+ *
+ *  - every item the list holds was read (`items` against the values read): an item hidden, or moved out of sight,
+ *    may be the one out of sequence;
+ *  - the values themselves showed which mark is the decimal one (`settledByLanguage` false): a list read the other way
+ *    could run in another direction, and the language a page declares is not always the one its numbers are written in;
+ *  - the target that found the values names none of them (`circular` undefined);
+ *  - at least SEQUENCE_DECIDED_LEAST values, and not all the same. A reading of fewer, or of one value repeated, is
+ *    refused before this, and is held back here as well;
+ *  - the direction does not break only at an end of the list: where the one value out of the direction is the first
+ *    or the last, it may be an item of another kind set there (one placed first to be seen, or a total that is not a
+ *    sum of the others), which a reading cannot tell from an item out of place. Such a reading never fails;
+ *  - an item that carries a mark of advertising (`advertised`, as the page reading finds it) is not one of the list's
+ *    own items, and the direction is decided without it; where leaving it out changes the outcome, nothing is decided.
+ *
+ * Decided, it passes when no value runs against the direction (equal neighbours do not), and fails otherwise, with
+ * `breaksAt` the position (from 1, among every value read) of the first value that does. Undecided, it says which
+ * safeguards were not met. A value out of place in the middle of the list, built like the others and carrying no mark
+ * of advertising, decides as any other.
+ */
+export function decideSequence(
+  values: readonly number[],
+  direction: "ascending" | "descending",
+  reading: { items: number; settledByLanguage: boolean; circular?: string; advertised?: readonly boolean[] },
+): { pass: boolean; breaksAt?: number } | { unmet: SequenceUnmet[] } {
+  const marked = reading.advertised?.filter(Boolean).length ?? 0;
+  if (marked === 0) return decideRun(values, direction, reading);
+  // Decided without the marked items, and once more with them: an outcome that turns on them is not decided.
+  const kept = values.map((_, i) => i).filter((i) => !reading.advertised![i]);
+  const without = decideRun(kept.map((i) => values[i]!), direction, { ...reading, items: reading.items - marked });
+  if ("unmet" in without) return without;
+  const whole = decideRun(values, direction, reading);
+  if ("unmet" in whole || whole.pass !== without.pass) {
+    return {
+      unmet: [
+        {
+          safeguard: "no-advertising-item",
+          detail: `${marked} of the items read ${marked === 1 ? "carries" : "carry"} a mark of advertising, and the direction decided without ${marked === 1 ? "it" : "them"} is not the one decided with ${marked === 1 ? "it" : "them"}, so which items the list is made of decides the outcome`,
+        },
+      ],
+    };
+  }
+  return without.breaksAt === undefined ? without : { pass: without.pass, breaksAt: kept[without.breaksAt - 1]! + 1 };
+}
+
+/** `decideSequence` for values that are all the list's own items. */
+function decideRun(
+  values: readonly number[],
+  direction: "ascending" | "descending",
+  reading: { items: number; settledByLanguage: boolean; circular?: string },
+): { pass: boolean; breaksAt?: number } | { unmet: SequenceUnmet[] } {
+  const unmet: SequenceUnmet[] = [];
+  if (values.length < SEQUENCE_DECIDED_LEAST) {
+    unmet.push({ safeguard: "enough-values", detail: `only ${values.length} values were read, and a direction is decided on at least ${SEQUENCE_DECIDED_LEAST}` });
+  }
+  if (new Set(values).size < 2) unmet.push({ safeguard: "not-all-equal", detail: "every value read is the same, which runs in either direction" });
+  if (reading.items !== values.length) {
+    const unread = reading.items - values.length;
+    unmet.push({
+      safeguard: "every-item-read",
+      detail:
+        unread > 0
+          ? `${unread} of the list's ${reading.items} items were not read (hidden, or moved out of sight), and a value out of sequence may be among them`
+          : "the number of the list's items could not be matched with the values read",
+    });
+  }
+  if (reading.settledByLanguage) {
+    unmet.push({
+      safeguard: "unambiguous-numbers",
+      detail: "which mark is the decimal one was settled only by the language the page declares, not by the values themselves, and read the other way the values could run in another direction",
+    });
+  }
+  if (reading.circular) unmet.push({ safeguard: "not-circular", detail: "the target that found the values names one of the values read, so the reading may show only where that value appears" });
+  if (unmet.length > 0) return { unmet };
+  const breaks: number[] = [];
+  for (let i = 1; i < values.length; i += 1) {
+    const step = values[i]! - values[i - 1]!;
+    if (direction === "ascending" ? step < 0 : step > 0) breaks.push(i);
+  }
+  if (breaks.length === 0) return { pass: true };
+  // One break, between the first two values or the last two: every value but the first, or every value but the last,
+  // runs in the direction.
+  if (breaks.length === 1 && (breaks[0] === 1 || breaks[0] === values.length - 1)) {
+    return {
+      unmet: [
+        {
+          safeguard: "break-not-at-an-end",
+          detail: `the only value that runs against the direction is the ${breaks[0] === 1 ? "first" : "last"}, and an item set at an end of a list may be of another kind than the list's own, so it is not taken as one out of place`,
+        },
+      ],
+    };
+  }
+  return { pass: false, breaksAt: breaks[0]! + 1 };
 }

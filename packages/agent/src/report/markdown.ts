@@ -41,12 +41,14 @@ export function renderReport(scenario: Scenario, result: ScenarioResult): string
       : "literal" in assertion.expected
         ? assertion.expected.literal
         : assertion.expected.formula;
-    // A check of a list's direction: the values read, recorded as an observation and never compared.
+    // A check of a list's direction whose reading did not meet every safeguard: the values read, recorded as an
+    // observation and never compared, with what it did not meet. One that met them all is a result like any other.
     const o = r ? undefined : result.sequenceObservations?.find((x) => x.assertionId === assertion.id);
+    const breaks = r && !r.pass ? r.evidence?.sequence?.breaksAt : undefined;
     const seen = o?.evidence.sequence ? `${o.evidence.sequence.values.map((v) => v.value).join(", ")}${o.evidence.sequence.read > o.evidence.sequence.values.length ? `, … (${o.evidence.sequence.read} values in all)` : ""}` : "";
     const picture = r?.screenshot ?? o?.screenshot;
     lines.push(
-      `| ${assertion.id} | ${cell(assertion.description)} | \`${cell(planned)}\` | ${r ? cell(r.expected) : ""} | ${r ? cell(r.actual) : cell(seen)} | ${r ? (r.pass ? "match" : "**MISMATCH**") : o ? "observed only, direction not verified" : "not checked"} | ${picture ? `[${picture}](${picture})` : ""} |`,
+      `| ${assertion.id} | ${cell(assertion.description)} | \`${cell(planned)}\` | ${r ? cell(r.expected) : ""} | ${r ? cell(r.actual) : cell(seen)} | ${r ? (r.pass ? "match" : `**MISMATCH**${breaks ? ` (value ${breaks} runs against the direction)` : ""}`) : o ? `observed only, direction not verified${o.unmet?.length ? `: ${cell(o.unmet.map((u) => u.detail).join("; "))}` : ""}` : "not checked"} | ${picture ? `[${picture}](${picture})` : ""} |`,
     );
   }
   const observed = Object.entries(result.observations);

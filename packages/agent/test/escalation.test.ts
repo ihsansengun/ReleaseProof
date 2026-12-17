@@ -6,7 +6,7 @@
 // tests rebuild the three cases. No model is used.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { escalatedRunSettles } from "../src/pipeline.ts";
+import { escalatedRunSettles, setAsideDisagreements } from "../src/pipeline.ts";
 import { buildDiagnostics, diagnosticLines } from "../src/report/diagnostics.ts";
 import type { Assertion, RunReport, Scenario, ScenarioResult } from "../src/schema.ts";
 
@@ -67,13 +67,62 @@ test("an escalated failure with evidence beyond one page reading still replaces 
   assert.equal(escalatedRunSettles([code, status, balance], first, viaApi, undefined), false);
 });
 
-test("an escalated pass replaces, and an escalated run without a verdict never does", () => {
+test("an escalated pass replaces the first result only once its repeat passed too, and an escalated run without a verdict never does", () => {
   const status = assertion("A3", "R4");
   const first = result("failed", "A3: expected absent, got present", [mismatch("A3", "absent", "present", page("TAKE15"))]);
-  // The gate's one good escalation: a single-reading failure, re-run, passed through another target.
-  assert.equal(escalatedRunSettles([status], first, result("passed", "All 1 assertions matched.", [match("A3", "absent", page("applied"))]), undefined), true);
+  // A single-reading failure, re-run, passed through the same target, and the pass repeated without a model.
+  const passed = result("passed", "All 1 assertions matched.", [match("A3", "absent", page("TAKE15"))]);
+  assert.equal(escalatedRunSettles([status], first, passed, "reproduced"), true);
+  // A pass that was not repeated, or did not repeat, is not corroborated: the first result stands.
+  assert.equal(escalatedRunSettles([status], first, passed, undefined), false);
+  assert.equal(escalatedRunSettles([status], first, passed, "not reproduced"), false);
+  assert.equal(escalatedRunSettles([status], first, passed, "replay diverged"), false);
   assert.equal(escalatedRunSettles([status], first, result("unverified", "Not checked: A3."), undefined), false);
   assert.equal(escalatedRunSettles([status], first, result("blocked", "Not checked: A3. Stuck."), undefined), false);
+});
+
+test("an escalated pass read from another element than the first run read never replaces it: the disagreement is set aside, and stays unverified", () => {
+  const total = assertion("A1", "R2", "number_equals");
+  const first = result("failed", "A1: expected 42, got 40", [mismatch("A1", 42, 40, page("Total"))]);
+  // The retry pointed the assertion at another element that shows the expected value, and its repeat read it again.
+  const elsewhere = result("passed", "All 1 assertions matched.", [match("A1", 42, { source: "page", by: "testid", value: "promo-total" })]);
+  assert.equal(escalatedRunSettles([total], first, elsewhere, "reproduced"), false);
+  const settled = setAsideDisagreements([total], first, elsewhere)!;
+  assert.equal(settled.verdict, "unverified");
+  assert.deepEqual(settled.setAside?.map((s) => [s.actual, s.otherActual]), [[40, 42]]);
+  // An unverified first run that had matched A1 in one place is not replaced by a pass that read A1 in another.
+  const partly = result("unverified", "Not checked: A2.", [match("A1", 42, page("Total"))]);
+  const both = result("passed", "r", [match("A1", 42, { source: "page", by: "testid", value: "promo-total" }), match("A2", 1, page("Count"))]);
+  assert.equal(escalatedRunSettles([total, assertion("A2", "R2", "number_equals")], partly, both, "reproduced"), false);
+  // Where the first run compared nothing of an assertion, the pass may read it anywhere.
+  const nothing = result("unverified", "Not checked: A1.");
+  assert.equal(escalatedRunSettles([total], nothing, elsewhere, "reproduced"), true);
+  // A failure through another element where the first run had matched is no settlement either, whatever stands behind it.
+  const matched = result("unverified", "Not checked: A2.", [match("A1", 42, page("Total"))]);
+  const failedElsewhere = result("failed", "r", [mismatch("A1", 42, 40, { source: "api", responseId: "R1", field: "body", jsonPath: "$.total" })]);
+  assert.equal(escalatedRunSettles([total], matched, failedElsewhere, "reproduced"), false, "even the application's own response against the page's match is a disagreement");
+  const failedOnPage = result("failed", "r", [mismatch("A1", 42, 40, page("Grand total"))]);
+  assert.equal(escalatedRunSettles([total], matched, failedOnPage, "reproduced"), false);
+});
+
+test("an escalated pass that checks anything but what the plan fixed settles nothing, however often it repeats", () => {
+  const order = assertion("A1", "R3", "numbers_descending");
+  delete order.expected;
+  const first = result("unverified", "Not checked: A1.");
+  const read = { step: 3, expected: { kind: "numbers_descending" }, resource: {}, before: [], target: { locatedBy: "" } };
+  const decided = { assertionId: "A1", expected: "descending", actual: "9, 5, 2", pass: true, target: page("Prices"), evidence: read };
+  // The plan's own check of the order, decided by code: kept.
+  assert.equal(escalatedRunSettles([order], first, result("passed", "r", [decided]), "reproduced"), true);
+  // A comparison the plan does not hold, such as the first value against the last, stands for nothing.
+  const firstAgainstLast = { ...match("A9", 9, page("Price")), evidence: { ...read, expected: { kind: "number_at_least", formula: "last" } } };
+  assert.equal(escalatedRunSettles([order], first, result("passed", "r", [decided, firstAgainstLast]), "reproduced"), false);
+  // Nor does a pass that leaves a planned check out, or makes it against another expectation than the plan fixed.
+  const total = assertion("A2", "R3", "number_equals");
+  assert.equal(escalatedRunSettles([order, total], first, result("passed", "r", [decided]), "reproduced"), false);
+  const moved = { ...match("A2", 5, page("Total")), evidence: { ...read, expected: { kind: "number_equals", literal: 5 } } };
+  assert.equal(escalatedRunSettles([order, total], first, result("passed", "r", [decided, moved]), "reproduced"), false);
+  const kept = { ...match("A2", 0, page("Total")), evidence: { ...read, expected: { kind: "number_equals", literal: 0 } } };
+  assert.equal(escalatedRunSettles([order, total], first, result("passed", "r", [decided, kept]), "reproduced"), true);
 });
 
 test("the attempt that was not kept stays on record with its mismatch, for a person to judge", () => {

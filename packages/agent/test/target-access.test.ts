@@ -445,6 +445,8 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
     const at = new URL(request.url ?? "/", "http://x").pathname;
     const prefix = ["/landing/", "/about/", "/listed/"].find((start) => at.startsWith(start));
     switch (`${request.method} ${prefix ?? at}`) {
+      // The links that lead to addresses holding what the application was sent name what the criteria are about
+      // ("items"), so that discovery, guided by the criteria in every run, follows them.
       case "GET /":
         return html(
           `Inside ${shown}`,
@@ -455,7 +457,7 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
           <script src="/app.js"></script>
           <iframe title="framed" src="/framed"></iframe>
           <a href="/hop">Hop</a> <a href="/away">Away</a> <a href="/popup" target="_blank">Popup</a>
-          <a href="/reflect">Reflect</a> <a href="/about/${encodeURIComponent(shown)}">About</a>
+          <a href="/reflect">Reflect the items</a> <a href="/about/${encodeURIComponent(shown)}">About the items</a>
           <form method="post" action="/write"><button type="submit">Send</button></form>
           <form method="post" action="/write-away"><button type="submit">Send away</button></form>`,
         );
@@ -489,7 +491,7 @@ function protectedApp(elsewhere: string, options: { echo?: boolean; secret?: str
         return html(
           "Listed",
           `<form role="search"><input type="search" aria-label="Search"></form><label>Full name <input type="text"></label>
-          <ul aria-label="Prices"><li>$3.00</li><li>$12.00</li><li>$5.00</li></ul>`,
+          <ul aria-label="Prices"><li>$3.00</li><li>$12.00</li><li>$5.00</li><li>$20.00</li></ul>`,
         );
       case "GET /about/":
         return html("About", "<h1>About</h1>");
@@ -993,12 +995,13 @@ test("a list read as an observation, a value marked to be shown and a replay's r
       .filter((event) => event.kind === "step" && event.value !== undefined)
       .map((event) => event.value);
     assert.deepEqual(shownInLive, ["Brass hinge"], "the live log shows the plain search alone");
-    // The list was read, and recorded as an observation whose address holds both as their placeholders.
-    assert.equal(replay.verdict, "unverified", replay.reason);
-    const observation = replay.sequenceObservations?.[0];
-    assert.equal(observation?.assertionId, "A1");
-    assert.deepEqual(observation?.evidence.sequence?.values.map((v) => v.value), [3, 12, 5]);
-    const page = observation?.evidence.resource.page ?? "";
+    // The list was read whole, and decided by code against the plan's direction, with evidence whose address holds
+    // both as their placeholders.
+    assert.equal(replay.verdict, "failed", replay.reason);
+    const reading = replay.assertionResults[0];
+    assert.equal(reading?.assertionId, "A1");
+    assert.deepEqual(reading?.evidence?.sequence?.values.map((v) => v.value), [3, 12, 5, 20]);
+    const page = reading?.evidence?.resource.page ?? "";
     assert.ok(page.includes(PLACEHOLDER) && page.includes(COOKIE_PLACEHOLDER), page);
     assert.equal(leakIn(JSON.stringify(replay), SECRET), undefined);
     assert.equal(leakIn(JSON.stringify(replay), COOKIE), undefined);
@@ -1022,7 +1025,7 @@ test("a list read as an observation, a value marked to be shown and a replay's r
     assert.notEqual(rewritten, before, "the replay's file was rewritten");
     const after = JSON.parse(rewritten) as ScenarioResult;
     assert.equal(after.steps[2]?.shown, undefined);
-    assert.equal(after.sequenceObservations?.[0]?.evidence.resource.page, page, "the observation is rewritten as it was, placeholders and all");
+    assert.equal(after.assertionResults[0]?.evidence?.resource.page, page, "the result is rewritten as it was, placeholders and all");
 
     // Nothing written anywhere holds either: the replay's rewritten files, the held scenario's, the live events.
     const files = [...textFilesUnder(path.join(dir, "confirmations")), ...textFilesUnder(path.join(dir, "scenarios")), ...textFilesUnder(live)];

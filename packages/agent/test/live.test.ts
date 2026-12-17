@@ -26,7 +26,20 @@ async function app(): Promise<{ baseUrl: string; server: Server }> {
       response.writeHead(200, { "content-type": "text/html" });
       response.end(`<!doctype html><html><head><title>${title}</title></head><body style="margin:0">${body}</body></html>`);
     };
-    if (url.pathname === "/") return html("Home", `<h1>Home</h1><a href="/form">Form</a>`);
+    // The link names what the criteria are about: discovery, guided by them in every run, follows it.
+    if (url.pathname === "/") return html("Home", `<h1>Home</h1><a href="/form">Messages</a>`);
+    if (url.pathname === "/boxed") {
+      const at = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
+      return html(
+        "Boxed",
+        `<label style="${at(10, 10, 60, 20)}" for="n">Name</label><input id="n" type="text" style="${at(50, 100, 200, 30)}">
+        <button style="${at(120, 40, 90, 24)}" onclick="this.remove()">Vanish</button>
+        <button style="${at(160, 40, 90, 24)}" onclick="this.style.display='none'">Hide</button>
+        <button style="${at(200, 300, 120, 36)}" onclick="this.textContent='Pressed'">Stay</button>
+        <p data-testid="near" style="${at(260, 20, 80, 20)}">60</p>
+        <button style="${at(300, 300, 120, 36)}" onclick="this.style.top='5000px'">Away</button>`,
+      );
+    }
     if (url.pathname === "/quiet") return html("Quiet", `<h1>Quiet page</h1><p data-testid="value">60</p><a href="/form">Next</a>`);
     if (url.pathname === "/form") {
       return html("Form", `<h1>Form</h1><p data-testid="count">2</p><label>Name <input type="text"></label>
@@ -102,6 +115,32 @@ async function pixel(file: string, x: number, y: number): Promise<number[]> {
     await browser.close();
   }
 }
+
+test("a step's picture says where the element it acted on lies, once the action is done, and only while it is shown", async () => {
+  const { events } = await replay([
+    step("navigate", { path: "/boxed" }),
+    step("fill", { element: { by: "label", value: "Name" }, text: "Ada" }),
+    step("click", { element: { by: "role", role: "button", value: "Stay" } }),
+    // Gone from the page, or hidden, once the action is done: no place to show.
+    step("click", { element: { by: "role", role: "button", value: "Vanish" } }),
+    step("click", { element: { by: "role", role: "button", value: "Hide" } }),
+    // Moved out of the viewport by the action: no place within the picture.
+    step("click", { element: { by: "role", role: "button", value: "Away" } }),
+    // A reading: the element read, where it lies in the picture.
+    step("check", { assertionId: "A1", target: { source: "page", by: "testid", value: "near" } }),
+    FINISH,
+  ]);
+  const steps = events.filter((e) => e.kind === "step");
+  assert.deepEqual(steps.map((e) => e.tool), ["navigate", "fill", "click", "click", "click", "click", "check", "finish"]);
+  assert.ok(steps.every((e) => e.ok), JSON.stringify(steps.map((e) => e.note)));
+  assert.ok(steps.slice(0, 7).every((e) => typeof e.frame === "string"), "each step on the page has its picture");
+  assert.deepEqual(
+    steps.map((e) => e.box),
+    [undefined, { x: 100, y: 50, width: 200, height: 30 }, { x: 300, y: 200, width: 120, height: 36 }, undefined, undefined, undefined, { x: 20, y: 260, width: 80, height: 20 }, undefined],
+  );
+  // A place and a size, and nothing the element shows.
+  for (const event of steps.filter((e) => e.box !== undefined)) assert.deepEqual(Object.keys(event.box as object).sort(), ["height", "width", "x", "y"]);
+});
 
 test("each step is reported as it is taken: the tool, what it acted on, the page it ended on and a picture of it", async () => {
   const { events, live } = await replay([step("navigate", { path: "/quiet" }), step("click", { element: { by: "role", role: "link", value: "Next" } }), FINISH]);

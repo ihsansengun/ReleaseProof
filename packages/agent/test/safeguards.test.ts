@@ -351,6 +351,27 @@ test("5 refusals within 10 seconds end the run as couldn't test, never failed; t
   assert.equal(safeguards.record.refusals, 8);
 });
 
+test("a session's first look is at the page the run was given, and a refusal of it counts once however many sessions open", async () => {
+  // The home page refuses every visitor; the page the run was given answers. Then the start page refuses too.
+  let startRefuses = false;
+  const app = await site((hit, response) => page(response, "<title>Page</title><h1>Page</h1>", hit.path === "/" ? 403 : startRefuses ? 403 : 200));
+  const safeguards = quick("read_only");
+  const opened: Awaited<ReturnType<typeof open>>[] = [];
+  try {
+    for (let i = 0; i < REFUSALS.count; i++) opened.push(await open(app.baseUrl, safeguards, { ...READ_ONLY, startPath: "/guides/start?lang=en" }));
+    assert.deepEqual(app.hits.filter((hit) => hit.path === "/").map((hit) => hit.method), [], "the home page was never asked for");
+    assert.equal(app.hits.filter((hit) => hit.path === "/guides/start" && hit.query === "?lang=en").length, REFUSALS.count);
+    assert.equal(safeguards.record.refusals, 0);
+    startRefuses = true;
+    for (let i = 0; i < REFUSALS.count; i++) opened.push(await open(app.baseUrl, safeguards, { ...READ_ONLY, startPath: "/guides/start?lang=en" }));
+    assert.equal(safeguards.record.refusals, 1, "the same page refusing each session's first look counts once in the window");
+    assert.equal(stopOf(safeguards), undefined);
+  } finally {
+    for (const s of opened) await s.close();
+    app.close();
+  }
+});
+
 test("page loads answered with 503 end the run; the scenario is couldn't test even after a mismatch, and nothing more is sent", async () => {
   const app = await site((hit, response) => page(response, "<title>Busy</title><h1>Busy</h1>", hit.path === "/" ? 200 : 503));
   const safeguards = quick("read_only");
@@ -2191,7 +2212,8 @@ test("a scenario stopped by a safeguard is not escalated: a stronger model meets
 
 test("a website that refuses the run while it is mapped ends the run before any model is asked, and the report says so", async () => {
   const app = await site((hit, response) =>
-    page(response, `<title>Unavailable</title><h1>Unavailable</h1>${["/a", "/b", "/c", "/d", "/e", "/f"].map((p) => `<a href="${p}">${p}</a>`).join("")}`, hit.path === "/robots.txt" || hit.path === "/sitemap.xml" ? 404 : 503),
+    // Links the criteria lead to, each by a word of its own: discovery of a run on a website follows only those.
+    page(response, `<title>Unavailable</title><h1>Unavailable</h1>${["/address", "/hours", "/prices", "/staff", "/news", "/directions"].map((p) => `<a href="${p}">${p.slice(1)}</a>`).join("")}`, hit.path === "/robots.txt" || hit.path === "/sitemap.xml" ? 404 : 503),
   );
   const dir = await mkdtemp(path.join(tmpdir(), "rp-safeguards-run-"));
   const manifestFile = path.join(dir, "releaseproof.yml");
@@ -2209,7 +2231,7 @@ test("a website that refuses the run while it is mapped ends the run before any 
     },
     async close() {},
   };
-  const ticket: Ticket = { key: "website", summary: "The website", description: "Acceptance criteria:\n1. The home page shows the name.", comments: [] };
+  const ticket: Ticket = { key: "website", summary: "The website", description: "Acceptance criteria:\n1. The home page links to the address, the hours, the prices, the staff, the news and the directions.", comments: [] };
   const pullRequest: PullRequest = { repo: "acme/site", number: 1, title: "The website", body: "", headSha: "a".repeat(40), headRef: "f", baseRef: "main", files: [] };
   const authority: AuthorityInputs = {
     ticketProvenance: { via: "jira-api", site: "example.atlassian.net" },

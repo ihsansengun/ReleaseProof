@@ -34,8 +34,9 @@ export const AssertionKind = z.enum([
   /**
    * The numbers shown by the items of one list or table, one from each item, in the sequence the page shows them in, each
    * no smaller (ascending) or no larger (descending) than the one before. No expected value: the direction is the
-   * expectation, and the requirement must state it. For now the values read are recorded as an observation only, and
-   * the direction they run in is not verified (`SequenceObservation`): such an assertion is never passed or failed.
+   * expectation, and the requirement must state it. Code decides the direction from the values read, and only where the
+   * reading meets every safeguard of `SequenceSafeguard`; otherwise the values are recorded as an observation only
+   * (`SequenceObservation`), and the assertion is neither passed nor failed.
    */
   "numbers_ascending",
   "numbers_descending",
@@ -138,6 +139,46 @@ function patternWithin(writes: Writes, pattern: string): boolean {
     const [m, p = ""] = allowed.trim().split(/\s+/);
     return m === method && p.endsWith("*") && prefix.startsWith(p.slice(0, -1));
   });
+}
+
+/** The longest start path a manifest may give (`Manifest.startPath`). */
+export const START_PATH_LIMIT = 512;
+
+/**
+ * Whether a text is a start path (`Manifest.startPath`): a path, with a query or none, that stays on whatever origin it
+ * is read against. It begins with a single "/" (so no scheme, no host, and nothing a browser reads as another origin),
+ * holds no fragment, backslash, white space or control character, and reads back unchanged as a URL's path and query:
+ * no "." or ".." segment for the browser to resolve away, and nothing it would encode differently.
+ */
+export function isStartPath(text: string): boolean {
+  if (text.length === 0 || text.length > START_PATH_LIMIT) return false;
+  if (!text.startsWith("/") || text.startsWith("//")) return false;
+  if (/[#\\\s\u0000-\u001f\u007f]/.test(text)) return false;
+  try {
+    const url = new URL(text, "http://start.invalid");
+    return url.origin === "http://start.invalid" && url.pathname + url.search === text;
+  } catch {
+    return false;
+  }
+}
+
+/** Why a run is refused whose start path does not lead to a page on the application's own origin. Fixed words. */
+export const START_PATH_REFUSED = "the start path does not lead to a page on the application's own origin";
+
+/**
+ * The address a run starts at: the manifest's start path resolved against its base URL, as the browser resolves it, on
+ * the text as given (nothing is decoded first, so "%2F" stays part of a path), or "/" where it gives none. Undefined
+ * where the start path leads to any other origin than the base URL's: the run is then refused (`START_PATH_REFUSED`),
+ * and never started at "/" in its place.
+ */
+export function startAddress(manifest: { baseUrl: string; startPath?: string }): URL | undefined {
+  try {
+    const base = new URL(manifest.baseUrl);
+    const start = new URL(manifest.startPath ?? "/", base);
+    return start.origin === base.origin ? start : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export const Manifest = z.strictObject({
@@ -300,6 +341,18 @@ export const Manifest = z.strictObject({
    * URL-first run, and checks that the engine held the run to it.
    */
   scope: z.enum(["read_only", "functional"]).optional(),
+  /**
+   * Where on the application the run starts: a path, with a query if the address given has one, on the origin of
+   * `baseUrl` (`START_PATH`). Discovery opens it first and maps outward from it, and every scenario starts there
+   * unless what it tests says otherwise. The report records its path alone (`RunReport.environment.startPath`).
+   * Absent: the run starts at "/", exactly as it did before this setting existed. Like `scope`, the dashboard states
+   * it for a URL-first run whose address names a page.
+   */
+  startPath: z
+    .string()
+    .max(START_PATH_LIMIT)
+    .refine(isStartPath, 'a start path is a path on the application, such as "/guides/start?lang=en": it begins with one "/", and has no scheme, host, fragment, "." or ".." segment, backslash, space or control character')
+    .optional(),
   discovery: z
     .object({
       /** Extra link text or path fragments never to follow. */
@@ -312,6 +365,10 @@ export const Manifest = z.strictObject({
   // is sent by the engine itself, outside the browser's filter. So with a write policy other than "all", a fixture
   // or a sign-in request that writes must be one the policy allows, or the manifest says two things at once.
   .superRefine((manifest, issues) => {
+    // Whatever the start path's own form, where it leads is decided as the browser decides it, against the base URL.
+    if (manifest.startPath !== undefined && startAddress(manifest) === undefined) {
+      issues.addIssue({ code: "custom", path: ["startPath"], message: START_PATH_REFUSED });
+    }
     if (manifest.testAccounts === "sign-up" && manifest.writes !== "all") {
       issues.addIssue({ code: "custom", path: ["testAccounts"], message: 'creating test accounts through sign-up needs writes "all": a test environment' });
     }
@@ -420,13 +477,17 @@ export const Evidence = z.object({
   /**
    * For numbers_ascending and numbers_descending: the values read, one from each item, in the sequence the page shows
    * the items, each as it is written (its number with its unit) and as a number. `read`: how many values were read;
-   * `values` keeps the first SEQUENCE_KEPT of them. An observation only: nothing in it says whether the values run in
-   * either direction.
+   * `values` keeps the first SEQUENCE_KEPT of them. `items`: how many items the list holds in all, read or not (one
+   * hidden, or moved out of sight, is not read). `breaksAt`: on a result code decided and found against the direction,
+   * the position (from 1, in the sequence read) of the first value that runs against it. `items` and `breaksAt` are
+   * absent in runs made before code decided the direction.
    */
   sequence: z
     .object({
       read: z.number(),
       values: z.array(SequenceValue),
+      items: z.number().optional(),
+      breaksAt: z.number().optional(),
     })
     .optional(),
 });
@@ -436,13 +497,34 @@ export type Evidence = z.infer<typeof Evidence>;
 export const SEQUENCE_KEPT = 100;
 
 /**
- * What a check of a list's direction read, recorded as an observation and never compared (owner's decision of 13 December
- * 2026): reading a value from each item of arbitrary markup can take the wrong one, so the direction is not verified. The
- * assertion has no result, so it can make no scenario passed or failed. The picture is of the list.
+ * What a reading of a list must show before code decides the direction its values run in (owner's decision of
+ * 14 December 2026). Every reading is of one list or table, in the sequence the page shows it, with at least three values
+ * that are not all the same, each one number of one kind; a reading that cannot be made so is refused and records
+ * nothing. A reading made so is decided by code only where also:
+ *
+ *   every-item-read      every item the list holds was read: none hidden or moved out of sight;
+ *   unambiguous-numbers  the values themselves show which mark is the decimal one, not only the language the page declares;
+ *   not-circular         the target that found the values names none of the values read;
+ *   enough-values        at least three values (a reading of fewer is refused before this);
+ *   not-all-equal        not every value the same (likewise refused before this);
+ *   break-not-at-an-end  the direction does not break only at the first or the last value, where an item of another
+ *                        kind may be set;
+ *   no-advertising-item  leaving out the items that carry a mark of advertising does not change the outcome.
+ */
+export const SequenceSafeguard = z.enum(["every-item-read", "unambiguous-numbers", "not-circular", "enough-values", "not-all-equal", "break-not-at-an-end", "no-advertising-item"]);
+export type SequenceSafeguard = z.infer<typeof SequenceSafeguard>;
+
+/**
+ * What a check of a list's direction read when the reading did not meet every safeguard of `SequenceSafeguard`:
+ * recorded as an observation and never compared. The assertion has no result, so it can make no scenario passed or
+ * failed. `unmet` says which safeguards the reading did not meet, each with fixed words that say why and quote nothing
+ * the page shows; absent in runs made before code decided the direction, when every reading was an observation. The
+ * picture is of the list.
  */
 export const SequenceObservation = z.object({
   assertionId: z.string(),
   evidence: Evidence,
+  unmet: z.array(z.object({ safeguard: SequenceSafeguard, detail: z.string() })).optional(),
   screenshot: z.string().optional(),
   noScreenshot: z.string().optional(),
 });
@@ -543,8 +625,9 @@ export type ScenarioResult = {
   };
   assertionResults: AssertionResult[];
   /**
-   * Checks of a list's direction, each recorded as an observation of the values read and not compared: their assertions
-   * are not in `assertionResults`, and the verdict's reason says so.
+   * Checks of a list's direction whose reading did not meet every safeguard (`SequenceSafeguard`), each recorded as an
+   * observation of the values read and not compared: their assertions are not in `assertionResults`, and the verdict's
+   * reason says so and why. A reading that met them all is a result in `assertionResults`, decided by code.
    */
   sequenceObservations?: SequenceObservation[];
   /**
@@ -794,6 +877,14 @@ export type Analysis = Omit<AnalysisDraft, "requirements" | "supersessions" | "c
   supersessions?: Supersession[];
   /** Computed by code. A run with any entry here cannot be reported as ready. */
   conflicts?: Conflict[];
+  /**
+   * Open questions the analysis raised that no planned scenario depends on and that need no answer of the requirement
+   * owner's (`setAsideUnreferenced`), moved out of
+   * `ambiguities` after planning. Their answers would change no expected value or verdict of the run, so they are not
+   * put to the requirement owner as needing an answer. Same shape as an entry of `ambiguities`. Absent when there were
+   * none, and in runs made before questions were set aside.
+   */
+  setAsideQuestions?: AnalysisDraft["ambiguities"];
 };
 
 /** Flat on purpose: easy for a model to fill and for code to check. */
@@ -890,6 +981,11 @@ export type RunReport = {
   pullRequest: { repo: string; number: number; headSha: string; title: string };
   environment: {
     baseUrl: string;
+    /**
+     * The manifest's start path (`Manifest.startPath`), where the run started: its path alone, never its query, as the
+     * run records any path. Absent when the manifest gives none and the run started at "/".
+     */
+    startPath?: string;
     deployedSha?: string;
     /** How the commit was established when the application cannot report it. */
     commitEstablished?: string;
@@ -946,6 +1042,12 @@ export type RunReport = {
     before: string;
     after: string;
     kept: "escalated run" | "first run";
+    /**
+     * The escalated run's own repeat without a model, for one that passed or failed: whether the same steps came to the
+     * same verdict. A pass, like a failure, replaces the first result only if its repeat reproduced it. Absent where
+     * there was no repeat, and in runs made before passes were repeated.
+     */
+    repeat?: "reproduced" | "not reproduced" | "replay diverged";
     /** The run whose result was NOT kept, whole: its reason, steps and comparisons stay inspectable. */
     other?: ScenarioResult;
   }[];

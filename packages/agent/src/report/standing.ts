@@ -21,7 +21,9 @@ export type Standing =
   /** One reading from the page, through one locator. Repeating it adds nothing. */
   | "single";
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Whether two comparisons were made through the same target, as the executor named it: the same element read. */
+export const sameTarget = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const same = sameTarget;
 /** Read from an API response, directly or through an observation that was recorded from one. */
 const fromApi = (r: AssertionResult) => {
   const target = r.target as { source?: unknown; from?: unknown } | null;

@@ -324,6 +324,41 @@ test("a total located by its own expected amount is refused; located by its labe
   assert.equal(circular(page("Promo code"), "Promo code", { kind: "text_equals", subject: "heading" }), undefined);
 });
 
+test("a reading located by the value it reads is refused, an observation as much as a comparison, and may be made again otherwise", async () => {
+  const observations: Scenario["observations"] = [
+    { name: "total", what: "the total", when: "on the summary", unit: "currency-units" },
+    { name: "code", what: "the discount line", when: "on the summary", unit: "plain", type: "text" },
+  ];
+  const total: Assertion = { id: "A1", description: "total is the subtotal less the discount", kind: "number_equals", unit: "currency-units", expected: { formula: "total" } };
+  const wrong: Assertion = { id: "A2", description: "the subtotal", kind: "number_equals", unit: "currency-units", expected: { literal: 30 } };
+  const named: Assertion = { id: "A3", description: "the discount line names the code", kind: "text_contains", expected: { literal: "SAVE10" }, actual: { observation: "code" } };
+  const { value, result } = await withApp(html(SUMMARY), scenario([total, wrong, named], { observations }), {}, async (run) => ({
+    // Found by the amount it then reads: the reading shows the amount appears, not that it is the total.
+    byAmount: await run("observe", { name: "total", target: byText("$22.50"), rationale: "r" }),
+    byPattern: await run("observe", { name: "total", target: byText("Total:", { pattern: "(22\\.50)" }), rationale: "r" }),
+    // Text found by the words it reads.
+    byWords: await run("observe", { name: "code", target: byText("Discount (SAVE10): $2.50"), rationale: "r" }),
+    // Found by a part of the line: what is recorded is the whole line, which is more than the words it was found by.
+    byPart: await run("observe", { name: "code", target: byText("SAVE10"), rationale: "r" }),
+    // But compared with those same words, the observation shows only that they appear somewhere.
+    namedByPart: await check(run, "A3", undefined),
+    // Made again by the label, the same observation is recorded.
+    byLabel: await run("observe", { name: "total", target: byText("Total:"), rationale: "r" }),
+    // A comparison whose element is found by the value it reads would fail as readily as it would pass: refused, match or not.
+    mismatchByAmount: await check(run, "A2", byText("$25.00")),
+  }));
+  assert.match(value.byAmount.output, /Observation "total" was not recorded: the target is located by a value it reads \("\$22\.50" contains 22\.50\)/);
+  assert.match(value.byPattern.output, /Observation "total" was not recorded: the target is located by a value it reads/);
+  assert.match(value.byWords.output, /Observation "code" was not recorded: the target is located by the text it reads/);
+  assert.match(value.byPart.output, /^Recorded code = "Discount \(SAVE10\): \$2\.50"/);
+  assert.match(value.namedByPart.output, /Assertion A3 was not compared: observation "code" was read from a target found by the expected value: the target is located by the expected text itself/);
+  assert.match(value.byLabel.output, /^Recorded total = 22\.5/);
+  assert.match(value.mismatchByAmount.output, /Assertion A2 was not compared: the target is located by a value it reads \("\$25\.00" contains 25\.00\)/);
+  assert.deepEqual(result.observations, { total: 22.5 }, "only the reading made by the label is recorded");
+  assert.deepEqual(result.assertionResults, [], "no mismatch rests on a circular reading");
+  assert.deepEqual(result.steps.map((s) => s.failure ?? "ok"), ["refused", "refused", "refused", "ok", "refused", "ok", "refused"]);
+});
+
 test("a text-presence check is the plan's to choose, and it means visible, in a stated scope", async () => {
   const contains: Assertion = { id: "A1", description: "the discount line names the code", kind: "text_contains", expected: { literal: "SAVE10" } };
   const present: Assertion = { id: "A2", description: "the code is shown in the summary", kind: "present" };

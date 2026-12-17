@@ -2,7 +2,7 @@ import type { Driver } from "./drivers/driver.ts";
 import { renderAppMap, renderDocs, renderEnvironment, renderPullRequest } from "./ingest/context.ts";
 import { poolSize } from "./select.ts";
 import { PlanDraft, type Analysis, type AppMap, type Manifest, type Plan, type RunContext } from "./schema.ts";
-import { validatePlan } from "./validate.ts";
+import { orderingRequirements, validatePlan } from "./validate.ts";
 
 const instructions = (maxScenarios: number) => `You are the test planner of an autonomous software QA system. You are given a requirements analysis, the project documentation, the application map, the available test data and a summary of the pull request. Design the test scenarios for this feature.
 
@@ -24,7 +24,8 @@ Each scenario:
   - text_equals, text_contains: set expectedText.
   - "subject": leave it out when the assertion is about a value the application shows, which is nearly always. Set "heading" or "label" only when the requirement itself is about the wording of a heading or of a field's label. The executor may not read a value from a heading or a label unless the assertion says so.
   - present, absent: whether an element or API field exists; no expected value.
-  - numbers_ascending, numbers_descending: the numbers a list or table shows, one in each of its items (an amount, a size, a count), run from the smallest up or from the largest down, in the sequence the page shows them in. Use them for a requirement about how a list is sorted by a number. No expected value: the direction is the expectation, and the text the comparison cites must state it in so many words (such as "lowest price first", "high to low" or "ascending"); a sequence comparison whose cited text does not state its direction is removed. If the requirement does not say which way, the direction is an open question, not your choice. A list of fewer than three items, or one whose values are all the same, is not evidence of how it is sorted. Say in "intent" which list to look at and at which moment. For now code records the values such an assertion reads as an observation only and does not verify the direction they run in, so it never passes or fails a scenario.
+  - numbers_ascending, numbers_descending: the numbers a list or table shows, one in each of its items (an amount, a size, a count), run from the smallest up or from the largest down, in the sequence the page shows them in. Use them for a requirement about how a list is sorted by a number. No expected value: the direction is the expectation, and the text the comparison cites must state it in so many words (such as "lowest price first", "high to low" or "ascending"); a sequence comparison whose cited text does not state its direction is removed. If the requirement does not say which way, the direction is an open question, not your choice. If it names both directions ("both ascending and descending", "low to high and high to low"), plan one assertion for each, each about the list as it is after it has been sorted that way, and say in "intent" when each is read. A list of fewer than three items, or one whose values are all the same, is not evidence of how it is sorted. Say in "intent" which list to look at and at which moment. Code reads one value from every item of the list and decides the direction itself; where the reading cannot be trusted to show the whole list, it records the values as an observation and the assertion stays unverified.
+  - A requirement about how a list is sorted is checked by such an assertion over the whole list, and by nothing weaker. Never cover it, or stand in for a sequence assertion, with comparisons between single readings (the first value against the last, one item against its neighbour): they hold for a list with an item out of place in between, and code removes them.
   - Leave the expected fields you do not use as null.
   - "description" must say exactly which value is compared and at which moment, precisely enough for someone who cannot ask you.
 
@@ -108,9 +109,37 @@ export async function plan(
     input: repairInput,
     schema: PlanDraft,
   });
-  const rechecked = validatePlan(second, analysis, manifest, maxScenarios, { declared: driver.live, assume });
+  // A requirement the first draft checked as a list's sequence stays one: the repair may not cover it with weaker comparisons.
+  const rechecked = validatePlan(second, analysis, manifest, maxScenarios, { declared: driver.live, assume, ordering: orderingRequirements(first) });
   return {
     ...rechecked.plan,
     notes: [...checked.problems.map((p) => `First draft: ${p}`), ...rechecked.plan.notes.map((p) => `After repair: ${p}`)],
+  };
+}
+
+/**
+ * Sets aside every open question that no planned scenario depends on: none lists it in ambiguityIds, whether the
+ * scenario is runnable, blocked or deferred. Its answer would change no expected value and no verdict of this run, so
+ * it is not put to the requirement owner as a question that needs an answer. It stays on record in
+ * `setAsideQuestions`, and a note says so. Nothing else changes: a question a scenario depends on stays a question,
+ * with its assumption or without one, exactly as the analysis gave it.
+ *
+ * Never a question the analysis says needs the requirement owner's answer (`needsAnswer`): that no scenario lists it
+ * may mean only that the plan left out what the answer would decide. A question that only concerns a requirement the
+ * run reports on, with a reasonable reading without an answer, is set aside like any other: a question is put to the
+ * owner only where it is needed.
+ */
+export function setAsideUnreferenced(analysis: Analysis, plan: Plan): { analysis: Analysis; notes: string[] } {
+  const referenced = new Set(plan.scenarios.flatMap((s) => s.ambiguityIds));
+  const stays = (q: Analysis["ambiguities"][number]) => referenced.has(q.id) || q.needsAnswer === true;
+  const kept = analysis.ambiguities.filter(stays);
+  const aside = analysis.ambiguities.filter((q) => !stays(q));
+  if (aside.length === 0) return { analysis, notes: [] };
+  const ids = aside.map((q) => q.id);
+  return {
+    analysis: { ...analysis, ambiguities: kept, setAsideQuestions: [...(analysis.setAsideQuestions ?? []), ...aside] },
+    notes: [
+      `${ids.join(", ")} ${ids.length === 1 ? "was" : "were"} set aside: no planned scenario depends on ${ids.length === 1 ? "it" : "them"}, so ${ids.length === 1 ? "its answer" : "their answers"} would change no expected value or verdict of this run. ${ids.length === 1 ? "It is" : "They are"} kept on record and not put to the requirement owner as needing an answer.`,
+    ],
   };
 }

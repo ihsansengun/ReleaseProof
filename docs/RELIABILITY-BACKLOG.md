@@ -426,3 +426,16 @@ Both were left open by the work above. Fixed in code, with tests in
 Known limit: "says it is empty" is a match on English words (no, none,
 nothing, empty, zero, 0). It can only let through a zero that was let through
 before this change; it never produces a verdict by itself.
+
+## A list's order broken only at an end (17 December)
+
+Known limit, kept on purpose, to be judged in the next blind evaluation. A check of a list's order
+(`numbers_ascending`, `numbers_descending`) whose only break is between the first two values or the last two is
+recorded as an observation, never as a failure (`break-not-at-an-end`): an item at an end of a list may be of another
+kind than the list's own (one placed first to be seen, a total that is not a sum of the others), and a reading cannot
+tell it from an item out of place. Items that carry a generic advertising mark are left out of the decision, and where
+leaving them out changes the outcome nothing is decided (`no-advertising-item`).
+
+What this costs: a real defect that puts one item out of place at the very start or end of a list is reported as an
+observation, not a failure, and a list of three items can fail only when its order breaks twice. A value out of place
+in the middle of a list, built like the others and unmarked, still decides as before.

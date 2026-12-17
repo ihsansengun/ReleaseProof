@@ -1,6 +1,6 @@
 import path from "node:path";
 import vm from "node:vm";
-import { errors as browserErrors, type BrowserContext, type Locator, type Page, type Request } from "playwright";
+import { errors as browserErrors, type BrowserContext, type ElementHandle, type Locator, type Page, type Request } from "playwright";
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
@@ -10,7 +10,7 @@ import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
-import { EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
+import { ADVERTISING_WORDS, decideSequence, EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
 /** Everything one scenario execution accumulates. */
@@ -23,6 +23,12 @@ export type Session = {
   observations: Record<string, number>;
   /** Observations that hold text. Like the numeric ones, each is recorded once and never read again. */
   texts?: Record<string, string>;
+  /**
+   * Where each observation was read: the target it was found by. An assertion that compares an observation with a
+   * fixed expected value is held to the same rule as one that reads the page (`circular`): the observation may not
+   * have been found by that value.
+   */
+  observedBy?: Record<string, Target>;
   /**
    * Observations the executor tried to record a second time. Their recorded
    * value belongs to an earlier moment, so no formula may use them any more.
@@ -84,8 +90,8 @@ export type Session = {
    */
   sequenceRefused?: Map<string, number>;
   /**
-   * Checks of a list's direction whose reading was made, each recorded as an observation and not compared
-   * (`observeSequence`). Like a result, an observation is final: the assertion is not read again.
+   * Checks of a list's direction whose reading was made but did not meet every safeguard, each recorded as an
+   * observation and not compared (`recordSequence`). Like a result, an observation is final: the assertion is not read again.
    */
   sequenceObservations?: SequenceObservation[];
   /** How many of the page's requests for data or a document are still unanswered (`watchRequests`). */
@@ -131,6 +137,11 @@ export type Session = {
    * log's text repeats them.
    */
   live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
+  /**
+   * In a live session, the element the current step acted on or read, held from just before the action so that its
+   * place can be measured once the action is done (`liveBox`). Released after every step.
+   */
+  acted?: ElementHandle;
   /** The run's safeguards, for a run that has them: its scope, pace and write limits (`safeguards.ts`). */
   guard?: import("./safeguards.ts").SessionGuard;
 };
@@ -309,7 +320,7 @@ const descriptions: Record<ToolName, string> = {
   observe:
     "Read a number from the page or from an API response and store it under a name, for use in assertion formulas. Read it at the moment it is meaningful; it is not re-read later.",
   check:
-    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers; the values read are recorded as an observation only, and the direction they run in is not compared. Each assertion can be checked once; the first result is final.',
+    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers; code decides the direction from the values read where the reading meets every safeguard, and otherwise records them as an observation only. Each assertion can be checked once; the first result is final.',
   finish:
     'End the scenario. Use "blocked" with a specific reason and its cause if something outside your control prevented a check. You do not decide pass or fail.',
 };
@@ -655,9 +666,9 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
 
 /**
  * One value from each item of one list, table or section, in the sequence the page shows the items, for a check of
- * a list's direction, whose values are recorded as an observation (`observeSequence`). Nothing is compared here, and
- * nothing is guessed. A reading that could be of
- * the wrong value or the wrong row is refused, and a refusal records nothing:
+ * a list's direction, which code decides or records as an observation (`recordSequence`). Nothing is compared here,
+ * and nothing is guessed. A reading that could be of the wrong value or the wrong row is refused, and a refusal
+ * records nothing:
  *
  * - The place is established first: "within" must be the one element that holds the items, and not a heading or a
  *   label. Its items are found from its structure (a list's items, a table's rows) or, for another section, from
@@ -686,12 +697,13 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
  * - The items must be laid out in the sequence the page holds them in: a list drawn reversed, or in columns, shows
  *   another sequence than its text, and which one a person reads cannot be told.
  *
- * What is returned of each item is its value and its unit (`raws`), and nothing else it shows.
+ * What is returned of each item is its value and its unit (`raws`), and nothing else it shows; and how many items the
+ * list holds in all (`items`), those hidden or moved out of sight included, which are not read.
  */
 async function readSequence(
   session: Session,
   target: z.infer<typeof PageTarget>,
-): Promise<{ written: Written[]; raws: string[]; container: Locator; scope: string; language?: string }> {
+): Promise<{ written: Written[]; raws: string[]; advertised: boolean[]; container: Locator; scope: string; language?: string; items: number }> {
   if (target.count) throw new FormError('"count" and "all" cannot be combined: a sequence reads the values themselves.');
   if (target.read === "name") throw new FormError('A sequence is read from the visible text of each item; read "name" is not available with "all".');
   if (target.by !== "matching" && target.by !== "text" && target.by !== "cell") {
@@ -821,8 +833,12 @@ async function readSequence(
             end: number;
             box: { top: number; left: number; bottom: number; right: number };
             built: { item: string; cells: string; group: number; holder: string };
+            advertised: boolean;
           }
       )[] = [];
+      const adWord = new RegExp(`(?<![\\p{L}\\p{N}])(?:${a.ads})(?![\\p{L}\\p{N}])`, "iu");
+      const adLabel = new RegExp(`^[^\\p{L}\\p{N}]*(?:${a.ads})[^\\p{L}\\p{N}]*$`, "iu");
+      const adAttribute = new RegExp(`^data-(?:${a.ads})(?:[-_]|$)`, "i");
       for (const item of els) {
         const rect = item.getBoundingClientRect();
         const row = item.matches(a.rows);
@@ -1003,6 +1019,17 @@ async function readSequence(
           const role = el.getAttribute("role");
           path.unshift(`${el.tagName.toLowerCase()}${role ? ` (role ${/^[a-z]{1,20}$/.test(role) ? role : "another role"})` : ""}`);
         }
+        // Whether the item carries a mark of advertising: a label of its own that says only the word, an accessible
+        // name or title that holds it, or an attribute named for it.
+        let advertised = (item as HTMLElement).innerText.split("\n").some((line) => adLabel.test(line.trim()));
+        for (const el of [item, ...item.querySelectorAll("*")]) {
+          if (advertised) break;
+          for (const attribute of el.attributes) {
+            if (adAttribute.test(attribute.name)) advertised = true;
+            if ((attribute.name === "aria-label" || attribute.name === "title" || attribute.name === "alt") && adWord.test(attribute.value)) advertised = true;
+          }
+          if (el instanceof HTMLElement && adLabel.test(el.innerText.trim())) advertised = true;
+        }
         const itemRole = item.getAttribute("role");
         out.push({
           text,
@@ -1010,6 +1037,7 @@ async function readSequence(
           end,
           box: { top: rect.top + window.scrollY, left: rect.left + window.scrollX, bottom: rect.bottom + window.scrollY, right: rect.right + window.scrollX },
           built: { item: `${item.tagName.toLowerCase()}${itemRole ? ` with the role ${/^[a-z]{1,20}$/.test(itemRole) ? itemRole : "another role"}` : ""}`, cells, group, holder: path.join(" > ") },
+          advertised,
         });
       }
       return { out };
@@ -1027,6 +1055,7 @@ async function readSequence(
       struck: STRUCK,
       earlier: EARLIER_AMOUNT.source,
       unread: UNREAD,
+      ads: ADVERTISING_WORDS.join("|"),
     },
   );
   // One reading. The texts of the items' elements are taken from the page first, and the target's regular expression
@@ -1065,7 +1094,7 @@ async function readSequence(
   // answer arrives) is read once it is sorted. One that does not settle within SEQUENCE_SETTLE_MS is not read.
   // Positions on the page may shift; what is read may not.
   const readOf = (read: Awaited<ReturnType<typeof readItems>>) =>
-    JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? [entry.text, entry.start, entry.end, entry.built] : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
+    JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? [entry.text, entry.start, entry.end, entry.built, entry.advertised] : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
   const began = Date.now();
   let found = await readOnce();
   let still = Date.now();
@@ -1089,6 +1118,7 @@ async function readSequence(
 
   const written: Written[] = [];
   const raws: string[] = [];
+  const advertised: boolean[] = [];
   const picks: number[] = [];
   const boxes: Box[] = [];
   let unseen = 0;
@@ -1146,6 +1176,7 @@ async function readSequence(
       written.push(own.trim());
       raws.push(own.trim());
     }
+    advertised.push(entry.advertised);
     picks.push(index);
     boxes.push(entry.box);
   }
@@ -1160,9 +1191,16 @@ async function readSequence(
       `Not read: item ${out + 2} of ${describeRef(target.within)} is shown before item ${out + 1}, though the page holds it after. The page lays the items out in another sequence than it holds them in (reversed, or in columns), so the sequence a person reads cannot be told. Nothing was read.`,
     );
   }
+  // Every item the list holds, read or not: those hidden are left out of the reading above, and those moved out of
+  // sight are passed over in it. A heading row is not an item.
+  const hidden = Math.max(0, (await every.count()) - found.out.length);
+  const headers = found.out.filter((entry) => "skip" in entry && entry.skip === "header").length;
   let scope = `within ${describeRef(target.within)}, one value from each of its ${picks.length} ${named}`;
   if (unseen > 0) scope += `; ${unseen} more in the page but not shown, and not read`;
-  return { written, raws, container, scope, ...(place.language ? { language: place.language } : {}) };
+  if (hidden > 0) scope += `; ${hidden} more hidden, and not read`;
+  const marked = advertised.filter(Boolean).length;
+  if (marked > 0) scope += `; ${marked} of them ${marked === 1 ? "carries" : "carry"} a mark of advertising, and the direction is decided without ${marked === 1 ? "it" : "them"}`;
+  return { written, raws, advertised, container, scope, ...(place.language ? { language: place.language } : {}), items: found.out.length - headers + hidden };
 }
 
 /** How one item read is built otherwise than the first, in words, or undefined when it is built alike. */
@@ -1587,33 +1625,53 @@ function requireInformative(s: Session, assertion: Scenario["assertions"][number
 }
 
 /**
- * Why a check of a list's direction has no result: the words the verdict gives after the assertion's id. The values it
- * read are recorded as an observation (`observeSequence`), and the direction is not verified.
+ * Why a check of a list's direction has no result: the words the verdict gives after the assertion's id, followed by
+ * the safeguards its reading did not meet. The values it read are recorded as an observation (`recordSequence`), and
+ * the direction is not verified.
  */
 export const SEQUENCE_OBSERVED = "recorded the values a list shows as an observation only, without verifying the direction they run in";
 
+/**
+ * What a list's direction decided as passed covers, said in its evidence: the items the page had loaded when it was
+ * read, and no more. A list that loads more of its items later (another page of it, more on scrolling) may run
+ * otherwise among those.
+ */
+export const SEQUENCE_LOADED_ONLY = "it covers only the items the page had loaded when the list was read; items the list loads later (another page of it, or more on scrolling) were not read";
+
 /** What a reading of a list gave, once every rule of the reading let it through. */
-type SequenceRead = { values: SequenceValue[]; scope: string; container: Locator };
+type SequenceRead = { values: SequenceValue[]; scope: string; container: Locator; items: number };
 
 /**
- * Records what a check of a list's direction read as an observation, never as a comparison (the owner's decision of 13
- * December 2026): the values as read, one from each item in the sequence the page shows them, each with its unit,
- * and nothing that says whether they run in the plan's direction. Reading "each item's value" from arbitrary markup
- * can take the wrong value on an ordinary page, so the direction cannot be trusted to pass or fail anything. The
- * assertion gets no result: its scenario is not checked on it (`SEQUENCE_OBSERVED`), and so never passes or fails by
- * it. The observation is final, like a result: the assertion is not read again. What is recorded is held to the
- * rules of any check's evidence: secrets are scrubbed, and a value the run holds as a secret records nothing.
+ * Records what a check of a list's direction read. Where the reading met every safeguard (`decideSequence`), code has
+ * decided the direction, and the assertion gets a result like any comparison: expected, the direction; actual, the
+ * values as read, in the sequence the page shows them; a mismatch says at which value the direction breaks. Otherwise
+ * it is recorded as an observation, never as a comparison: the values as read, and which safeguards the reading did
+ * not meet. Such an assertion gets no result: its scenario is not checked on it (`SEQUENCE_OBSERVED`), and so never
+ * passes or fails by it. Either is final: the assertion is not read again. What is recorded is held to the rules of
+ * any check's evidence: secrets are scrubbed, and a value the run holds as a secret records nothing.
  */
-async function observeSequence(s: Session, assertion: Scenario["assertions"][number], target: Target, found: SequenceRead): Promise<string> {
+async function recordSequence(
+  s: Session,
+  assertion: Scenario["assertions"][number],
+  target: Target,
+  found: SequenceRead,
+  decided: ReturnType<typeof decideSequence>,
+): Promise<string> {
   const id = assertion.id;
+  await holdActed(s, found.container);
   // The reading was checked for the executor's own text as it was made; here, only a run whose plan is not the engine's own is held back.
   await requireEvidence(s, `Assertion ${id} was not recorded`, target, found.container, false);
   const evidence = await gatherEvidence(s, assertion, target, {
     locator: found.container,
     raw: found.values.map((v) => v.raw).join(" | "),
     matched: found.values.length,
-    scope: found.scope,
-    sequence: { read: found.values.length, values: found.values.slice(0, SEQUENCE_KEPT) },
+    scope: "pass" in decided && decided.pass ? `${found.scope}; ${SEQUENCE_LOADED_ONLY}` : found.scope,
+    sequence: {
+      read: found.values.length,
+      values: found.values.slice(0, SEQUENCE_KEPT),
+      items: found.items,
+      ...("breaksAt" in decided && decided.breaksAt !== undefined ? { breaksAt: decided.breaksAt } : {}),
+    },
   });
   // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
   if ([...found.values.map((v) => v.value), ...evidence.before.map((b) => b.value)].some((n) => isSecretNumber(s.vault, n))) {
@@ -1621,10 +1679,16 @@ async function observeSequence(s: Session, assertion: Scenario["assertions"][num
   }
   // A run that collects takes its own covered pictures after every step, and does not take this one.
   const shot = capturing(s) ? undefined : await keepPicture(s, `check-${id}`, found.container);
-  (s.sequenceObservations ??= []).push({ assertionId: id, evidence, ...(shot ?? {}) });
   const numbers = found.values.map((v) => v.value);
   const listed = `${numbers.slice(0, 40).join(", ")}${numbers.length > 40 ? `, … (${numbers.length} values in all)` : ""}`;
-  return `Observed ${id}, recorded as an observation only: the direction the values run in is not verified, so this is neither a match nor a mismatch, and no reading of another list would change that. ${numbers.length} values read, in the sequence the page shows them: ${listed}. This is final: do not check ${id} again, and do not read another list for it.`;
+  const direction = assertion.kind === "numbers_ascending" ? "ascending" : "descending";
+  if ("pass" in decided) {
+    const actual = clip(numbers.join(", "), 400);
+    s.assertionResults.push({ assertionId: id, expected: direction, actual, pass: decided.pass, target, evidence, ...(shot ?? {}) });
+    return `Recorded ${id}: expected the values ${direction}, read ${numbers.length} values in the sequence the page shows them: ${listed} -> ${decided.pass ? "match" : `MISMATCH (value ${decided.breaksAt} runs against the direction)`}. This result is final: do not check ${id} again, and do not read another list for it.`;
+  }
+  (s.sequenceObservations ??= []).push({ assertionId: id, evidence, unmet: decided.unmet, ...(shot ?? {}) });
+  return `Observed ${id}, recorded as an observation only: the reading did not meet every safeguard for deciding the direction (${decided.unmet.map((u) => u.detail).join("; ")}), so this is neither a match nor a mismatch, and no reading of another list would change that. ${numbers.length} values read, in the sequence the page shows them: ${listed}. This is final: do not check ${id} again, and do not read another list for it.`;
 }
 
 /**
@@ -1652,6 +1716,10 @@ async function checkObservation(s: Session, assertion: Scenario["assertions"][nu
     throw new Error(`Assertion ${id} cannot be checked: ${stale.join(", ")} was needed at more than one moment while the plan gives it one. No result was recorded.`);
   }
   const expected = "literal" in assertion.expected ? assertion.expected.literal : evaluateFormula(assertion.expected.formula, s.observations);
+  // An observation found by the very value it is now compared with shows only that the value appears somewhere.
+  const foundBy = s.observedBy?.[name];
+  const loop = foundBy ? circular(foundBy, expected, assertion) : undefined;
+  if (loop) throw new Error(`Assertion ${id} was not compared: observation "${name}" was read from a target found by the expected value: ${loop} No result was recorded.`);
   const about = trailOf(s).readings?.[name];
   if (about?.where !== undefined && variables.length > 0) {
     // The observation itself, used in its own expected value, is the same reading by definition.
@@ -1829,19 +1897,16 @@ export function circular(target: Target, expected: number | string, assertion: {
   if (target.source !== "page" || target.count || target.by === "testid") return undefined;
   // A declared heading or label is identified by being one, which is checked separately; its wording is what is read.
   if (assertion.subject && assertion.subject !== "value") return undefined;
-  // A pattern escapes its punctuation ("22\\.50"); the escapes are dropped so the value in it is seen.
-  // A row may not be identified by the value sought either.
-  const texts = [target.value, (target.pattern ?? "").replace(/\\/g, ""), target.row?.value ?? ""];
+  const texts = locatingTexts(target);
   const advice = "Finding it there shows only that the value appears somewhere. Identify the element by its label, role, container or test id.";
   if (typeof expected === "number") {
     const wanted = [expected, ...(assertion.unit === "currency-hundredths" ? [expected / 100] : []), ...(assertion.unit === "currency-units" ? [expected * 100] : [])];
     for (const text of texts) {
-      // A number inside a word is part of a name ("TAKE15"), not a number.
-      for (const match of text.match(/(?<![\p{L}\p{N}_])\d[\d,]*(?:\.\d+)?(?![\p{L}_])/gu) ?? []) {
-        const n = Number(match.replace(/,/g, ""));
-        if (wanted.some((w) => Math.abs(n - w) < 1e-9)) return `the target is located by the expected value itself ("${clip(text, 60)}" contains ${match}). ${advice}`;
-      }
+      const match = numbersIn(text).find((m) => wanted.some((w) => Math.abs(m.value - w) < 1e-9));
+      if (match) return `the target is located by the expected value itself ("${clip(text, 60)}" contains ${match.written}). ${advice}`;
     }
+    const near = nearlyNamed(target, wanted);
+    if (near) return `the target is located by a regular expression that nearly names the expected value (${near}). ${advice}`;
     return undefined;
   }
   const wantedText = squash(expected).toLowerCase();
@@ -1852,6 +1917,171 @@ export function circular(target: Target, expected: number | string, assertion: {
     }
   }
   return undefined;
+}
+
+/**
+ * Says why a reading is circular, if it is: the text its element is located by already holds the value read. Locating
+ * "$22.50" by searching for "$22.50" and reading it back gives $22.50 whatever the page means by it, so the reading
+ * shows only that the value appears somewhere, not that this is the place the plan is about. It holds for every
+ * reading, an observation as much as a comparison, whatever value is read: one read back from its own description
+ * would make a mismatch as easily as a match. A test id is a stable identity and is exempt, as is a count, which reads
+ * how many elements there are, and a response of the application's API, which is not located by any text. A number is
+ * looked for as a number, in any of the forms given (the number written, and the same brought to the declared unit).
+ */
+export function circularReading(target: Target, read: number | string | readonly number[]): string | undefined {
+  if (target.source !== "page" || target.count || target.by === "testid") return undefined;
+  const advice = "A reading located by the value it reads shows only that the value appears somewhere, not that this element holds it. Identify the element by its label, role, container or test id.";
+  for (const text of locatingTexts(target)) {
+    if (typeof read === "string") {
+      const wanted = squash(read);
+      if (wanted !== "" && wholeWords(wanted).test(squash(text))) return `the target is located by the text it reads ("${clip(text, 60)}"). ${advice}`;
+      continue;
+    }
+    const wanted = typeof read === "number" ? [read] : read;
+    const match = numbersIn(text).find((m) => wanted.some((w) => Math.abs(m.value - w) < 1e-9));
+    if (match) return `the target is located by a value it reads ("${clip(text, 60)}" contains ${match.written}). ${advice}`;
+  }
+  if (typeof read !== "string") {
+    const near = nearlyNamed(target, typeof read === "number" ? [read] : read);
+    if (near) return `the target is located by a regular expression that nearly names a value it reads (${near}). ${advice}`;
+  }
+  return undefined;
+}
+
+/**
+ * The texts a page target finds its element by: its value, its pattern, and the row, container and items it names.
+ * A regular expression is read for the text it looks for: the escapes of its punctuation are dropped ("22\\.50" looks
+ * for 22.50), and its sets of characters and counts of repeats are left out, since "[0-9]{2}" names no number. Sets
+ * that nearly name a number ("2[0-9]\\.50") are looked at apart (`namingRuns`).
+ */
+function locatingTexts(target: z.infer<typeof PageTarget>): string[] {
+  const regex = (text: string) => text.replace(/\[(?:\\.|[^\]\\])*\]/g, " ").replace(/\{\d+(?:,\d*)?\}/g, "").replace(/\\/g, "");
+  return [
+    target.by === "matching" ? regex(target.value) : target.value,
+    regex(target.pattern ?? ""),
+    target.row?.value ?? "",
+    target.within?.value ?? "",
+    target.items?.value ?? "",
+  ].filter((text) => text.trim() !== "");
+}
+
+/**
+ * The regular expressions a page target finds its element by: its value, where it is one, and its pattern.
+ */
+function locatingRegexes(target: z.infer<typeof PageTarget>): string[] {
+  return [target.by === "matching" ? target.value : "", target.pattern ?? ""].filter((source) => source.trim() !== "");
+}
+
+/** The digits a set of characters of a regular expression allows ("0-9", "\d", "25", "^3"), from its inside. */
+function digitsOfSet(inside: string): Set<string> {
+  const negated = inside.startsWith("^");
+  const body = negated ? inside.slice(1) : inside;
+  const named = new Set<string>();
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body[i]!;
+    if (c === "\\") {
+      if (body[i + 1] === "d") for (let d = 0; d <= 9; d += 1) named.add(String(d));
+      i += 1;
+    } else if (/\d/.test(c) && body[i + 1] === "-" && /\d/.test(body[i + 2] ?? "")) {
+      for (let d = Number(c); d <= Number(body[i + 2]); d += 1) named.add(String(d));
+      i += 2;
+    } else if (/\d/.test(c)) named.add(c);
+  }
+  if (!negated) return named;
+  return new Set([..."0123456789"].filter((d) => !named.has(d)));
+}
+
+/**
+ * The runs of a regular expression that write a number, each as a regular expression of its own, where the run names
+ * some of its digits: a digit written as itself, or a set that allows at most NARROW_SET of the ten ("2[0-9]\.50",
+ * "[2][2]\.50", "\d+\.[5]0"). Such a run nearly names a value, and a value it fits is taken as named. A run whose every
+ * set allows most digits ("[0-9]{2}", "\d+", "[\d,.]+") names none. Where a run cannot be made a regular expression of
+ * its own, it is taken to fit any value: a reading is circular when in doubt, never trusted.
+ */
+const NARROW_SET = 3;
+function namingRuns(source: string): RegExp[] {
+  const runs: RegExp[] = [];
+  let run = "";
+  let names = false;
+  const end = () => {
+    if (names) {
+      try {
+        runs.push(new RegExp(`^(?:${run})$`, "u"));
+      } catch {
+        runs.push(/[\s\S]*/u);
+      }
+    }
+    run = "";
+    names = false;
+  };
+  for (let i = 0; i < source.length; ) {
+    const c = source[i]!;
+    if (c === "[") {
+      let j = i + 1;
+      while (j < source.length && source[j] !== "]") j += source[j] === "\\" ? 2 : 1;
+      const digits = digitsOfSet(source.slice(i + 1, j));
+      if (digits.size === 0) end();
+      else {
+        run += source.slice(i, j + 1);
+        if (digits.size <= NARROW_SET) names = true;
+      }
+      i = j + 1;
+    } else if (c === "\\") {
+      const next = source[i + 1] ?? "";
+      if (next === "d" || next === "." || next === ",") run += `\\${next}`;
+      else end();
+      i += 2;
+    } else if (/\d/.test(c)) {
+      run += c;
+      names = true;
+      i += 1;
+    } else if (c === "." || c === ",") {
+      run += c === "." ? "\\." : c;
+      i += 1;
+    } else if (c === "{" && run !== "") {
+      const close = source.indexOf("}", i);
+      const count = close < 0 ? "" : source.slice(i, close + 1);
+      if (/^\{\d+(?:,\d*)?\}$/.test(count)) {
+        run += count;
+        i = close + 1;
+      } else {
+        end();
+        i += 1;
+      }
+    } else if ((c === "+" || c === "*" || c === "?") && run !== "" && !/[+*?]$/.test(run)) {
+      run += c;
+      i += 1;
+    } else {
+      end();
+      i += 1;
+    }
+  }
+  end();
+  return runs;
+}
+
+/** How a number may be written where a page shows it: as it is, with two decimals, without its fraction, grouped by thousands. */
+function writtenForms(value: number): string[] {
+  const forms = new Set([String(value), value.toFixed(2), String(Math.trunc(value))]);
+  for (const form of [...forms]) forms.add(form.replace(/^(-?\d+)/, (whole) => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")));
+  return [...forms];
+}
+
+/** A regular expression the target is located by that nearly names one of the numbers (`namingRuns`), as words, or undefined. */
+function nearlyNamed(target: z.infer<typeof PageTarget>, wanted: readonly number[]): string | undefined {
+  for (const source of locatingRegexes(target)) {
+    const runs = namingRuns(source);
+    for (const value of wanted) {
+      const form = writtenForms(value).find((written) => runs.some((run) => run.test(written)));
+      if (form !== undefined) return `"${clip(source, 60)}" nearly names ${form}`;
+    }
+  }
+  return undefined;
+}
+
+/** The numbers a text writes, each as written and as a number. A number inside a word is part of a name ("TAKE15"), not a number. */
+function numbersIn(text: string): { written: string; value: number }[] {
+  return (text.match(/(?<![\p{L}\p{N}_])\d[\d,]*(?:\.\d+)?(?![\p{L}_])/gu) ?? []).map((written) => ({ written, value: Number(written.replace(/,/g, "")) }));
 }
 
 // ---- parts of pages -----------------------------------------------------------
@@ -2083,9 +2313,12 @@ type Handlers = { [K in ToolName]: (s: Session, input: z.infer<(typeof schemas)[
 const handlers: Handlers = {
   async navigate(s, { path: p }) {
     if (!p.startsWith("/") || p.startsWith("//")) throw new FormError('path must start with a single "/".');
+    // Where it leads, as the browser resolves it: "/\host" is another website's address however it begins.
+    const address = new URL(p, s.baseUrl);
+    if (address.origin !== new URL(s.baseUrl).origin) throw new FormError("path must lead to a page of the application itself.");
     const state = suppliedOf(s);
     state.opened = { not: "the page could not be opened" };
-    const response = await s.page.goto(new URL(p, s.baseUrl).toString(), { waitUntil: "load" });
+    const response = await s.page.goto(address.toString(), { waitUntil: "load" });
     await settle(s.page);
     // Where the page ended up once it had settled, fragment included: a page may send itself on.
     // How the page now shown was reached: a page may go back in the browser's history by itself.
@@ -2097,13 +2330,16 @@ const handlers: Handlers = {
 
   async click(s, { element }) {
     await noteInput(suppliedOf(s));
-    await (await locate(s.page, element)).click();
+    const clicked = await locate(s.page, element);
+    await holdActed(s, clicked);
+    await clicked.click();
     await settle(s.page);
     return describePage(s);
   },
 
   async fill(s, { element, text }) {
     const field = await locate(s.page, element);
+    await holdActed(s, field);
     // A password field filled, whatever with: the browser may be signed in from here on.
     if ((await field.getAttribute("type").catch(() => null))?.toLowerCase() === "password") s.credentialed = true;
     // Decided before the field is touched, from the field as it is and the value as given.
@@ -2132,6 +2368,7 @@ const handlers: Handlers = {
 
   async select(s, { element, option }) {
     const list = await locate(s.page, element);
+    await holdActed(s, list);
     s.entryShown = await mayShow(s, list, option);
     await noteInput(suppliedOf(s), list);
     await list.selectOption({ label: option });
@@ -2141,6 +2378,7 @@ const handlers: Handlers = {
 
   async press(s, { element, key }) {
     const pressed = await locate(s.page, element);
+    await holdActed(s, pressed);
     // A key is not a value: the element is not marked as holding the executor's input, only the page as acted in.
     await noteInput(suppliedOf(s));
     await pressed.press(key);
@@ -2152,6 +2390,7 @@ const handlers: Handlers = {
     if (new Set(files.map((f) => f.name.toLowerCase())).size !== files.length) throw new Error("Each file needs its own name. Nothing was chosen.");
     const made = files.map((f) => syntheticFile(f.name, f.kind));
     const control = await locate(s.page, element);
+    await holdActed(s, control);
     await noteInput(suppliedOf(s), control);
     // The file field itself takes the files directly. Anything else must open
     // the browser's file dialog when clicked; that dialog is the only way a
@@ -2226,11 +2465,13 @@ const handlers: Handlers = {
       );
     }
     const { text, raw, locator, scope } = await readTarget(s, target);
+    if (locator) await holdActed(s, locator);
     await requireSubject(locator, target, "value", `Observation "${name}"`);
     await requireEvidence(s, `Observation "${name}" was not recorded`, target, locator);
     const trail = trailOf(s);
     const where = await placeOfTarget(s, target, locator);
     const reading = () => {
+      (s.observedBy ??= {})[name] = target;
       trail.observed[name] = s.steps.length + 1;
       (trail.readings ??= {})[name] = {
         where,
@@ -2251,6 +2492,8 @@ const handlers: Handlers = {
       if (made) made.picture = picture;
     };
     if (mine?.type === "text") {
+      const loop = circularReading(target, text);
+      if (loop) throw new Error(`Observation "${name}" was not recorded: ${loop}`);
       (s.texts ??= {})[name] = text;
       reading();
       await pictured();
@@ -2259,6 +2502,8 @@ const handlers: Handlers = {
     const read = parseNumber(text);
     const value = reconcile(mine?.unit, raw, read);
     if (!value.comparable) throw new Error(`Observation "${name}" was not recorded: ${value.why}.`);
+    const loop = circularReading(target, [read, value.value].filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+    if (loop) throw new Error(`Observation "${name}" was not recorded: ${loop}`);
     s.observations[name] = value.value;
     reading();
     await pictured();
@@ -2284,7 +2529,7 @@ const handlers: Handlers = {
     const observedAt = s.sequenceObservations?.find((o) => o.assertionId === assertionId)?.evidence.step;
     if (observedAt !== undefined) {
       throw new Error(
-        `Assertion ${assertionId} was read at step ${observedAt} and recorded as an observation only; the direction its values run in is not verified. A sequence is read once: it is not read again in this scenario, from that list or another. No result was recorded.`,
+        `Assertion ${assertionId} was read at step ${observedAt} and recorded as an observation only, as its reading did not meet every safeguard; the direction its values run in is not verified. A sequence is read once: it is not read again in this scenario, from that list or another. No result was recorded.`,
       );
     }
 
@@ -2297,10 +2542,11 @@ const handlers: Handlers = {
       }
       const direction = assertion.kind === "numbers_ascending" ? "ascending" : "descending";
       let found: SequenceRead;
+      let decided: ReturnType<typeof decideSequence>;
       // A reading refused, by any rule of the reading below, is final for the assertion: pointed at another list, it
       // could read one that happens to look right. Only a call in a form the tool does not take, or a list the page
-      // does not have, reads nothing and may be made again. A reading that is not refused is recorded as an
-      // observation, never compared (`observeSequence`).
+      // does not have, reads nothing and may be made again. A reading that is not refused is decided by code where it
+      // meets every safeguard, and otherwise recorded as an observation, never compared (`recordSequence`).
       try {
         const read = await readSequence(s, target);
         const numbers = readNumbers(read.written, read.language);
@@ -2338,13 +2584,16 @@ const handlers: Handlers = {
           scope: `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`,
           // The picture is of the place the values were read in.
           container: read.container,
+          items: read.items,
         };
+        // Code decides the direction only where every safeguard holds; otherwise the values are an observation.
+        decided = decideSequence(counted, direction, { items: read.items, settledByLanguage: numbers.settledBy === "language", circular: circularReading(target, counted), advertised: read.advertised });
       } catch (error) {
         const kind = failureOf(error);
         if (kind !== "form" && kind !== "not-found") (s.sequenceRefused ??= new Map()).set(assertionId, s.steps.length + 1);
         throw error;
       }
-      return observeSequence(s, assertion, target, found);
+      return recordSequence(s, assertion, target, found, decided);
     }
 
     let expected: number | string;
@@ -2415,6 +2664,7 @@ const handlers: Handlers = {
       if (!assertion.expected) throw new Error(`Assertion ${assertionId} has no expected value in the plan.`);
       const read = await readTarget(s, target);
       locator = read.locator;
+      if (locator) await holdActed(s, locator);
       await requireSubject(locator, target, assertion.subject ?? "value", `Assertion ${assertionId}`);
       if ("formula" in assertion.expected) {
         const stale = formulaVariables(assertion.expected.formula).filter((v) => s.contested?.has(v));
@@ -2472,6 +2722,12 @@ const handlers: Handlers = {
       }
     }
 
+    // A reading located by the value it reads is not evidence of where that value is, match or not. A declared
+    // heading or label is identified by being one, and its wording is what is read (as in `circular`).
+    if (assertion.kind !== "present" && assertion.kind !== "absent" && (!assertion.subject || assertion.subject === "value")) {
+      const loop = circularReading(target, typeof actual === "number" ? [actual, ...(readAs === undefined ? [] : [readAs])] : actual);
+      if (loop) throw new Error(`Assertion ${assertionId} was not compared: ${loop} No result was recorded.`);
+    }
     // The executor's own field is never compared, match or not: what it holds is the executor's, and may be a secret.
     // In a run whose plan is not the engine's own, the same goes for anything that is not evidence about the application.
     // Whether an element is there is not a reading of what it holds.
@@ -2611,6 +2867,7 @@ export async function runTool(
   let output: string;
   let failure: StepFailure | undefined;
   const compared = session.assertionResults.length;
+  await releaseActed(session);
   try {
     if (!(name in schemas) || !allowed.includes(name as ToolName)) throw new FormError(`Unknown tool "${name}".`);
     const tool = name as ToolName;
@@ -2685,6 +2942,7 @@ export async function runTool(
     ...(shown ? { shown: true as const } : {}),
   });
   if (session.live) await reportLive(session, session.live, name, input, ok, output, compared, failure, shown);
+  await releaseActed(session);
   return { ok, output };
 }
 
@@ -2779,6 +3037,44 @@ function liveTarget(session: Session, tool: string, input: unknown): string | un
 }
 
 /**
+ * In a live session, holds the element a step acts on or reads, found by the step's own locator, so that its place
+ * can be shown on the step's picture (`liveBox`). Nothing is held outside a live session, and nothing of the element
+ * but its place is ever taken from it.
+ */
+async function holdActed(session: Session, locator: Locator): Promise<void> {
+  if (!session.live) return;
+  await releaseActed(session);
+  session.acted = (await locator.elementHandle({ timeout: 1_000 }).catch(() => null)) ?? undefined;
+}
+
+/** Lets go of the element a step acted on. */
+async function releaseActed(session: Session): Promise<void> {
+  const held = session.acted;
+  session.acted = undefined;
+  await held?.dispose().catch(() => undefined);
+}
+
+/**
+ * Where the element the step acted on lies on the page as the live picture shows it: in CSS pixels, from the top left
+ * of the viewport, as `liveFrame` takes it. Only for an element still in the page and shown, and only where some of
+ * it lies within the viewport; undefined otherwise. Its place and size, rounded, and never anything it shows.
+ */
+async function liveBox(session: Session): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
+  const held = session.acted;
+  if (!held) return undefined;
+  try {
+    if (!(await held.isVisible())) return undefined;
+    const box = await held.boundingBox();
+    const view = session.page.viewportSize();
+    if (!box || !view || box.width <= 0 || box.height <= 0) return undefined;
+    if (box.x >= view.width || box.y >= view.height || box.x + box.width <= 0 || box.y + box.height <= 0) return undefined;
+    return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Reports a step to the live log as it was taken: the tool, what it acted on, whether it worked, the executor's own
  * reason, the page it ended on with a covered picture of it, and each comparison it made. Nothing it does can fail
  * the step.
@@ -2803,7 +3099,9 @@ async function reportLive(
     const words = tool === "finish" ? given.reason : given.rationale;
     const target = liveTarget(session, tool, input);
     const where = livePath(session.page.url(), session.baseUrl);
-    // A picture only of a page on the application itself.
+    // A picture only of a page on the application itself, and where the element the step acted on lies in it,
+    // measured once the action is done, just before the picture is taken.
+    const box = where === undefined ? undefined : await liveBox(session);
     const frame = where === undefined ? undefined : live.log.frame(await liveFrame(session));
     live.log.emit({
       kind: "step",
@@ -2818,7 +3116,7 @@ async function reportLive(
       ...(shown && entered !== undefined ? { shown: true as const, value: scrub(entered) } : {}),
       ...(typeof words === "string" && words.trim() !== "" ? { rationale: scrub(words) } : {}),
       ...(where === undefined ? {} : { path: scrub(where) }),
-      ...(frame === undefined ? {} : { frame }),
+      ...(frame === undefined ? {} : { frame, ...(box === undefined ? {} : { box }) }),
     });
     for (const result of session.assertionResults.slice(compared)) {
       const planned = session.scenario.assertions.find((a) => a.id === result.assertionId);

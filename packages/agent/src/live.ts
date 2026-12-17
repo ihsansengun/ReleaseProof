@@ -75,8 +75,12 @@ export type LiveEvent =
   | { kind: "visit"; as: string; path: string; title: string; frame?: string }
   /** What the analysis found in the criteria. Counts only: the questions themselves are in the report. */
   | { kind: "analysis"; requirements: number; questions: number; assumed: number; waiting: number }
-  /** The scenarios planned, each with whether it will run. */
-  | { kind: "plan"; scenarios: { id: string; title: string; status: "runnable" | "blocked" | "deferred"; why?: string; checks: number }[] }
+  /**
+   * The scenarios planned, each with whether it will run. `questionsSetAside`: how many of the questions the analysis
+   * event counted were set aside because no planned scenario depends on them (`Analysis.setAsideQuestions`), so that
+   * they are not waiting for an answer after all. Absent when none were, and in runs made before questions were set aside.
+   */
+  | { kind: "plan"; scenarios: { id: string; title: string; status: "runnable" | "blocked" | "deferred"; why?: string; checks: number }[]; questionsSetAside?: number }
   /** An attempt of a scenario began. */
   | { kind: "scenario"; state: "started"; scenario: string; title: string; attempt: LiveAttempt }
   /** An attempt of a scenario ended, with the verdict that attempt got. Not final: see the file comment. */
@@ -86,9 +90,28 @@ export type LiveEvent =
    * One step the executor took. `target`: what it acted on, never what it typed. `note`: the first line of what the
    * tool answered, for a step that failed, and `failure` what kind of failure it met. `rationale`: the executor's own
    * words for why it took the step. `shown` and `value`: for a fill or select step whose value code decided may be
-   * shown, the value it entered. Absent for every other step: the value is hidden.
+   * shown, the value it entered. Absent for every other step: the value is hidden. `box`: where the element the step
+   * acted on or read lies in `frame`, in CSS pixels from the top left of the viewport the frame shows, measured after
+   * the action, just before the frame was taken. Only with a frame, and only when that element was still in the page,
+   * shown, and at least partly within the viewport; a place and a size, never anything the element shows.
    */
-  | { kind: "step"; scenario: string; attempt: LiveAttempt; step: number; tool: string; target?: string; ok: boolean; note?: string; failure?: StepFailure; rationale?: string; path?: string; frame?: string; shown?: true; value?: string }
+  | {
+      kind: "step";
+      scenario: string;
+      attempt: LiveAttempt;
+      step: number;
+      tool: string;
+      target?: string;
+      ok: boolean;
+      note?: string;
+      failure?: StepFailure;
+      rationale?: string;
+      path?: string;
+      frame?: string;
+      box?: { x: number; y: number; width: number; height: number };
+      shown?: true;
+      value?: string;
+    }
   /** One planned comparison was made, by code, against the expectation fixed in the plan. */
   | { kind: "check"; scenario: string; attempt: LiveAttempt; check: string; description: string; matched: boolean; expected: string; observed: string }
   /** The run ended. `stopped`: why it ended early, when it did. */
