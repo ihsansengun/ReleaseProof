@@ -178,6 +178,9 @@ type Candidate = { path: string; score: number; seed: boolean; listed: boolean; 
  * them not at all, nor one into the account areas unless the criteria speak of them. The application's root is not
  * opened for its own sake. With no criteria to go by, it maps as before: every safe link, as they were found, and the
  * root among them.
+ *
+ * Discovery answers no dialog, a cookie or region dialog included: it takes no action on any page, and what such a
+ * dialog covers is still in the page it reads. Answering one is left to the scenarios that need to go past it.
  */
 async function crawl(session: Session, manifest: Manifest, view: View, guide?: DiscoveryGuide): Promise<void> {
   const origin = new URL(manifest.baseUrl).origin;

@@ -1,4 +1,4 @@
-import type { Locator, Page, Request, Response, Route } from "playwright";
+import type { ElementHandle, Locator, Page, Request, Response, Route } from "playwright";
 import { livePath, type LiveAttempt } from "../live.ts";
 import type { AssertionResult, Manifest } from "../schema.ts";
 import { browserRequestAllowed, type RequestPolicy } from "./request-policy.ts";
@@ -191,6 +191,12 @@ export type Interference = {
    * depend on it, so it is recorded and the scenario goes on.
    */
   unread?: true;
+  /**
+   * The request was sent as the run answered a dialog that asks only for a visitor's preferences (cookies, a country
+   * or a language: `PREFERENCE_DIALOG_AT`), such as a consent tool's record of the answer. Where the dialog closed
+   * all the same, it is recorded and the scenario goes on (`SessionGuard.settleAnswer`).
+   */
+  dialog?: true;
 };
 
 /**
@@ -655,6 +661,77 @@ export async function humanCheckAt(located: Locator): Promise<{ own: boolean; fo
   const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown }).catch(() => null)) ?? { own: false, form: false };
   return { own: found.own === true, form: found.form === true };
 }
+
+// ---- cookie and region dialogs ---------------------------------------------------------------------------------
+
+/**
+ * Markers of the dialogs of common consent tools, by the ids and classes the providers give them: general markers of
+ * the providers, as `CAPTCHA_MARKERS` are, and nothing that belongs to one website.
+ */
+const CONSENT_TOOLS = [
+  "#onetrust-banner-sdk",
+  "#onetrust-consent-sdk",
+  "#CybotCookiebotDialog",
+  "#didomi-host",
+  "#usercentrics-root",
+  "#usercentrics-cmp-ui",
+  "#qc-cmp2-container",
+  ".qc-cmp2-container",
+  "[id^='sp_message_container']",
+  "#iubenda-cs-banner",
+  ".osano-cm-window",
+  ".cky-consent-container",
+  "#truste-consent-track",
+  "#cmpbox",
+  ".cc-window",
+  "#cookiescript_injected",
+  ".fc-consent-root",
+  "#CookieConsent",
+];
+
+/**
+ * Words with which a dialog asks about cookies, consent to tracking, or which country, region, language or currency a
+ * visitor wants. Read only inside a dialog (`PREFERENCE_DIALOG_AT`).
+ */
+const PREFERENCE_WORDS = /\b(cookies?|consent|privacy|tracking|country|countries|region|location|language|currency)\b/i;
+
+/**
+ * The dialog an element lies in, when it is one that asks only for a visitor's preferences: a consent tool's
+ * (`CONSENT_TOOLS`), or a modal one (a dialog element shown as such, role "dialog" or "alertdialog", or
+ * aria-modal) whose words are about cookies, consent, or a country, region, language or currency. Never one that asks
+ * to sign in, to pay, to subscribe or to prove the visitor is human: a dialog with a password, email, telephone or
+ * card field, or a CAPTCHA, is not one of these, whatever its words. Run in the page; null for any other element.
+ */
+const PREFERENCE_DIALOG_AT = `
+  ${CAPTCHA_MARKERS}
+  const tools = ${JSON.stringify(CONSENT_TOOLS.join(", "))};
+  const managed = el.closest ? el.closest(tools) : null;
+  const modal = el.closest ? el.closest('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]') : null;
+  const dialog = managed || modal;
+  if (!dialog) return null;
+  if (dialog.querySelector('input[type="password"], input[type="email"], input[type="tel"], [autocomplete^="cc-"]') || captchaIn(dialog)) return null;
+  if (!managed && !${PREFERENCE_WORDS}.test((dialog.innerText || "").slice(0, 5000))) return null;
+  return dialog;
+`;
+
+/** Whether a dialog is still in the page and shown. Run in the page, on the dialog. */
+const STILL_SHOWN = `(dialog) => {
+  if (!dialog.isConnected || dialog.getClientRects().length === 0) return false;
+  for (let node = dialog; node && node.nodeType === 1; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity || "1") <= 0.05) return false;
+  }
+  return true;
+}`;
+
+/** The dialog that asks only for a visitor's preferences that an element lies in (`PREFERENCE_DIALOG_AT`), if any. */
+export async function preferenceDialogAt(located: Locator): Promise<ElementHandle<Element> | undefined> {
+  const handle = await located.evaluateHandle(new Function("el", PREFERENCE_DIALOG_AT) as (el: Element) => Element | null).catch(() => undefined);
+  const dialog = handle?.asElement() ?? undefined;
+  if (dialog === undefined) await handle?.dispose().catch(() => undefined);
+  return dialog as ElementHandle<Element> | undefined;
+}
+
 
 /** Answer headers with which common providers mark an answer that is a challenge, whatever its status. */
 function challengeHeader(headers: Record<string, string>): boolean {
@@ -1265,7 +1342,13 @@ export class SessionGuard {
    * The first of the page's own requests that was refused (`refusedQuietly`): how many comparisons the scenario had
    * recorded by then, and why it was refused.
    */
-  private refusedSince?: { at: number; outcome: PageRequestOutcome };
+  private refusedSince?: { at: number; outcome: string };
+  /**
+   * The dialog the current action answers, when it asks only for a visitor's preferences (`preferenceDialogAt`), and
+   * the stop that a request refused while it was answered would have made (`interfere`), held until it is known
+   * whether the dialog closed (`settleAnswer`).
+   */
+  private inDialog?: { dialog: ElementHandle<Element>; held?: SafeguardStop };
 
   constructor(
     readonly run: Safeguards,
@@ -1343,9 +1426,16 @@ export class SessionGuard {
    */
   private interfere(kind: InterferenceKind, sent: { method: string; path?: string }, resourceType: string, stop?: SafeguardStop): void {
     const unread = UNREAD.has(resourceType);
+    // A write the scope or the request filter refused as the run answered a cookie or region dialog: a consent
+    // tool recording the answer, most often. Held, not yet a stop: if the dialog closed, the scenario goes on.
+    const answer = this.inDialog !== undefined && stop === undefined && !unread && (kind === "read-only-write" || kind === "request-filter") && !READ_METHODS.has(sent.method);
     if (this.judged) {
       const tool = this.session.acting;
-      this.interference.push({ kind, ...this.where(), ...(tool ? { tool } : {}), request: sent, ...(unread ? { unread: true as const } : {}) });
+      this.interference.push({ kind, ...this.where(), ...(tool ? { tool } : {}), request: sent, ...(unread ? { unread: true as const } : {}), ...(answer ? { dialog: true as const } : {}) });
+    }
+    if (answer && this.judged) {
+      this.inDialog!.held ??= this.stopOf("safeguard-interfered", `it stopped ${INTERFERENCE[kind]}: ${this.named(sent)}`);
+      return;
     }
     if (stop) {
       this.pending ??= stop;
@@ -1718,12 +1808,32 @@ export class SessionGuard {
   }
 
   /**
+   * Once an action that answered a cookie or region dialog is over: where a request was refused as it was answered
+   * (`interfere`), the scenario goes on only if the dialog closed. Then the refused request changed nothing a visitor
+   * would see but the dialog's going, which is what was asked of it; still, what the page shows from then on may not be
+   * what a visitor sees, so a comparison that does not match is couldn't test (`undecided`). Where the dialog is still
+   * shown, the refusal ends the scenario as any other does.
+   */
+  private async settleAnswer(): Promise<void> {
+    const answering = this.inDialog;
+    this.inDialog = undefined;
+    if (answering === undefined) return;
+    const open = await answering.dialog.evaluate(new Function(`return (${STILL_SHOWN})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => false);
+    await answering.dialog.dispose().catch(() => undefined);
+    if (answering.held === undefined) return;
+    if (open) this.pending ??= answering.held;
+    else this.refusedSince ??= { at: this.session.assertionResults.length, outcome: "refused as the run answered a cookie or region dialog" };
+  }
+
+  /**
    * Before a step: looks for a bot challenge on the page a reading is taken from, and on a page the last action left
    * without being looked at; refuses an action the scope or the write limits do not allow, which ends the scenario;
    * and waits for the action's slot of the pace. Throws when the step must not be taken.
    */
   async before(tool: string, input: unknown): Promise<void> {
     await this.settled();
+    // The last action failed before it was over: whether the dialog it answered closed is decided now.
+    await this.settleAnswer();
     if (this.unlooked || READINGS.has(tool)) {
       this.unlooked = false;
       await this.lookForChallenge();
@@ -1740,6 +1850,12 @@ export class SessionGuard {
     this.submitting = false;
     this.own = undefined;
     this.ownAddress = undefined;
+    // An action in a dialog that asks only for a visitor's preferences: what its answer sends is judged once it is over.
+    if ((tool === "click" || tool === "select" || tool === "press") && given.element) {
+      const located = await locate(this.session.page, given.element).catch(() => undefined);
+      const dialog = located === undefined ? undefined : await preferenceDialogAt(located);
+      this.inDialog = dialog === undefined ? undefined : { dialog };
+    }
     if (tool === "navigate" && typeof given.path === "string") this.checkAddress(given.path);
     if (tool === "api_request") this.checkRequest(String(given.method), String(given.path), given.body);
     if (tool === "fill" && given.element && typeof given.text === "string") await this.checkTyping(given.element, given.text);
@@ -1757,6 +1873,7 @@ export class SessionGuard {
   async after(tool: string, output: string): Promise<string> {
     if (tool === "api_request") this.answerOwn(output);
     await this.settled();
+    await this.settleAnswer();
     const pending = this.pending;
     this.pending = undefined;
     if (pending) this.raise(pending);
@@ -1784,6 +1901,9 @@ export class SessionGuard {
    * page's own requests was refused (`undecided`).
    */
   result(setAside: AssertionResult[] = []): ScenarioSafeguards {
+    // An answer whose dialog was never looked at again (the scenario ended with the action that answered it): what
+    // was refused as it was answered ends the scenario, as a refusal does.
+    if (this.inDialog?.held) this.end(this.inDialog.held);
     const stop = this.halted();
     return {
       ...(stop ? { stop } : {}),
@@ -1981,6 +2101,12 @@ export class SessionGuard {
       if (toOthers || foreign) this.refuse("sends-to-others", "this form would send to an address the run did not make. This run sends nothing to anyone.");
     }
     // Read-only: a form sent with POST is a write. A form sent with GET (a search, a filter, a sort) is a read.
+    // In a dialog that asks only for a visitor's preferences, the step is refused and nothing is done, and the
+    // scenario goes on: the answer to the dialog is not what is under test, and it may be closed instead.
+    if (this.run.scope === "read_only" && posts && this.inDialog !== undefined) {
+      await this.settleAnswer();
+      throw new Error("Refused by a safeguard: this would send the dialog's answer with POST, which is a write, and this test is read-only. Nothing was done. Close the dialog instead, or choose an answer that sends nothing.");
+    }
     if (this.run.scope === "read_only" && posts) {
       this.refuse("read-only-write", "this would submit a form with POST, which is a write, and this test is read-only. A form sent with GET, such as a search, may be used.");
     }
