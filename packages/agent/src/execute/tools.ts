@@ -1,6 +1,6 @@
 import path from "node:path";
 import vm from "node:vm";
-import { errors as browserErrors, type BrowserContext, type Locator, type Page, type Request } from "playwright";
+import { errors as browserErrors, type BrowserContext, type ElementHandle, type Locator, type Page, type Request } from "playwright";
 import { z } from "zod";
 import { evaluateFormula, formulaVariables } from "../formula.ts";
 import { reconcile, scaleUnclear } from "../units.ts";
@@ -137,6 +137,11 @@ export type Session = {
    * log's text repeats them.
    */
   live?: { log: LiveLog; attempt: LiveAttempt; typed?: string[] };
+  /**
+   * In a live session, the element the current step acted on or read, held from just before the action so that its
+   * place can be measured once the action is done (`liveBox`). Released after every step.
+   */
+  acted?: ElementHandle;
   /** The run's safeguards, for a run that has them: its scope, pace and write limits (`safeguards.ts`). */
   guard?: import("./safeguards.ts").SessionGuard;
 };
@@ -1625,6 +1630,7 @@ async function recordSequence(
   decided: ReturnType<typeof decideSequence>,
 ): Promise<string> {
   const id = assertion.id;
+  await holdActed(s, found.container);
   // The reading was checked for the executor's own text as it was made; here, only a run whose plan is not the engine's own is held back.
   await requireEvidence(s, `Assertion ${id} was not recorded`, target, found.container, false);
   const evidence = await gatherEvidence(s, assertion, target, {
@@ -2172,13 +2178,16 @@ const handlers: Handlers = {
 
   async click(s, { element }) {
     await noteInput(suppliedOf(s));
-    await (await locate(s.page, element)).click();
+    const clicked = await locate(s.page, element);
+    await holdActed(s, clicked);
+    await clicked.click();
     await settle(s.page);
     return describePage(s);
   },
 
   async fill(s, { element, text }) {
     const field = await locate(s.page, element);
+    await holdActed(s, field);
     // A password field filled, whatever with: the browser may be signed in from here on.
     if ((await field.getAttribute("type").catch(() => null))?.toLowerCase() === "password") s.credentialed = true;
     // Decided before the field is touched, from the field as it is and the value as given.
@@ -2207,6 +2216,7 @@ const handlers: Handlers = {
 
   async select(s, { element, option }) {
     const list = await locate(s.page, element);
+    await holdActed(s, list);
     s.entryShown = await mayShow(s, list, option);
     await noteInput(suppliedOf(s), list);
     await list.selectOption({ label: option });
@@ -2216,6 +2226,7 @@ const handlers: Handlers = {
 
   async press(s, { element, key }) {
     const pressed = await locate(s.page, element);
+    await holdActed(s, pressed);
     // A key is not a value: the element is not marked as holding the executor's input, only the page as acted in.
     await noteInput(suppliedOf(s));
     await pressed.press(key);
@@ -2227,6 +2238,7 @@ const handlers: Handlers = {
     if (new Set(files.map((f) => f.name.toLowerCase())).size !== files.length) throw new Error("Each file needs its own name. Nothing was chosen.");
     const made = files.map((f) => syntheticFile(f.name, f.kind));
     const control = await locate(s.page, element);
+    await holdActed(s, control);
     await noteInput(suppliedOf(s), control);
     // The file field itself takes the files directly. Anything else must open
     // the browser's file dialog when clicked; that dialog is the only way a
@@ -2301,6 +2313,7 @@ const handlers: Handlers = {
       );
     }
     const { text, raw, locator, scope } = await readTarget(s, target);
+    if (locator) await holdActed(s, locator);
     await requireSubject(locator, target, "value", `Observation "${name}"`);
     await requireEvidence(s, `Observation "${name}" was not recorded`, target, locator);
     const trail = trailOf(s);
@@ -2499,6 +2512,7 @@ const handlers: Handlers = {
       if (!assertion.expected) throw new Error(`Assertion ${assertionId} has no expected value in the plan.`);
       const read = await readTarget(s, target);
       locator = read.locator;
+      if (locator) await holdActed(s, locator);
       await requireSubject(locator, target, assertion.subject ?? "value", `Assertion ${assertionId}`);
       if ("formula" in assertion.expected) {
         const stale = formulaVariables(assertion.expected.formula).filter((v) => s.contested?.has(v));
@@ -2701,6 +2715,7 @@ export async function runTool(
   let output: string;
   let failure: StepFailure | undefined;
   const compared = session.assertionResults.length;
+  await releaseActed(session);
   try {
     if (!(name in schemas) || !allowed.includes(name as ToolName)) throw new FormError(`Unknown tool "${name}".`);
     const tool = name as ToolName;
@@ -2775,6 +2790,7 @@ export async function runTool(
     ...(shown ? { shown: true as const } : {}),
   });
   if (session.live) await reportLive(session, session.live, name, input, ok, output, compared, failure, shown);
+  await releaseActed(session);
   return { ok, output };
 }
 
@@ -2869,6 +2885,44 @@ function liveTarget(session: Session, tool: string, input: unknown): string | un
 }
 
 /**
+ * In a live session, holds the element a step acts on or reads, found by the step's own locator, so that its place
+ * can be shown on the step's picture (`liveBox`). Nothing is held outside a live session, and nothing of the element
+ * but its place is ever taken from it.
+ */
+async function holdActed(session: Session, locator: Locator): Promise<void> {
+  if (!session.live) return;
+  await releaseActed(session);
+  session.acted = (await locator.elementHandle({ timeout: 1_000 }).catch(() => null)) ?? undefined;
+}
+
+/** Lets go of the element a step acted on. */
+async function releaseActed(session: Session): Promise<void> {
+  const held = session.acted;
+  session.acted = undefined;
+  await held?.dispose().catch(() => undefined);
+}
+
+/**
+ * Where the element the step acted on lies on the page as the live picture shows it: in CSS pixels, from the top left
+ * of the viewport, as `liveFrame` takes it. Only for an element still in the page and shown, and only where some of
+ * it lies within the viewport; undefined otherwise. Its place and size, rounded, and never anything it shows.
+ */
+async function liveBox(session: Session): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
+  const held = session.acted;
+  if (!held) return undefined;
+  try {
+    if (!(await held.isVisible())) return undefined;
+    const box = await held.boundingBox();
+    const view = session.page.viewportSize();
+    if (!box || !view || box.width <= 0 || box.height <= 0) return undefined;
+    if (box.x >= view.width || box.y >= view.height || box.x + box.width <= 0 || box.y + box.height <= 0) return undefined;
+    return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Reports a step to the live log as it was taken: the tool, what it acted on, whether it worked, the executor's own
  * reason, the page it ended on with a covered picture of it, and each comparison it made. Nothing it does can fail
  * the step.
@@ -2893,7 +2947,9 @@ async function reportLive(
     const words = tool === "finish" ? given.reason : given.rationale;
     const target = liveTarget(session, tool, input);
     const where = livePath(session.page.url(), session.baseUrl);
-    // A picture only of a page on the application itself.
+    // A picture only of a page on the application itself, and where the element the step acted on lies in it,
+    // measured once the action is done, just before the picture is taken.
+    const box = where === undefined ? undefined : await liveBox(session);
     const frame = where === undefined ? undefined : live.log.frame(await liveFrame(session));
     live.log.emit({
       kind: "step",
@@ -2908,7 +2964,7 @@ async function reportLive(
       ...(shown && entered !== undefined ? { shown: true as const, value: scrub(entered) } : {}),
       ...(typeof words === "string" && words.trim() !== "" ? { rationale: scrub(words) } : {}),
       ...(where === undefined ? {} : { path: scrub(where) }),
-      ...(frame === undefined ? {} : { frame }),
+      ...(frame === undefined ? {} : { frame, ...(box === undefined ? {} : { box }) }),
     });
     for (const result of session.assertionResults.slice(compared)) {
       const planned = session.scenario.assertions.find((a) => a.id === result.assertionId);

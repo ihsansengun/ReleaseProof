@@ -90,9 +90,28 @@ export type LiveEvent =
    * One step the executor took. `target`: what it acted on, never what it typed. `note`: the first line of what the
    * tool answered, for a step that failed, and `failure` what kind of failure it met. `rationale`: the executor's own
    * words for why it took the step. `shown` and `value`: for a fill or select step whose value code decided may be
-   * shown, the value it entered. Absent for every other step: the value is hidden.
+   * shown, the value it entered. Absent for every other step: the value is hidden. `box`: where the element the step
+   * acted on or read lies in `frame`, in CSS pixels from the top left of the viewport the frame shows, measured after
+   * the action, just before the frame was taken. Only with a frame, and only when that element was still in the page,
+   * shown, and at least partly within the viewport; a place and a size, never anything the element shows.
    */
-  | { kind: "step"; scenario: string; attempt: LiveAttempt; step: number; tool: string; target?: string; ok: boolean; note?: string; failure?: StepFailure; rationale?: string; path?: string; frame?: string; shown?: true; value?: string }
+  | {
+      kind: "step";
+      scenario: string;
+      attempt: LiveAttempt;
+      step: number;
+      tool: string;
+      target?: string;
+      ok: boolean;
+      note?: string;
+      failure?: StepFailure;
+      rationale?: string;
+      path?: string;
+      frame?: string;
+      box?: { x: number; y: number; width: number; height: number };
+      shown?: true;
+      value?: string;
+    }
   /** One planned comparison was made, by code, against the expectation fixed in the plan. */
   | { kind: "check"; scenario: string; attempt: LiveAttempt; check: string; description: string; matched: boolean; expected: string; observed: string }
   /** The run ended. `stopped`: why it ended early, when it did. */
