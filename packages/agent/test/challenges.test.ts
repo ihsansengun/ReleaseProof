@@ -12,7 +12,7 @@ import { test } from "node:test";
 import type { Driver } from "../src/drivers/driver.ts";
 import { discover } from "../src/discover.ts";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
-import { CHALLENGE_SIGNALS, challengeFound, Pacer, Safeguards, type Scope } from "../src/execute/safeguards.ts";
+import { CHALLENGE_SIGNALS, challengeFound, humanCheckAt, Pacer, Safeguards, type Scope } from "../src/execute/safeguards.ts";
 import { runTool } from "../src/execute/tools.ts";
 import { Manifest, type Assertion } from "../src/schema.ts";
 
@@ -301,6 +301,22 @@ test("a challenge presented on a page the run loaded ends the run, with how it w
     assert.deepEqual({ kind: stop.kind, signal: stop.signal, run: stop.run, detail: stop.detail }, { kind: "bot-challenge", signal: "challenge-frame", run: true, detail: "a reCAPTCHA challenge on a page the run loaded" });
     assert.doesNotMatch(JSON.stringify(stop), /presented|google|recaptcha\/api2|127\.0\.0\.1/i, "no address, path or page text");
   } finally {
+    app.close();
+  }
+});
+
+test("where the page cannot be asked whether a form holds a CAPTCHA, it is taken to hold one, and the element to send it", async () => {
+  const app = await site({ "/form": `<title>Contact</title>${FORM("")}` });
+  const s = await open(app.baseUrl, undefined, {});
+  try {
+    const page = await s.session.context.newPage();
+    await page.goto(`${app.baseUrl}/form`);
+    const send = page.getByRole("button", { name: "Create account" });
+    assert.deepEqual(await humanCheckAt(send), { own: false, form: false, sends: true }, "asked, the form holds none");
+    await page.close();
+    assert.deepEqual(await humanCheckAt(send), { own: false, form: true, sends: true, unread: true }, "not asked: taken to hold one");
+  } finally {
+    await s.close();
     app.close();
   }
 });

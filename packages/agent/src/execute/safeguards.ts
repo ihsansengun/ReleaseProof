@@ -705,9 +705,14 @@ const HUMAN_CHECK_AT = `
   return { own, form: captchaIn(form) || ${HUMAN_CHECK_WORDS}.some((pattern) => pattern.test(text)) || /\\bcaptcha\\b/i.test(text), sends };
 `;
 
-/** Where a check that the visitor is human meets the element a step acts on (`HUMAN_CHECK_AT`). */
-export async function humanCheckAt(located: Locator): Promise<{ own: boolean; form: boolean; sends: boolean }> {
-  const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown; sends: unknown }).catch(() => null)) ?? { own: false, form: false, sends: false };
+/**
+ * Where a check that the visitor is human meets the element a step acts on (`HUMAN_CHECK_AT`). Where the page could
+ * not be asked (the element went, the page moved on), it is not known that no check is there, and it is taken as one:
+ * the form as one that holds a check, and the element as one that sends it (`unread`). Nothing is sent on a guess.
+ */
+export async function humanCheckAt(located: Locator): Promise<{ own: boolean; form: boolean; sends: boolean; unread?: true }> {
+  const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown; sends: unknown }).catch(() => null)) as { own: unknown; form: unknown; sends: unknown } | null;
+  if (found === null || typeof found !== "object") return { own: false, form: true, sends: true, unread: true };
   return { own: found.own === true, form: found.form === true, sends: found.sends === true };
 }
 
@@ -2189,6 +2194,7 @@ export class SessionGuard {
     // Enter in any of its fields.
     const check = await humanCheckAt(located);
     if (check.own) this.raise(this.stopOf("human-check", "the step would act on a CAPTCHA", "form-human-check"));
+    if (check.unread) this.raise(this.stopOf("human-check", "whether the form the step would send asks to prove the visitor is human could not be told", "form-human-check"));
     if ((facts.submits || check.sends || pressed) && check.form) this.raise(this.stopOf("human-check", "the step would send a form that asks to prove the visitor is human", "form-human-check"));
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals. ("Cancel" that
