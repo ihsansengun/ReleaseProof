@@ -2191,7 +2191,8 @@ test("a scenario stopped by a safeguard is not escalated: a stronger model meets
 
 test("a website that refuses the run while it is mapped ends the run before any model is asked, and the report says so", async () => {
   const app = await site((hit, response) =>
-    page(response, `<title>Unavailable</title><h1>Unavailable</h1>${["/a", "/b", "/c", "/d", "/e", "/f"].map((p) => `<a href="${p}">${p}</a>`).join("")}`, hit.path === "/robots.txt" || hit.path === "/sitemap.xml" ? 404 : 503),
+    // Links the criteria lead to, each by a word of its own: discovery of a run on a website follows only those.
+    page(response, `<title>Unavailable</title><h1>Unavailable</h1>${["/address", "/hours", "/prices", "/staff", "/news", "/directions"].map((p) => `<a href="${p}">${p.slice(1)}</a>`).join("")}`, hit.path === "/robots.txt" || hit.path === "/sitemap.xml" ? 404 : 503),
   );
   const dir = await mkdtemp(path.join(tmpdir(), "rp-safeguards-run-"));
   const manifestFile = path.join(dir, "releaseproof.yml");
@@ -2209,7 +2210,7 @@ test("a website that refuses the run while it is mapped ends the run before any 
     },
     async close() {},
   };
-  const ticket: Ticket = { key: "website", summary: "The website", description: "Acceptance criteria:\n1. The home page shows the name.", comments: [] };
+  const ticket: Ticket = { key: "website", summary: "The website", description: "Acceptance criteria:\n1. The home page links to the address, the hours, the prices, the staff, the news and the directions.", comments: [] };
   const pullRequest: PullRequest = { repo: "acme/site", number: 1, title: "The website", body: "", headSha: "a".repeat(40), headRef: "f", baseRef: "main", files: [] };
   const authority: AuthorityInputs = {
     ticketProvenance: { via: "jira-api", site: "example.atlassian.net" },
