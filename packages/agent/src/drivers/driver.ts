@@ -128,6 +128,8 @@ export class ApiDriver implements Driver {
       { timeout: TASK_TIMEOUT_MS },
     );
     const response = await stream.finalMessage().catch((error: unknown) => {
+      // The wait for a call that failed is still time the run spent on the model.
+      this.options.budget.timed("model", Date.now() - asked);
       this.options.budget.noteError(describeApiError(error));
       throw error;
     });

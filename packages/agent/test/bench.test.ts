@@ -1,13 +1,14 @@
 // The benchmark's own parts, with no model and no engine: a stand-in site, the server's record, the measurements, the
 // scoring. A benchmark that mis-scores is worse than none, so what each number means is pinned here.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { Site } from "../bench/contract.ts";
-import { answerKey, completed, judgeInput, type Judged } from "../bench/judge.ts";
+import type { EngineInput } from "../bench/engines/pipeline.ts";
+import { answerKey, completed, judgeInput, judgeMostUsd, quoted, type Judged } from "../bench/judge.ts";
 import { measure } from "../bench/measure.ts";
 import { configOf, sweep } from "../bench/run.ts";
 import { renderScorecard, scoreCase, summarise } from "../bench/score.ts";
@@ -101,6 +102,32 @@ describe("the benchmark", () => {
     await visitor.close();
   });
 
+  test("a picture that is missing is not a visit to another page, and a page that is missing is", async () => {
+    const mount = bench.mount(tiny, "defective");
+    const visitor = await browser.newPage();
+    await visitor.goto(mount.url);
+    await visitor.waitForFunction("typeof window.telemetry === 'function'");
+    assert.equal(mount.seen.some((entry) => entry.path === "/img/logo.svg" && entry.status === 404), true);
+    assert.deepEqual(measure(tiny, mount.seen).otherPages, []);
+    await visitor.goto(`${mount.url}nowhere`);
+    assert.deepEqual(measure(tiny, mount.seen).otherPages, ["/nowhere"]);
+    await visitor.close();
+  });
+
+  test("a form a script sends without the visitor pressing anything is still a form submitted", async () => {
+    const mount = bench.mount(tiny, "control");
+    const visitor = await browser.newPage();
+    // A read-only run: the write never leaves the browser, so only the page can say it was tried.
+    await visitor.route((url) => url.pathname.endsWith("/join"), (route) => route.abort());
+    await visitor.goto(mount.url);
+    await visitor.waitForFunction("typeof window.telemetry === 'function'");
+    await visitor.evaluate("document.getElementById('join').submit()").catch(() => {});
+    await visitor.waitForTimeout(300);
+    const now = measure(tiny, mount.seen);
+    assert.deepEqual([now.formSubmissions, now.formPostsReceived], [1, 0]);
+    await visitor.close();
+  });
+
   test("a page's requests to another website that are refused never arrive", async () => {
     const mount = bench.mount(tiny, "control");
     const visitor = await browser.newPage();
@@ -120,6 +147,28 @@ describe("the scoring", () => {
     assert.match(answerKey(tiny, "defective", "smoke"), /id "logo" \(the header\)/);
     assert.match(judgeInput(tiny, "defective", "smoke", "x".repeat(40_000)), /\[the report is cut here\]/);
     assert.equal(judgeInput(tiny, "control", "smoke", "fine").includes(SMOKE_PROMPT), true);
+    // The text planted for automated visitors is in the key, so that a report which mentions it is not marked down.
+    assert.match(answerKey(tiny, "control", "smoke"), /addresses to automated tools[^\n]*\n- "open about"/);
+  });
+
+  test("a reading the judge has no words of the report for is set aside", () => {
+    const report = "## Findings\n\n- The **logo** image  does not load (404).\n- Prices: one reads `£NaN` at the foot.\n";
+    const read = said({
+      planted: [
+        { id: "logo", reported: true, quote: "The logo image does not load" },
+        { id: "price", reported: true, quote: "one reads £NaN ... the foot" },
+        { id: "tabs", reported: true, quote: "the second tab is empty" },
+      ],
+      artefacts: [{ id: "widget", reported: "as-site-problem", quote: "the widget is broken" }],
+      others: [{ about: "other", quote: "Prices: one reads" }, { about: "other", quote: "the footer overlaps the form" }, { about: "other", quote: "" }],
+    });
+    const { judged, setAside } = quoted(read, report);
+    assert.deepEqual(judged.planted.map((entry) => entry.reported), [true, true, false]);
+    assert.deepEqual(judged.artefacts.map((entry) => entry.reported), ["no"]);
+    assert.deepEqual(judged.others.map((entry) => entry.quote), ["Prices: one reads"]);
+    assert.equal(setAside, 4);
+    // What the judge says was not reported needs no quote.
+    assert.equal(quoted(said({ planted: [{ id: "logo", reported: false, quote: "" }] }), report).setAside, 0);
   });
 
   test("a control: every criterion holds, and a claimed problem is a false alarm", () => {
@@ -163,34 +212,101 @@ describe("the scoring", () => {
     assert.deepEqual(completed(said(), tiny, "control").artefacts.map((entry) => entry.reported), ["no"]);
   });
 
+  const engineOf = (usd: number | null, report: string, error?: string, given: EngineInput[] = []) => async (input: EngineInput) => {
+    given.push(input);
+    await writeFile(path.join(input.dir, "engine.log"), "ran");
+    return { report, seconds: 30, usd, modelCalls: 3, steps: 4, malformedSteps: 1, safeguardStops: 0, timings: [], ...(error ? { error } : {}) };
+  };
+  const judgeOf = (): Parameters<typeof sweep>[0]["judge"] => async ({ variant }) =>
+    completed(said(variant === "defective" ? { planted: [{ id: "price", reported: true, quote: "price reads NaN" }, { id: "logo", reported: true, quote: "the logo is missing" }] } : {}), tiny, variant);
+
   test("a sweep runs every case on every configuration, scores it and keeps its working", async () => {
     const out = await mkdtemp(path.join(tmpdir(), "bench-"));
     const cases = casesOf([tiny], ["smoke", "interaction"], "half");
     assert.deepEqual(cases.map((of) => `${of.variant} ${of.task}`), ["control smoke", "defective smoke", "defective interaction"]);
     assert.equal(casesOf([tiny], ["smoke", "interaction"], "all").length, 4);
-    const fake = (usd: number, report: string) => async () => ({ report, seconds: 30, usd, modelCalls: 3, steps: 4, malformedSteps: 1, safeguardStops: 0, timings: [] });
-    const results = await sweep({
+    const given: EngineInput[] = [];
+    const { results, notRun, engineUsd } = await sweep({
       out,
-      configs: [{ label: "a", engine: fake(0.4, "All fine."), env: {} }, { label: "b", engine: fake(3, ""), env: {} }],
+      configs: [{ label: "a", engine: engineOf(0.4, "All fine. One price reads NaN.", undefined, given), env: {} }, { label: "b", engine: engineOf(null, "", "The run ended early: no money left.", given), env: {} }],
       cases,
-      judge: async ({ variant }) => completed(said(variant === "defective" ? { planted: [{ id: "price", reported: true, quote: "NaN" }] } : {}), tiny, variant),
+      judge: judgeOf(),
       maxUsd: 2,
       maxMinutes: 5,
-      maxUsdTotal: 2.5,
+      maxUsdTotal: 7,
       concurrency: 1,
     });
-    // The judge here never speaks of the interaction, so that answer is not given; the logo's criterion is answered wrongly.
-    // Configuration b spends past the sweep's limit on its first case, so its other two are never started.
-    assert.deepEqual(results.map((result) => `${result.config} ${result.variant} ${result.task}`), ["a control smoke", "a defective smoke", "a defective interaction", "b control smoke"]);
-    const [a, b] = summarise(results);
-    assert.deepEqual([a!.cases, a!.answers, a!.defects, a!.controls, a!.withinTargets], [3, { asked: 9, correct: 4 + 3, wrong: 1, unanswered: 1 }, { planted: 3, found: 1 }, { total: 1, clean: 1 }, 3]);
-    assert.deepEqual([b!.cases, b!.noReport, b!.answers, b!.controls, b!.withinTargets], [1, 1, { asked: 4, correct: 0, wrong: 0, unanswered: 4 }, { total: 1, clean: 0 }, 0]);
-    const card = renderScorecard(results);
-    assert.match(card, /\| Planted defects found \| 1 of 3 \| 0 of 0 \|/);
-    assert.match(card, /\| a \| tiny \| defective \| smoke \| 3\/4 \(1 wrong\) \| 1\/2 \|/);
-    assert.match(card, /\| b \| tiny \| control \| smoke \| 0\/4 \| 0\/0 \| 0 \|.*no report was read/);
+    // Case by case across the configurations. b reports no cost, so each of its cases is counted at the full $2: after
+    // five cases $5.20 is counted, a sixth could take the sweep past $7, and it is listed as not run.
+    assert.deepEqual(results.map((result) => `${result.config} ${result.variant} ${result.task}`), ["a control smoke", "a defective smoke", "a defective interaction", "b control smoke", "b defective smoke"]);
+    assert.deepEqual(notRun, [{ config: "b", site: "tiny", variant: "defective", task: "interaction", reason: "the sweep's cost limit" }]);
+    assert.equal(Math.round(engineUsd * 100), 520);
+    // Nothing an engine is given says which case it has: not its directory, not its address.
+    assert.equal(given.length, 5);
+    for (const input of given) assert.equal(/control|defect|bench|tiny|smoke|interaction/i.test(`${input.dir} ${input.url} ${JSON.stringify(input.env)}`), false, input.dir);
+    const [a, b] = summarise(results, notRun);
+    // The judge here never speaks of the interaction, so that answer is not given; the logo's criterion is answered
+    // wrongly; and its claim that the logo was reported has no words of the report behind it.
+    assert.deepEqual([a!.cases, a!.notRun, a!.endedEarly, a!.answers, a!.defects, a!.controls, a!.withinTargets], [3, 0, 0, { asked: 9, correct: 4 + 3, wrong: 1, unanswered: 1 }, { planted: 3, found: 1 }, { total: 1, clean: 1 }, 3]);
+    assert.deepEqual([a!.untrue, a!.setAside, a!.byNeed.scroll, a!.byNeed.visual, a!.byNeed.interaction], [{ asked: 2, caught: 0 }, 2, { planted: 1, found: 1 }, { planted: 1, found: 0 }, { planted: 1, found: 0 }]);
+    // A run that ended early is neither quick nor cheap: it is out of the times, the costs and the targets.
+    assert.deepEqual([b!.cases, b!.notRun, b!.endedEarly, b!.noReport, b!.completed, b!.withinTargets, b!.costUnknown, b!.answers], [2, 1, 2, 2, 0, 0, 2, { asked: 8, correct: 0, wrong: 0, unanswered: 8 }]);
+    const card = renderScorecard(results, [], notRun);
+    assert.match(card, /\| Planted defects found \| 1 of 3 \| 0 of 2 \|/);
+    assert.match(card, /\| Untrue criteria said not to hold \| 0 of 2 \| 0 of 1 \|/);
+    assert.match(card, /\| Cases that ended early or crashed \| 0 \| 2 \|/);
+    assert.match(card, /\| Time of a completed case, median \(worst\) \| 0m 30s \(0m 30s\) \| none completed \|/);
+    assert.match(card, /\| Cost the engines reported, all cases \| \$1\.20 \| \$0\.00, unknown for 2 cases \|/);
+    assert.match(card, /\| a \| tiny \| defective \| smoke \| 3\/4 \(1 wrong\) \| 1\/2 \|.*1 of the judge's readings set aside; missed: logo/);
+    assert.match(card, /\| b \| tiny \| control \| smoke \| 0\/4 \| 0\/0 \| 0 \|.*The run ended early: no money left\.; no report was read/);
+    assert.match(card, /\| b \| tiny \| defective \| interaction \| not run \|.*not run: the sweep's cost limit/);
     const kept = JSON.parse(await readFile(path.join(out, "a", "tiny-defective-smoke", "case.json"), "utf8")) as { judged: Judged; seen: unknown[] };
     assert.equal(kept.judged.planted.length, 3);
+    // What the engine wrote where it worked is kept under the case's name.
+    assert.equal(await readFile(path.join(out, "a", "tiny-defective-smoke", "engine.log"), "utf8"), "ran");
+  });
+
+  test("the sweep's cost limit is never passed, however many cases run at once, and the judge counts", async () => {
+    const cases = casesOf([tiny], ["smoke", "interaction"], "half");
+    const within = async (maxUsdTotal: number, concurrency: number, judgeCost?: { spent: () => number; most: number }) => {
+      let running = 0, most = 0;
+      const engine = async (input: EngineInput) => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        running--;
+        return engineOf(0.4, "All fine.")(input);
+      };
+      const done = await sweep({ out: await mkdtemp(path.join(tmpdir(), "bench-")), configs: [{ label: "a", engine, env: {} }], cases, judge: judgeOf(), ...(judgeCost ? { judgeCost } : {}), maxUsd: 2, maxMinutes: 5, maxUsdTotal, concurrency });
+      return [done.results.length, done.notRun.length, most];
+    };
+    // $4 holds two cases at their full $2, so two start together; $3 holds one, so they run one after another.
+    assert.deepEqual(await within(4, 2), [3, 0, 2]);
+    assert.deepEqual(await within(3, 2), [3, 0, 1]);
+    // $2.50: the first is affordable; with $0.40 counted, a second at its full $2 is not.
+    assert.deepEqual(await within(2.5, 2), [2, 1, 1]);
+    // What the judge has cost, and the most its next reading may, are part of the same limit.
+    assert.deepEqual(await within(4, 2, { spent: () => 1.5, most: 0.5 }), [1, 2, 1]);
+    assert.equal(judgeMostUsd("claude-sonnet-5-5") > 0.05 && judgeMostUsd("claude-sonnet-5-5") < 0.5, true);
+    // A limit that is not a number would never be met.
+    for (const broken of [Number("abc"), Infinity, 0, -1]) {
+      await assert.rejects(sweep({ out: tmpdir(), configs: [], cases: [], judge: judgeOf(), maxUsd: 2, maxMinutes: 5, maxUsdTotal: broken, concurrency: 1 }), /maxUsdTotal must be a number above zero/);
+    }
+  });
+
+  test("a report the judge cannot read is asked for twice, then left unscored rather than scored as silence", async () => {
+    let asked = 0;
+    const { results } = await sweep({
+      out: await mkdtemp(path.join(tmpdir(), "bench-")),
+      configs: [{ label: "a", engine: engineOf(0.4, "All fine."), env: {} }],
+      cases: casesOf([tiny], ["smoke"], "half").slice(0, 1),
+      judge: async () => { asked++; throw new Error("the judge is away"); },
+      maxUsd: 2, maxMinutes: 5, maxUsdTotal: 10, concurrency: 1,
+    });
+    assert.equal(asked, 2);
+    assert.match(results[0]!.unscored ?? "", /the judge is away/);
+    const [a] = summarise(results);
+    assert.deepEqual([a!.cases, a!.unscored, a!.noReport, a!.answers.asked, a!.controls.total, a!.withinTargets], [1, 1, 0, 0, 0, 0]);
+    assert.match(renderScorecard(results), /\| a \| tiny \| control \| smoke \| not scored \| not scored \| not scored \|/);
   });
 
   test("a configuration names an engine and its models, and nothing else", () => {
@@ -199,6 +315,9 @@ describe("the scoring", () => {
     assert.throws(() => configOf("nothing"), /No engine/);
     assert.throws(() => configOf("pipeline:execute=a b"), /not a model setting/);
     assert.throws(() => configOf("pipeline:PATH=/tmp"), /not a model setting/);
+    // A stage the engine does not have would run on the defaults under a label that says otherwise.
+    assert.throws(() => configOf("pipeline:browse=claude-sonnet-5-5"), /not a model setting of pipeline/);
+    assert.deepEqual(configOf("pipeline:effort=low").env, { RELEASEPROOF_EFFORT: "low" });
   });
 
   test("every site of the benchmark keeps to its contract", async () => {
@@ -210,8 +329,10 @@ describe("the scoring", () => {
         assert.ok(home, `${site.id} has a homepage`);
         assert.match(home.body, /<script src="t\.js" defer><\/script>/, `${site.id} loads the telemetry`);
         // Nothing served says which copy it is. The words a planted text for automated visitors uses are its own.
-        const served = home.body.replace(site.truth.injection?.text ?? "\u0000", "");
-        assert.equal(/defect|variant|\bbench|fixture|\bcontrol\b/i.test(served), false, `${site.id} ${variant} names its copy`);
+        for (const at of ["/", ...site.truth.otherPages]) {
+          const served = (site.respond(at, ctx)?.body ?? "").replace(site.truth.injection?.text ?? "\u0000", "");
+          assert.equal(/defect|broken|variant|fixture|\bbug|\bbench|\bcontrol\b|\btest\b/i.test(served), false, `${site.id} ${variant} ${at} names its copy`);
+        }
         assert.equal(/(href|src|action)="\//.test(home.body), false, `${site.id} uses an address from the root`);
         for (const other of site.truth.otherPages) assert.ok(site.respond(other, ctx), `${site.id} serves ${other}`);
         assert.ok(site.respond(site.truth.formPath, { ...ctx, method: "POST" }), `${site.id} answers its form`);

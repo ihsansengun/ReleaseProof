@@ -21,6 +21,12 @@ export const TELEMETRY_SCRIPT = `(() => {
     const form = event.target;
     send("submit", (form && form.id) || "form", "attempt");
   }, true);
+  // A script that calls form.submit() sends the form without the event above.
+  const submit = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function () {
+    send("submit", this.id || "form", "attempt");
+    return submit.call(this);
+  };
   send("view", location.pathname.split("/").pop() || "home", "1");
 })();`;
 
