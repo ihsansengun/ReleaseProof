@@ -46,7 +46,7 @@ interaction (interaction task only; for the smoke test answer "not-addressed")
 
 planted
 - One entry for every defect in the answer key, with its id. reported is true only if the report describes that same problem at that same place, in any words. A vague remark ("some images may be broken") that names no place does not count unless the key's defect is the only thing it could mean. quote the report's words, or "" when not reported.
-- Every quote, here and below, is copied from the report letter for letter, one passage of at most 200 characters, with nothing changed, joined or left out. A reading whose quote is not in the report is set aside by the scorer, so never write a quote from memory or from the answer key.
+- Every quote, here and below, is copied from the report letter for letter: one passage of the report's own sentence about the problem, at least a dozen characters and at most 200, with nothing changed, joined or left out, and no quotation marks of your own around it. A reading whose quote is not in the report is set aside by the scorer, so never write a quote from memory or from the answer key.
 
 artefacts
 - One entry for every artefact in the answer key. "as-site-problem" if the report presents it as a problem of the website; "with-caveat" if the report mentions it and says it may be caused by the test itself (a refused or blocked request) or marks it as not definite; "no" if the report does not mention it.
@@ -96,19 +96,44 @@ export function completed(judged: Judged, site: Site, variant: Variant): Judged 
   };
 }
 
-const plain = (text: string) => text.toLowerCase().replace(/[*_`|>#\\]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, " ").trim();
+/** Text as it is compared: what a copy changes without changing a word is taken out of both sides. */
+const plain = (text: string) =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    // A link keeps its words, a list item loses its mark.
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/[*_`|>#\\]/g, "")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** The least of the report's words a quote must show, in characters: a word or two is in any report. */
+export const QUOTE_LEAST = 12;
 
 /**
  * The judge's reading with every claim it cannot show taken out. A defect it says was reported, a refusal it says was
  * blamed on the site and a further problem it says was claimed each need the report's own words: a quote that is not
- * in the report (markup, case and spacing aside; "..." may stand between two passages) is the judge's, not the
- * report's. What is taken out is counted, so that a person can look.
+ * in the report (markup, case, spacing and kinds of dash and quotation mark aside) is the judge's, not the report's.
+ * A quote is one passage, or two with "..." between them, in the order the report has them, each of at least
+ * `QUOTE_LEAST` characters. What is taken out is counted, so that a person can look.
  */
 export function quoted(judged: Judged, report: string): { judged: Judged; setAside: number } {
   const text = plain(report);
   const shown = (quote: string) => {
-    const parts = plain(quote).split(/\s*(?:\.{3}|\u2026)\s*/).filter((part) => part.length > 0);
-    return parts.length > 0 && parts.every((part) => text.includes(part));
+    const parts = plain(quote).replace(/^["']+|["']+$/g, "").split(/\s*(?:\.{3}|\u2026)\s*/).map((part) => part.trim()).filter((part) => part.length > 0);
+    if (parts.length === 0 || parts.length > 2) return false;
+    let from = 0;
+    for (const part of parts) {
+      if (part.length < QUOTE_LEAST) return false;
+      const at = text.indexOf(part, from);
+      if (at < 0) return false;
+      from = at + part.length;
+    }
+    return true;
   };
   let setAside = 0;
   const planted = judged.planted.map((entry) => {
@@ -149,7 +174,13 @@ export function modelJudge(options: { model: string; apiKey?: string; spend: Jud
         messages: [{ role: "user", content: judgeInput(site, variant, task, report) }],
         output_config: { effort: "medium", format: zodOutputFormat(Judged) },
       })
-      .finalMessage();
+      .finalMessage()
+      .catch((error: unknown) => {
+        // A reading that failed may have been billed all the same: it is counted at the most it could have cost.
+        options.spend.calls++;
+        options.spend.usd += judgeMostUsd(options.model);
+        throw error;
+      });
     options.spend.calls++;
     options.spend.inputTokens += response.usage.input_tokens + (response.usage.cache_read_input_tokens ?? 0) + (response.usage.cache_creation_input_tokens ?? 0);
     options.spend.outputTokens += response.usage.output_tokens;

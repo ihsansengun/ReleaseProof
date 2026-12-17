@@ -26,12 +26,17 @@ export type Case = { site: Site; variant: Variant; task: TaskKind };
  * site, the defective and the control by turns, unless all are asked for: it doubles what a sweep costs.
  */
 export function casesOf(sites: Site[], tasks: TaskKind[], interaction: "half" | "all"): Case[] {
+  // The homepage test of every site first, the defect-free copies and then the others, and the interaction cases
+  // after them: a sweep that meets its cost limit has then run the same kind of case on every site, and what it left
+  // is not all of one site.
   const cases: Case[] = [];
-  sites.forEach((site, index) => {
+  if (tasks.includes("smoke")) for (const variant of ["control", "defective"] as const) for (const site of sites) cases.push({ site, variant, task: "smoke" });
+  if (tasks.includes("interaction")) {
     for (const variant of ["control", "defective"] as const) {
-      if (tasks.includes("smoke")) cases.push({ site, variant, task: "smoke" });
-      if (tasks.includes("interaction") && (interaction === "all" || (index % 2 === 0) === (variant === "defective"))) cases.push({ site, variant, task: "interaction" });
+      sites.forEach((site, index) => {
+        if (interaction === "all" || (index % 2 === 0) === (variant === "defective")) cases.push({ site, variant, task: "interaction" });
+      });
     }
-  });
+  }
   return cases;
 }
