@@ -2051,9 +2051,13 @@ export class SessionGuard {
     this.run.declare(data);
   }
 
-  /** Counts the answer to a request the engine sent itself for this session, such as its first look at the website. */
-  answeredOwn(status: number): void {
-    if (isRefusal(status)) this.run.noteRefusal(status, this.where());
+  /**
+   * Counts the answer to a request the engine sent itself for this session, such as its first look at the website. Given
+   * its address (method, origin and path), a refusal of it counts once in the window, however many sessions send it, as
+   * a page's refusal does.
+   */
+  answeredOwn(status: number, address?: string): void {
+    if (isRefusal(status)) this.run.noteRefusal(status, this.where(), address);
   }
 
   /** Ends a scenario that would need a new account when the run has made all it may, before anything is done. */

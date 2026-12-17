@@ -7,6 +7,7 @@ import type { Stage } from "../routing.ts";
 import { createFixtures, deployedSha } from "../env.ts";
 import { renderReport } from "../report/markdown.ts";
 import type { Analysis, Manifest, Scenario, ScenarioResult, Step, Usage } from "../schema.ts";
+import { startAddress } from "../schema.ts";
 import { scrubStrings, SecretVault } from "../secrets.ts";
 import { accessSecrets, engineFetch, type TargetAccess } from "../target-access.ts";
 import { isNewAccount, NEW_ACCOUNT_NOTE, newIdentity } from "../test-accounts.ts";
@@ -331,8 +332,11 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   try {
     sha = await deployedSha(context.request, manifest, access);
     await session.guard?.pace();
-    const answer = await engineFetch(context.request, manifest.baseUrl, access);
-    session.guard?.answeredOwn(answer.status());
+    // The engine's first look is at the page the run was given (`Manifest.startPath`), the home page where none was:
+    // never at a page the run does not test. Its refusal counts once in the window, by its address, as a page's does.
+    const first = startAddress(manifest) ?? new URL(manifest.baseUrl);
+    const answer = await engineFetch(context.request, first.toString(), access);
+    session.guard?.answeredOwn(answer.status(), `GET ${first.origin}${first.pathname}`);
     const header = answer.headers()["date"];
     if (header && !Number.isNaN(Date.parse(header))) serverDate = new Date(header).toISOString().slice(0, 10);
     if (access !== undefined && (answer.status() === 401 || answer.status() === 403)) {
