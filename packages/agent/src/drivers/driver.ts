@@ -93,6 +93,7 @@ export class ApiDriver implements Driver {
     const maxTokens = Math.min(TASK_MAX_TOKENS, affordable);
     const over = budget.exceeded() ?? (maxTokens < TASK_MIN_TOKENS ? `what is left of the cost limit ($${budget.remainingUsd().toFixed(2)}) does not cover the ${job.name} task` : undefined);
     if (over) throw new BudgetExceeded(over);
+    const asked = Date.now();
     const stream = this.client.messages.stream(
       {
         model,
@@ -107,6 +108,7 @@ export class ApiDriver implements Driver {
       this.options.budget.noteError(describeApiError(error));
       throw error;
     });
+    this.options.budget.timed("model", Date.now() - asked);
     this.options.budget.record(response.usage, response.model);
     if (response.stop_reason === "refusal") throw new Error(`The model declined the ${job.name} task.`);
     if (response.stop_reason === "max_tokens") throw new Error(`The ${job.name} output was cut off at the output limit.`);

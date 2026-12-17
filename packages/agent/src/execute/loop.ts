@@ -51,6 +51,7 @@ export async function runAgentLoop(session: Session, job: SessionJob, options: L
     }
 
     let response: Anthropic.Beta.BetaMessage;
+    const asked = Date.now();
     try {
       response = await options.client.beta.messages.create({
         model: options.model,
@@ -82,6 +83,7 @@ export async function runAgentLoop(session: Session, job: SessionJob, options: L
       break;
     }
 
+    options.budget.timed("model", Date.now() - asked);
     options.budget.record(response.usage, response.model);
     nextPrompt =
       response.usage.input_tokens + (response.usage.cache_read_input_tokens ?? 0) + (response.usage.cache_creation_input_tokens ?? 0) + response.usage.output_tokens;
@@ -121,7 +123,9 @@ export async function runAgentLoop(session: Session, job: SessionJob, options: L
       }
       toolCalls++;
       options.budget.toolCall();
+      const began = Date.now();
       const { ok, output } = await runTool(session, call.name, call.input, job.tools);
+      options.budget.timed("tool", Date.now() - began);
       results.push({ type: "tool_result", tool_use_id: call.id, content: output, is_error: !ok });
     }
     messages.push({ role: "user", content: results });

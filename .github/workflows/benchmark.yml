@@ -1,0 +1,148 @@
+# Runs the agent benchmark (packages/agent/bench): the engine tests made-up websites served on this machine, and its
+# reports are scored against what is known of each page. Started by hand only, because it spends model credit.
+#
+# TRUST: it is given the model key. It is started only by hand (workflow_dispatch, which needs write access to the
+# repository); no pull request can start it, and it must never get a `pull_request` or `pull_request_target` trigger.
+# It runs the code of the branch it is started on, so starting it on a branch is running that branch with the key:
+# start it only on a branch you have read. Its token can only read the repository. The websites it tests are served
+# from this machine by the benchmark itself, so no page it reads is written by anyone else. The repository is public
+# and so are this workflow's logs and files: they hold the made-up pages' reports and the model's words about them,
+# and never the key.
+#
+# COST: every case is held to `max_usd` by the engine, and the sweep starts no further case once the engines' own
+# estimates pass `max_usd_total`. The judge's calls come on top (a few cents a sweep) and are printed.
+name: Agent benchmark
+run-name: Agent benchmark (${{ inputs.config }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: 'Configurations, separated by spaces: "pipeline", "pipeline:execute=claude-sonnet-5-5"'
+        required: true
+        default: pipeline
+      sites:
+        description: 'Sites, separated by commas, or "all"'
+        required: true
+        default: all
+      tasks:
+        description: 'Tasks: "smoke", "interaction" or "smoke,interaction"'
+        required: true
+        default: smoke,interaction
+      interaction:
+        description: 'Interaction task on one copy of each site ("half") or both ("all")'
+        required: true
+        default: half
+      max_usd:
+        description: Cost limit of one case, in dollars
+        required: true
+        default: '2'
+      max_usd_total:
+        description: Cost at which the sweep starts no further case, in dollars
+        required: true
+        default: '4'
+      judge_model:
+        description: The model that reads the reports against the answer key
+        required: true
+        default: claude-sonnet-5-5
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-benchmark
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - name: Install
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install chromium
+
+      # What was typed is checked here, as text, before any of it is used: the values reach the commands below only
+      # through the environment, never by being written into a script.
+      - name: Check what was asked for
+        env:
+          CONFIG: ${{ inputs.config }}
+          SITES: ${{ inputs.sites }}
+          TASKS: ${{ inputs.tasks }}
+          INTERACTION: ${{ inputs.interaction }}
+          MAX_USD: ${{ inputs.max_usd }}
+          MAX_USD_TOTAL: ${{ inputs.max_usd_total }}
+          JUDGE_MODEL: ${{ inputs.judge_model }}
+        run: |
+          set -euo pipefail
+          ok() { printf '%s' "$2" | grep -qxE "$3" || { echo "The $1 given is not of its form."; exit 1; }; }
+          ok configuration "$CONFIG" '[a-z]+(:[A-Za-z0-9._=,-]+)?( [a-z]+(:[A-Za-z0-9._=,-]+)?){0,5}'
+          ok sites "$SITES" '[a-z]+(,[a-z]+){0,9}'
+          ok tasks "$TASKS" '(smoke|interaction)(,(smoke|interaction))?'
+          ok interaction "$INTERACTION" '(half|all)'
+          ok "case limit" "$MAX_USD" '[0-9](\.[0-9]{1,2})?'
+          ok "sweep limit" "$MAX_USD_TOTAL" '[0-9]{1,2}(\.[0-9]{1,2})?'
+          ok "judge model" "$JUDGE_MODEL" 'claude-[a-z0-9.-]+'
+          # The case limit is never above the product's own hard limit.
+          awk -v usd="$MAX_USD" 'BEGIN { exit !(usd <= 2) }' || { echo 'A case may cost $2 at most.'; exit 1; }
+
+      - name: Run the sweep
+        working-directory: packages/agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CONFIG: ${{ inputs.config }}
+          SITES: ${{ inputs.sites }}
+          TASKS: ${{ inputs.tasks }}
+          INTERACTION: ${{ inputs.interaction }}
+          MAX_USD: ${{ inputs.max_usd }}
+          MAX_USD_TOTAL: ${{ inputs.max_usd_total }}
+          JUDGE_MODEL: ${{ inputs.judge_model }}
+        run: |
+          set -euo pipefail
+          [ -n "${ANTHROPIC_API_KEY:-}" ] || { echo "This repository has no model key (the ANTHROPIC_API_KEY secret)."; exit 1; }
+          configs=()
+          for config in $CONFIG; do configs+=(--config "$config"); done
+          npx tsx bench/run.ts --out "$RUNNER_TEMP/bench" "${configs[@]}" --sites "$SITES" --tasks "$TASKS" \
+            --interaction "$INTERACTION" --max-usd "$MAX_USD" --max-usd-total "$MAX_USD_TOTAL" --judge-model "$JUDGE_MODEL" \
+            --concurrency 2
+          cat "$RUNNER_TEMP/bench/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # The working behind every score, readable from the log: the engine's report, the judge's reading of it and what
+      # the server measured. Pictures and traces are in the files kept below.
+      - name: Print each case's working
+        if: always()
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/bench" 2>/dev/null || { echo "The sweep wrote nothing."; exit 0; }
+          find . -name case.json | sort | while read -r file; do
+            echo "::group::$file"
+            node -e '
+              const result = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              const { run, judged, measured, score } = result;
+              console.log(JSON.stringify({ run: { ...run, report: undefined }, measured, score, judged }, null, 1));
+              console.log("----- report -----");
+              console.log(String(run.report).slice(0, 20000));
+            ' "$file"
+            echo "::endgroup::"
+          done
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: benchmark-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/bench
+            !${{ runner.temp }}/bench/**/trace.zip
+            !${{ runner.temp }}/bench/**/*.zip
+          retention-days: 30
+          if-no-files-found: warn
