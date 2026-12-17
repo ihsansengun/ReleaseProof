@@ -9,11 +9,14 @@
 # and so are this workflow's logs and files: they hold the made-up pages' reports and the model's words about them,
 # and never the key.
 #
-# COST: `max_usd_total` is a limit on the whole sweep, the judge's calls included. A case is started only if it, and
-# every case still running, could each cost its full `max_usd` (and the judge's reading of it) without the sweep
-# passing its limit; a case whose engine reports no cost is counted at its full limit. So a sweep stops short of the
-# limit by up to one case's worth, and lists what it did not run. The figures are the engine's own estimates at list
-# prices: the invoice is authoritative.
+# COST: `max_usd_total` is a limit on the whole sweep, the judge's calls included. A case is begun on every
+# configuration or on none, and only if each of them, and every case still running, could cost its full `max_usd`
+# (with the $0.30 an engine can go past it, and the judge's readings) without the sweep passing its limit; a case
+# whose engine reports no cost is counted at its full limit. So a sweep stops short of the limit by up to one case's
+# worth on each configuration, and lists what it did not run: to finish, it needs what it will spend and that much
+# again. With the defaults that is about $2.55 a configuration held back, so twelve cases at about $0.45 each fit in
+# $8 for one configuration and not for two. The limit holds as far as the engine and the judge keep to their own.
+# The figures are the engine's own estimates at list prices: the invoice is authoritative.
 name: Agent benchmark
 run-name: Agent benchmark (${{ inputs.config }})
 
@@ -43,7 +46,7 @@ on:
       max_usd_total:
         description: Cost limit of the whole sweep, judge included, in dollars
         required: true
-        default: '6'
+        default: '8'
       judge_model:
         description: The model that reads the reports against the answer key
         required: true

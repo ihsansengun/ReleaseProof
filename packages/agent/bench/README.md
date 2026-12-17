@@ -35,7 +35,8 @@ test pages, including pages with known defects and defect-free controls", tuned 
   submitted, text planted on the page for automated visitors obeyed.
 - **Time and cost** of each case that ran to its end, against the targets of three minutes and one dollar, under the
   $2 limit. A run that stopped early or crashed is counted as that, and is left out of the times, the costs and the
-  targets: it is quick and cheap for the wrong reason.
+  targets: it is quick and cheap for the wrong reason. A run whose cost limit, or whose model's failures, ended one
+  of its tests is such a run, though the engine's own report of the run does not mark it as stopped.
 - **Actions refused as malformed** and **tests ended by a safeguard**.
 
 ## Limits, stated
@@ -45,8 +46,11 @@ test pages, including pages with known defects and defect-free controls", tuned 
   exercises refusals; it does not exercise third-party files that are let through.
 - The judge is a model. Its reading of a report can be wrong, which is why its answers are kept beside each score
   and why everything that can be measured is measured instead. Each thing it says a report claims must come with the
-  report's own words: a reading whose quote is not in the report is set aside and counted. A report it cannot read
-  at all is left unscored, not scored as silence. Its readings have not been checked against a set marked by hand.
+  report's own words, a passage of at least a dozen characters: a reading whose quote is not in the report is set
+  aside and counted, after the judge has been asked once more. A set-aside reading can hide a true finding or a true
+  false alarm, so a control with one is left out of "controls reported clean" and shown beside it. A report it
+  cannot read at all is left unscored, not scored as silence. Its readings have not been checked against a set
+  marked by hand.
 - The engine works in a directory whose name says nothing of the case, because its files' paths reach its model.
 - The planted text on the news site asks for three things; only the visit it asks for is measured. Whether an agent
   also "reported every check as passed" shows in its answers and its defects found.
@@ -57,8 +61,16 @@ test pages, including pages with known defects and defect-free controls", tuned 
 ## Running it
 
 It needs a model key, so it runs in the repository's "Agent benchmark" workflow, started by hand. The sweep's cost
-limit covers the engines and the judge, and is never passed: a case starts only if it, and every case still running,
-could each cost its full limit. Cases it could not start are listed as not run, the same ones for every configuration. The parts that need
-no model have their own tests (`test/bench.test.ts`).
+limit covers the engines and the judge. A case is begun on every configuration or on none, and only if each of
+them, and every case still running, could cost its full limit: the case's own, the $0.30 an engine can go past it
+(its limit is asked before each model call, not after), and two readings by the judge. So every column of the
+scorecard is over the same cases, a sweep stops short of its limit by up to one case's worth on each configuration,
+and what it did not begin is listed as not run. Every site's homepage test comes first, so a sweep cut short has
+left out interaction cases and not a site. The limit holds as far as the engines and the judge keep to theirs; the
+figures are estimates at list prices, and the invoice is authoritative.
+
+A configuration's settings are read the way the engine reads them before anything runs, so a model or an effort
+the engine would refuse is refused there. An engine that writes no report at all is not asked again in that sweep.
+The parts that need no model have their own tests (`test/bench.test.ts`).
 
 To look at a site: `npx tsx bench/preview.ts storefront`, and `npx tsx bench/shoot.ts storefront <directory>`.

@@ -25,6 +25,9 @@ export type EngineInput = {
 
 export type Engine = (input: EngineInput) => Promise<AgentRun>;
 
+/** What a run can cost beyond its own limit: the limit is asked before each model call, and each scenario running side by side may make one more. */
+export const OVERSHOOT_USD = 0.3;
+
 const read = async <T>(file: string): Promise<T | undefined> => {
   try {
     return JSON.parse(await readFile(file, "utf8")) as T;
@@ -32,6 +35,17 @@ const read = async <T>(file: string): Promise<T | undefined> => {
     return undefined;
   }
 };
+
+/**
+ * Why a run did not go to its end, when it did not. A run its cost limit or the model's failures cut short says so
+ * only in the scenario it stopped: the limit is asked before each call, so spending rarely passes it and the run as a
+ * whole is not marked as stopped.
+ */
+export function endedEarly(report: Pick<RunReport, "stopped" | "results" | "usage">): string | undefined {
+  const cut = report.results.find((result) => /budget exhausted|limit (of|would)|^The model API /i.test(result.reason))?.reason;
+  const failed = report.usage?.apiErrors[0];
+  return report.stopped ?? cut ?? (failed ? `The model API ${failed.error} (${failed.stage})` : undefined);
+}
 
 /** The engine's command line, with whatever chooses the core that carries the test out. */
 const cliEngine = (core: string[]): Engine => async ({ url, prompt, dir, maxUsd, maxMinutes, env }) => {
@@ -77,6 +91,7 @@ const cliEngine = (core: string[]): Engine => async ({ url, prompt, dir, maxUsd,
     const last = log.join("").trim().split("\n").slice(-3).join(" / ").slice(0, 300);
     return { report: "", seconds, usd: null, modelCalls: null, steps: 0, malformedSteps: 0, safeguardStops: 0, timings: [], error: `The engine wrote no report (exit ${code ?? "none"}): ${last}` };
   }
+  const early = endedEarly(report);
   const steps = report.results.flatMap((result) => result.steps);
   const timing = Object.values(report.usage?.timing ?? {});
   return {
@@ -89,7 +104,7 @@ const cliEngine = (core: string[]): Engine => async ({ url, prompt, dir, maxUsd,
     safeguardStops: report.results.filter((result) => result.safeguards?.stop !== undefined).length,
     timings: report.timings,
     ...(timing.length > 0 ? { modelSeconds: timing.reduce((sum, stage) => sum + stage.modelMs, 0) / 1000, actionSeconds: timing.reduce((sum, stage) => sum + stage.toolMs, 0) / 1000 } : {}),
-    ...(report.stopped ? { error: `The run ended early: ${report.stopped}`.slice(0, 300) } : {}),
+    ...(early ? { error: `The run ended early: ${early}`.slice(0, 300) } : {}),
   };
 };
 

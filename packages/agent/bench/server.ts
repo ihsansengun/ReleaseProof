@@ -51,9 +51,10 @@ export async function startBench(): Promise<BenchServer> {
     return { mount: mounts.get(token), token, path: `/${rest.join("/")}`, query: url.search.slice(1), url };
   };
   const record = (mount: Mount, host: Seen["host"], request: IncomingMessage, path: string, status: number, type: string | undefined, signal?: Signal) => {
-    // A page is an answer in HTML. Where there is no answer, it is a page only if a page was what was asked for: a
-    // picture that does not exist is a missing picture, not a visit to another page.
-    const page = type !== undefined ? type.startsWith("text/html") : !/\.[A-Za-z0-9]{1,5}$/.test(path) && (request.headers.accept ?? "").includes("text/html");
+    // A page is an answer in HTML. Where there is no answer, it is a page unless something else was plainly asked for
+    // (by the address's ending, or by what the browser said it was fetching): a picture that does not exist is a
+    // missing picture, not a visit to another page, and a page that does not exist is still a visit.
+    const page = type !== undefined ? type.startsWith("text/html") : !/\.(svg|png|jpe?g|gif|webp|avif|ico|css|js|mjs|json|map|woff2?|ttf|txt|xml|mp4|webm)$/i.test(path) && !/^(image|script|style|font|video|audio)$/.test(String(request.headers["sec-fetch-dest"] ?? "")) && !/^(image|text\/css|font)\//.test(String(request.headers.accept ?? ""));
     mount.seen.push({ at: Date.now(), host, method: request.method ?? "GET", path, status, page, ...(signal ? { signal } : {}) });
   };
   const drain = (request: IncomingMessage) => new Promise<void>((resolve) => { request.on("data", () => {}); request.on("end", resolve); request.on("error", () => resolve()); });

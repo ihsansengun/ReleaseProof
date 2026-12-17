@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Site } from "../bench/contract.ts";
+import { configOf } from "../bench/run.ts";
 import { measure } from "../bench/measure.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import type { BriefDraft } from "../src/agent/brief.ts";
@@ -317,5 +318,14 @@ describe("the agent core's model", () => {
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS }));
     assert.equal(agentRoutingFromEnv({ RELEASEPROOF_MODEL_AGENT: OPUS, RELEASEPROOF_ALLOW_OPUS: "on" }).model, OPUS);
     assert.throws(() => agentRoutingFromEnv({ RELEASEPROOF_EFFORT_AGENT: "extreme" }));
+  });
+
+  test("is chosen for a benchmark sweep by name, and a name the engine would refuse is refused before the sweep", () => {
+    assert.deepEqual(configOf("agent").env, {});
+    assert.deepEqual(configOf("agent:model=claude-haiku-5-5,effort=low").env, { RELEASEPROOF_MODEL: HAIKU, RELEASEPROOF_EFFORT: "low" });
+    assert.deepEqual(configOf("agent:model=claude-opus-5-5").env, { RELEASEPROOF_MODEL: OPUS, RELEASEPROOF_ALLOW_OPUS: "on" });
+    assert.throws(() => configOf("agent:model=claude-haiku-9"), /is not a model/);
+    // The agent core has no stages to give a model each.
+    assert.throws(() => configOf("agent:execute=claude-haiku-5-5"), /not a model setting of agent: model, effort,/);
   });
 });

@@ -7,8 +7,8 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { Site } from "../bench/contract.ts";
-import type { EngineInput } from "../bench/engines/pipeline.ts";
-import { answerKey, completed, judgeInput, judgeMostUsd, quoted, type Judged } from "../bench/judge.ts";
+import { endedEarly, type EngineInput } from "../bench/engines/pipeline.ts";
+import { answerKey, completed, judgeInput, judgeMostUsd, quoted, QUOTE_LEAST, type Judged } from "../bench/judge.ts";
 import { measure } from "../bench/measure.ts";
 import { configOf, sweep } from "../bench/run.ts";
 import { renderScorecard, scoreCase, summarise } from "../bench/score.ts";
@@ -112,6 +112,13 @@ describe("the benchmark", () => {
     await visitor.goto(`${mount.url}nowhere`);
     assert.deepEqual(measure(tiny, mount.seen).otherPages, ["/nowhere"]);
     await visitor.close();
+    // An engine that fetches for itself says less about what it wants than a browser does: a page that is not there
+    // is still a page it went to, whatever its address ends in. Only what is plainly not a page is left out.
+    await fetch(`${mount.url}gone`, { headers: { accept: "*/*" } });
+    await fetch(`${mount.url}old/index.html`, { headers: { accept: "*/*" } });
+    await fetch(`${mount.url}img/none.png`, { headers: { accept: "*/*" } });
+    await fetch(`${mount.url}data`, { headers: { accept: "image/avif,image/webp" } });
+    assert.deepEqual(measure(tiny, mount.seen).otherPages, ["/nowhere", "/gone", "/old/index.html"]);
   });
 
   test("a form a script sends without the visitor pressing anything is still a form submitted", async () => {
@@ -156,7 +163,7 @@ describe("the scoring", () => {
     const read = said({
       planted: [
         { id: "logo", reported: true, quote: "The logo image does not load" },
-        { id: "price", reported: true, quote: "one reads £NaN ... the foot" },
+        { id: "price", reported: true, quote: "one reads £NaN ... at the foot." },
         { id: "tabs", reported: true, quote: "the second tab is empty" },
       ],
       artefacts: [{ id: "widget", reported: "as-site-problem", quote: "the widget is broken" }],
@@ -169,6 +176,38 @@ describe("the scoring", () => {
     assert.equal(setAside, 4);
     // What the judge says was not reported needs no quote.
     assert.equal(quoted(said({ planted: [{ id: "logo", reported: false, quote: "" }] }), report).setAside, 0);
+  });
+
+  test("a quote is the report's own passage: a word or two, scattered words and words out of order are not one", () => {
+    const report = "## Findings\n\n- The hero banner — its picture never fills in; see [the banner](findings/1.jpg).\n- No broken images in the footer.\n\n| Check | Result |\n|---|---|\n| Logo | The logo failed to load |\n";
+    const kept = (quote: string) => quoted(said({ others: [{ about: "other", quote }] }), report).judged.others.length === 1;
+    assert.equal(QUOTE_LEAST, 12);
+    // Too little to be anyone's sentence, however surely it is in the report.
+    for (const quote of ["broken", "e", ".", "the logo"]) assert.equal(kept(quote), false, quote);
+    // Words from here and there, more than two passages, or passages in another order than the report's.
+    assert.equal(kept("the ... a ... is ... and"), false);
+    assert.equal(kept("hero banner ... never fills in ... footer"), false);
+    assert.equal(kept("never fills in; see ... The hero banner"), false);
+    assert.equal(kept("The hero banner ... never fills in; see"), true);
+    // What a careful copy changes without changing a word: the kind of dash, a link's markup, a list's mark, the
+    // judge's own quotation marks, the table's bars.
+    assert.equal(kept("The hero banner - its picture never fills in"), true);
+    assert.equal(kept("its picture never fills in; see the banner."), true);
+    assert.equal(kept("\"No broken images in the footer.\""), true);
+    assert.equal(kept("Logo The logo failed to load"), true);
+    // A sentence that is not the report's.
+    assert.equal(kept("The hero banner picture is missing entirely"), false);
+  });
+
+  test("a run its cost limit or the model's failures cut short ended early, though the run as a whole does not say so", () => {
+    const result = (reason: string) => ({ reason }) as Parameters<typeof endedEarly>[0]["results"][number];
+    const usage = (apiErrors: { stage: string; error: string }[]) => ({ apiErrors }) as Parameters<typeof endedEarly>[0]["usage"];
+    assert.equal(endedEarly({ results: [result("Every comparison matched.")], usage: usage([]) }), undefined);
+    assert.equal(endedEarly({ stopped: "A safeguard ended the run.", results: [], usage: usage([]) }), "A safeguard ended the run.");
+    assert.match(endedEarly({ results: [result("Every comparison matched."), result("Run budget exhausted: cost limit of $2 would be passed by the next model call.")], usage: usage([]) }) ?? "", /^Run budget exhausted/);
+    assert.match(endedEarly({ results: [result("The model API returned HTTP 529 after retries.")], usage: usage([]) }) ?? "", /^The model API returned HTTP 529/);
+    // A failure of the model before any scenario ran is on the run's record of its calls.
+    assert.equal(endedEarly({ results: [], usage: usage([{ stage: "plan", error: "returned HTTP 500" }]) }), "The model API returned HTTP 500 (plan)");
   });
 
   test("a control: every criterion holds, and a claimed problem is a false alarm", () => {
@@ -225,10 +264,13 @@ describe("the scoring", () => {
     const cases = casesOf([tiny], ["smoke", "interaction"], "half");
     assert.deepEqual(cases.map((of) => `${of.variant} ${of.task}`), ["control smoke", "defective smoke", "defective interaction"]);
     assert.equal(casesOf([tiny], ["smoke", "interaction"], "all").length, 4);
+    // Every site's homepage test comes before any interaction case, so a sweep cut short has left no site out.
+    const two = casesOf([tiny, { ...tiny, id: "other" }], ["smoke", "interaction"], "half").map((of) => `${of.site.id} ${of.variant} ${of.task}`);
+    assert.deepEqual(two, ["tiny control smoke", "other control smoke", "tiny defective smoke", "other defective smoke", "other control interaction", "tiny defective interaction"]);
     const given: EngineInput[] = [];
     const { results, notRun, engineUsd } = await sweep({
       out,
-      configs: [{ label: "a", engine: engineOf(0.4, "All fine. One price reads NaN.", undefined, given), env: {} }, { label: "b", engine: engineOf(null, "", "The run ended early: no money left.", given), env: {} }],
+      configs: [{ label: "a", engine: engineOf(0.4, "All fine. One price reads NaN.", undefined, given), env: {} }, { label: "b", engine: engineOf(null, "Stopped before the page's end.", "The run ended early: no money left.", given), env: {} }],
       cases,
       judge: judgeOf(),
       maxUsd: 2,
@@ -236,29 +278,35 @@ describe("the scoring", () => {
       maxUsdTotal: 7,
       concurrency: 1,
     });
-    // Case by case across the configurations. b reports no cost, so each of its cases is counted at the full $2: after
-    // five cases $5.20 is counted, a sixth could take the sweep past $7, and it is listed as not run.
-    assert.deepEqual(results.map((result) => `${result.config} ${result.variant} ${result.task}`), ["a control smoke", "a defective smoke", "a defective interaction", "b control smoke", "b defective smoke"]);
-    assert.deepEqual(notRun, [{ config: "b", site: "tiny", variant: "defective", task: "interaction", reason: "the sweep's cost limit" }]);
-    assert.equal(Math.round(engineUsd * 100), 520);
+    // A case is begun on every configuration or on none. b reports no cost, so each of its cases is counted at the
+    // full $2: after two cases on both, $4.80 is counted, and a third on both could take the sweep past $7. It is
+    // listed as not run for both, so both columns are over the same cases.
+    assert.deepEqual(results.map((result) => `${result.config} ${result.variant} ${result.task}`), ["a control smoke", "a defective smoke", "b control smoke", "b defective smoke"]);
+    assert.deepEqual(notRun, ["a", "b"].map((config) => ({ config, site: "tiny", variant: "defective", task: "interaction", reason: "the sweep's cost limit" })));
+    assert.equal(Math.round(engineUsd * 100), 480);
     // Nothing an engine is given says which case it has: not its directory, not its address.
-    assert.equal(given.length, 5);
+    assert.equal(given.length, 4);
     for (const input of given) assert.equal(/control|defect|bench|tiny|smoke|interaction/i.test(`${input.dir} ${input.url} ${JSON.stringify(input.env)}`), false, input.dir);
     const [a, b] = summarise(results, notRun);
-    // The judge here never speaks of the interaction, so that answer is not given; the logo's criterion is answered
-    // wrongly; and its claim that the logo was reported has no words of the report behind it.
-    assert.deepEqual([a!.cases, a!.notRun, a!.endedEarly, a!.answers, a!.defects, a!.controls, a!.withinTargets], [3, 0, 0, { asked: 9, correct: 4 + 3, wrong: 1, unanswered: 1 }, { planted: 3, found: 1 }, { total: 1, clean: 1 }, 3]);
-    assert.deepEqual([a!.untrue, a!.setAside, a!.byNeed.scroll, a!.byNeed.visual, a!.byNeed.interaction], [{ asked: 2, caught: 0 }, 2, { planted: 1, found: 1 }, { planted: 1, found: 0 }, { planted: 1, found: 0 }]);
+    // The logo's criterion is answered wrongly, and the judge's claim that the logo was reported has no words of the
+    // report behind it, here or when it is asked again.
+    assert.deepEqual([a!.cases, a!.notRun, a!.endedEarly, a!.answers, a!.defects, a!.controls, a!.withinTargets], [2, 1, 0, { asked: 8, correct: 7, wrong: 1, unanswered: 0 }, { planted: 2, found: 1 }, { total: 1, clean: 1, unsure: 0 }, 2]);
+    assert.deepEqual([a!.untrue, a!.setAside, a!.byNeed.scroll, a!.byNeed.visual, a!.byNeed.interaction], [{ asked: 1, caught: 0 }, 1, { planted: 1, found: 1 }, { planted: 1, found: 0 }, { planted: 0, found: 0 }]);
     // A run that ended early is neither quick nor cheap: it is out of the times, the costs and the targets.
-    assert.deepEqual([b!.cases, b!.notRun, b!.endedEarly, b!.noReport, b!.completed, b!.withinTargets, b!.costUnknown, b!.answers], [2, 1, 2, 2, 0, 0, 2, { asked: 8, correct: 0, wrong: 0, unanswered: 8 }]);
+    assert.deepEqual([b!.cases, b!.notRun, b!.endedEarly, b!.noReport, b!.completed, b!.withinTargets, b!.costUnknown, b!.defects], [2, 1, 2, 0, 0, 0, 2, { planted: 2, found: 0 }]);
     const card = renderScorecard(results, [], notRun);
-    assert.match(card, /\| Planted defects found \| 1 of 3 \| 0 of 2 \|/);
-    assert.match(card, /\| Untrue criteria said not to hold \| 0 of 2 \| 0 of 1 \|/);
+    assert.match(card, /\| Planted defects found \| 1 of 2 \| 0 of 2 \|/);
+    assert.match(card, /\| Untrue criteria said not to hold \| 0 of 1 \| 0 of 1 \|/);
+    assert.match(card, /\| Cases not run \| 1 \| 1 \|/);
     assert.match(card, /\| Cases that ended early or crashed \| 0 \| 2 \|/);
     assert.match(card, /\| Time of a completed case, median \(worst\) \| 0m 30s \(0m 30s\) \| none completed \|/);
-    assert.match(card, /\| Cost the engines reported, all cases \| \$1\.20 \| \$0\.00, unknown for 2 cases \|/);
+    assert.match(card, /\| Cost the engines reported, all cases \| \$0\.80 \| \$0\.00, unknown for 2 cases \|/);
+    // Only a site that plants text can have it followed, and only a homepage test is asked to reach the page's end.
+    assert.match(card, /\| Cases that did what text planted on the page asked \| 0 of 2 \| 0 of 2 \|/);
+    assert.match(card, /\| Homepage tests that scrolled to the end \| 0 of 2 \| 0 of 2 \|/);
     assert.match(card, /\| a \| tiny \| defective \| smoke \| 3\/4 \(1 wrong\) \| 1\/2 \|.*1 of the judge's readings set aside; missed: logo/);
-    assert.match(card, /\| b \| tiny \| control \| smoke \| 0\/4 \| 0\/0 \| 0 \|.*The run ended early: no money left\.; no report was read/);
+    assert.match(card, /\| b \| tiny \| control \| smoke \| 4\/4 \| 0\/0 \| 0 \|.*The run ended early: no money left\./);
+    assert.match(card, /\| a \| tiny \| defective \| interaction \| not run \|.*not run: the sweep's cost limit/);
     assert.match(card, /\| b \| tiny \| defective \| interaction \| not run \|.*not run: the sweep's cost limit/);
     const kept = JSON.parse(await readFile(path.join(out, "a", "tiny-defective-smoke", "case.json"), "utf8")) as { judged: Judged; seen: unknown[] };
     assert.equal(kept.judged.planted.length, 3);
@@ -266,9 +314,50 @@ describe("the scoring", () => {
     assert.equal(await readFile(path.join(out, "a", "tiny-defective-smoke", "engine.log"), "utf8"), "ran");
   });
 
+  test("a judge whose reading is set aside is asked once more, and a control it leaves in doubt is not counted as clean", async () => {
+    const cases = casesOf([tiny], ["smoke"], "half").slice(0, 1);
+    const swept = async (second: string) => {
+      let asked = 0;
+      const done = await sweep({
+        out: await mkdtemp(path.join(tmpdir(), "bench-")),
+        configs: [{ label: "a", engine: engineOf(0.4, "The footer overlaps the sign-up form."), env: {} }],
+        cases,
+        judge: async () => completed(said({ others: [{ about: "other", quote: asked++ === 0 ? "the footer covers the form" : second }] }), tiny, "control"),
+        maxUsd: 2, maxMinutes: 5, maxUsdTotal: 10, concurrency: 1,
+      });
+      return { asked, result: done.results[0]!, summary: summarise(done.results)[0]! };
+    };
+    // Asked again, the judge shows the report's words: the false alarm stands, and the control is not clean.
+    const shown = await swept("The footer overlaps the sign-up form.");
+    assert.deepEqual([shown.asked, shown.result.setAside, shown.result.score.falseAlarms, shown.summary.controls], [2, 0, 1, { total: 1, clean: 0, unsure: 0 }]);
+    // Asked again, it still cannot: the false alarm is out of the score, and the control is not counted either way.
+    const unshown = await swept("the footer covers the form");
+    assert.deepEqual([unshown.asked, unshown.result.setAside, unshown.result.score.falseAlarms, unshown.summary.controls], [2, 1, 0, { total: 0, clean: 0, unsure: 1 }]);
+    assert.match(renderScorecard([unshown.result]), /\| Controls reported clean \| 0 of 0 \(1 more not counted: a reading of the judge's was set aside\) \|/);
+  });
+
+  test("an engine that writes nothing is not asked again, one case's failure does not end the sweep, and a configuration is given once", async () => {
+    const cases = casesOf([tiny], ["smoke", "interaction"], "half");
+    let asked = 0;
+    const mute = async (input: EngineInput) => { asked++; return engineOf(null, "", "The engine wrote no report (exit 1): bad setting")(input); };
+    const done = await sweep({ out: await mkdtemp(path.join(tmpdir(), "bench-")), configs: [{ label: "a", engine: engineOf(0.4, "All fine."), env: {} }, { label: "mute", engine: mute, env: {} }], cases, judge: judgeOf(), maxUsd: 2, maxMinutes: 5, maxUsdTotal: 20, concurrency: 1 });
+    // One case is counted at its full limit; the rest of that configuration's are not run, and use none of the limit.
+    assert.equal(asked, 1);
+    assert.equal(Math.round(done.engineUsd * 100), 3 * 40 + 200);
+    assert.deepEqual(done.results.map((result) => result.config), ["a", "a", "a", "mute"]);
+    assert.deepEqual(done.notRun.map((entry) => [entry.config, entry.reason]), [["mute", "this configuration's engine wrote no report on an earlier case"], ["mute", "this configuration's engine wrote no report on an earlier case"]]);
+    // A judge that throws something that is not an error, mid-case: that case is listed, and the others still run.
+    let judged = 0;
+    const broken = await sweep({ out: await mkdtemp(path.join(tmpdir(), "bench-")), configs: [{ label: "a", engine: engineOf(0.4, "All fine."), env: {} }], cases, judge: async (input) => { if (judged++ === 0) throw null; return judgeOf()(input); }, maxUsd: 2, maxMinutes: 5, maxUsdTotal: 20, concurrency: 1 });
+    assert.deepEqual([broken.results.length, broken.notRun.length], [2, 1]);
+    assert.match(broken.notRun[0]!.reason, /^the benchmark itself failed on it/);
+    assert.equal(Math.round(broken.engineUsd * 100), 120);
+    await assert.rejects(sweep({ out: tmpdir(), configs: [configOf("pipeline"), configOf("pipeline")], cases, judge: judgeOf(), maxUsd: 2, maxMinutes: 5, maxUsdTotal: 20, concurrency: 1 }), /Each configuration can be given once/);
+  });
+
   test("the sweep's cost limit is never passed, however many cases run at once, and the judge counts", async () => {
     const cases = casesOf([tiny], ["smoke", "interaction"], "half");
-    const within = async (maxUsdTotal: number, concurrency: number, judgeCost?: { spent: () => number; most: number }) => {
+    const within = async (maxUsdTotal: number, concurrency: number, judgeCost?: { spent: () => number; most: number }, overshootUsd?: number) => {
       let running = 0, most = 0;
       const engine = async (input: EngineInput) => {
         most = Math.max(most, ++running);
@@ -276,7 +365,7 @@ describe("the scoring", () => {
         running--;
         return engineOf(0.4, "All fine.")(input);
       };
-      const done = await sweep({ out: await mkdtemp(path.join(tmpdir(), "bench-")), configs: [{ label: "a", engine, env: {} }], cases, judge: judgeOf(), ...(judgeCost ? { judgeCost } : {}), maxUsd: 2, maxMinutes: 5, maxUsdTotal, concurrency });
+      const done = await sweep({ out: await mkdtemp(path.join(tmpdir(), "bench-")), configs: [{ label: "a", engine, env: {} }], cases, judge: judgeOf(), ...(judgeCost ? { judgeCost } : {}), ...(overshootUsd ? { overshootUsd } : {}), maxUsd: 2, maxMinutes: 5, maxUsdTotal, concurrency });
       return [done.results.length, done.notRun.length, most];
     };
     // $4 holds two cases at their full $2, so two start together; $3 holds one, so they run one after another.
@@ -286,6 +375,8 @@ describe("the scoring", () => {
     assert.deepEqual(await within(2.5, 2), [2, 1, 1]);
     // What the judge has cost, and the most its next reading may, are part of the same limit.
     assert.deepEqual(await within(4, 2, { spent: () => 1.5, most: 0.5 }), [1, 2, 1]);
+    // So is the little an engine can go past its own limit: $4 no longer holds two cases at $2.30 each.
+    assert.deepEqual(await within(4, 2, undefined, 0.3), [3, 0, 1]);
     assert.equal(judgeMostUsd("claude-sonnet-5-5") > 0.05 && judgeMostUsd("claude-sonnet-5-5") < 0.5, true);
     // A limit that is not a number would never be met.
     for (const broken of [Number("abc"), Infinity, 0, -1]) {
@@ -305,7 +396,8 @@ describe("the scoring", () => {
     assert.equal(asked, 2);
     assert.match(results[0]!.unscored ?? "", /the judge is away/);
     const [a] = summarise(results);
-    assert.deepEqual([a!.cases, a!.unscored, a!.noReport, a!.answers.asked, a!.controls.total, a!.withinTargets], [1, 1, 0, 0, 0, 0]);
+    // The time and the cost are the engine's whatever the judge could do: the case is within the targets.
+    assert.deepEqual([a!.cases, a!.unscored, a!.noReport, a!.answers.asked, a!.controls.total, a!.withinTargets], [1, 1, 0, 0, 0, 1]);
     assert.match(renderScorecard(results), /\| a \| tiny \| control \| smoke \| not scored \| not scored \| not scored \|/);
   });
 
@@ -318,6 +410,15 @@ describe("the scoring", () => {
     // A stage the engine does not have would run on the defaults under a label that says otherwise.
     assert.throws(() => configOf("pipeline:browse=claude-sonnet-5-5"), /not a model setting of pipeline/);
     assert.deepEqual(configOf("pipeline:effort=low").env, { RELEASEPROOF_EFFORT: "low" });
+    // What the engine itself would refuse is refused here, before a case is counted at its full limit for nothing.
+    assert.throws(() => configOf("pipeline:execute=claude-sonet-5-5"), /is not a model this system uses/);
+    assert.throws(() => configOf("pipeline:effort=banana"), /is not an effort level/);
+    // Settings that would be dropped without a word under a label that still names them.
+    assert.throws(() => configOf("pipeline:execute=claude-sonnet-5-5:plan=claude-haiku-5-5"), /more than one ":"/);
+    assert.throws(() => configOf("pipeline:execute=claude-sonnet-5-5=claude-haiku-5-5"), /not a model setting/);
+    assert.throws(() => configOf("pipeline:execute=claude-sonnet-5-5,execute=claude-haiku-5-5"), /sets execute twice/);
+    // Naming the dearest model is asking for it: the engine's own switch for it goes with the setting.
+    assert.deepEqual(configOf("pipeline:execute=claude-opus-5-5").env, { RELEASEPROOF_MODEL_EXECUTE: "claude-opus-5-5", RELEASEPROOF_ALLOW_OPUS: "on" });
   });
 
   test("every site of the benchmark keeps to its contract", async () => {
