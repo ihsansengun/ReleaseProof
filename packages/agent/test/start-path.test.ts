@@ -20,6 +20,8 @@ import { runPipeline } from "../src/pipeline.ts";
 import { renderRunReport } from "../src/report/run.ts";
 import { Manifest, START_PATH_REFUSED, startAddress, type PullRequest, type Scenario, type Ticket } from "../src/schema.ts";
 import { Authority } from "../src/sources.ts";
+import { HIDDEN_PATH } from "../src/execute/safeguards.ts";
+import { targetAccessOf } from "../src/target-access.ts";
 
 const BASE = "https://app.example.test";
 
@@ -141,8 +143,8 @@ test("the report records where the run started, by its path alone", async () => 
     commits: [pullRequest.headSha],
     comments: [],
   };
-  const run = (manifest: Manifest, out: string) =>
-    runPipeline({ ticket, pullRequest, manifest, manifestFile, authority, driver: noModel, budget: new Budget({ maxUsd: 1, maxTokens: 1_000_000, maxMinutes: 10 }, DEFAULT_PRICES), outDir: path.join(dir, out), maxScenarios: 5, concurrency: 1, allowShaMismatch: true });
+  const run = (manifest: Manifest, out: string, app?: Parameters<typeof runPipeline>[0]["app"]) =>
+    runPipeline({ ticket, pullRequest, manifest, manifestFile, authority, driver: noModel, budget: new Budget({ maxUsd: 1, maxTokens: 1_000_000, maxMinutes: 10 }, DEFAULT_PRICES), outDir: path.join(dir, out), maxScenarios: 5, concurrency: 1, allowShaMismatch: true, ...(app ? { app } : {}) });
   try {
     const report = await run(Manifest.parse({ baseUrl: app.baseUrl, startPath: "/guides/start?token=abc" }), "given");
     assert.equal(report.environment.startPath, "/guides/start");
@@ -150,6 +152,15 @@ test("the report records where the run started, by its path alone", async () => 
     assert.match(renderRunReport(report), /- Environment: http:\/\/127\.0\.0\.1:\d+, started at \/guides\/start, commit/);
     const without = await run(Manifest.parse({ baseUrl: app.baseUrl }), "none");
     assert.equal("startPath" in without.environment, false);
+    // Decoded, as any page's path is recorded, and with the run's withheld values taken out in whatever encoding they
+    // were written; one that cannot be decoded is not shown.
+    const secret = "Kp7+wq/Zr3=Tn9xVb4";
+    const access = { access: targetAccessOf({ origin: app.baseUrl, headers: { "x-vercel-protection-bypass": secret, "x-vercel-set-bypass-cookie": "true" } }, app.baseUrl) };
+    const encoded = await run(Manifest.parse({ baseUrl: app.baseUrl, startPath: `/guides/${encodeURIComponent(secret)}/caf%C3%A9` }), "encoded", access);
+    assert.equal(encoded.environment.startPath, "/guides/{{secret:access.x-vercel-protection-bypass}}/café");
+    assert.doesNotMatch(JSON.stringify(encoded), /Kp7|Zr3|xVb4/);
+    const unreadable = await run(Manifest.parse({ baseUrl: app.baseUrl, startPath: "/guides/%E0%A4%A" }), "unreadable");
+    assert.equal(unreadable.environment.startPath, HIDDEN_PATH);
     const refused = await run({ ...Manifest.parse({ baseUrl: app.baseUrl }), startPath: "https://evil.com/" }, "refused");
     assert.equal(refused.stopped, "Stopped before execution: The start path does not lead to a page on the application's own origin.");
   } finally {

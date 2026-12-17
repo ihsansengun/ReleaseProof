@@ -11,13 +11,13 @@ import { approvedTextOf, forgetShownInRun, manifestPolicy, runScenario, type App
 import { computeVerdict, erroredVerdict } from "./execute/verdict.ts";
 import { contradicted, restsOnSingleObservations, sameTarget, standings } from "./report/standing.ts";
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
-import { safeguardDecided, Safeguards, stoppedRun } from "./execute/safeguards.ts";
+import { HIDDEN_PATH, safeguardDecided, Safeguards, stoppedRun } from "./execute/safeguards.ts";
 import { fingerprint } from "./sources.ts";
 import { plan as makePlan, setAsideUnreferenced } from "./plan.ts";
 import { livePath, type LiveAttempt, type LiveLog } from "./live.ts";
 import { renderRunReport } from "./report/run.ts";
 import type { Assertion, Manifest, PullRequest, RunReport, Scenario, ScenarioResult, Ticket } from "./schema.ts";
-import { scrubStrings, withheldScrubber } from "./secrets.ts";
+import { scrubStrings, SecretVault, withheldScrubber } from "./secrets.ts";
 import { accessSecrets } from "./target-access.ts";
 
 export type PipelineOptions = {
@@ -289,6 +289,26 @@ function withheldOf(app: AppAccess | undefined): <T>(value: T) => T {
   return (value) => scrubStrings(value, scrub);
 }
 
+/**
+ * The start path as the run records it: its path alone, decoded, with the run's withheld values taken out, as the
+ * record of any page's path is made (`SessionGuard.pathOf`), so that a value written into it in any of its encodings
+ * is not echoed. One that cannot be decoded is not shown (`HIDDEN_PATH`).
+ */
+function startShown(startPath: string, app: AppAccess | undefined): string | undefined {
+  const path = livePath(startPath);
+  if (path === undefined) return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return HIDDEN_PATH;
+  }
+  const vault = new SecretVault();
+  for (const [name, value] of accessSecrets(app?.access)) vault.withhold(`access.${name}`, value);
+  const shown = vault.scrub(decoded);
+  return shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
+}
+
 async function writeRun(outDir: string, written: RunReport, withheld: <T>(value: T) => T): Promise<RunReport> {
   // Every file below is made from this report, scrubbed once here of what the run withholds.
   const report = withheld(written);
@@ -342,7 +362,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     environment: {
       baseUrl: manifest.baseUrl,
       // Its path alone, as the run records any path: a query can carry what the address was given with.
-      ...(manifest.startPath === undefined ? {} : { startPath: livePath(manifest.startPath) }),
+      ...(manifest.startPath === undefined ? {} : { startPath: startShown(manifest.startPath, options.app) }),
       commitEstablished: manifest.version ? undefined : options.app?.commitEstablished,
       instances: options.app?.instance ? "per-scenario" : "shared",
     },
