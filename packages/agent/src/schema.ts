@@ -878,7 +878,8 @@ export type Analysis = Omit<AnalysisDraft, "requirements" | "supersessions" | "c
   /** Computed by code. A run with any entry here cannot be reported as ready. */
   conflicts?: Conflict[];
   /**
-   * Open questions the analysis raised that no planned scenario depends on (`setAsideUnreferenced`), moved out of
+   * Open questions the analysis raised that no planned scenario depends on, that need no answer of the requirement
+   * owner's and that are about no requirement the analysis holds (`setAsideUnreferenced`), moved out of
    * `ambiguities` after planning. Their answers would change no expected value or verdict of the run, so they are not
    * put to the requirement owner as needing an answer. Same shape as an entry of `ambiguities`. Absent when there were
    * none, and in runs made before questions were set aside.

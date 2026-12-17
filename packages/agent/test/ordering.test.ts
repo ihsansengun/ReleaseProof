@@ -204,8 +204,21 @@ test("a requirement whose list order was not decided is not verified by other co
 });
 
 test("questions no planned scenario depends on are set aside and kept on record, not put to the requirement owner", () => {
-  const question = (id: string) => ({ id, question: `${id}?`, whyItMatters: "w", sourceIds: ["T1"], needsAnswer: true, assumption: "" }) as unknown as Analysis["ambiguities"][number];
-  const analysis = { featureSummary: "x", requirements: [], ambiguities: [question("Q1"), question("Q2"), question("Q3")], risks: [] } as unknown as Analysis;
+  const question = (id: string, over: Record<string, unknown> = {}) =>
+    ({ id, question: `${id}?`, why: "w", relatedRequirementIds: [], needsAnswer: false, assumption: "", ...over }) as unknown as Analysis["ambiguities"][number];
+  const analysis = {
+    featureSummary: "x",
+    requirements: [{ id: "R1" }],
+    ambiguities: [
+      question("Q1"),
+      question("Q2"),
+      question("Q3", { relatedRequirementIds: ["R9"] }),
+      // Never set aside: one that needs the owner's answer, and one about a requirement the analysis holds.
+      question("Q4", { needsAnswer: true }),
+      question("Q5", { relatedRequirementIds: ["R9", "R1"] }),
+    ],
+    risks: [],
+  } as unknown as Analysis;
   const plan = {
     scenarios: [
       { scenario: { id: "S1" }, status: "runnable", riskIds: [], ambiguityIds: ["Q1"], blockedReason: "" },
@@ -215,7 +228,7 @@ test("questions no planned scenario depends on are set aside and kept on record,
     clarifications: [],
   } as unknown as Plan;
   const { analysis: after, notes } = setAsideUnreferenced(analysis, plan);
-  assert.deepEqual(after.ambiguities.map((q) => q.id), ["Q1"]);
+  assert.deepEqual(after.ambiguities.map((q) => q.id), ["Q1", "Q4", "Q5"]);
   assert.deepEqual(after.setAsideQuestions?.map((q) => q.id), ["Q2", "Q3"]);
   assert.match(notes.join(""), /^Q2, Q3 were set aside: no planned scenario depends on them/);
   // Every question referenced: nothing changes, and nothing is noted.
