@@ -5,7 +5,7 @@ import { closeSession, openSession } from "./execute/run.ts";
 import type { Safeguards } from "./execute/safeguards.ts";
 import { livePath, type LiveLog } from "./live.ts";
 import { describePage, partOfAPage, settle, type Session } from "./execute/tools.ts";
-import type { AppMap, Manifest, Outcome, Scenario } from "./schema.ts";
+import { START_PATH_REFUSED, startAddress, type AppMap, type Manifest, type Outcome, type Scenario } from "./schema.ts";
 import { engineFetch, type TargetAccess } from "./target-access.ts";
 import { isNewAccount, NEW_ACCOUNT } from "./test-accounts.ts";
 
@@ -95,7 +95,10 @@ export async function listedPaths(
 async function crawl(session: Session, manifest: Manifest, view: View): Promise<void> {
   const origin = new URL(manifest.baseUrl).origin;
   const here = new URL(session.page.url());
-  const queue = [here.origin === origin ? here.pathname + here.search : "/", "/"];
+  // The address the run was given comes first (`Manifest.startPath`), then where signing in left the browser, then
+  // the application's root, as it did before a start path could be given.
+  const start = startAddress(manifest)!;
+  const queue = [...new Set([start.pathname + start.search, ...(here.origin === origin ? [here.pathname + here.search] : []), "/"])];
   const seen = new Set<string>();
   const skipped = new Set<string>();
   // Pages the application lists for crawlers come after what its own links lead to: a page no link reaches is still
@@ -254,6 +257,9 @@ async function discoverView(
  * the sign-in requests the manifest allows.
  */
 export async function discover(manifest: Manifest, driver: Driver, outDir: string, live?: LiveLog, safeguards?: Safeguards, access?: TargetAccess): Promise<AppMap> {
+  // A start path that leads anywhere but the application refuses the run before any browser is opened: nothing is
+  // loaded, and the run is never started at "/" in its place. The manifest's own check refuses it first.
+  if (startAddress(manifest) === undefined) throw new Error(`${START_PATH_REFUSED[0]!.toUpperCase()}${START_PATH_REFUSED.slice(1)}.`);
   const accounts = Object.entries(manifest.fixtures)
     .filter(([, fixture]) => fixture.account)
     .map(([type]) => ({ alias: type, type }))

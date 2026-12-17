@@ -14,7 +14,7 @@ import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
 import { safeguardDecided, Safeguards, stoppedRun } from "./execute/safeguards.ts";
 import { fingerprint } from "./sources.ts";
 import { plan as makePlan, setAsideUnreferenced } from "./plan.ts";
-import type { LiveAttempt, LiveLog } from "./live.ts";
+import { livePath, type LiveAttempt, type LiveLog } from "./live.ts";
 import { renderRunReport } from "./report/run.ts";
 import type { Assertion, Manifest, PullRequest, RunReport, Scenario, ScenarioResult, Ticket } from "./schema.ts";
 import { scrubStrings, withheldScrubber } from "./secrets.ts";
@@ -321,6 +321,8 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     },
     environment: {
       baseUrl: manifest.baseUrl,
+      // Its path alone, as the run records any path: a query can carry what the address was given with.
+      ...(manifest.startPath === undefined ? {} : { startPath: livePath(manifest.startPath) }),
       commitEstablished: manifest.version ? undefined : options.app?.commitEstablished,
       instances: options.app?.instance ? "per-scenario" : "shared",
     },

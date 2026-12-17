@@ -2164,9 +2164,12 @@ type Handlers = { [K in ToolName]: (s: Session, input: z.infer<(typeof schemas)[
 const handlers: Handlers = {
   async navigate(s, { path: p }) {
     if (!p.startsWith("/") || p.startsWith("//")) throw new FormError('path must start with a single "/".');
+    // Where it leads, as the browser resolves it: "/\host" is another website's address however it begins.
+    const address = new URL(p, s.baseUrl);
+    if (address.origin !== new URL(s.baseUrl).origin) throw new FormError("path must lead to a page of the application itself.");
     const state = suppliedOf(s);
     state.opened = { not: "the page could not be opened" };
-    const response = await s.page.goto(new URL(p, s.baseUrl).toString(), { waitUntil: "load" });
+    const response = await s.page.goto(address.toString(), { waitUntil: "load" });
     await settle(s.page);
     // Where the page ended up once it had settled, fragment included: a page may send itself on.
     // How the page now shown was reached: a page may go back in the browser's history by itself.

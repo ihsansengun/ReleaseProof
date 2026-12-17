@@ -45,6 +45,9 @@ export function briefing(
     "Objective:",
     scenario.intent,
     "",
+    ...(manifest.startPath
+      ? [`Where to start: navigate to ${JSON.stringify(manifest.startPath)} first, the address the run was given, unless the scenario says to start elsewhere.`, ""]
+      : []),
     ...(scenario.observations?.length
       ? ["Observations to record, each once, at its moment:", ...scenario.observations.map((o) => `- ${o.name} (${o.type === "text" ? "text" : o.unit}): ${o.what}. When: ${o.when}`), ""]
       : []),

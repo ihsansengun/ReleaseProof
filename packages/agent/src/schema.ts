@@ -141,6 +141,46 @@ function patternWithin(writes: Writes, pattern: string): boolean {
   });
 }
 
+/** The longest start path a manifest may give (`Manifest.startPath`). */
+export const START_PATH_LIMIT = 512;
+
+/**
+ * Whether a text is a start path (`Manifest.startPath`): a path, with a query or none, that stays on whatever origin it
+ * is read against. It begins with a single "/" (so no scheme, no host, and nothing a browser reads as another origin),
+ * holds no fragment, backslash, white space or control character, and reads back unchanged as a URL's path and query:
+ * no "." or ".." segment for the browser to resolve away, and nothing it would encode differently.
+ */
+export function isStartPath(text: string): boolean {
+  if (text.length === 0 || text.length > START_PATH_LIMIT) return false;
+  if (!text.startsWith("/") || text.startsWith("//")) return false;
+  if (/[#\\\s\u0000-\u001f\u007f]/.test(text)) return false;
+  try {
+    const url = new URL(text, "http://start.invalid");
+    return url.origin === "http://start.invalid" && url.pathname + url.search === text;
+  } catch {
+    return false;
+  }
+}
+
+/** Why a run is refused whose start path does not lead to a page on the application's own origin. Fixed words. */
+export const START_PATH_REFUSED = "the start path does not lead to a page on the application's own origin";
+
+/**
+ * The address a run starts at: the manifest's start path resolved against its base URL, as the browser resolves it, on
+ * the text as given (nothing is decoded first, so "%2F" stays part of a path), or "/" where it gives none. Undefined
+ * where the start path leads to any other origin than the base URL's: the run is then refused (`START_PATH_REFUSED`),
+ * and never started at "/" in its place.
+ */
+export function startAddress(manifest: { baseUrl: string; startPath?: string }): URL | undefined {
+  try {
+    const base = new URL(manifest.baseUrl);
+    const start = new URL(manifest.startPath ?? "/", base);
+    return start.origin === base.origin ? start : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const Manifest = z.strictObject({
   baseUrl: z.string().url(),
   /**
@@ -301,6 +341,18 @@ export const Manifest = z.strictObject({
    * URL-first run, and checks that the engine held the run to it.
    */
   scope: z.enum(["read_only", "functional"]).optional(),
+  /**
+   * Where on the application the run starts: a path, with a query if the address given has one, on the origin of
+   * `baseUrl` (`START_PATH`). Discovery opens it first and maps outward from it, and every scenario starts there
+   * unless what it tests says otherwise. The report records its path alone (`RunReport.environment.startPath`).
+   * Absent: the run starts at "/", exactly as it did before this setting existed. Like `scope`, the dashboard states
+   * it for a URL-first run whose address names a page.
+   */
+  startPath: z
+    .string()
+    .max(START_PATH_LIMIT)
+    .refine(isStartPath, 'a start path is a path on the application, such as "/guides/start?lang=en": it begins with one "/", and has no scheme, host, fragment, "." or ".." segment, backslash, space or control character')
+    .optional(),
   discovery: z
     .object({
       /** Extra link text or path fragments never to follow. */
@@ -313,6 +365,10 @@ export const Manifest = z.strictObject({
   // is sent by the engine itself, outside the browser's filter. So with a write policy other than "all", a fixture
   // or a sign-in request that writes must be one the policy allows, or the manifest says two things at once.
   .superRefine((manifest, issues) => {
+    // Whatever the start path's own form, where it leads is decided as the browser decides it, against the base URL.
+    if (manifest.startPath !== undefined && startAddress(manifest) === undefined) {
+      issues.addIssue({ code: "custom", path: ["startPath"], message: START_PATH_REFUSED });
+    }
     if (manifest.testAccounts === "sign-up" && manifest.writes !== "all") {
       issues.addIssue({ code: "custom", path: ["testAccounts"], message: 'creating test accounts through sign-up needs writes "all": a test environment' });
     }
@@ -921,6 +977,11 @@ export type RunReport = {
   pullRequest: { repo: string; number: number; headSha: string; title: string };
   environment: {
     baseUrl: string;
+    /**
+     * The manifest's start path (`Manifest.startPath`), where the run started: its path alone, never its query, as the
+     * run records any path. Absent when the manifest gives none and the run started at "/".
+     */
+    startPath?: string;
     deployedSha?: string;
     /** How the commit was established when the application cannot report it. */
     commitEstablished?: string;
