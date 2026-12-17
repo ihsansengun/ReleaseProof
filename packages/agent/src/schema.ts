@@ -506,9 +506,12 @@ export const SEQUENCE_KEPT = 100;
  *   unambiguous-numbers  the values themselves show which mark is the decimal one, not only the language the page declares;
  *   not-circular         the target that found the values names none of the values read;
  *   enough-values        at least three values (a reading of fewer is refused before this);
- *   not-all-equal        not every value the same (likewise refused before this).
+ *   not-all-equal        not every value the same (likewise refused before this);
+ *   break-not-at-an-end  the direction does not break only at the first or the last value, where an item of another
+ *                        kind may be set;
+ *   no-advertising-item  leaving out the items that carry a mark of advertising does not change the outcome.
  */
-export const SequenceSafeguard = z.enum(["every-item-read", "unambiguous-numbers", "not-circular", "enough-values", "not-all-equal"]);
+export const SequenceSafeguard = z.enum(["every-item-read", "unambiguous-numbers", "not-circular", "enough-values", "not-all-equal", "break-not-at-an-end", "no-advertising-item"]);
 export type SequenceSafeguard = z.infer<typeof SequenceSafeguard>;
 
 /**

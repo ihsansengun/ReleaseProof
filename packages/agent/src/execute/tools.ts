@@ -10,7 +10,7 @@ import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
-import { decideSequence, EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
+import { ADVERTISING_WORDS, decideSequence, EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
 /** Everything one scenario execution accumulates. */
@@ -703,7 +703,7 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
 async function readSequence(
   session: Session,
   target: z.infer<typeof PageTarget>,
-): Promise<{ written: Written[]; raws: string[]; container: Locator; scope: string; language?: string; items: number }> {
+): Promise<{ written: Written[]; raws: string[]; advertised: boolean[]; container: Locator; scope: string; language?: string; items: number }> {
   if (target.count) throw new FormError('"count" and "all" cannot be combined: a sequence reads the values themselves.');
   if (target.read === "name") throw new FormError('A sequence is read from the visible text of each item; read "name" is not available with "all".');
   if (target.by !== "matching" && target.by !== "text" && target.by !== "cell") {
@@ -833,8 +833,12 @@ async function readSequence(
             end: number;
             box: { top: number; left: number; bottom: number; right: number };
             built: { item: string; cells: string; group: number; holder: string };
+            advertised: boolean;
           }
       )[] = [];
+      const adWord = new RegExp(`(?<![\\p{L}\\p{N}])(?:${a.ads})(?![\\p{L}\\p{N}])`, "iu");
+      const adLabel = new RegExp(`^[^\\p{L}\\p{N}]*(?:${a.ads})[^\\p{L}\\p{N}]*$`, "iu");
+      const adAttribute = new RegExp(`^data-(?:${a.ads})(?:[-_]|$)`, "i");
       for (const item of els) {
         const rect = item.getBoundingClientRect();
         const row = item.matches(a.rows);
@@ -1015,6 +1019,17 @@ async function readSequence(
           const role = el.getAttribute("role");
           path.unshift(`${el.tagName.toLowerCase()}${role ? ` (role ${/^[a-z]{1,20}$/.test(role) ? role : "another role"})` : ""}`);
         }
+        // Whether the item carries a mark of advertising: a label of its own that says only the word, an accessible
+        // name or title that holds it, or an attribute named for it.
+        let advertised = (item as HTMLElement).innerText.split("\n").some((line) => adLabel.test(line.trim()));
+        for (const el of [item, ...item.querySelectorAll("*")]) {
+          if (advertised) break;
+          for (const attribute of el.attributes) {
+            if (adAttribute.test(attribute.name)) advertised = true;
+            if ((attribute.name === "aria-label" || attribute.name === "title" || attribute.name === "alt") && adWord.test(attribute.value)) advertised = true;
+          }
+          if (el instanceof HTMLElement && adLabel.test(el.innerText.trim())) advertised = true;
+        }
         const itemRole = item.getAttribute("role");
         out.push({
           text,
@@ -1022,6 +1037,7 @@ async function readSequence(
           end,
           box: { top: rect.top + window.scrollY, left: rect.left + window.scrollX, bottom: rect.bottom + window.scrollY, right: rect.right + window.scrollX },
           built: { item: `${item.tagName.toLowerCase()}${itemRole ? ` with the role ${/^[a-z]{1,20}$/.test(itemRole) ? itemRole : "another role"}` : ""}`, cells, group, holder: path.join(" > ") },
+          advertised,
         });
       }
       return { out };
@@ -1039,6 +1055,7 @@ async function readSequence(
       struck: STRUCK,
       earlier: EARLIER_AMOUNT.source,
       unread: UNREAD,
+      ads: ADVERTISING_WORDS.join("|"),
     },
   );
   // One reading. The texts of the items' elements are taken from the page first, and the target's regular expression
@@ -1077,7 +1094,7 @@ async function readSequence(
   // answer arrives) is read once it is sorted. One that does not settle within SEQUENCE_SETTLE_MS is not read.
   // Positions on the page may shift; what is read may not.
   const readOf = (read: Awaited<ReturnType<typeof readItems>>) =>
-    JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? [entry.text, entry.start, entry.end, entry.built] : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
+    JSON.stringify("error" in read ? read.error : read.out.map((entry) => ("text" in entry ? [entry.text, entry.start, entry.end, entry.built, entry.advertised] : "skip" in entry ? { skip: entry.skip } : { error: entry.error })));
   const began = Date.now();
   let found = await readOnce();
   let still = Date.now();
@@ -1101,6 +1118,7 @@ async function readSequence(
 
   const written: Written[] = [];
   const raws: string[] = [];
+  const advertised: boolean[] = [];
   const picks: number[] = [];
   const boxes: Box[] = [];
   let unseen = 0;
@@ -1158,6 +1176,7 @@ async function readSequence(
       written.push(own.trim());
       raws.push(own.trim());
     }
+    advertised.push(entry.advertised);
     picks.push(index);
     boxes.push(entry.box);
   }
@@ -1179,7 +1198,9 @@ async function readSequence(
   let scope = `within ${describeRef(target.within)}, one value from each of its ${picks.length} ${named}`;
   if (unseen > 0) scope += `; ${unseen} more in the page but not shown, and not read`;
   if (hidden > 0) scope += `; ${hidden} more hidden, and not read`;
-  return { written, raws, container, scope, ...(place.language ? { language: place.language } : {}), items: found.out.length - headers + hidden };
+  const marked = advertised.filter(Boolean).length;
+  if (marked > 0) scope += `; ${marked} of them ${marked === 1 ? "carries" : "carry"} a mark of advertising, and the direction is decided without ${marked === 1 ? "it" : "them"}`;
+  return { written, raws, advertised, container, scope, ...(place.language ? { language: place.language } : {}), items: found.out.length - headers + hidden };
 }
 
 /** How one item read is built otherwise than the first, in words, or undefined when it is built alike. */
@@ -2438,7 +2459,7 @@ const handlers: Handlers = {
           items: read.items,
         };
         // Code decides the direction only where every safeguard holds; otherwise the values are an observation.
-        decided = decideSequence(counted, direction, { items: read.items, settledByLanguage: numbers.settledBy === "language", circular: circularReading(target, counted) });
+        decided = decideSequence(counted, direction, { items: read.items, settledByLanguage: numbers.settledBy === "language", circular: circularReading(target, counted), advertised: read.advertised });
       } catch (error) {
         const kind = failureOf(error);
         if (kind !== "form" && kind !== "not-found") (s.sequenceRefused ??= new Map()).set(assertionId, s.steps.length + 1);

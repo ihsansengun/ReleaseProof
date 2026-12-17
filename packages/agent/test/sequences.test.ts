@@ -1126,14 +1126,16 @@ test("every row read is built like the others: a total, a heading or another gro
   assert.match(value.totalHeading.output, /Not read: item 4 of role table "Total heading" is not built like item 1: its cells are th, td where item 1's are td, td/);
   assert.match(value.totalRow.output, /A4 was not compared: the only value out of the direction, the last, is the sum of the others/);
   assert.match(value.totalFirst.output, /A5 was not compared: the only value out of the direction, the first, is the sum of the others/);
-  // A last value that is not the sum of the others is read as an item, and runs against the direction.
+  // A last value that is not the sum of the others is read, but the direction breaks only there, where an item of
+  // another kind may be set: an observation, never a failure.
   assert.equal(observed(value.notATotal.output), "30, 20, 10, 45");
-  assert.equal(decision(value.notATotal.output), "MISMATCH at 4");
+  assert.equal(decision(value.notATotal.output), "observed");
+  assert.deepEqual(observationsOf(result).A6!.unmet!.map((u) => u.safeguard), ["break-not-at-an-end"]);
   assert.match(value.grid.output, /Not read: item 4 of role grid "Grid" is not built like item 1: it lies in another group of rows/);
   assert.match(value.groups.output, /Not read: item 4 of role table "Groups" is a row of headings after the first row of values/);
   assert.deepEqual(Object.keys(readOf(result)), ["A1", "A2", "A6"]);
-  assert.deepEqual(result.assertionResults.map((r) => [r.assertionId, r.pass]), [["A1", true], ["A2", true], ["A6", false]]);
-  assert.equal(result.verdict, "failed");
+  assert.deepEqual(result.assertionResults.map((r) => [r.assertionId, r.pass]), [["A1", true], ["A2", true]]);
+  assert.equal(result.verdict, "unverified");
 });
 
 test("values that count up or down in steps of one, from any start, number the items and are not a reading; the refusal is final", async () => {
@@ -1721,16 +1723,16 @@ test("a list read whole, running the way the plan says, passes its check; one re
   assert.match(report, /\| A1 \| A1 \| `numbers_ascending` \| ascending \| 5, 9, 14 \| match \|/);
   assert.equal(needsEscalation(result, undefined, assertions), undefined);
 
-  const against = await withPage(plain("Up", ["$30.00", "$5.00", "$18.00"]) + plain("Down", ["$5.00", "$30.00", "$18.00"]), assertions, async (run) => ({
+  const against = await withPage(plain("Up", ["$5.00", "$30.00", "$18.00", "$40.00"]) + plain("Down", ["$40.00", "$5.00", "$30.00", "$1.00"]), assertions, async (run) => ({
     up: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Up") }),
     down: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: inList("Down") }),
   }));
-  assert.deepEqual([decision(against.value.up.output), decision(against.value.down.output)], ["MISMATCH at 2", "MISMATCH at 2"]);
+  assert.deepEqual([decision(against.value.up.output), decision(against.value.down.output)], ["MISMATCH at 3", "MISMATCH at 3"]);
   assert.equal(against.result.verdict, "failed");
-  assert.equal(against.result.reason, "A1: expected ascending, got 30, 5, 18; A2: expected descending, got 5, 30, 18");
-  assert.deepEqual(against.result.assertionResults.map((r) => r.evidence!.sequence!.breaksAt), [2, 2]);
+  assert.equal(against.result.reason, "A1: expected ascending, got 5, 30, 18, 40; A2: expected descending, got 40, 5, 30, 1");
+  assert.deepEqual(against.result.assertionResults.map((r) => r.evidence!.sequence!.breaksAt), [3, 3]);
   const failed = readFileSync(path.join(against.dir, "report.md"), "utf8");
-  assert.match(failed, /\| A1 \| A1 \| `numbers_ascending` \| ascending \| 30, 5, 18 \| \*\*MISMATCH\*\* \(value 2 runs against the direction\) \|/);
+  assert.match(failed, /\| A1 \| A1 \| `numbers_ascending` \| ascending \| 5, 30, 18, 40 \| \*\*MISMATCH\*\* \(value 3 runs against the direction\) \|/);
 });
 
 test("a list with an item nobody sees, or a decimal mark only the page's language settles, is an observation, and neither passes nor fails", async () => {
@@ -1863,4 +1865,38 @@ test("taking back a step that recorded the session's first list observation leav
   assert.equal(result.verdict, "unverified");
   assert.doesNotMatch(result.reason, /recorded the values a list shows/);
   assert.equal((JSON.parse(readFileSync(path.join(dir, "result.json"), "utf8")) as ScenarioResult).sequenceObservations, undefined);
+});
+
+test("an item marked as advertising is left out of a list's direction, and a list that breaks only at an end, or only by such an item, is an observation", async () => {
+  // Each item holds a heading and its price; a marked one carries a label, an accessible name or an attribute that says so.
+  const card = (value: string, mark = "", label = "") => `<li${mark}>${label}<p>${value}</p></li>`;
+  const priced = (name: string, cards: string[]) => `<ul aria-label="${name}">${cards.join("")}</ul>`;
+  const page = [
+    priced("Leading", [card("$90.00", "", "<span>Sponsored</span>"), card("$10.00"), card("$20.00"), card("$30.00")]),
+    priced("Trailing", [card("$10.00"), card("$20.00"), card("$30.00"), card("$5.00")]),
+    priced("Middle marked", [card("$10.00"), card("$20.00"), card("$90.00", ' aria-label="Advertisement"'), card("$30.00"), card("$40.00")]),
+    priced("Middle outlier", [card("$10.00"), card("$20.00"), card("$90.00"), card("$30.00"), card("$40.00")]),
+    priced("Marked alike", [card("$10.00"), card("$20.00"), card("$5.00", ' data-ad-slot="1"'), card("$30.00"), card("$25.00"), card("$40.00")]),
+  ].join("");
+  const ids = ["A1", "A2", "A3", "A4", "A5"];
+  const { value, result } = await withPage(page, ids.map((id) => sequence(id, "numbers_ascending")), async (run) => ({
+    leading: await check(run, "A1", { by: "matching", value: PRICE, all: true, within: inList("Leading") }),
+    trailing: await check(run, "A2", { by: "matching", value: PRICE, all: true, within: inList("Trailing") }),
+    middleMarked: await check(run, "A3", { by: "matching", value: PRICE, all: true, within: inList("Middle marked") }),
+    middleOutlier: await check(run, "A4", { by: "matching", value: PRICE, all: true, within: inList("Middle outlier") }),
+    markedAlike: await check(run, "A5", { by: "matching", value: PRICE, all: true, within: inList("Marked alike") }),
+  }));
+  assert.deepEqual(Object.values(value).map((r) => decision(r.output)), ["observed", "observed", "observed", "MISMATCH at 4", "MISMATCH at 5"]);
+  // Every value is recorded as read, the marked ones included.
+  assert.equal(observed(value.leading.output), "90, 10, 20, 30");
+  assert.equal(observed(value.middleMarked.output), "10, 20, 90, 30, 40");
+  const byId = observationsOf(result);
+  assert.deepEqual(byId.A1!.unmet!.map((u) => u.safeguard), ["no-advertising-item"]);
+  assert.deepEqual(byId.A2!.unmet!.map((u) => u.safeguard), ["break-not-at-an-end"]);
+  assert.deepEqual(byId.A3!.unmet!.map((u) => u.safeguard), ["no-advertising-item"]);
+  assert.match(byId.A1!.evidence.target.scope!, /; 1 of them carries a mark of advertising, and the direction is decided without it$/);
+  // Built like the others and carrying no mark, a value out of place in the middle fails as before; so does a list
+  // that runs against the direction with its marked item left out, at the first value that does among all read.
+  assert.deepEqual(result.assertionResults.map((r) => [r.assertionId, r.pass, r.evidence!.sequence!.breaksAt]), [["A4", false, 4], ["A5", false, 5]]);
+  assert.equal(result.verdict, "failed");
 });

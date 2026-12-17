@@ -124,6 +124,29 @@ test("code decides a list's direction only where every safeguard holds, and name
   for (const u of "unmet" in hidden ? hidden.unmet : []) assert.doesNotMatch(u.detail, /\b[925]\b(?! of)/);
 });
 
+test("a direction broken only at an end of the list, or only by an item marked as advertising, is never decided as failed", () => {
+  const read = { items: 4, settledByLanguage: false };
+  const safeguards = (decided: ReturnType<typeof decideSequence>) => ("unmet" in decided ? decided.unmet.map((u) => u.safeguard) : decided);
+  // The only value against the direction is the first, or the last: an item of another kind may be set there.
+  assert.deepEqual(safeguards(decideSequence([9, 2, 5, 7], "ascending", read)), ["break-not-at-an-end"]);
+  assert.deepEqual(safeguards(decideSequence([2, 5, 7, 1], "ascending", read)), ["break-not-at-an-end"]);
+  assert.deepEqual(safeguards(decideSequence([2, 9, 7, 5], "descending", read)), ["break-not-at-an-end"]);
+  // One value out of place in the middle, with no mark, decides as before; so do two breaks, wherever they are.
+  assert.deepEqual(decideSequence([2, 9, 5, 7], "ascending", read), { pass: false, breaksAt: 3 });
+  assert.deepEqual(decideSequence([9, 2, 5, 1], "ascending", read), { pass: false, breaksAt: 2 });
+  // A marked item whose leaving out changes the outcome: nothing is decided, at an end or in the middle.
+  assert.deepEqual(safeguards(decideSequence([9, 2, 5, 7], "ascending", { ...read, advertised: [true, false, false, false] })), ["no-advertising-item"]);
+  assert.deepEqual(safeguards(decideSequence([2, 9, 5, 7], "ascending", { ...read, advertised: [false, true, false, false] })), ["no-advertising-item"]);
+  // Leaving it out changes nothing: decided without it, and a break is placed among every value read.
+  assert.deepEqual(decideSequence([2, 5, 6, 9], "ascending", { ...read, advertised: [false, true, false, false] }), { pass: true });
+  assert.deepEqual(decideSequence([2, 9, 5, 7, 3, 8], "ascending", { ...read, items: 6, advertised: [false, true, false, false, false, false] }), { pass: false, breaksAt: 5 });
+  // Too few of the list's own items left to decide on: not decided either.
+  assert.deepEqual(safeguards(decideSequence([2, 9, 5], "ascending", { ...read, items: 3, advertised: [false, true, false] })), ["enough-values"]);
+  // The words say why in fixed terms, and quote nothing read.
+  const marked = decideSequence([2, 9, 5, 7], "ascending", { ...read, advertised: [false, true, false, false] });
+  for (const u of "unmet" in marked ? marked.unmet : []) assert.doesNotMatch(u.detail, /\b[2957]\b/);
+});
+
 test("a reading located by the value it reads is circular, an observation and a comparison alike", () => {
   const page = (over: Record<string, unknown>) => ({ source: "page" as const, by: "text" as const, value: "Total", count: false, read: "text" as const, ...over });
   // An observation: by the number read, in the value, a pattern, a row or the container.
