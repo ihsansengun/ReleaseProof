@@ -1898,6 +1898,8 @@ export function circular(target: Target, expected: number | string, assertion: {
       const match = numbersIn(text).find((m) => wanted.some((w) => Math.abs(m.value - w) < 1e-9));
       if (match) return `the target is located by the expected value itself ("${clip(text, 60)}" contains ${match.written}). ${advice}`;
     }
+    const near = nearlyNamed(target, wanted);
+    if (near) return `the target is located by a regular expression that nearly names the expected value (${near}). ${advice}`;
     return undefined;
   }
   const wantedText = squash(expected).toLowerCase();
@@ -1932,13 +1934,18 @@ export function circularReading(target: Target, read: number | string | readonly
     const match = numbersIn(text).find((m) => wanted.some((w) => Math.abs(m.value - w) < 1e-9));
     if (match) return `the target is located by a value it reads ("${clip(text, 60)}" contains ${match.written}). ${advice}`;
   }
+  if (typeof read !== "string") {
+    const near = nearlyNamed(target, typeof read === "number" ? [read] : read);
+    if (near) return `the target is located by a regular expression that nearly names a value it reads (${near}). ${advice}`;
+  }
   return undefined;
 }
 
 /**
  * The texts a page target finds its element by: its value, its pattern, and the row, container and items it names.
  * A regular expression is read for the text it looks for: the escapes of its punctuation are dropped ("22\\.50" looks
- * for 22.50), and its sets of characters and counts of repeats are left out, since "[0-9]{2}" names no number.
+ * for 22.50), and its sets of characters and counts of repeats are left out, since "[0-9]{2}" names no number. Sets
+ * that nearly name a number ("2[0-9]\\.50") are looked at apart (`namingRuns`).
  */
 function locatingTexts(target: z.infer<typeof PageTarget>): string[] {
   const regex = (text: string) => text.replace(/\[(?:\\.|[^\]\\])*\]/g, " ").replace(/\{\d+(?:,\d*)?\}/g, "").replace(/\\/g, "");
@@ -1949,6 +1956,120 @@ function locatingTexts(target: z.infer<typeof PageTarget>): string[] {
     target.within?.value ?? "",
     target.items?.value ?? "",
   ].filter((text) => text.trim() !== "");
+}
+
+/**
+ * The regular expressions a page target finds its element by: its value, where it is one, and its pattern.
+ */
+function locatingRegexes(target: z.infer<typeof PageTarget>): string[] {
+  return [target.by === "matching" ? target.value : "", target.pattern ?? ""].filter((source) => source.trim() !== "");
+}
+
+/** The digits a set of characters of a regular expression allows ("0-9", "\d", "25", "^3"), from its inside. */
+function digitsOfSet(inside: string): Set<string> {
+  const negated = inside.startsWith("^");
+  const body = negated ? inside.slice(1) : inside;
+  const named = new Set<string>();
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body[i]!;
+    if (c === "\\") {
+      if (body[i + 1] === "d") for (let d = 0; d <= 9; d += 1) named.add(String(d));
+      i += 1;
+    } else if (/\d/.test(c) && body[i + 1] === "-" && /\d/.test(body[i + 2] ?? "")) {
+      for (let d = Number(c); d <= Number(body[i + 2]); d += 1) named.add(String(d));
+      i += 2;
+    } else if (/\d/.test(c)) named.add(c);
+  }
+  if (!negated) return named;
+  return new Set([..."0123456789"].filter((d) => !named.has(d)));
+}
+
+/**
+ * The runs of a regular expression that write a number, each as a regular expression of its own, where the run names
+ * some of its digits: a digit written as itself, or a set that allows at most NARROW_SET of the ten ("2[0-9]\.50",
+ * "[2][2]\.50", "\d+\.[5]0"). Such a run nearly names a value, and a value it fits is taken as named. A run whose every
+ * set allows most digits ("[0-9]{2}", "\d+", "[\d,.]+") names none. Where a run cannot be made a regular expression of
+ * its own, it is taken to fit any value: a reading is circular when in doubt, never trusted.
+ */
+const NARROW_SET = 3;
+function namingRuns(source: string): RegExp[] {
+  const runs: RegExp[] = [];
+  let run = "";
+  let names = false;
+  const end = () => {
+    if (names) {
+      try {
+        runs.push(new RegExp(`^(?:${run})$`, "u"));
+      } catch {
+        runs.push(/[\s\S]*/u);
+      }
+    }
+    run = "";
+    names = false;
+  };
+  for (let i = 0; i < source.length; ) {
+    const c = source[i]!;
+    if (c === "[") {
+      let j = i + 1;
+      while (j < source.length && source[j] !== "]") j += source[j] === "\\" ? 2 : 1;
+      const digits = digitsOfSet(source.slice(i + 1, j));
+      if (digits.size === 0) end();
+      else {
+        run += source.slice(i, j + 1);
+        if (digits.size <= NARROW_SET) names = true;
+      }
+      i = j + 1;
+    } else if (c === "\\") {
+      const next = source[i + 1] ?? "";
+      if (next === "d" || next === "." || next === ",") run += `\\${next}`;
+      else end();
+      i += 2;
+    } else if (/\d/.test(c)) {
+      run += c;
+      names = true;
+      i += 1;
+    } else if (c === "." || c === ",") {
+      run += c === "." ? "\\." : c;
+      i += 1;
+    } else if (c === "{" && run !== "") {
+      const close = source.indexOf("}", i);
+      const count = close < 0 ? "" : source.slice(i, close + 1);
+      if (/^\{\d+(?:,\d*)?\}$/.test(count)) {
+        run += count;
+        i = close + 1;
+      } else {
+        end();
+        i += 1;
+      }
+    } else if ((c === "+" || c === "*" || c === "?") && run !== "" && !/[+*?]$/.test(run)) {
+      run += c;
+      i += 1;
+    } else {
+      end();
+      i += 1;
+    }
+  }
+  end();
+  return runs;
+}
+
+/** How a number may be written where a page shows it: as it is, with two decimals, without its fraction, grouped by thousands. */
+function writtenForms(value: number): string[] {
+  const forms = new Set([String(value), value.toFixed(2), String(Math.trunc(value))]);
+  for (const form of [...forms]) forms.add(form.replace(/^(-?\d+)/, (whole) => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")));
+  return [...forms];
+}
+
+/** A regular expression the target is located by that nearly names one of the numbers (`namingRuns`), as words, or undefined. */
+function nearlyNamed(target: z.infer<typeof PageTarget>, wanted: readonly number[]): string | undefined {
+  for (const source of locatingRegexes(target)) {
+    const runs = namingRuns(source);
+    for (const value of wanted) {
+      const form = writtenForms(value).find((written) => runs.some((run) => run.test(written)));
+      if (form !== undefined) return `"${clip(source, 60)}" nearly names ${form}`;
+    }
+  }
+  return undefined;
 }
 
 /** The numbers a text writes, each as written and as a number. A number inside a word is part of a name ("TAKE15"), not a number. */

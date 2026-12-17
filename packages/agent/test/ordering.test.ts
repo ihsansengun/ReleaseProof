@@ -165,6 +165,17 @@ test("a reading located by the value it reads is circular, an observation and a 
   assert.equal(circularReading(page({ by: "text", value: "Pending order" }), "Pending order total 4"), undefined, "the label is part of what is read, not the reverse");
   // A regular expression's sets and counts name no number: "[0-9]{2}" is not a reading of 0, 9 or 2.
   assert.equal(circularReading(page({ by: "matching", value: "^\\$[0-9]{2}\\.\\d{2}$", all: true }), [0, 9, 2]), undefined);
+  // But sets that allow only a few digits, beside digits written as themselves, nearly name a number, and a reading
+  // located by one that fits the value is circular: when in doubt, never trusted.
+  assert.match(circularReading(page({ by: "matching", value: "^\\$2[0-9]\\.50$" }), 22.5) ?? "", /nearly names 22\.50/);
+  assert.match(circularReading(page({ by: "matching", value: "^\\$[2][2]\\.[5][0]$" }), 22.5) ?? "", /nearly names 22\.50/);
+  assert.match(circularReading(page({ by: "labelled", value: "Total", pattern: "(\\d+\\.[5]0)" }), [3, 22.5]) ?? "", /nearly names 22\.50/);
+  assert.match(circular(page({ by: "matching", value: "Total: 1,2[0-9]{2}" }), 1250, { kind: "number_equals" }) ?? "", /nearly names the expected value \("Total: 1,2\[0-9\]\{2\}" nearly names 1,250\)/);
+  assert.match(circularReading(page({ by: "matching", value: "^2[0-9" }), 22) ?? "", /nearly names/, "a run that is no regular expression of its own fits any value");
+  // Sets that allow most digits name none, whatever the value.
+  assert.equal(circularReading(page({ by: "matching", value: "^\\$[\\d,.]+$", all: true }), [22.5, 30]), undefined);
+  assert.equal(circularReading(page({ by: "matching", value: "^[1-9]\\d*\\.\\d{2}$" }), 22.5), undefined);
+  assert.equal(circularReading(page({ by: "matching", value: "^\\$2[0-9]\\.50$" }), 23.75), undefined, "named, but another value");
   // Exempt: a test id, a count, a response of the application's API.
   assert.equal(circularReading(page({ by: "testid", value: "total-22.50" }), 22.5), undefined);
   assert.equal(circularReading(page({ value: "3 items", count: true }), 3), undefined);
