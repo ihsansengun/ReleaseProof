@@ -124,14 +124,14 @@ export async function plan(
  * `setAsideQuestions`, and a note says so. Nothing else changes: a question a scenario depends on stays a question,
  * with its assumption or without one, exactly as the analysis gave it.
  *
- * Never a question the analysis says needs the requirement owner's answer (`needsAnswer`), nor one about a requirement
- * the analysis holds: that no scenario lists it may mean only that the plan left out what the answer would decide, and
- * a question about a requirement the run reports on is the owner's to see.
+ * Never a question the analysis says needs the requirement owner's answer (`needsAnswer`): that no scenario lists it
+ * may mean only that the plan left out what the answer would decide. A question that only concerns a requirement the
+ * run reports on, with a reasonable reading without an answer, is set aside like any other: a question is put to the
+ * owner only where it is needed.
  */
 export function setAsideUnreferenced(analysis: Analysis, plan: Plan): { analysis: Analysis; notes: string[] } {
   const referenced = new Set(plan.scenarios.flatMap((s) => s.ambiguityIds));
-  const held = new Set(analysis.requirements.map((r) => r.id));
-  const stays = (q: Analysis["ambiguities"][number]) => referenced.has(q.id) || q.needsAnswer === true || (q.relatedRequirementIds ?? []).some((id) => held.has(id));
+  const stays = (q: Analysis["ambiguities"][number]) => referenced.has(q.id) || q.needsAnswer === true;
   const kept = analysis.ambiguities.filter(stays);
   const aside = analysis.ambiguities.filter((q) => !stays(q));
   if (aside.length === 0) return { analysis, notes: [] };

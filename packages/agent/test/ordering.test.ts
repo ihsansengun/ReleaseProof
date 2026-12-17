@@ -224,7 +224,7 @@ test("questions no planned scenario depends on are set aside and kept on record,
       question("Q1"),
       question("Q2"),
       question("Q3", { relatedRequirementIds: ["R9"] }),
-      // Never set aside: one that needs the owner's answer, and one about a requirement the analysis holds.
+      // Never set aside: one that needs the owner's answer. One that only concerns a held requirement is set aside.
       question("Q4", { needsAnswer: true }),
       question("Q5", { relatedRequirementIds: ["R9", "R1"] }),
     ],
@@ -239,9 +239,9 @@ test("questions no planned scenario depends on are set aside and kept on record,
     clarifications: [],
   } as unknown as Plan;
   const { analysis: after, notes } = setAsideUnreferenced(analysis, plan);
-  assert.deepEqual(after.ambiguities.map((q) => q.id), ["Q1", "Q4", "Q5"]);
-  assert.deepEqual(after.setAsideQuestions?.map((q) => q.id), ["Q2", "Q3"]);
-  assert.match(notes.join(""), /^Q2, Q3 were set aside: no planned scenario depends on them/);
+  assert.deepEqual(after.ambiguities.map((q) => q.id), ["Q1", "Q4"]);
+  assert.deepEqual(after.setAsideQuestions?.map((q) => q.id), ["Q2", "Q3", "Q5"]);
+  assert.match(notes.join(""), /^Q2, Q3, Q5 were set aside: no planned scenario depends on them/);
   // Every question referenced: nothing changes, and nothing is noted.
   const all = setAsideUnreferenced({ ...analysis, ambiguities: [question("Q1")] }, plan);
   assert.equal(all.notes.length, 0);
