@@ -1,0 +1,386 @@
+// What code measures of a page for the agent: pictures that did not load, text drawn over other text, a page wider
+// than its window, text that reads like a failure, and the requests and console errors behind them. The agent looks
+// with its own eyes too; these are the things a look can miss, or cannot tell the cause of.
+//
+// Everything here is read from what the page renders and from the requests the browser made. Nothing in the page is
+// changed. What is found is a list of places to look at, not a list of faults: the agent confirms each before it
+// reports it, and code says of each failed request whether the site refused it or this run did.
+import type { ConsoleMessage, Request, Response } from "playwright";
+import type { Session } from "../execute/tools.ts";
+import { shownAddress } from "./browser.ts";
+
+/** A request the browser made that brought nothing back. `key`: its origin and path, for telling whether this run refused it. Never shown. */
+export type FailedRequest = { address: string; key: string; kind: string; status?: number; count: number };
+
+/** An address as its origin and decoded path: the form the safeguards record a refused request in. */
+export function requestKey(address: string): string {
+  try {
+    const url = new URL(address);
+    let path = url.pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // Kept as it is.
+    }
+    return `${url.origin}${path}`;
+  } catch {
+    return address;
+  }
+}
+
+/** The requests this run's own limits refused, by key (`requestKey`). */
+export function refusedKeys(session: Session): Set<string> {
+  return new Set((session.guard?.refusedRequests().kept ?? []).map((request) => requestKey(request.address)));
+}
+
+export type Watch = {
+  failed: FailedRequest[];
+  console: { words: string; count: number }[];
+  /** Addresses of pictures that failed, whole, for matching against what the page draws. Never shown. */
+  brokenPictures: Set<string>;
+  stop: () => void;
+};
+
+const MOST_KEPT = 80;
+
+/** Starts noting failed requests and console errors of a session. Stopped when the test ends. */
+export function watch(session: Session): Watch {
+  const origin = new URL(session.baseUrl).origin;
+  const kept: Watch = { failed: [], console: [], brokenPictures: new Set(), stop: () => undefined };
+  const shown = (address: string): string => {
+    try {
+      const url = new URL(shownAddress(address));
+      return url.origin === origin ? `${url.pathname}${url.search}` : `${url.origin}${url.pathname}`;
+    } catch {
+      return "an address that could not be read";
+    }
+  };
+  const note = (entry: Omit<FailedRequest, "count">): void => {
+    const same = kept.failed.find((other) => other.address === entry.address && other.status === entry.status);
+    if (same) same.count += 1;
+    else if (kept.failed.length < MOST_KEPT) kept.failed.push({ ...entry, count: 1 });
+  };
+  const onResponse = (response: Response): void => {
+    if (response.status() < 400) return;
+    const request = response.request();
+    if (request.resourceType() === "image") kept.brokenPictures.add(response.url());
+    note({ address: shown(response.url()), key: requestKey(response.url()), kind: request.resourceType(), status: response.status() });
+  };
+  const onFailed = (request: Request): void => {
+    const why = request.failure()?.errorText ?? "";
+    // A request the page itself gave up (a navigation away, a video the browser stopped reading) is not a failure.
+    if (/ERR_ABORTED/.test(why)) return;
+    if (request.resourceType() === "image") kept.brokenPictures.add(request.url());
+    note({ address: shown(request.url()), key: requestKey(request.url()), kind: request.resourceType() });
+  };
+  const said = (words: string): void => {
+    const line = session.vault.scrub(words.replace(/\s+/g, " ").trim()).replace(/https?:\/\/[^\s)'"]+/g, (address) => shown(address)).slice(0, 300);
+    if (line === "") return;
+    const same = kept.console.find((other) => other.words === line);
+    if (same) same.count += 1;
+    else if (kept.console.length < MOST_KEPT) kept.console.push({ words: line, count: 1 });
+  };
+  const onConsole = (message: ConsoleMessage): void => {
+    if (message.type() === "error") said(message.text());
+  };
+  const onError = (error: Error): void => said(`Uncaught: ${error.message}`);
+  session.context.on("response", onResponse);
+  session.context.on("requestfailed", onFailed);
+  session.page.on("console", onConsole);
+  session.page.on("pageerror", onError);
+  kept.stop = () => {
+    session.context.off("response", onResponse);
+    session.context.off("requestfailed", onFailed);
+    session.page.off("console", onConsole);
+    session.page.off("pageerror", onError);
+  };
+  return kept;
+}
+
+type Place = { top: number; left: number; width: number; height: number };
+type Measured = {
+  page: { width: number; height: number; windowWidth: number; windowHeight: number; top: number };
+  pictures: { name: string; address: string; place: Place; why: "did not load" | "has not loaded yet" }[];
+  backgrounds: { what: string; address: string; place: Place }[];
+  lazy: number;
+  overlaps: { one: string; other: string; place: Place; share: number }[];
+  spills: { words: string; place: Place; by: number }[];
+  wide?: { by: number; widest: { what: string; place: Place }[] };
+  errors: { words: string; place: Place }[];
+  empty: { what: string; place: Place }[];
+};
+
+/**
+ * Reads the rendered page. Run in the page, with nothing passed in but the addresses of pictures the browser saw
+ * fail, and changes nothing there.
+ */
+const measure = (broken: string[]): Measured => {
+  const failed = new Set(broken);
+  const squash = (words: string | null | undefined, most = 90) => (words ?? "").replace(/\s+/g, " ").trim().slice(0, most);
+  const placeOf = (box: DOMRect): Place => ({ top: Math.round(box.top + window.scrollY), left: Math.round(box.left + window.scrollX), width: Math.round(box.width), height: Math.round(box.height) });
+  const shownAt = (element: Element): boolean => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return false;
+      if (node.hasAttribute("hidden") || node.getAttribute("aria-hidden") === "true") return false;
+    }
+    return true;
+  };
+  /** Whether an element is held in place while the page scrolls under it, as a header bar or a cookie notice is. */
+  const floats = (element: Element): boolean => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const position = getComputedStyle(node).position;
+      if (position === "fixed" || position === "sticky") return true;
+    }
+    return false;
+  };
+  const nameOf = (element: Element): string => {
+    const label = element.getAttribute("aria-label") ?? element.getAttribute("alt") ?? element.getAttribute("title");
+    if (label) return `${element.tagName.toLowerCase()} "${squash(label, 60)}"`;
+    const words = squash(element.textContent, 60);
+    return words ? `${element.tagName.toLowerCase()} "${words}"` : element.tagName.toLowerCase();
+  };
+  const whereOf = (element: Element): string => {
+    const section = element.closest("section, article, header, footer, nav, aside, main, [role=dialog], dialog");
+    const heading = section?.querySelector("h1, h2, h3, h4");
+    return heading ? ` in "${squash(heading.textContent, 50)}"` : "";
+  };
+
+  const all = Array.from(document.querySelectorAll("body *")).slice(0, 6_000);
+
+  const pictures: Measured["pictures"] = [];
+  let lazy = 0;
+  for (const image of Array.from(document.images)) {
+    if (!shownAt(image)) continue;
+    const box = image.getBoundingClientRect();
+    const address = image.currentSrc || image.src;
+    if (address === "") continue;
+    const brokenNow = (image.complete && image.naturalWidth === 0) || failed.has(address);
+    if (brokenNow) pictures.push({ name: `${nameOf(image)}${whereOf(image)}`, address, place: placeOf(box), why: "did not load" });
+    else if (!image.complete) {
+      if (image.loading === "lazy") lazy += 1;
+      else pictures.push({ name: `${nameOf(image)}${whereOf(image)}`, address, place: placeOf(box), why: "has not loaded yet" });
+    }
+  }
+
+  const backgrounds: Measured["backgrounds"] = [];
+  if (failed.size > 0) {
+    for (const element of all) {
+      const value = getComputedStyle(element).backgroundImage;
+      if (!value.includes("url(")) continue;
+      for (const match of value.matchAll(/url\((['"]?)(.*?)\1\)/g)) {
+        let address: string;
+        try {
+          address = new URL(match[2]!, document.baseURI).toString();
+        } catch {
+          continue;
+        }
+        if (failed.has(address) && shownAt(element)) backgrounds.push({ what: `the background picture of ${nameOf(element)}${whereOf(element)}`, address, place: placeOf(element.getBoundingClientRect()) });
+      }
+    }
+  }
+
+  // Text, as it is drawn: each run of words with the box the browser gives it.
+  type Words = { element: Element; words: string; box: DOMRect; floating: boolean };
+  const texts: Words[] = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(), seen = 0; node && seen < 4_000; node = walker.nextNode()) {
+    const words = squash(node.textContent, 120);
+    const parent = node.parentElement;
+    if (words.length < 2 || !parent || ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "OPTION"].includes(parent.tagName)) continue;
+    range.selectNodeContents(node);
+    const box = range.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2 || !shownAt(parent)) continue;
+    seen += 1;
+    texts.push({ element: parent, words, box, floating: floats(parent) });
+  }
+
+  const overlaps: Measured["overlaps"] = [];
+  const byTop = [...texts].sort((one, other) => one.box.top - other.box.top);
+  for (let index = 0; index < byTop.length && overlaps.length < 12; index++) {
+    const one = byTop[index]!;
+    for (let next = index + 1; next < byTop.length && byTop[next]!.box.top < one.box.bottom; next++) {
+      const other = byTop[next]!;
+      // A bar held in place over the page it scrolls is not two texts printed on each other.
+      if (one.floating !== other.floating) continue;
+      if (one.element === other.element || one.element.contains(other.element) || other.element.contains(one.element)) continue;
+      const across = Math.min(one.box.right, other.box.right) - Math.max(one.box.left, other.box.left);
+      const down = Math.min(one.box.bottom, other.box.bottom) - Math.max(one.box.top, other.box.top);
+      if (across < 3 || down < 3) continue;
+      const share = (across * down) / Math.min(one.box.width * one.box.height, other.box.width * other.box.height);
+      if (share < 0.25) continue;
+      const left = Math.min(one.box.left, other.box.left);
+      const top = Math.min(one.box.top, other.box.top);
+      overlaps.push({
+        one: `"${squash(one.words, 50)}"`,
+        other: `"${squash(other.words, 50)}"${whereOf(other.element)}`,
+        place: { top: Math.round(top + window.scrollY), left: Math.round(left + window.scrollX), width: Math.round(Math.max(one.box.right, other.box.right) - left), height: Math.round(Math.max(one.box.bottom, other.box.bottom) - top) },
+        share: Math.round(share * 100),
+      });
+    }
+  }
+
+  // Text that runs out of the box that holds it: past the edge of a card, a button or a column.
+  const spills: Measured["spills"] = [];
+  for (const text of texts) {
+    if (spills.length >= 8) break;
+    let holder: Element | null = text.element;
+    while (holder && getComputedStyle(holder).display.startsWith("inline")) holder = holder.parentElement;
+    for (let depth = 0; holder && depth < 4; depth++, holder = holder.parentElement) {
+      const style = getComputedStyle(holder);
+      const edged = style.borderRightWidth !== "0px" || style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.boxShadow !== "none" || style.overflowX !== "visible";
+      if (!edged) continue;
+      const box = holder.getBoundingClientRect();
+      const by = Math.round(text.box.right - box.right);
+      if (by > 4 && style.overflowX === "visible" && box.width > 40) spills.push({ words: `"${squash(text.words, 60)}"${whereOf(text.element)}`, place: placeOf(text.box), by });
+      break;
+    }
+  }
+
+  const windowWidth = document.documentElement.clientWidth;
+  let wide: Measured["wide"];
+  const by = Math.round(document.documentElement.scrollWidth - windowWidth);
+  if (by > 1) {
+    const widest: { what: string; place: Place; right: number }[] = [];
+    for (const element of all) {
+      const box = element.getBoundingClientRect();
+      if (box.right + window.scrollX <= windowWidth + 1 || box.width === 0 || !shownAt(element)) continue;
+      // Whatever an ancestor clips or scrolls for itself (a carousel) does not widen the page.
+      let clipped = false;
+      for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+        if (getComputedStyle(node).overflowX !== "visible") {
+          clipped = true;
+          break;
+        }
+      }
+      if (!clipped) widest.push({ what: `${nameOf(element)}${whereOf(element)}`, place: placeOf(box), right: box.right + window.scrollX });
+    }
+    widest.sort((one, other) => other.right - one.right);
+    wide = { by, widest: widest.slice(0, 3).map(({ what, place }) => ({ what, place })) };
+  }
+
+  // Words a page shows when something behind it failed, or when a template was never filled in.
+  const SIGNS = [
+    /\b(?:error|exception|failed|failure|unavailable|went wrong|try again later|could not|couldn['’]t|cannot|unable to)\b/i,
+    /\b(?:undefined|null|NaN|Infinity|Invalid Date|\[object [A-Za-z]+\])\b/,
+    /\{\{[^}]{0,60}\}\}|\$\{[^}]{0,60}\}|<%[^%]{0,60}%>|%[a-z_]{3,30}%/i,
+    /\b(?:lorem ipsum|TODO|FIXME|placeholder text)\b/i,
+    /\b(?:404|500|502|503)\b.{0,30}\b(?:not found|error|unavailable)\b|\b(?:not found|server error)\b/i,
+  ];
+  const errors: Measured["errors"] = [];
+  for (const text of texts) {
+    if (errors.length >= 15) break;
+    if (SIGNS.some((sign) => sign.test(text.words))) errors.push({ words: `"${squash(text.words, 110)}"${whereOf(text.element)}`, place: placeOf(text.box) });
+  }
+
+  // A region with a heading and nothing under it, or one that still says it is loading.
+  const empty: Measured["empty"] = [];
+  for (const region of Array.from(document.querySelectorAll("section, [role=region], [role=tabpanel], [aria-busy=true], main > div, ul, ol")).slice(0, 400)) {
+    if (empty.length >= 8 || !shownAt(region)) continue;
+    const box = region.getBoundingClientRect();
+    if (box.width < 80) continue;
+    const busy = region.getAttribute("aria-busy") === "true" || region.querySelector("[class*=skeleton i], [class*=spinner i], [class*=loading i], [aria-busy=true]") !== null;
+    const own = squash((region as HTMLElement).innerText, 400);
+    const heading = squash(region.querySelector("h1, h2, h3, h4")?.textContent, 60);
+    const media = region.querySelector("img, picture, svg, video, canvas, iframe, input, button, a") !== null;
+    if (busy) empty.push({ what: `${nameOf(region).slice(0, 80)} still shows a loading state`, place: placeOf(box) });
+    else if ((region.tagName === "UL" || region.tagName === "OL") && region.children.length === 0 && box.height < 4 && region.parentElement && squash(region.parentElement.querySelector("h1, h2, h3, h4")?.textContent, 60) !== "") {
+      empty.push({ what: `a list under "${squash(region.parentElement.querySelector("h1, h2, h3, h4")?.textContent, 60)}" has nothing in it`, place: placeOf(region.parentElement.getBoundingClientRect()) });
+    } else if (heading !== "" && own.length <= heading.length + 2 && !media && region.tagName !== "UL" && region.tagName !== "OL") empty.push({ what: `the section "${heading}" has a heading and nothing else`, place: placeOf(box) });
+  }
+
+  return {
+    page: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight, windowWidth, windowHeight: window.innerHeight, top: Math.round(window.scrollY) },
+    pictures,
+    backgrounds,
+    lazy,
+    overlaps,
+    spills,
+    ...(wide ? { wide } : {}),
+    errors,
+    empty,
+  };
+};
+
+const at = (place: Place, page: Measured["page"]): string => {
+  const inWindow = place.top + place.height > page.top && place.top < page.top + page.windowHeight;
+  return inWindow ? `in the window now at (${Math.round(place.left + place.width / 2)}, ${Math.round(place.top - page.top + place.height / 2)})` : `${place.top}px down the page (${place.top < page.top ? "above" : "below"} the window)`;
+};
+
+/**
+ * Measures the page as it is now and says what it found, in words for the agent. Each failed request says whose doing
+ * it was. `refusedMayMatter`: this run refused requests the page may have used, so what the page shows may differ
+ * from what a visitor sees.
+ */
+export async function inspect(session: Session, watched: Watch): Promise<string> {
+  const origin = new URL(session.baseUrl).origin;
+  const shown = (address: string): string => {
+    try {
+      const url = new URL(shownAddress(address));
+      return url.origin === origin ? `${url.pathname}${url.search}` : `${url.origin}${url.pathname}`;
+    } catch {
+      return "an address that could not be read";
+    }
+  };
+  let measured: Measured;
+  try {
+    // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
+    measured = (await session.page.evaluate(`(() => { const __name = (made) => made; return (${measure.toString()})(${JSON.stringify([...watched.brokenPictures])}); })()`)) as Measured;
+  } catch (error) {
+    if (process.env.RELEASEPROOF_DEBUG === "on") console.error(error);
+    return "The page could not be measured just now (it may be loading). Try again after it settles.";
+  }
+  const page = measured.page;
+  const out: string[] = [`Measured by code, over the whole page as it is loaded now (${page.width}×${page.height}px; the window shows ${page.top}–${page.top + page.windowHeight}). These are places to look at, not conclusions: look at each (scroll, zoom) before reporting it.`];
+  const scrub = (words: string) => session.vault.scrub(words);
+
+  const refusedByRun = refusedKeys(session);
+  out.push("", "Pictures that did not load:");
+  const pictures = [...measured.pictures.map((picture) => ({ what: picture.name, address: picture.address, place: picture.place, why: picture.why })), ...measured.backgrounds.map((picture) => ({ what: picture.what, address: picture.address, place: picture.place, why: "did not load" as const }))];
+  if (pictures.length === 0) out.push("- none found.");
+  for (const picture of pictures.slice(0, 20)) {
+    const address = shown(picture.address);
+    const whose = refusedByRun.has(requestKey(picture.address)) ? " REFUSED BY THIS RUN, not a fault of the site: do not report it as one" : "";
+    out.push(`- ${scrub(picture.what)} ${picture.why} (${address})${whose}; ${at(picture.place, page)}.`);
+  }
+  if (measured.lazy > 0) out.push(`- ${measured.lazy} more picture${measured.lazy === 1 ? " is" : "s are"} set to load only when scrolled near, and ${measured.lazy === 1 ? "has" : "have"} not been yet: scroll the whole page, then inspect again.`);
+
+  out.push("", "Text drawn over other text:");
+  if (measured.overlaps.length === 0) out.push("- none found.");
+  for (const overlap of measured.overlaps) out.push(`- ${scrub(overlap.one)} and ${scrub(overlap.other)} share ${overlap.share}% of the smaller one's box; ${at(overlap.place, page)}.`);
+
+  out.push("", "Text that runs out of its box:");
+  if (measured.spills.length === 0) out.push("- none found.");
+  for (const spill of measured.spills) out.push(`- ${scrub(spill.words)} runs ${spill.by}px past the right edge of what holds it; ${at(spill.place, page)}.`);
+
+  out.push("", "Page wider than the window:");
+  if (!measured.wide) out.push("- no: nothing scrolls sideways.");
+  else out.push(`- yes, by ${measured.wide.by}px${measured.wide.widest.length > 0 ? `. Widest: ${measured.wide.widest.map((wide) => `${scrub(wide.what)} (${at(wide.place, page)})`).join("; ")}` : ""}.`);
+
+  out.push("", "Text that reads like a failure or an unfilled template (may be ordinary wording: read it in context):");
+  if (measured.errors.length === 0) out.push("- none found.");
+  for (const error of measured.errors) out.push(`- ${scrub(error.words)}; ${at(error.place, page)}.`);
+
+  out.push("", "Sections with nothing in them, or still loading:");
+  if (measured.empty.length === 0) out.push("- none found.");
+  for (const empty of measured.empty) out.push(`- ${scrub(empty.what)}; ${at(empty.place, page)}.`);
+
+  const site = watched.failed.filter((request) => !refusedByRun.has(request.key));
+  const refused = watched.failed.filter((request) => refusedByRun.has(request.key));
+  out.push("", "Requests the site failed to answer (since the test began):");
+  if (site.length === 0) out.push("- none.");
+  for (const request of site.slice(0, 20)) out.push(`- ${request.kind} ${request.address}: ${request.status === undefined ? "no answer" : `HTTP ${request.status}`}${request.count > 1 ? `, ${request.count} times` : ""}.`);
+  if (refused.length > 0) {
+    out.push("", "Requests THIS RUN refused (its own limits; the site did nothing wrong, and a visitor's browser would have made them):");
+    for (const request of refused.slice(0, 15)) out.push(`- ${request.kind} ${request.address}${request.count > 1 ? `, ${request.count} times` : ""}.`);
+    out.push("If something on the page is missing or says it failed because of one of these, that is this run's doing: say so, and do not report it as a fault.");
+  }
+
+  out.push("", "Errors in the browser's console:");
+  if (watched.console.length === 0) out.push("- none.");
+  for (const line of watched.console.slice(0, 12)) out.push(`- ${line.words}${line.count > 1 ? ` (${line.count} times)` : ""}`);
+
+  const report = out.join("\n");
+  return report.length > 9_000 ? `${report.slice(0, 9_000)}\n[Cut.]` : report;
+}

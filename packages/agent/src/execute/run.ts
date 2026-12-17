@@ -96,7 +96,7 @@ export type SessionOptions = {
    * The run's safeguards, shared by all its scenarios, and which attempt this is (`safeguards.ts`). Absent for a run
    * whose manifest means none, which keeps the behaviour it had.
    */
-  guard?: { safeguards: Safeguards; attempt: LiveAttempt };
+  guard?: { safeguards: Safeguards; attempt: LiveAttempt; /** One agent's whole test: a refusal does not end it (`SessionGuard`). */ continues?: boolean };
 };
 
 export type OpenSession = {
@@ -264,7 +264,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
 
   // The run's safeguards see each request before the filter above does, and every answer.
   if (options.guard) {
-    session.guard = new SessionGuard(options.guard.safeguards, session, options.guard.attempt);
+    session.guard = new SessionGuard(options.guard.safeguards, session, options.guard.attempt, options.guard.continues ? { continues: true } : {});
     await session.guard.watch(policy);
   }
 

@@ -1,0 +1,209 @@
+// What a test by the agent core leaves behind: `run.json` in the shape every run has, with the agent's own section,
+// and the report a customer reads.
+//
+// Nothing here is a verdict. What the agent saw is an AI observation: it is worded as one everywhere, a check that
+// held is never "Passed", and a run whose own limits may have changed what the page showed says so before anything
+// else. What a refusal of the run caused is kept apart from what is wrong with the site.
+import type { Budget } from "../budget.ts";
+import { manifestPolicy } from "../execute/run.ts";
+import type { RunSafeguards } from "../execute/safeguards.ts";
+import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
+import { SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+
+/** The agent core's part of `run.json`. */
+export type AgentSection = {
+  instructions: string;
+  /** How the instructions were read, before any browser opened. */
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; otherLimits: string[]; unclear: string[] };
+  checks: Check[];
+  findings: Finding[];
+  /** The agent's own closing words. Informational: nothing is decided from them. */
+  summary?: string;
+  refused: AgentOutcome["refused"];
+  refusedNotListed: number;
+  declined: AgentOutcome["declined"];
+  turns: number;
+  /** A request this run refused may have changed what the page showed, so nothing in the run is definite. */
+  evidenceMayBeAffected: boolean;
+};
+
+export type AgentRunReport = RunReport & { agent: AgentSection };
+
+export const OBSERVED = "Observed — not independently verified";
+export const MISMATCH = "Mismatch observed — not independently verified";
+export const COULD_NOT_CONFIRM = "Couldn't confirm";
+export const NOT_CHECKED = "Not checked";
+
+export const wordsOf = (check: Pick<Check, "status">): string =>
+  check.status === "holds" ? OBSERVED : check.status === "does not hold" ? MISMATCH : check.status === "could not tell" ? COULD_NOT_CONFIRM : NOT_CHECKED;
+
+export type ReportContext = {
+  ticketKey: string;
+  pullRequest: PullRequest;
+  manifest: Manifest;
+  /** The model that drove the browser. */
+  model: string;
+  budget: Budget;
+  outDir: string;
+  safeguards?: RunSafeguards;
+};
+
+/** The run as `run.json` holds it. */
+export function agentReport(outcome: AgentOutcome, context: ReportContext): AgentRunReport {
+  const { manifest } = context;
+  const stopped = outcome.stopped;
+  const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
+  const mayBeAffected = outcome.refused.some((request) => request.weight === "may");
+  const reason = stopped
+    ? `Couldn't finish: ${stopped}`
+    : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.`;
+  const result: ScenarioResult = {
+    scenarioId: SCENARIO_ID,
+    title: outcome.brief.summary.slice(0, 200) || "Website test",
+    mode: "agent",
+    driver: context.model,
+    // Never passed and never failed: no code compared anything. A run that was stopped could not finish.
+    verdict: stopped ? "blocked" : "unverified",
+    reason,
+    ...(outcome.summary ? { executorReason: outcome.summary } : {}),
+    environment: { baseUrl: manifest.baseUrl },
+    assertionResults: [],
+    observations: {},
+    steps: outcome.steps,
+    evidence: { trace: "not recorded", dir: context.outDir },
+    startedAt: outcome.startedAt,
+    durationMs: outcome.durationMs,
+  };
+  return {
+    ticketKey: context.ticketKey,
+    pullRequest: { repo: context.pullRequest.repo, number: context.pullRequest.number, headSha: context.pullRequest.headSha, title: context.pullRequest.title },
+    environment: { baseUrl: manifest.baseUrl, ...(manifest.startPath ? { startPath: outcome.startPath.split("?")[0]! } : {}) },
+    driver: context.model,
+    context: { docs: [], changedFiles: [], omitted: [] },
+    analysis: {
+      featureSummary: outcome.brief.summary,
+      // The customer's asks as the agent read them. A reading by a model, so none is "documented".
+      requirements: outcome.checks.map((check) => ({ id: check.id, text: check.text, kind: "inferred" as const, quote: "" })),
+      ambiguities: outcome.brief.unclear.map((question, index) => ({ id: `q${index + 1}`, question, why: "The instructions can be read more than one way.", relatedRequirementIds: [] })),
+      risks: [],
+    },
+    analysisNotes: [],
+    plan: { scenarios: [], notes: ["The agent plans as it tests: no plan is made beforehand."], clarifications: [] },
+    results: [result],
+    confirmations: {},
+    timings: [
+      { stage: "analyse", seconds: Math.round(outcome.briefMs / 100) / 10 },
+      { stage: "execute", seconds: Math.round((outcome.durationMs - outcome.briefMs) / 100) / 10 },
+    ],
+    startedAt: outcome.startedAt,
+    executionMode: "autonomous",
+    usage: context.budget.summary(),
+    ...(stopped ? { stopped } : {}),
+    browserPolicy: manifestPolicy(manifest),
+    ...(context.safeguards ? { safeguards: context.safeguards } : {}),
+    agent: {
+      instructions: outcome.instructions,
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear },
+      checks: outcome.checks,
+      findings: outcome.findings,
+      ...(outcome.summary ? { summary: outcome.summary } : {}),
+      refused: outcome.refused,
+      refusedNotListed: outcome.refusedNotListed,
+      declined: outcome.declined,
+      turns: outcome.turns,
+      evidenceMayBeAffected: mayBeAffected,
+    },
+  };
+}
+
+/** One line of a table or a list: no line breaks, no cell breaks, nothing that starts markup of its own. */
+const line = (text: string, most = 600) => text.replace(/\s+/g, " ").replace(/\|/g, "\\|").replace(/</g, "&lt;").trim().slice(0, most);
+const clock = (ms: number) => `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
+const many = (count: number, one: string, more = `${one}s`) => `${count} ${count === 1 ? one : more}`;
+
+function findingLines(finding: Finding, checks: Check[]): string[] {
+  const check = finding.checkId ? checks.find((entry) => entry.id === finding.checkId) : undefined;
+  return [
+    `### ${finding.id}. ${line(finding.title, 200)}`,
+    "",
+    `- Kind: ${finding.kind}`,
+    `- Where: ${line(finding.where, 300)}`,
+    ...(check ? [`- For: ${line(check.text, 300)}`] : []),
+    `- Seen: ${line(finding.seen, 1200)}`,
+    finding.picture ? `- Picture, as the browser showed it at step ${finding.step}: ![finding ${finding.id}](${finding.picture})` : `- Picture: not collected`,
+    "",
+  ];
+}
+
+/** The report a customer reads. */
+export function renderAgentReport(report: AgentRunReport): string {
+  const { agent } = report;
+  const result = report.results[0]!;
+  const own = agent.findings.filter((finding) => finding.ownRefusal);
+  const site = agent.findings.filter((finding) => !finding.ownRefusal);
+  const may = agent.refused.filter((request) => request.weight === "may");
+  const lines: string[] = [];
+  lines.push(`# Website test: ${line(agent.brief.summary, 200) || report.environment.baseUrl}`, "");
+  lines.push(`**AI observations — not independently verified.** An AI agent used the page in a browser and reports what it saw. Nothing below was checked by a second, independent method, so nothing below is a pass or a fail.`, "");
+  if (report.stopped) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
+  if (agent.evidenceMayBeAffected) {
+    lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(may.length, "request")} that the page may depend on (listed under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
+  }
+  lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
+
+  lines.push("## What was asked", "");
+  for (const text of agent.instructions.trim().split("\n")) lines.push(`> ${text.replace(/</g, "&lt;")}`);
+  lines.push("");
+  const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? "submit no form" : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
+  if (limits.length > 0) lines.push(`Limits read from the instructions: ${limits.join("; ")}.`, "");
+  for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
+
+  lines.push("## Checklist", "");
+  lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
+  for (const check of agent.checks) {
+    const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
+    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, 700)}${about}`;
+    lines.push(`| ${check.id} | ${line(check.text, 400)} | ${wordsOf(check)} | ${saw} |`);
+  }
+  lines.push("");
+
+  lines.push("## Findings", "");
+  if (site.length === 0) lines.push(agent.checks.some((check) => check.status === "not checked" || check.status === "could not tell") || report.stopped ? "The agent recorded no problem with the website. Not everything asked for was checked, so this is not a finding that there is none." : "The agent recorded no problem with the website.", "");
+  for (const finding of site) lines.push(...findingLines(finding, agent.checks));
+
+  if (own.length > 0) {
+    lines.push("## Caused by this run's limits, not by the website", "");
+    lines.push("What follows was seen on the page, and rests on a request that this run itself refused. A visitor's browser sends that request, so a visitor may not see any of it.", "");
+    for (const finding of own) lines.push(...findingLines(finding, agent.checks));
+  }
+
+  lines.push("## Limits this run met", "");
+  if (agent.refused.length === 0 && agent.declined.length === 0) lines.push("None: the run refused no request and declined no action.", "");
+  if (agent.refused.length > 0) {
+    const group = (weight: "may" | "unlikely" | "harmless", heading: string) => {
+      const of = agent.refused.filter((request) => request.weight === weight);
+      if (of.length === 0) return;
+      lines.push(`${heading} (${of.length}):`, "");
+      for (const request of of.slice(0, 25)) lines.push(`- ${request.method} ${line(request.address, 200)} (${request.resourceType}): ${line(request.why, 200)}`);
+      if (of.length > 25) lines.push(`- and ${of.length - 25} more`);
+      lines.push("");
+    };
+    group("may", "Requests refused that may have changed what the page showed");
+    group("unlikely", "Requests refused that are unlikely to have changed what the page showed");
+    group("harmless", "Requests refused whose answer a page cannot read");
+    if (agent.refusedNotListed > 0) lines.push(`A further ${many(agent.refusedNotListed, "refused request")} ${agent.refusedNotListed === 1 ? "is" : "are"} counted and not listed.`, "");
+  }
+  if (agent.declined.length > 0) {
+    lines.push(`Actions the run declined to carry out (${agent.declined.length}):`, "");
+    for (const declined of agent.declined.slice(0, 25)) lines.push(`- Step ${declined.step}: ${line(declined.words, 300)}`);
+    lines.push("");
+  }
+
+  lines.push("## How the test ran", "");
+  const usd = report.usage?.estimatedUsd;
+  lines.push(`- ${report.stopped ? "Stopped before the agent finished" : "The agent finished"} after ${many(agent.turns, "turn")} and ${many(result.steps.length, "action")}, in ${clock(result.durationMs)}.`);
+  lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
+  lines.push(`- Driven by ${report.driver}. One browser, kept open for the whole test.`);
+  if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, 1500)}`);
+  return `${lines.join("\n")}\n`;
+}

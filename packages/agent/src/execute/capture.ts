@@ -522,6 +522,51 @@ export async function liveFrame(session: Session): Promise<Buffer | undefined> {
   }
 }
 
+/** The JPEG quality of a picture given to the model that drives the browser. */
+const MODEL_QUALITY = 0.72;
+
+/** The most a part of the window is magnified for the model. */
+const MOST_MAGNIFIED = 4;
+
+/**
+ * A picture of the window for the model that drives the browser (`agent/browser.ts`): a JPEG at one image pixel to a
+ * CSS pixel, with every field that holds a secret covered as in a step picture. With `region` (left, top, right and
+ * bottom, in CSS pixels from the top left of the window), that part alone, drawn again by the browser at up to four
+ * times the size, so that small text can be read; `fit` is the size the picture is kept within. It is not kept as
+ * evidence and counts toward no limit of a scenario's pictures. Throws a `NoPicture` when none can be made with
+ * every secret covered: no picture is better than one that shows a secret.
+ */
+export async function modelPicture(session: Session, region?: readonly [number, number, number, number], fit: { width: number; height: number } = { width: 1280, height: 800 }): Promise<Buffer> {
+  const collector = collectors.get(session);
+  if (!collector) throw new NoPicture("The picture could not be taken.");
+  try {
+    const before = await secretAreas(session, collector);
+    if (region === undefined) {
+      const raw = await session.page.screenshot({ type: "jpeg", quality: MODEL_QUALITY * 100, caret: "initial", scale: "css", timeout: 5_000 });
+      const areas = [...before, ...(await secretAreas(session, collector))];
+      return areas.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", [], MODEL_QUALITY)).picture;
+    }
+    const [left, top, right, bottom] = region;
+    const width = right - left;
+    const height = bottom - top;
+    if (![left, top, right, bottom].every((side) => Number.isFinite(side)) || width < 1 || height < 1) throw new Error("not a region");
+    const scale = Math.max(1, Math.min(MOST_MAGNIFIED, fit.width / width, fit.height / height));
+    const scrolled = await session.page.evaluate(() => [window.scrollX, window.scrollY] as [number, number]);
+    const cdp = await session.context.newCDPSession(session.page);
+    let raw: Buffer;
+    try {
+      const shot = await within(cdp.send("Page.captureScreenshot", { format: "jpeg", quality: MODEL_QUALITY * 100, clip: { x: left + scrolled[0], y: top + scrolled[1], width, height, scale }, captureBeyondViewport: false }), 5_000);
+      raw = Buffer.from(shot.data, "base64");
+    } finally {
+      await cdp.detach().catch(() => undefined);
+    }
+    const areas = [...before, ...(await secretAreas(session, collector))].map(([x, y, w, h]): Area => [(x - left) * scale, (y - top) * scale, w * scale, h * scale]);
+    return areas.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", [], MODEL_QUALITY)).picture;
+  } catch {
+    throw new NoPicture("The picture could not be taken.");
+  }
+}
+
 /** Stops collecting and gives back what was collected. Undefined for a session that only covered secrets. */
 export function endCapture(session: Session): Capture | undefined {
   const collector = collectors.get(session);
