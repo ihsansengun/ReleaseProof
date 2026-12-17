@@ -642,7 +642,10 @@ export async function challengeFound(page: Page): Promise<{ what: string; signal
 /**
  * Where a check that the visitor is human meets the element a step acts on. `own`: the element is a CAPTCHA, holds
  * one, lies inside one, or is a field named for one. `form`: the form the element belongs to holds a CAPTCHA (the
- * markers of `CAPTCHA_MARKERS`), or its own text asks to prove the visitor is human. Run in the page.
+ * markers of `CAPTCHA_MARKERS`), or its own text asks to prove the visitor is human. Where there is no form element, as
+ * on many pages built by script, the form is the nearest container of the element, short of the whole document, that
+ * holds a CAPTCHA and a field of its own to fill in. `sends`: the element is a button of any kind, which a page's
+ * script may send what the form holds with, whether or not it is a submit button. Run in the page.
  */
 const HUMAN_CHECK_AT = `
   ${CAPTCHA_MARKERS}
@@ -650,16 +653,27 @@ const HUMAN_CHECK_AT = `
   const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText).join(" ") : "";
   const named = !!(el.matches && el.matches("input, textarea")) && /captcha/i.test([attr("name"), attr("id"), attr("placeholder"), attr("aria-label"), labels].join(" "));
   const own = captchaIn(el) || !!(el.closest && el.closest(WIDGETS)) || named;
-  const form = el.form instanceof HTMLFormElement ? el.form : el.closest ? el.closest("form") : null;
-  if (!form) return { own, form: false };
+  const sends = !!(el.closest && el.closest('button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]'));
+  const fillable = (root) => Array.from(root.querySelectorAll("input, textarea, select")).some((field) => {
+    if (field.matches(ANSWERS) || field.closest(WIDGETS)) return false;
+    const type = (field.getAttribute("type") || "text").toLowerCase();
+    return !(field.tagName === "INPUT" && ["hidden", "submit", "button", "reset", "image"].includes(type));
+  });
+  let form = el.form instanceof HTMLFormElement ? el.form : el.closest ? el.closest("form") : null;
+  if (!form) {
+    for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (captchaIn(node) && fillable(node)) { form = node; break; }
+    }
+  }
+  if (!form) return { own, form: false, sends };
   const text = form.innerText || "";
-  return { own, form: captchaIn(form) || ${HUMAN_CHECK_WORDS}.some((pattern) => pattern.test(text)) || /\\bcaptcha\\b/i.test(text) };
+  return { own, form: captchaIn(form) || ${HUMAN_CHECK_WORDS}.some((pattern) => pattern.test(text)) || /\\bcaptcha\\b/i.test(text), sends };
 `;
 
 /** Where a check that the visitor is human meets the element a step acts on (`HUMAN_CHECK_AT`). */
-export async function humanCheckAt(located: Locator): Promise<{ own: boolean; form: boolean }> {
-  const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown }).catch(() => null)) ?? { own: false, form: false };
-  return { own: found.own === true, form: found.form === true };
+export async function humanCheckAt(located: Locator): Promise<{ own: boolean; form: boolean; sends: boolean }> {
+  const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown; sends: unknown }).catch(() => null)) ?? { own: false, form: false, sends: false };
+  return { own: found.own === true, form: found.form === true, sends: found.sends === true };
 }
 
 // ---- cookie and region dialogs ---------------------------------------------------------------------------------
@@ -2064,10 +2078,12 @@ export class SessionGuard {
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;
     // A CAPTCHA is never clicked, and a form that holds one, or asks to prove the visitor is human, is never sent: that
-    // would be answering the check for the visitor. What the form would do is left untested, as couldn't test.
+    // would be answering the check for the visitor. What the form would do is left untested, as couldn't test. Sent is
+    // taken broadly: a submit button, but also any button of the form, which a page's script may send it with, and
+    // Enter in any of its fields.
     const check = await humanCheckAt(located);
     if (check.own) this.raise(this.stopOf("human-check", "the step would act on a CAPTCHA", "form-human-check"));
-    if (facts.submits && check.form) this.raise(this.stopOf("human-check", "the step would send a form that asks to prove the visitor is human", "form-human-check"));
+    if ((facts.submits || check.sends || pressed) && check.form) this.raise(this.stopOf("human-check", "the step would send a form that asks to prove the visitor is human", "form-human-check"));
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals. ("Cancel" that
     // only closes a dialog is let through; a cancellation it sends all the same is stopped on its way, `send`.)

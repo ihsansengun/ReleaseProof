@@ -204,6 +204,43 @@ test("a scenario that has to send a form a CAPTCHA protects stops as couldn't te
   }
 });
 
+test("a form built without a form element, sent by a plain button's script or by Enter, is not sent when it holds a CAPTCHA; a button elsewhere still works", async () => {
+  const group = `<div class="sign-up">
+    <label>Email <input name="email" type="email"></label>
+    <label>Name <input name="name"></label>
+    <div class="g-recaptcha" data-sitekey="key" style="width:304px;height:78px"></div>
+    <button type="button" onclick="fetch('/made', { method: 'POST', body: 'x' })">Create account</button>
+  </div>`;
+  const app = await site({
+    "/script-form": `<title>Join</title><h1>Join</h1>${PROSE}${group}<nav><button type="button" onclick="document.title = 'Menu'">Menu</button></nav>`,
+    "/made": `<title>Made</title>`,
+  });
+  const safeguards = quick("functional");
+  try {
+    for (const [how, act] of [
+      ["a plain button", (s: Awaited<ReturnType<typeof open>>) => s.run("click", { element: { by: "role", role: "button", value: "Create account" } })],
+      ["Enter in a field", (s: Awaited<ReturnType<typeof open>>) => s.run("press", { element: { by: "label", value: "Name" }, key: "Enter" })],
+    ] as const) {
+      const s = await open(app.baseUrl, safeguards, FUNCTIONAL);
+      await s.run("navigate", { path: "/script-form" });
+      assert.equal((await s.run("fill", { element: { by: "label", value: "Name" }, text: "Test" })).ok, true, how);
+      const sent = await act(s);
+      assert.equal(sent.ok, false, how);
+      assert.match(sent.output, /the form asks to prove the visitor is human/, how);
+      const result = await s.close();
+      assert.equal(result.safeguards?.stop?.kind, "human-check", how);
+    }
+    // A button outside the group that holds the CAPTCHA is not part of its form.
+    const t = await open(app.baseUrl, safeguards, FUNCTIONAL);
+    await t.run("navigate", { path: "/script-form" });
+    assert.equal((await t.run("click", { element: { by: "role", role: "button", value: "Menu" } })).ok, true);
+    assert.equal((await t.close()).safeguards?.stop, undefined);
+    assert.deepEqual(app.hits.filter((h) => h.method !== "GET"), [], "nothing was sent");
+  } finally {
+    app.close();
+  }
+});
+
 test("a challenge presented on a page the run loaded ends the run, with how it was told and nothing of the page", async () => {
   const app = await site({
     "/": `<title>Home</title><h1>Home</h1>`,
