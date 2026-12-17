@@ -34,8 +34,9 @@ export const AssertionKind = z.enum([
   /**
    * The numbers shown by the items of one list or table, one from each item, in the sequence the page shows them in, each
    * no smaller (ascending) or no larger (descending) than the one before. No expected value: the direction is the
-   * expectation, and the requirement must state it. For now the values read are recorded as an observation only, and
-   * the direction they run in is not verified (`SequenceObservation`): such an assertion is never passed or failed.
+   * expectation, and the requirement must state it. Code decides the direction from the values read, and only where the
+   * reading meets every safeguard of `SequenceSafeguard`; otherwise the values are recorded as an observation only
+   * (`SequenceObservation`), and the assertion is neither passed nor failed.
    */
   "numbers_ascending",
   "numbers_descending",
@@ -420,13 +421,17 @@ export const Evidence = z.object({
   /**
    * For numbers_ascending and numbers_descending: the values read, one from each item, in the sequence the page shows
    * the items, each as it is written (its number with its unit) and as a number. `read`: how many values were read;
-   * `values` keeps the first SEQUENCE_KEPT of them. An observation only: nothing in it says whether the values run in
-   * either direction.
+   * `values` keeps the first SEQUENCE_KEPT of them. `items`: how many items the list holds in all, read or not (one
+   * hidden, or moved out of sight, is not read). `breaksAt`: on a result code decided and found against the direction,
+   * the position (from 1, in the sequence read) of the first value that runs against it. `items` and `breaksAt` are
+   * absent in runs made before code decided the direction.
    */
   sequence: z
     .object({
       read: z.number(),
       values: z.array(SequenceValue),
+      items: z.number().optional(),
+      breaksAt: z.number().optional(),
     })
     .optional(),
 });
@@ -436,13 +441,31 @@ export type Evidence = z.infer<typeof Evidence>;
 export const SEQUENCE_KEPT = 100;
 
 /**
- * What a check of a list's direction read, recorded as an observation and never compared (owner's decision of 13 December
- * 2026): reading a value from each item of arbitrary markup can take the wrong one, so the direction is not verified. The
- * assertion has no result, so it can make no scenario passed or failed. The picture is of the list.
+ * What a reading of a list must show before code decides the direction its values run in (owner's decision of
+ * 14 December 2026). Every reading is of one list or table, in the sequence the page shows it, with at least three values
+ * that are not all the same, each one number of one kind; a reading that cannot be made so is refused and records
+ * nothing. A reading made so is decided by code only where also:
+ *
+ *   every-item-read      every item the list holds was read: none hidden or moved out of sight;
+ *   unambiguous-numbers  the values themselves show which mark is the decimal one, not only the language the page declares;
+ *   not-circular         the target that found the values names none of the values read;
+ *   enough-values        at least three values (a reading of fewer is refused before this);
+ *   not-all-equal        not every value the same (likewise refused before this).
+ */
+export const SequenceSafeguard = z.enum(["every-item-read", "unambiguous-numbers", "not-circular", "enough-values", "not-all-equal"]);
+export type SequenceSafeguard = z.infer<typeof SequenceSafeguard>;
+
+/**
+ * What a check of a list's direction read when the reading did not meet every safeguard of `SequenceSafeguard`:
+ * recorded as an observation and never compared. The assertion has no result, so it can make no scenario passed or
+ * failed. `unmet` says which safeguards the reading did not meet, each with fixed words that say why and quote nothing
+ * the page shows; absent in runs made before code decided the direction, when every reading was an observation. The
+ * picture is of the list.
  */
 export const SequenceObservation = z.object({
   assertionId: z.string(),
   evidence: Evidence,
+  unmet: z.array(z.object({ safeguard: SequenceSafeguard, detail: z.string() })).optional(),
   screenshot: z.string().optional(),
   noScreenshot: z.string().optional(),
 });
@@ -543,8 +566,9 @@ export type ScenarioResult = {
   };
   assertionResults: AssertionResult[];
   /**
-   * Checks of a list's direction, each recorded as an observation of the values read and not compared: their assertions
-   * are not in `assertionResults`, and the verdict's reason says so.
+   * Checks of a list's direction whose reading did not meet every safeguard (`SequenceSafeguard`), each recorded as an
+   * observation of the values read and not compared: their assertions are not in `assertionResults`, and the verdict's
+   * reason says so and why. A reading that met them all is a result in `assertionResults`, decided by code.
    */
   sequenceObservations?: SequenceObservation[];
   /**
@@ -794,6 +818,13 @@ export type Analysis = Omit<AnalysisDraft, "requirements" | "supersessions" | "c
   supersessions?: Supersession[];
   /** Computed by code. A run with any entry here cannot be reported as ready. */
   conflicts?: Conflict[];
+  /**
+   * Open questions the analysis raised that no planned scenario depends on (`setAsideUnreferenced`), moved out of
+   * `ambiguities` after planning. Their answers would change no expected value or verdict of the run, so they are not
+   * put to the requirement owner as needing an answer. Same shape as an entry of `ambiguities`. Absent when there were
+   * none, and in runs made before questions were set aside.
+   */
+  setAsideQuestions?: AnalysisDraft["ambiguities"];
 };
 
 /** Flat on purpose: easy for a model to fill and for code to check. */
@@ -946,6 +977,12 @@ export type RunReport = {
     before: string;
     after: string;
     kept: "escalated run" | "first run";
+    /**
+     * The escalated run's own repeat without a model, for one that passed or failed: whether the same steps came to the
+     * same verdict. A pass, like a failure, replaces the first result only if its repeat reproduced it. Absent where
+     * there was no repeat, and in runs made before passes were repeated.
+     */
+    repeat?: "reproduced" | "not reproduced" | "replay diverged";
     /** The run whose result was NOT kept, whole: its reason, steps and comparisons stay inspectable. */
     other?: ScenarioResult;
   }[];

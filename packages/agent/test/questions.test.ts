@@ -50,16 +50,25 @@ const manifest = Manifest.parse({ baseUrl: "http://localhost:1" });
 
 test("asking is unchanged; assuming replaces exactly the rule that forbade resolving a question", () => {
   const asking = analystInstructions(false);
-  assert.match(asking, /Do not resolve an ambiguity yourself, however obvious the answer seems\./);
+  assert.match(asking, /Where the sources do leave a rule open, do not resolve it yourself, however obvious the answer seems\./);
   assert.doesNotMatch(asking, /assumption/);
   const assuming = analystInstructions(true);
-  assert.doesNotMatch(assuming, /Do not resolve an ambiguity yourself/);
+  assert.doesNotMatch(assuming, /do not resolve it yourself/);
   assert.match(assuming, /"assumption"/);
   assert.match(assuming, /"needsAnswer"/);
   // What an assumption may never do.
   assert.match(assuming, /never states an expected value the sources do not state/);
   assert.match(assuming, /never taken from what the application does or shows/);
-  assert.equal(assuming.replace(/- Nobody can answer[\s\S]*?finds it; that is not a question for the requirement owner\./, "X"), asking.replace(/- Do not resolve an ambiguity yourself, however obvious the answer seems\./, "X"));
+  assert.equal(
+    assuming.replace(/- Where the sources do leave a rule open, nobody can answer[\s\S]*?finds it; that is not a question for the requirement owner\./, "X"),
+    asking.replace(/- Where the sources do leave a rule open, do not resolve it yourself, however obvious the answer seems\./, "X"),
+  );
+  // Either way a question is raised only where its answer would change an expected value or a verdict, and never
+  // where the quoted criteria already state the rule.
+  for (const text of [asking, assuming]) {
+    assert.match(text, /Raise a question only when it is genuinely needed: its answer would change an expected value, or the verdict, of a test/);
+    assert.match(text, /Never raise a question that the approved sources already answer\. Read the quoted criteria first: if they state the rule \(how a value is rounded/);
+  }
 
   const planning = plannerInstructions(4, false);
   assert.match(planning, /give it status "blocked", list the ambiguity ids/);

@@ -566,16 +566,25 @@ since. Nobody has proposed any of it, none of it is started, and it is the owner
 Not carried into the list of gates above: the review's shorter list of things that "should" be fixed. Some of it is done in
 the dashboard changes of the table above; it was not gone through item by item for this record.
 
-## Checks of a list's order: observation only (13 December 2026)
+## Checks of a list's order: decided by code where the reading meets every safeguard (14 December 2026)
 
 A check of a list's order (`numbers_ascending`, `numbers_descending`) reads one number from each item of a list or
-table, in the sequence the page shows them, with every refusal of the reading in place. It records the values as
-read, each with its unit, as an observation. It is never compared: the assertion gets no result, so it makes no
-assertion, scenario or run passed or failed, and a scenario whose only checks are of this kind ends unverified. This is
-the owner's decision of 13 December 2026, in the record below. Verification may be revisited after the competition.
-A scenario left unverified only because its checks of this kind were recorded as observations is not escalated to a
-stronger model, and on a retest its replay is kept rather than run again with the model, since no model could verify
-them either; one left unverified or blocked for any other reason is still escalated, or run again, as before.
+table, in the sequence the page shows them, with every refusal of the reading in place. From 13 December 2026 the
+values were recorded as an observation only, never compared (the owner's decision in the record below). Since the
+owner's approval of 14 December 2026 (P1 of the engine-reliability brief), code decides the direction itself where
+the reading meets every safeguard of `SequenceSafeguard` (`schema.ts`): the values come from one reading of one
+container, every item the list holds was read (none hidden or moved out of sight), there are at least three, each one
+number of one unit, not all the same, the values themselves show which mark is the decimal one, and the target that
+found them names none of them. A list in the direction passes the check; one against it fails it, with the values as
+read and the position of the first value against the direction as evidence. A reading that is refused records nothing;
+one made but short of a safeguard is recorded as an observation, as before, with the safeguards it did not meet, and
+never passes or fails. A scenario left unverified only by such observations is not escalated, nor run again with the
+model on a retest, unless the safeguard not met is that its target named a value it read, which another attempt can
+avoid.
+
+The misreadings below were found while the check was an observation only. A reading that meets every safeguard is not
+proof against them: each one that reads a wrong value, or an item that is not one of the list's, can now make the check
+fail or pass. They are for the owner to weigh.
 
 An independent review found that reading "each item's value" from arbitrary page markup can misread ordinary pages.
 The known misreadings:

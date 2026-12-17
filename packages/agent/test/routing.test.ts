@@ -248,6 +248,12 @@ test("a scenario left unverified only by observations of a list's direction is n
   assert.match(needsEscalation(result("blocked", [matched], ["A1", "A3"]), undefined, assertions)!, /could not get through it/);
   // Without the plan's assertions nothing can be told apart, and it escalates as before.
   assert.match(needsEscalation(result("unverified", [matched], ["A1", "A3"]), undefined)!, /without completing its comparisons/);
+  // An observation held back only because its target named a value it read: another attempt may find the list
+  // otherwise, so it escalates. One held back by the list itself (an item hidden) does not.
+  const held = (safeguard: string) =>
+    ({ ...result("unverified", [matched], []), sequenceObservations: ["A1", "A3"].map((id) => ({ ...observation(id), unmet: [{ safeguard, detail: "d" }] })) }) as unknown as ScenarioResult;
+  assert.match(needsEscalation(held("not-circular"), undefined, assertions)!, /without completing its comparisons/);
+  assert.equal(needsEscalation(held("every-item-read"), undefined, assertions), undefined);
 
   // A retest keeps a replay left unverified only by such observations, and runs every other unverified or blocked
   // replay again with the model, as before.

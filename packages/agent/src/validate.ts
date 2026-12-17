@@ -19,9 +19,13 @@ export function validatePlan(
   /** `declared`: formulas may only use observations the plan declares. Set for a live model; off for plans recorded before that rule. */
   /** `quoted`: an expected value must itself be stated by the approved text it cites. Set where the plan is not the engine's own. */
   /** `assume`: open questions carry working assumptions; a runnable scenario may rest on one, never on one that needs an answer. */
-  options: { declared?: boolean; quoted?: boolean; assume?: boolean } = {},
+  /** `ordering`: requirements an earlier draft of the same plan checked as the sequence of a list (`orderingRequirements`). */
+  options: { declared?: boolean; quoted?: boolean; assume?: boolean; ordering?: ReadonlySet<string> } = {},
 ): { plan: Plan; problems: string[] } {
   const problems: string[] = [];
+  // Requirements the plan checks as the sequence of a whole list, in this draft or an earlier one. A comparison of
+  // single readings cannot stand in for such a check (see below).
+  const ordering = new Set([...orderingRequirements(draft), ...(options.ordering ?? [])]);
   const trimmed: string[] = [];
   let trimmedRunnable = 0;
   const clarifications: Plan["clarifications"] = [];
@@ -188,6 +192,14 @@ export function validatePlan(
           clarifications.push({ scenarioId: d.id, question: `Which way should the values run: ${a.description}? The approved text cited names the direction only about something else.` });
         }
       }
+      // An ordering requirement is about the whole list: every item no smaller (or no larger) than the one before. A
+      // comparison between single readings (the first value against the last, one item against its neighbour) holds
+      // for a list with any item out of place in the middle, so it is weaker than the requirement and never stands in
+      // for it, whether the sequence check beside it was kept, removed or left out of a later draft.
+      const numericKind = a.kind === "number_equals" || a.kind === "number_at_least" || a.kind === "number_at_most";
+      if (!fault && numericKind && ordering.has(a.requirementId) && betweenReadings(a)) {
+        fault = `compares single readings for ${a.requirementId}, which the plan checks as the sequence of a whole list; a comparison of single readings (the first value against the last, one item against another) cannot see an item out of sequence in between, so it never stands in for that check`;
+      }
       if (!fault && options.quoted === true) {
         // The kind of comparison is part of what is expected. "At least", "at most" and
         // "absent" are satisfied by many values, so the approved text must say so itself.
@@ -238,6 +250,11 @@ export function validatePlan(
         const other = requirement.get(id);
         const usable = id !== a.requirementId && other?.kind === "documented" && other.trust === "authoritative" && !other.contested;
         if (!usable && id !== a.requirementId) trimmed.push(`${where} lists "${id}" as also verified, which is not an approved requirement; the link was removed.`);
+        // Nor is a comparison of single readings credited to a requirement the plan checks as a list's sequence.
+        if (usable && ordering.has(id) && betweenReadings(a)) {
+          trimmed.push(`${where} lists "${id}" as also verified; ${id} is checked as the sequence of a whole list, and a comparison of single readings does not verify it. The link was removed.`);
+          return false;
+        }
         return usable;
       });
       // The stated examples this comparison runs: only those of its own requirement.
@@ -343,6 +360,35 @@ export function validatePlan(
     analysis.requirements.filter((r) => r.kind === "documented").flatMap((r) => (r.examples ?? []).map((e) => ({ ...e, requirementId: r.id }))),
   );
   return { plan, problems };
+}
+
+/**
+ * The requirements a drafted plan checks as the sequence of a list: those a numbers_ascending or numbers_descending
+ * assertion cites, kept by the checks or not. Whatever else of the plan cites one of them must not stand in for that
+ * check (`validatePlan`). Given to the check of a repaired draft too, which may have left the sequence check out.
+ */
+export function orderingRequirements(draft: PlanDraft): Set<string> {
+  const out = new Set<string>();
+  for (const scenario of draft.scenarios) {
+    for (const a of scenario.assertions) {
+      if (a.kind !== "numbers_ascending" && a.kind !== "numbers_descending") continue;
+      for (const id of [a.requirementId, ...(a.alsoVerifies ?? [])]) if (id) out.add(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a drafted numeric assertion compares one reading with others: its expected value is calculated from
+ * recorded values. A fixed number is not a reading, and a calculation with none in it is not one either.
+ */
+function betweenReadings(a: PlanDraft["scenarios"][number]["assertions"][number]): boolean {
+  if (a.expectedFormula === null || a.expectedFormula === undefined) return false;
+  try {
+    return formulaVariables(a.expectedFormula).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -465,17 +511,35 @@ const sharesSubject = (unit: string, description: string) => {
 /**
  * The parts of a sentence a direction is tied to the values in: the sentence, or, where it names more than one
  * direction, each part of it that commas and joining words set apart and that names this one. "Sorted by price, the
- * cheapest first, and the highest rated reviews first" ties the descending direction to reviews alone. (The pattern
- * of either direction is made here, not once for the module, so that a bundle of the module's other rules does not
- * carry it.)
+ * cheapest first, and the highest rated reviews first" ties the descending direction to reviews alone.
+ *
+ * Directions named one after another, with nothing between them that names values ("sorted both ascending and
+ * descending", "low to high or high to low"), are said of the same values: they are one part, and the sentence is not set
+ * apart between them. Otherwise the second direction would be left with no values of its own, and a requirement that
+ * names both directions would keep only one. (The pattern of either direction is made here, not once for the module,
+ * so that a bundle of the module's other rules does not carry it.)
  */
-const directionUnits = (sentence: string, direction: "ascending" | "descending"): string[] =>
-  (sentence.match(new RegExp(`${SEQUENCE_WORDING.ascending.source}|${SEQUENCE_WORDING.descending.source}`, "g")) ?? []).length <= 1
-    ? [sentence]
-    : sentence
-        .split(/,|\s(?:and|but|while|whilst|whereas)\s/)
-        .map((part) => part.trim())
-        .filter((part) => SEQUENCE_WORDING[direction].test(part));
+const directionUnits = (sentence: string, direction: "ascending" | "descending"): string[] => {
+  const named = [...sentence.matchAll(new RegExp(`${SEQUENCE_WORDING.ascending.source}|${SEQUENCE_WORDING.descending.source}`, "g"))];
+  // Each run of directions said together, as where it starts and ends in the sentence.
+  const runs: { start: number; end: number }[] = [];
+  for (const m of named) {
+    const last = runs.at(-1);
+    if (last && subjectsOf(sentence.slice(last.end, m.index)).size === 0) last.end = m.index + m[0].length;
+    else runs.push({ start: m.index, end: m.index + m[0].length });
+  }
+  if (runs.length <= 1) return [sentence];
+  // Set apart at commas and joining words, but never inside a run.
+  const parts: string[] = [];
+  let from = 0;
+  for (const cut of sentence.matchAll(/,|\s(?:and|but|while|whilst|whereas)\s/g)) {
+    if (runs.some((run) => cut.index > run.start && cut.index < run.end)) continue;
+    parts.push(sentence.slice(from, cut.index));
+    from = cut.index + cut[0].length;
+  }
+  parts.push(sentence.slice(from));
+  return parts.map((part) => part.trim()).filter((part) => SEQUENCE_WORDING[direction].test(part));
+};
 
 /**
  * The sentences of a text, in lower case: what full stops, semicolons, question and exclamation marks and line breaks

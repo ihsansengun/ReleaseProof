@@ -38,9 +38,10 @@ When approved sources disagree:
 - If nothing is replaced and nothing contradicts, leave both lists empty.
 
 Ambiguities:
-- Anything where a tester cannot know the expected outcome without a business decision: a missing rule, an undefined term, a boundary the sources do not address, approved sources that contradict each other, a pull-request statement that contradicts or goes beyond the approved requirements.
+- Raise a question only when it is genuinely needed: its answer would change an expected value, or the verdict, of a test that could be planned from these requirements. A missing rule, an undefined term, a boundary the sources do not address, approved sources that contradict each other, or a pull-request statement that contradicts or goes beyond the approved requirements can each be one.
+- Never raise a question that the approved sources already answer. Read the quoted criteria first: if they state the rule (how a value is rounded, which values count, what happens at a boundary), that rule is the requirement, not a question. Do not ask about anything whose answer would change no expected value and no verdict.
 - Phrase each as a question the requirement owner could answer in a sentence, and say in "why" what cannot be tested until it is answered.
-- Do not resolve an ambiguity yourself, however obvious the answer seems.
+- Where the sources do leave a rule open, do not resolve it yourself, however obvious the answer seems.
 
 Risks:
 - Places where a defect is likely or would be costly: logic the diff touches, edge cases around the approved rules, state that must stay consistent, behaviour for other kinds of user, things the diff changes that the approved sources do not mention.
@@ -49,10 +50,10 @@ Risks:
 Use short ids: R1, R2… for requirements, Q1… for ambiguities, K1… for risks.`;
 
 /** The line of INSTRUCTIONS a run that assumes replaces, and what replaces it. */
-const ASK_RULE = "- Do not resolve an ambiguity yourself, however obvious the answer seems.";
-const ASSUME_RULES = `- Nobody can answer a question before this run ends. Raise every ambiguity all the same, and give each one:
+const ASK_RULE = "- Where the sources do leave a rule open, do not resolve it yourself, however obvious the answer seems.";
+const ASSUME_RULES = `- Where the sources do leave a rule open, nobody can answer the question before this run ends. Raise it all the same, and give it:
   - "assumption": the reading of the approved sources the run goes on with, in one sentence: the plainest reading of their own words. An assumption may settle what a word of the sources refers to, or where and when a value is read. It never states an expected value the sources do not state, and it is never taken from what the application does or shows: the application is what is being tested, and its behaviour is not evidence of what is intended.
-  - "needsAnswer": true when no reading is plainly the better one: two readings are about equally plausible and predict different outcomes, or the sources leave the rule out altogether. Otherwise false. The report shows every assumption beside the results that rest on it, and every question whose needsAnswer is true to the requirement owner.
+  - "needsAnswer": true when no reading is plainly the better one: two readings are about equally plausible and predict different expected values or verdicts, or the sources leave the rule out altogether. Otherwise false. The report shows every assumption beside the results that rest on it, and every question whose needsAnswer is true to the requirement owner.
 - Do not raise an ambiguity about where something is in the application: which page, link or menu leads to it. The executor explores the application and finds it; that is not a question for the requirement owner.`;
 
 /** The analyst's instructions: a run that assumes states working assumptions where one that asks only asks. */

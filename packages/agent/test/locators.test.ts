@@ -106,14 +106,17 @@ test("a genuinely wrong value still fails, on the page and in a heading that hol
     // A heading that carries a value is refused as it stands and usable once a pattern picks the value out.
     const bare = await check(run, "A2", byText("Balance:"));
     const picked = await check(run, "A2", byText("Balance:", { pattern: "Balance: (\\d+) days" }));
-    // A value located by its own current text is still an observation of the application.
-    const cell = await check(run, "A3", byRole("cell", "Approved"));
-    return { code, bare, picked, cell };
+    // A value located by its own current text is not a reading of it: any cell that says so would be found, match
+    // or not. Located by the row header that names it, the same cell is.
+    const circular = await check(run, "A3", byRole("cell", "Approved"));
+    const cell = await check(run, "A3", { source: "page", by: "labelled", value: "Status", count: false, read: "text" });
+    return { code, bare, picked, circular, cell };
   });
   assert.match(value.code.output, /expected TAKE15, actual SAVE10 -> MISMATCH/);
   assert.equal(value.bare.ok, false);
   assert.match(value.bare.output, /give a pattern that picks the value out of this heading/);
   assert.match(value.picked.output, /expected 23, actual 20 -> MISMATCH/);
+  assert.match(value.circular.output, /A3 was not compared: the target is located by the text it reads \("Approved"\)/);
   assert.match(value.cell.output, /expected Cancelled, actual Approved -> MISMATCH/);
   assert.equal(result.verdict, "failed");
   assert.deepEqual(result.assertionResults.map((r) => [r.assertionId, r.pass]), [["A1", false], ["A2", false], ["A3", false]]);

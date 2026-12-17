@@ -10,7 +10,7 @@ import { engineFetch, type TargetAccess } from "../target-access.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
-import { EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
+import { decideSequence, EARLIER_AMOUNT, onlyNumber, readNumbers, shownOutOfSequence, totalAtEnd, valueInItem, type Box, type Place, type Written } from "./sequence.ts";
 import { answerNotEvidence, arrival, foundInOwnText, newState, noteInput, noteOpened, ownField, pageNotEvidence, placeOf, restoredField, type SuppliedState } from "./supplied.ts";
 
 /** Everything one scenario execution accumulates. */
@@ -23,6 +23,12 @@ export type Session = {
   observations: Record<string, number>;
   /** Observations that hold text. Like the numeric ones, each is recorded once and never read again. */
   texts?: Record<string, string>;
+  /**
+   * Where each observation was read: the target it was found by. An assertion that compares an observation with a
+   * fixed expected value is held to the same rule as one that reads the page (`circular`): the observation may not
+   * have been found by that value.
+   */
+  observedBy?: Record<string, Target>;
   /**
    * Observations the executor tried to record a second time. Their recorded
    * value belongs to an earlier moment, so no formula may use them any more.
@@ -84,8 +90,8 @@ export type Session = {
    */
   sequenceRefused?: Map<string, number>;
   /**
-   * Checks of a list's direction whose reading was made, each recorded as an observation and not compared
-   * (`observeSequence`). Like a result, an observation is final: the assertion is not read again.
+   * Checks of a list's direction whose reading was made but did not meet every safeguard, each recorded as an
+   * observation and not compared (`recordSequence`). Like a result, an observation is final: the assertion is not read again.
    */
   sequenceObservations?: SequenceObservation[];
   /** How many of the page's requests for data or a document are still unanswered (`watchRequests`). */
@@ -309,7 +315,7 @@ const descriptions: Record<ToolName, string> = {
   observe:
     "Read a number from the page or from an API response and store it under a name, for use in assertion formulas. Read it at the moment it is meaningful; it is not re-read later.",
   check:
-    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers; the values read are recorded as an observation only, and the direction they run in is not compared. Each assertion can be checked once; the first result is final.',
+    'Run one planned assertion. The tool reads the actual value from the target you point at and compares it in code with the expectation fixed in the plan. For kinds present and absent, the target is the element (or API field) whose existence is in question. For kinds numbers_ascending and numbers_descending, the target has "all": true and matches every element of the list that holds one of the numbers; code decides the direction from the values read where the reading meets every safeguard, and otherwise records them as an observation only. Each assertion can be checked once; the first result is final.',
   finish:
     'End the scenario. Use "blocked" with a specific reason and its cause if something outside your control prevented a check. You do not decide pass or fail.',
 };
@@ -655,9 +661,9 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
 
 /**
  * One value from each item of one list, table or section, in the sequence the page shows the items, for a check of
- * a list's direction, whose values are recorded as an observation (`observeSequence`). Nothing is compared here, and
- * nothing is guessed. A reading that could be of
- * the wrong value or the wrong row is refused, and a refusal records nothing:
+ * a list's direction, which code decides or records as an observation (`recordSequence`). Nothing is compared here,
+ * and nothing is guessed. A reading that could be of the wrong value or the wrong row is refused, and a refusal
+ * records nothing:
  *
  * - The place is established first: "within" must be the one element that holds the items, and not a heading or a
  *   label. Its items are found from its structure (a list's items, a table's rows) or, for another section, from
@@ -686,12 +692,13 @@ function sequencePattern(pattern: string | undefined): RegExp | undefined {
  * - The items must be laid out in the sequence the page holds them in: a list drawn reversed, or in columns, shows
  *   another sequence than its text, and which one a person reads cannot be told.
  *
- * What is returned of each item is its value and its unit (`raws`), and nothing else it shows.
+ * What is returned of each item is its value and its unit (`raws`), and nothing else it shows; and how many items the
+ * list holds in all (`items`), those hidden or moved out of sight included, which are not read.
  */
 async function readSequence(
   session: Session,
   target: z.infer<typeof PageTarget>,
-): Promise<{ written: Written[]; raws: string[]; container: Locator; scope: string; language?: string }> {
+): Promise<{ written: Written[]; raws: string[]; container: Locator; scope: string; language?: string; items: number }> {
   if (target.count) throw new FormError('"count" and "all" cannot be combined: a sequence reads the values themselves.');
   if (target.read === "name") throw new FormError('A sequence is read from the visible text of each item; read "name" is not available with "all".');
   if (target.by !== "matching" && target.by !== "text" && target.by !== "cell") {
@@ -1160,9 +1167,14 @@ async function readSequence(
       `Not read: item ${out + 2} of ${describeRef(target.within)} is shown before item ${out + 1}, though the page holds it after. The page lays the items out in another sequence than it holds them in (reversed, or in columns), so the sequence a person reads cannot be told. Nothing was read.`,
     );
   }
+  // Every item the list holds, read or not: those hidden are left out of the reading above, and those moved out of
+  // sight are passed over in it. A heading row is not an item.
+  const hidden = Math.max(0, (await every.count()) - found.out.length);
+  const headers = found.out.filter((entry) => "skip" in entry && entry.skip === "header").length;
   let scope = `within ${describeRef(target.within)}, one value from each of its ${picks.length} ${named}`;
   if (unseen > 0) scope += `; ${unseen} more in the page but not shown, and not read`;
-  return { written, raws, container, scope, ...(place.language ? { language: place.language } : {}) };
+  if (hidden > 0) scope += `; ${hidden} more hidden, and not read`;
+  return { written, raws, container, scope, ...(place.language ? { language: place.language } : {}), items: found.out.length - headers + hidden };
 }
 
 /** How one item read is built otherwise than the first, in words, or undefined when it is built alike. */
@@ -1587,24 +1599,31 @@ function requireInformative(s: Session, assertion: Scenario["assertions"][number
 }
 
 /**
- * Why a check of a list's direction has no result: the words the verdict gives after the assertion's id. The values it
- * read are recorded as an observation (`observeSequence`), and the direction is not verified.
+ * Why a check of a list's direction has no result: the words the verdict gives after the assertion's id, followed by
+ * the safeguards its reading did not meet. The values it read are recorded as an observation (`recordSequence`), and
+ * the direction is not verified.
  */
 export const SEQUENCE_OBSERVED = "recorded the values a list shows as an observation only, without verifying the direction they run in";
 
 /** What a reading of a list gave, once every rule of the reading let it through. */
-type SequenceRead = { values: SequenceValue[]; scope: string; container: Locator };
+type SequenceRead = { values: SequenceValue[]; scope: string; container: Locator; items: number };
 
 /**
- * Records what a check of a list's direction read as an observation, never as a comparison (the owner's decision of 13
- * December 2026): the values as read, one from each item in the sequence the page shows them, each with its unit,
- * and nothing that says whether they run in the plan's direction. Reading "each item's value" from arbitrary markup
- * can take the wrong value on an ordinary page, so the direction cannot be trusted to pass or fail anything. The
- * assertion gets no result: its scenario is not checked on it (`SEQUENCE_OBSERVED`), and so never passes or fails by
- * it. The observation is final, like a result: the assertion is not read again. What is recorded is held to the
- * rules of any check's evidence: secrets are scrubbed, and a value the run holds as a secret records nothing.
+ * Records what a check of a list's direction read. Where the reading met every safeguard (`decideSequence`), code has
+ * decided the direction, and the assertion gets a result like any comparison: expected, the direction; actual, the
+ * values as read, in the sequence the page shows them; a mismatch says at which value the direction breaks. Otherwise
+ * it is recorded as an observation, never as a comparison: the values as read, and which safeguards the reading did
+ * not meet. Such an assertion gets no result: its scenario is not checked on it (`SEQUENCE_OBSERVED`), and so never
+ * passes or fails by it. Either is final: the assertion is not read again. What is recorded is held to the rules of
+ * any check's evidence: secrets are scrubbed, and a value the run holds as a secret records nothing.
  */
-async function observeSequence(s: Session, assertion: Scenario["assertions"][number], target: Target, found: SequenceRead): Promise<string> {
+async function recordSequence(
+  s: Session,
+  assertion: Scenario["assertions"][number],
+  target: Target,
+  found: SequenceRead,
+  decided: ReturnType<typeof decideSequence>,
+): Promise<string> {
   const id = assertion.id;
   // The reading was checked for the executor's own text as it was made; here, only a run whose plan is not the engine's own is held back.
   await requireEvidence(s, `Assertion ${id} was not recorded`, target, found.container, false);
@@ -1613,7 +1632,12 @@ async function observeSequence(s: Session, assertion: Scenario["assertions"][num
     raw: found.values.map((v) => v.raw).join(" | "),
     matched: found.values.length,
     scope: found.scope,
-    sequence: { read: found.values.length, values: found.values.slice(0, SEQUENCE_KEPT) },
+    sequence: {
+      read: found.values.length,
+      values: found.values.slice(0, SEQUENCE_KEPT),
+      items: found.items,
+      ...("breaksAt" in decided && decided.breaksAt !== undefined ? { breaksAt: decided.breaksAt } : {}),
+    },
   });
   // A number leaves as itself, never as text in its place: one the run holds as a secret is not recorded at all.
   if ([...found.values.map((v) => v.value), ...evidence.before.map((b) => b.value)].some((n) => isSecretNumber(s.vault, n))) {
@@ -1621,10 +1645,16 @@ async function observeSequence(s: Session, assertion: Scenario["assertions"][num
   }
   // A run that collects takes its own covered pictures after every step, and does not take this one.
   const shot = capturing(s) ? undefined : await keepPicture(s, `check-${id}`, found.container);
-  (s.sequenceObservations ??= []).push({ assertionId: id, evidence, ...(shot ?? {}) });
   const numbers = found.values.map((v) => v.value);
   const listed = `${numbers.slice(0, 40).join(", ")}${numbers.length > 40 ? `, … (${numbers.length} values in all)` : ""}`;
-  return `Observed ${id}, recorded as an observation only: the direction the values run in is not verified, so this is neither a match nor a mismatch, and no reading of another list would change that. ${numbers.length} values read, in the sequence the page shows them: ${listed}. This is final: do not check ${id} again, and do not read another list for it.`;
+  const direction = assertion.kind === "numbers_ascending" ? "ascending" : "descending";
+  if ("pass" in decided) {
+    const actual = clip(numbers.join(", "), 400);
+    s.assertionResults.push({ assertionId: id, expected: direction, actual, pass: decided.pass, target, evidence, ...(shot ?? {}) });
+    return `Recorded ${id}: expected the values ${direction}, read ${numbers.length} values in the sequence the page shows them: ${listed} -> ${decided.pass ? "match" : `MISMATCH (value ${decided.breaksAt} runs against the direction)`}. This result is final: do not check ${id} again, and do not read another list for it.`;
+  }
+  (s.sequenceObservations ??= []).push({ assertionId: id, evidence, unmet: decided.unmet, ...(shot ?? {}) });
+  return `Observed ${id}, recorded as an observation only: the reading did not meet every safeguard for deciding the direction (${decided.unmet.map((u) => u.detail).join("; ")}), so this is neither a match nor a mismatch, and no reading of another list would change that. ${numbers.length} values read, in the sequence the page shows them: ${listed}. This is final: do not check ${id} again, and do not read another list for it.`;
 }
 
 /**
@@ -1652,6 +1682,10 @@ async function checkObservation(s: Session, assertion: Scenario["assertions"][nu
     throw new Error(`Assertion ${id} cannot be checked: ${stale.join(", ")} was needed at more than one moment while the plan gives it one. No result was recorded.`);
   }
   const expected = "literal" in assertion.expected ? assertion.expected.literal : evaluateFormula(assertion.expected.formula, s.observations);
+  // An observation found by the very value it is now compared with shows only that the value appears somewhere.
+  const foundBy = s.observedBy?.[name];
+  const loop = foundBy ? circular(foundBy, expected, assertion) : undefined;
+  if (loop) throw new Error(`Assertion ${id} was not compared: observation "${name}" was read from a target found by the expected value: ${loop} No result was recorded.`);
   const about = trailOf(s).readings?.[name];
   if (about?.where !== undefined && variables.length > 0) {
     // The observation itself, used in its own expected value, is the same reading by definition.
@@ -1829,18 +1863,13 @@ export function circular(target: Target, expected: number | string, assertion: {
   if (target.source !== "page" || target.count || target.by === "testid") return undefined;
   // A declared heading or label is identified by being one, which is checked separately; its wording is what is read.
   if (assertion.subject && assertion.subject !== "value") return undefined;
-  // A pattern escapes its punctuation ("22\\.50"); the escapes are dropped so the value in it is seen.
-  // A row may not be identified by the value sought either.
-  const texts = [target.value, (target.pattern ?? "").replace(/\\/g, ""), target.row?.value ?? ""];
+  const texts = locatingTexts(target);
   const advice = "Finding it there shows only that the value appears somewhere. Identify the element by its label, role, container or test id.";
   if (typeof expected === "number") {
     const wanted = [expected, ...(assertion.unit === "currency-hundredths" ? [expected / 100] : []), ...(assertion.unit === "currency-units" ? [expected * 100] : [])];
     for (const text of texts) {
-      // A number inside a word is part of a name ("TAKE15"), not a number.
-      for (const match of text.match(/(?<![\p{L}\p{N}_])\d[\d,]*(?:\.\d+)?(?![\p{L}_])/gu) ?? []) {
-        const n = Number(match.replace(/,/g, ""));
-        if (wanted.some((w) => Math.abs(n - w) < 1e-9)) return `the target is located by the expected value itself ("${clip(text, 60)}" contains ${match}). ${advice}`;
-      }
+      const match = numbersIn(text).find((m) => wanted.some((w) => Math.abs(m.value - w) < 1e-9));
+      if (match) return `the target is located by the expected value itself ("${clip(text, 60)}" contains ${match.written}). ${advice}`;
     }
     return undefined;
   }
@@ -1852,6 +1881,52 @@ export function circular(target: Target, expected: number | string, assertion: {
     }
   }
   return undefined;
+}
+
+/**
+ * Says why a reading is circular, if it is: the text its element is located by already holds the value read. Locating
+ * "$22.50" by searching for "$22.50" and reading it back gives $22.50 whatever the page means by it, so the reading
+ * shows only that the value appears somewhere, not that this is the place the plan is about. It holds for every
+ * reading, an observation as much as a comparison, whatever value is read: one read back from its own description
+ * would make a mismatch as easily as a match. A test id is a stable identity and is exempt, as is a count, which reads
+ * how many elements there are, and a response of the application's API, which is not located by any text. A number is
+ * looked for as a number, in any of the forms given (the number written, and the same brought to the declared unit).
+ */
+export function circularReading(target: Target, read: number | string | readonly number[]): string | undefined {
+  if (target.source !== "page" || target.count || target.by === "testid") return undefined;
+  const advice = "A reading located by the value it reads shows only that the value appears somewhere, not that this element holds it. Identify the element by its label, role, container or test id.";
+  for (const text of locatingTexts(target)) {
+    if (typeof read === "string") {
+      const wanted = squash(read);
+      if (wanted !== "" && wholeWords(wanted).test(squash(text))) return `the target is located by the text it reads ("${clip(text, 60)}"). ${advice}`;
+      continue;
+    }
+    const wanted = typeof read === "number" ? [read] : read;
+    const match = numbersIn(text).find((m) => wanted.some((w) => Math.abs(m.value - w) < 1e-9));
+    if (match) return `the target is located by a value it reads ("${clip(text, 60)}" contains ${match.written}). ${advice}`;
+  }
+  return undefined;
+}
+
+/**
+ * The texts a page target finds its element by: its value, its pattern, and the row, container and items it names.
+ * A regular expression is read for the text it looks for: the escapes of its punctuation are dropped ("22\\.50" looks
+ * for 22.50), and its sets of characters and counts of repeats are left out, since "[0-9]{2}" names no number.
+ */
+function locatingTexts(target: z.infer<typeof PageTarget>): string[] {
+  const regex = (text: string) => text.replace(/\[(?:\\.|[^\]\\])*\]/g, " ").replace(/\{\d+(?:,\d*)?\}/g, "").replace(/\\/g, "");
+  return [
+    target.by === "matching" ? regex(target.value) : target.value,
+    regex(target.pattern ?? ""),
+    target.row?.value ?? "",
+    target.within?.value ?? "",
+    target.items?.value ?? "",
+  ].filter((text) => text.trim() !== "");
+}
+
+/** The numbers a text writes, each as written and as a number. A number inside a word is part of a name ("TAKE15"), not a number. */
+function numbersIn(text: string): { written: string; value: number }[] {
+  return (text.match(/(?<![\p{L}\p{N}_])\d[\d,]*(?:\.\d+)?(?![\p{L}_])/gu) ?? []).map((written) => ({ written, value: Number(written.replace(/,/g, "")) }));
 }
 
 // ---- parts of pages -----------------------------------------------------------
@@ -2231,6 +2306,7 @@ const handlers: Handlers = {
     const trail = trailOf(s);
     const where = await placeOfTarget(s, target, locator);
     const reading = () => {
+      (s.observedBy ??= {})[name] = target;
       trail.observed[name] = s.steps.length + 1;
       (trail.readings ??= {})[name] = {
         where,
@@ -2251,6 +2327,8 @@ const handlers: Handlers = {
       if (made) made.picture = picture;
     };
     if (mine?.type === "text") {
+      const loop = circularReading(target, text);
+      if (loop) throw new Error(`Observation "${name}" was not recorded: ${loop}`);
       (s.texts ??= {})[name] = text;
       reading();
       await pictured();
@@ -2259,6 +2337,8 @@ const handlers: Handlers = {
     const read = parseNumber(text);
     const value = reconcile(mine?.unit, raw, read);
     if (!value.comparable) throw new Error(`Observation "${name}" was not recorded: ${value.why}.`);
+    const loop = circularReading(target, [read, value.value].filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+    if (loop) throw new Error(`Observation "${name}" was not recorded: ${loop}`);
     s.observations[name] = value.value;
     reading();
     await pictured();
@@ -2284,7 +2364,7 @@ const handlers: Handlers = {
     const observedAt = s.sequenceObservations?.find((o) => o.assertionId === assertionId)?.evidence.step;
     if (observedAt !== undefined) {
       throw new Error(
-        `Assertion ${assertionId} was read at step ${observedAt} and recorded as an observation only; the direction its values run in is not verified. A sequence is read once: it is not read again in this scenario, from that list or another. No result was recorded.`,
+        `Assertion ${assertionId} was read at step ${observedAt} and recorded as an observation only, as its reading did not meet every safeguard; the direction its values run in is not verified. A sequence is read once: it is not read again in this scenario, from that list or another. No result was recorded.`,
       );
     }
 
@@ -2297,10 +2377,11 @@ const handlers: Handlers = {
       }
       const direction = assertion.kind === "numbers_ascending" ? "ascending" : "descending";
       let found: SequenceRead;
+      let decided: ReturnType<typeof decideSequence>;
       // A reading refused, by any rule of the reading below, is final for the assertion: pointed at another list, it
       // could read one that happens to look right. Only a call in a form the tool does not take, or a list the page
-      // does not have, reads nothing and may be made again. A reading that is not refused is recorded as an
-      // observation, never compared (`observeSequence`).
+      // does not have, reads nothing and may be made again. A reading that is not refused is decided by code where it
+      // meets every safeguard, and otherwise recorded as an observation, never compared (`recordSequence`).
       try {
         const read = await readSequence(s, target);
         const numbers = readNumbers(read.written, read.language);
@@ -2338,13 +2419,16 @@ const handlers: Handlers = {
           scope: `${read.scope}${numbers.settledBy === "language" ? `; which mark is the decimal one was settled by the page's language, "${clip(read.language ?? "", 20)}"` : ""}`,
           // The picture is of the place the values were read in.
           container: read.container,
+          items: read.items,
         };
+        // Code decides the direction only where every safeguard holds; otherwise the values are an observation.
+        decided = decideSequence(counted, direction, { items: read.items, settledByLanguage: numbers.settledBy === "language", circular: circularReading(target, counted) });
       } catch (error) {
         const kind = failureOf(error);
         if (kind !== "form" && kind !== "not-found") (s.sequenceRefused ??= new Map()).set(assertionId, s.steps.length + 1);
         throw error;
       }
-      return observeSequence(s, assertion, target, found);
+      return recordSequence(s, assertion, target, found, decided);
     }
 
     let expected: number | string;
@@ -2472,6 +2556,12 @@ const handlers: Handlers = {
       }
     }
 
+    // A reading located by the value it reads is not evidence of where that value is, match or not. A declared
+    // heading or label is identified by being one, and its wording is what is read (as in `circular`).
+    if (assertion.kind !== "present" && assertion.kind !== "absent" && (!assertion.subject || assertion.subject === "value")) {
+      const loop = circularReading(target, typeof actual === "number" ? [actual, ...(readAs === undefined ? [] : [readAs])] : actual);
+      if (loop) throw new Error(`Assertion ${assertionId} was not compared: ${loop} No result was recorded.`);
+    }
     // The executor's own field is never compared, match or not: what it holds is the executor's, and may be a secret.
     // In a run whose plan is not the engine's own, the same goes for anything that is not evidence about the application.
     // Whether an element is there is not a reading of what it holds.

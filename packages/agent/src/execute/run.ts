@@ -432,12 +432,17 @@ export async function closeSession(
       ? { kind: "blocked" as const, reason: undecided.reason }
       : outcome;
   // Checks the engine refused as not evidence of the behaviour, and checks of a list's direction recorded as an
-  // observation only: not compared, and said so, with why. After a stop nothing was compared, and the stop says why.
+  // observation only because their reading did not meet every safeguard: not compared, and said so, with why. After a stop nothing was compared, and the stop says why.
   const notCompared = stop
     ? {}
     : {
         ...Object.fromEntries(session.uninformative ?? []),
-        ...Object.fromEntries((session.sequenceObservations ?? []).map((observed) => [observed.assertionId, SEQUENCE_OBSERVED])),
+        ...Object.fromEntries(
+          (session.sequenceObservations ?? []).map((observed) => [
+            observed.assertionId,
+            observed.unmet?.length ? `${SEQUENCE_OBSERVED}: ${observed.unmet.map((u) => u.detail).join("; ")}` : SEQUENCE_OBSERVED,
+          ]),
+        ),
       };
   const computed = computeVerdict(session.scenario.assertions, compared, obstacle, notCompared);
   // A confined session whose page was somewhere else at any moment does not

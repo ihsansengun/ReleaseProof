@@ -993,12 +993,13 @@ test("a list read as an observation, a value marked to be shown and a replay's r
       .filter((event) => event.kind === "step" && event.value !== undefined)
       .map((event) => event.value);
     assert.deepEqual(shownInLive, ["Brass hinge"], "the live log shows the plain search alone");
-    // The list was read, and recorded as an observation whose address holds both as their placeholders.
-    assert.equal(replay.verdict, "unverified", replay.reason);
-    const observation = replay.sequenceObservations?.[0];
-    assert.equal(observation?.assertionId, "A1");
-    assert.deepEqual(observation?.evidence.sequence?.values.map((v) => v.value), [3, 12, 5]);
-    const page = observation?.evidence.resource.page ?? "";
+    // The list was read whole, and decided by code against the plan's direction, with evidence whose address holds
+    // both as their placeholders.
+    assert.equal(replay.verdict, "failed", replay.reason);
+    const reading = replay.assertionResults[0];
+    assert.equal(reading?.assertionId, "A1");
+    assert.deepEqual(reading?.evidence?.sequence?.values.map((v) => v.value), [3, 12, 5]);
+    const page = reading?.evidence?.resource.page ?? "";
     assert.ok(page.includes(PLACEHOLDER) && page.includes(COOKIE_PLACEHOLDER), page);
     assert.equal(leakIn(JSON.stringify(replay), SECRET), undefined);
     assert.equal(leakIn(JSON.stringify(replay), COOKIE), undefined);
@@ -1022,7 +1023,7 @@ test("a list read as an observation, a value marked to be shown and a replay's r
     assert.notEqual(rewritten, before, "the replay's file was rewritten");
     const after = JSON.parse(rewritten) as ScenarioResult;
     assert.equal(after.steps[2]?.shown, undefined);
-    assert.equal(after.sequenceObservations?.[0]?.evidence.resource.page, page, "the observation is rewritten as it was, placeholders and all");
+    assert.equal(after.assertionResults[0]?.evidence?.resource.page, page, "the result is rewritten as it was, placeholders and all");
 
     // Nothing written anywhere holds either: the replay's rewritten files, the held scenario's, the live events.
     const files = [...textFilesUnder(path.join(dir, "confirmations")), ...textFilesUnder(path.join(dir, "scenarios")), ...textFilesUnder(live)];

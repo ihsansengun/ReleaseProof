@@ -75,8 +75,12 @@ export type LiveEvent =
   | { kind: "visit"; as: string; path: string; title: string; frame?: string }
   /** What the analysis found in the criteria. Counts only: the questions themselves are in the report. */
   | { kind: "analysis"; requirements: number; questions: number; assumed: number; waiting: number }
-  /** The scenarios planned, each with whether it will run. */
-  | { kind: "plan"; scenarios: { id: string; title: string; status: "runnable" | "blocked" | "deferred"; why?: string; checks: number }[] }
+  /**
+   * The scenarios planned, each with whether it will run. `questionsSetAside`: how many of the questions the analysis
+   * event counted were set aside because no planned scenario depends on them (`Analysis.setAsideQuestions`), so that
+   * they are not waiting for an answer after all. Absent when none were, and in runs made before questions were set aside.
+   */
+  | { kind: "plan"; scenarios: { id: string; title: string; status: "runnable" | "blocked" | "deferred"; why?: string; checks: number }[]; questionsSetAside?: number }
   /** An attempt of a scenario began. */
   | { kind: "scenario"; state: "started"; scenario: string; title: string; attempt: LiveAttempt }
   /** An attempt of a scenario ended, with the verdict that attempt got. Not final: see the file comment. */

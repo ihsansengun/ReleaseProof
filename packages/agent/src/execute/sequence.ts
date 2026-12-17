@@ -1,6 +1,9 @@
+import type { SequenceSafeguard } from "../schema.ts";
+
 /**
- * Numbers taken from a sequence of texts as a page shows them. They are recorded as an observation: whether they run
- * in one direction is not judged (the owner's decision of 13 December 2026).
+ * Numbers taken from a sequence of texts as a page shows them. Code decides whether they run in one direction only
+ * where the reading meets every safeguard (`decideSequence`); otherwise they are recorded as an observation, and the
+ * direction is not judged.
  *
  * Each text gives one number: the only number it writes, or the one a pattern's capture marks. What cannot be read
  * without a guess is refused, never guessed:
@@ -417,4 +420,61 @@ export function shownOutOfSequence(boxes: readonly Box[], rightToLeft: boolean):
     if (!after) return i;
   }
   return undefined;
+}
+
+/** A safeguard a reading of a list did not meet, with fixed words that say why and quote nothing the page shows. */
+export type SequenceUnmet = { safeguard: SequenceSafeguard; detail: string };
+
+/** At least this many values before a direction is decided: two values run one way or the other whatever the list does. */
+export const SEQUENCE_DECIDED_LEAST = 3;
+
+/**
+ * What code decides of the values read from one list for a check of its direction (owner's decision of 14 December
+ * 2026). The direction is the expectation, and the requirement states it; code compares each value with the one before
+ * it, and nothing else decides. Decided only where the reading meets every safeguard:
+ *
+ *  - every item the list holds was read (`items` against the values read): an item hidden, or moved out of sight,
+ *    may be the one out of sequence;
+ *  - the values themselves showed which mark is the decimal one (`settledByLanguage` false): a list read the other way
+ *    could run in another direction, and the language a page declares is not always the one its numbers are written in;
+ *  - the target that found the values names none of them (`circular` undefined);
+ *  - at least SEQUENCE_DECIDED_LEAST values, and not all the same. A reading of fewer, or of one value repeated, is
+ *    refused before this, and is held back here as well.
+ *
+ * Decided, it passes when no value runs against the direction (equal neighbours do not), and fails otherwise, with
+ * `breaksAt` the position (from 1) of the first value that does. Undecided, it says which safeguards were not met.
+ */
+export function decideSequence(
+  values: readonly number[],
+  direction: "ascending" | "descending",
+  reading: { items: number; settledByLanguage: boolean; circular?: string },
+): { pass: boolean; breaksAt?: number } | { unmet: SequenceUnmet[] } {
+  const unmet: SequenceUnmet[] = [];
+  if (values.length < SEQUENCE_DECIDED_LEAST) {
+    unmet.push({ safeguard: "enough-values", detail: `only ${values.length} values were read, and a direction is decided on at least ${SEQUENCE_DECIDED_LEAST}` });
+  }
+  if (new Set(values).size < 2) unmet.push({ safeguard: "not-all-equal", detail: "every value read is the same, which runs in either direction" });
+  if (reading.items !== values.length) {
+    const unread = reading.items - values.length;
+    unmet.push({
+      safeguard: "every-item-read",
+      detail:
+        unread > 0
+          ? `${unread} of the list's ${reading.items} items were not read (hidden, or moved out of sight), and a value out of sequence may be among them`
+          : "the number of the list's items could not be matched with the values read",
+    });
+  }
+  if (reading.settledByLanguage) {
+    unmet.push({
+      safeguard: "unambiguous-numbers",
+      detail: "which mark is the decimal one was settled only by the language the page declares, not by the values themselves, and read the other way the values could run in another direction",
+    });
+  }
+  if (reading.circular) unmet.push({ safeguard: "not-circular", detail: "the target that found the values names one of the values read, so the reading may show only where that value appears" });
+  if (unmet.length > 0) return { unmet };
+  for (let i = 1; i < values.length; i += 1) {
+    const step = values[i]! - values[i - 1]!;
+    if (direction === "ascending" ? step < 0 : step > 0) return { pass: false, breaksAt: i + 1 };
+  }
+  return { pass: true };
 }

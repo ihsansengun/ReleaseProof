@@ -13,7 +13,7 @@ import { contradicted, restsOnSingleObservations, standings } from "./report/sta
 import { buildContext, type AuthorityInputs } from "./ingest/context.ts";
 import { safeguardDecided, Safeguards, stoppedRun } from "./execute/safeguards.ts";
 import { fingerprint } from "./sources.ts";
-import { plan as makePlan } from "./plan.ts";
+import { plan as makePlan, setAsideUnreferenced } from "./plan.ts";
 import type { LiveAttempt, LiveLog } from "./live.ts";
 import { renderRunReport } from "./report/run.ts";
 import type { Assertion, Manifest, PullRequest, RunReport, Scenario, ScenarioResult, Ticket } from "./schema.ts";
@@ -94,12 +94,16 @@ export function needsEscalation(result: ScenarioResult, confirmation: string | u
 /**
  * Whether the only assertions of a scenario without a result are checks of a list's direction whose values were
  * recorded as an observation (`SEQUENCE_OBSERVED`): every other assertion was compared. Such a scenario is unverified
- * by the owner's decision of 13 December 2026, not for want of a better attempt. One assertion that was refused, or
- * never reached, makes it false.
+ * because the list itself did not let its reading meet every safeguard (an item hidden, a decimal mark only the
+ * page's language settled), not for want of a better attempt. One assertion that was refused, or never reached, makes
+ * it false; so does an observation held back because its target named a value it read, which another attempt could
+ * find otherwise.
  */
 function unverifiedOnlyByObservations(assertions: Assertion[], result: ScenarioResult): boolean {
   const compared = new Set(result.assertionResults.map((r) => r.assertionId));
-  const observed = new Set((result.sequenceObservations ?? []).map((o) => o.assertionId));
+  const observed = new Set(
+    (result.sequenceObservations ?? []).filter((o) => !(o.unmet ?? []).some((u) => u.safeguard === "not-circular")).map((o) => o.assertionId),
+  );
   const open = assertions.filter((a) => !compared.has(a.id));
   return open.length > 0 && open.every((a) => observed.has(a.id));
 }
@@ -118,7 +122,10 @@ export function replayNeedsModel(replayed: ScenarioResult, assertions: Assertion
 /**
  * Whether an escalated run replaces the first result.
  *
- * It does if it passed: every comparison matched, each on its own record.
+ * Escalation may change how a scenario is carried out, never what it checks. A pass replaces the first result only if
+ * it is corroborated: its own repeat without a model came to a pass again (`confirmation` "reproduced"), and every
+ * comparison it rests on is one the plan fixed, against the expected value the plan fixed (`keepsPlan`). A pass that
+ * does not repeat, or that rests on anything else, settles nothing: the first result stands, or stays unverified.
  *
  * A failure has to carry more than its own repetition. Replaying it repeats
  * the same target at the same moment, so a wrong target, or a right one read
@@ -135,9 +142,31 @@ export function replayNeedsModel(replayed: ScenarioResult, assertions: Assertion
  * verdict; a person can read the attempt and decide.
  */
 export function escalatedRunSettles(assertions: Assertion[], first: ScenarioResult, second: ScenarioResult, confirmation: string | undefined): boolean {
-  if (second.verdict === "passed") return true;
+  if (second.verdict === "passed") return confirmation === "reproduced" && keepsPlan(assertions, second);
   if (second.verdict !== "failed" || confirmation !== "reproduced") return false;
   return [...standings(assertions, second, first).values()].some((standing) => standing !== "single");
+}
+
+/**
+ * Whether every comparison of a result is one the plan fixed, made against the expected value the plan fixed, and
+ * every assertion the plan fixed has a comparison. The engine already compares only the plan's own assertions; this
+ * holds that true of a result before it may replace another, so that no comparison of something else, weaker or not,
+ * can stand in for what the requirement asks.
+ */
+export function keepsPlan(assertions: Assertion[], result: ScenarioResult): boolean {
+  const planned = new Map(assertions.map((a) => [a.id, a]));
+  const compared = new Set(result.assertionResults.map((r) => r.assertionId));
+  if ([...planned.keys()].some((id) => !compared.has(id))) return false;
+  return result.assertionResults.every((r) => {
+    const assertion = planned.get(r.assertionId);
+    if (!assertion) return false;
+    const expected = r.evidence?.expected;
+    if (!expected) return true;
+    if (expected.kind !== assertion.kind) return false;
+    const fixed = assertion.expected;
+    if (!fixed) return expected.literal === undefined && expected.formula === undefined;
+    return "literal" in fixed ? expected.literal === fixed.literal : expected.formula === fixed.formula;
+  });
 }
 
 /**
@@ -368,6 +397,11 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
     report.plan = await timed("plan", () =>
       makePlan(context, report.analysis, appMap, manifest, driver, options.maxScenarios, { assume }),
     );
+    // A question no planned scenario depends on changes no expected value and no verdict: it is set aside, on
+    // record, and not put to the requirement owner as needing an answer. The live log says how many, with the plan.
+    const aside = setAsideUnreferenced(report.analysis, report.plan);
+    report.analysis = aside.analysis;
+    report.analysisNotes = [...report.analysisNotes, ...aside.notes];
     await save("plan.json", report.plan);
     live?.emit({
       kind: "plan",
@@ -378,6 +412,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
         ...(s.status === "blocked" && s.blockedReason !== "" ? { why: s.blockedReason } : {}),
         checks: s.scenario.assertions.length,
       })),
+      ...(report.analysis.setAsideQuestions?.length ? { questionsSetAside: report.analysis.setAsideQuestions.length } : {}),
     });
     runnable = report.plan.scenarios.filter((s) => s.status === "runnable").map((s) => s.scenario);
   } catch (error) {
@@ -437,10 +472,13 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
         if (!why) continue;
         if (budget.exceeded()) break;
         let second = await carryOut(scenario, path.join(outDir, "escalations", scenario.id), { kind: "agent", driver, stage: "escalate" }, "escalation");
-        let confirmation: string | undefined;
-        if (second.verdict === "failed") {
+        // A pass, like a failure, is repeated without a model before it may replace the first result: the same steps
+        // have to come to the same verdict again.
+        let confirmation: RunReport["confirmations"][string] | undefined;
+        if (second.verdict === "failed" || second.verdict === "passed") {
           const replay = await carryOut(scenario, path.join(outDir, "escalations", `${scenario.id}-repeat`), { kind: "replay", steps: second.steps }, "repeat");
-          confirmation = replay.verdict === "failed" ? "reproduced" : replay.verdict === "passed" ? "not reproduced" : "replay diverged";
+          confirmation =
+            replay.verdict === second.verdict ? "reproduced" : replay.verdict === "failed" || replay.verdict === "passed" ? "not reproduced" : "replay diverged";
         }
         const conclusive = escalatedRunSettles(scenario.assertions, first, second, confirmation);
         // Whichever run is not kept stays on record whole: why it ended as it did, its steps and its comparisons.
@@ -450,6 +488,7 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
           before: first.verdict,
           after: second.verdict,
           kept: conclusive ? "escalated run" : "first run",
+          ...(confirmation ? { repeat: confirmation } : {}),
           other: conclusive ? first : second,
         });
         if (!conclusive) {
@@ -468,7 +507,8 @@ export async function runPipeline(options: PipelineOptions): Promise<RunReport> 
         }
         second = { ...second, reason: `${second.reason} (re-run on the escalation model: ${why})` };
         report.results[report.results.indexOf(first)] = second;
-        if (confirmation) report.confirmations[scenario.id] = confirmation as RunReport["confirmations"][string];
+        // The confirmations record repeats of failures; a kept pass has none.
+        if (second.verdict === "failed" && confirmation) report.confirmations[scenario.id] = confirmation;
         else delete report.confirmations[scenario.id];
       }
     });

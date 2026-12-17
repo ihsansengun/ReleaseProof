@@ -38,7 +38,7 @@ export type ReadinessInput = {
       scenario: {
         id: string;
         requirementIds?: string[];
-        assertions: { id: string; requirementId?: string; alsoVerifies?: string[]; exampleIds?: string[] }[];
+        assertions: { id: string; kind?: string; requirementId?: string; alsoVerifies?: string[]; exampleIds?: string[] }[];
       };
     }[];
   };
@@ -106,6 +106,8 @@ export type Assessment = {
   counts: Record<RequirementStatus, number>;
 };
 
+const SEQUENCE_KINDS: ReadonlySet<string> = new Set(["numbers_ascending", "numbers_descending"]);
+
 export function assess(run: ReadinessInput): Assessment {
   const resultOf = new Map(run.results.map((r) => [r.scenarioId, r]));
   const requirements: RequirementCoverage[] = run.analysis.requirements
@@ -117,6 +119,8 @@ export function assess(run: ReadinessInput): Assessment {
       const deferredBy: string[] = [];
       const passedThrough: string[] = [];
       const erroredBy: string[] = [];
+      // Checks of a list's direction tied to this requirement that a run reached and did not compare.
+      const unsettledOrder: string[] = [];
       let mismatch = false;
 
       for (const planned of run.plan.scenarios) {
@@ -142,7 +146,10 @@ export function assess(run: ReadinessInput): Assessment {
           tied = true;
           const outcome = result.assertionResults.find((a) => a.assertionId === assertion.id);
           if (!outcome && result.verdict === "errored") erroredBy.push(`${scenario.id}/${assertion.id} not compared: ${result.reason}`);
-          else if (!outcome) uncompared.push(`${scenario.id}/${assertion.id} (${result.verdict}: ${result.reason})`);
+          else if (!outcome) {
+            uncompared.push(`${scenario.id}/${assertion.id} (${result.verdict}: ${result.reason})`);
+            if (assertion.kind && SEQUENCE_KINDS.has(assertion.kind)) unsettledOrder.push(`${scenario.id}/${assertion.id}`);
+          }
           else if (outcome.pass) comparisons.push(`${scenario.id}/${assertion.id} match`);
           else if (direct) {
             comparisons.push(`${scenario.id}/${assertion.id} MISMATCH`);
@@ -170,6 +177,16 @@ export function assess(run: ReadinessInput): Assessment {
           ...base,
           status: "unverified" as const,
           detail: `${examples.length - open.length} of ${examples.length} stated examples compared; not compared: ${open.map((e) => `"${e.input}" (${e.status})`).join(", ")}. Comparisons made: ${comparisons.join("; ")}`,
+        };
+      }
+      // A requirement about how a list is sorted is checked by the sequence of the whole list. While that check is not
+      // decided, comparisons of single values tied to the same requirement do not make it verified: they cannot see an
+      // item out of sequence between the values they read.
+      if (comparisons.length > 0 && unsettledOrder.length > 0) {
+        return {
+          ...base,
+          status: "unverified" as const,
+          detail: `the sequence of the list was not decided (${unsettledOrder.join(", ")}); other comparisons made: ${comparisons.join("; ")}`,
         };
       }
       if (comparisons.length > 0) return { ...base, status: "verified" as const, detail: comparisons.join("; ") };
