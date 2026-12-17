@@ -1631,6 +1631,13 @@ function requireInformative(s: Session, assertion: Scenario["assertions"][number
  */
 export const SEQUENCE_OBSERVED = "recorded the values a list shows as an observation only, without verifying the direction they run in";
 
+/**
+ * What a list's direction decided as passed covers, said in its evidence: the items the page had loaded when it was
+ * read, and no more. A list that loads more of its items later (another page of it, more on scrolling) may run
+ * otherwise among those.
+ */
+export const SEQUENCE_LOADED_ONLY = "it covers only the items the page had loaded when the list was read; items the list loads later (another page of it, or more on scrolling) were not read";
+
 /** What a reading of a list gave, once every rule of the reading let it through. */
 type SequenceRead = { values: SequenceValue[]; scope: string; container: Locator; items: number };
 
@@ -1658,7 +1665,7 @@ async function recordSequence(
     locator: found.container,
     raw: found.values.map((v) => v.raw).join(" | "),
     matched: found.values.length,
-    scope: found.scope,
+    scope: "pass" in decided && decided.pass ? `${found.scope}; ${SEQUENCE_LOADED_ONLY}` : found.scope,
     sequence: {
       read: found.values.length,
       values: found.values.slice(0, SEQUENCE_KEPT),

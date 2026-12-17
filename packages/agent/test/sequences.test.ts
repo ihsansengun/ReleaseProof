@@ -1719,6 +1719,8 @@ test("a list read whole, running the way the plan says, passes its check; one re
   ]);
   assert.equal(result.sequenceObservations, undefined);
   assert.equal(result.verdict, "passed");
+  // A match says in its evidence that it covers only the items the page had loaded.
+  for (const r of result.assertionResults) assert.match(r.evidence!.target.scope!, /; it covers only the items the page had loaded when the list was read; items the list loads later \(another page of it, or more on scrolling\) were not read$/);
   const report = readFileSync(path.join(dir, "report.md"), "utf8");
   assert.match(report, /\| A1 \| A1 \| `numbers_ascending` \| ascending \| 5, 9, 14 \| match \|/);
   assert.equal(needsEscalation(result, undefined, assertions), undefined);
@@ -1731,6 +1733,7 @@ test("a list read whole, running the way the plan says, passes its check; one re
   assert.equal(against.result.verdict, "failed");
   assert.equal(against.result.reason, "A1: expected ascending, got 5, 30, 18, 40; A2: expected descending, got 40, 5, 30, 1");
   assert.deepEqual(against.result.assertionResults.map((r) => r.evidence!.sequence!.breaksAt), [3, 3]);
+  for (const r of against.result.assertionResults) assert.doesNotMatch(r.evidence!.target.scope!, /covers only the items/, "a mismatch among the items read stands whatever else the list holds");
   const failed = readFileSync(path.join(against.dir, "report.md"), "utf8");
   assert.match(failed, /\| A1 \| A1 \| `numbers_ascending` \| ascending \| 5, 30, 18, 40 \| \*\*MISMATCH\*\* \(value 3 runs against the direction\) \|/);
 });
