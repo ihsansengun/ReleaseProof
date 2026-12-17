@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import { Pacer, preferenceDialogAt, Safeguards } from "../src/execute/safeguards.ts";
 import { locate, runTool } from "../src/execute/tools.ts";
-import { Manifest } from "../src/schema.ts";
+import { Manifest, type Assertion } from "../src/schema.ts";
 
 /** A dialog whose button sends its answer with POST, as a consent manager records one, and then closes it, or not. */
 const answered = (dialog: string, closes: boolean) => `<title>Guide</title><h1>Guide</h1><p>Read on.</p>
@@ -28,6 +28,11 @@ const PAGES: Record<string, string> = {
   "/form": `<title>Guide</title><h1>Guide</h1><div role="dialog" aria-modal="true"><p>This site uses cookies.</p><form method="post" action="/answer"><button>Accept</button></form><button onclick="this.parentElement.remove()">Close</button></div>`,
   "/newsletter": `<title>Guide</title><div role="dialog" aria-modal="true"><p>Our privacy promise: one letter a month.</p><label>Email <input type="email"></label><button>Subscribe</button></div><p><button>Elsewhere</button></p>`,
   "/next": `<title>Next</title><h1>Next</h1>`,
+  // Dialogs whose words a dialog about anything may use: a preference dialog only beside a chooser.
+  "/privacy": `<title>Guide</title><div role="dialog" aria-modal="true"><p>Our privacy promise has changed.</p><button>Got it</button></div>`,
+  "/tracking": `<title>Guide</title><div role="dialog" aria-modal="true"><p>Tracking number 4412 is on its way.</p><button>Track</button></div>`,
+  "/location": `<title>Guide</title><div role="dialog" aria-modal="true"><p>Pick your location.</p><select aria-label="Place"><option>North</option><option>South</option></select><button>Save</button></div>`,
+  "/location-alone": `<title>Guide</title><div role="dialog" aria-modal="true"><p>Our location: 4 High Street.</p><button>Directions</button></div>`,
 };
 
 async function site() {
@@ -44,10 +49,10 @@ async function site() {
   return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, writes, close: () => server.close() };
 }
 
-async function open(baseUrl: string) {
+async function open(baseUrl: string, assertions: Assertion[] = []) {
   const manifest = Manifest.parse({ baseUrl, writes: "none", scope: "read_only" });
   const opened = await openSession({
-    scenario: { id: "S1", title: "t", basis: "requirement", requirementIds: [], intent: "i", fixtures: {}, assertions: [] },
+    scenario: { id: "S1", title: "t", basis: "requirement", requirementIds: [], intent: "i", fixtures: {}, assertions },
     manifest,
     outDir: mkdtempSync(path.join(tmpdir(), "rp-dialogs-")),
     ...manifestPolicy(manifest),
@@ -70,13 +75,34 @@ test("a dialog asks only for a visitor's preferences by a consent manager's mark
   const s = await open(app.baseUrl);
   try {
     const found: Record<string, boolean> = {};
-    for (const [where, name] of [["/consent", "Reject all"], ["/region", "Reject all"], ["/sign-in", "Reject all"], ["/newsletter", "Subscribe"], ["/newsletter", "Elsewhere"]] as const) {
+    for (const [where, name] of [
+      ["/consent", "Reject all"],
+      ["/region", "Reject all"],
+      ["/sign-in", "Reject all"],
+      ["/newsletter", "Subscribe"],
+      ["/newsletter", "Elsewhere"],
+      ["/privacy", "Got it"],
+      ["/tracking", "Track"],
+      ["/location", "Save"],
+      ["/location-alone", "Directions"],
+    ] as const) {
       await s.session.page.goto(`${app.baseUrl}${where}`);
       const dialog = await preferenceDialogAt(await locate(s.session.page, button(name)));
       found[`${where} ${name}`] = dialog !== undefined;
       await dialog?.dispose();
     }
-    assert.deepEqual(found, { "/consent Reject all": true, "/region Reject all": true, "/sign-in Reject all": false, "/newsletter Subscribe": false, "/newsletter Elsewhere": false });
+    assert.deepEqual(found, {
+      "/consent Reject all": true,
+      "/region Reject all": true,
+      "/sign-in Reject all": false,
+      "/newsletter Subscribe": false,
+      "/newsletter Elsewhere": false,
+      // Privacy, tracking or a location alone: a dialog about something else.
+      "/privacy Got it": false,
+      "/tracking Track": false,
+      "/location Save": true,
+      "/location-alone Directions": false,
+    });
   } finally {
     await s.close();
     app.close();
@@ -138,6 +164,57 @@ test("read-only: a dialog's answer sent as a form with POST is refused and nothi
     assert.equal((await s.run("navigate", { path: "/next" })).ok, true);
     const result = await s.close();
     assert.equal(result.safeguards?.stop, undefined);
+    assert.deepEqual(app.writes, []);
+  } finally {
+    app.close();
+  }
+});
+
+/** A check of the next page's heading, which names no dialog. */
+const NEXT: Assertion = { id: "A1", description: "the next page shows its heading", kind: "present", requirementId: "R1" };
+const nextShown = { source: "page", by: "role", role: "heading", value: "Next" };
+
+test("read-only: after a region dialog's refused answer every comparison is set aside, a match as well; after a cookie dialog's, a match stands", async () => {
+  const app = await site();
+  try {
+    const verdicts: Record<string, unknown> = {};
+    for (const where of ["/region", "/consent"]) {
+      const s = await open(app.baseUrl, [NEXT]);
+      await s.run("navigate", { path: where });
+      assert.equal((await s.run("click", { element: button("Reject all") })).ok, true, where);
+      await s.run("navigate", { path: "/next" });
+      const checked = await s.run("check", { assertionId: "A1", target: nextShown });
+      assert.equal(checked.ok, true, `${where}: ${checked.output.slice(0, 200)}`);
+      const result = await s.close();
+      verdicts[where] = { verdict: result.verdict, kept: result.assertionResults.map((r) => r.pass), setAside: result.safeguards?.setAside?.map((r) => r.pass) };
+      if (where === "/region") assert.match(result.reason, /^Not checked: A1\. Couldn't test: the run answered a dialog of a country, region, language or currency, and what the answer sent was refused.*matches as well/);
+    }
+    assert.deepEqual(verdicts, {
+      "/region": { verdict: "blocked", kept: [], setAside: [true] },
+      "/consent": { verdict: "passed", kept: [true], setAside: undefined },
+    });
+    assert.deepEqual(app.writes, []);
+  } finally {
+    app.close();
+  }
+});
+
+test("read-only: a dialog an assertion of the scenario is about is not answered as one of preferences, and its refused answer ends the scenario", async () => {
+  const app = await site();
+  try {
+    const about: Assertion[] = [
+      { id: "A1", description: "the cookie notice can be rejected", kind: "present", requirementId: "R1" },
+      { id: "A1", description: "the dialog says what it is for", kind: "text_contains", expected: { literal: "improve the site" }, requirementId: "R1" },
+    ];
+    for (const assertion of about) {
+      const s = await open(app.baseUrl, [assertion]);
+      await s.run("navigate", { path: "/consent" });
+      await s.run("click", { element: button("Reject all") });
+      const result = await s.close();
+      assert.equal(result.verdict, "blocked", assertion.description);
+      assert.equal(result.safeguards?.stop?.kind, "safeguard-interfered", assertion.description);
+      assert.equal(result.safeguards?.interference?.[0]?.dialog, undefined, assertion.description);
+    }
     assert.deepEqual(app.writes, []);
   } finally {
     app.close();

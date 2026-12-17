@@ -290,7 +290,9 @@ export type ScenarioSafeguards = {
    * The comparisons the scenario recorded before a safeguard stopped it. They are not evidence (what followed the
    * stop, and what led to it, says nothing about the requirement), so the verdict is not computed from them and the
    * result's own list of comparisons is empty. With `pageRefused` and no stop: the comparisons that did not match after
-   * one of the page's own requests was refused (`SessionGuard.undecided`), left out of the result's list the same way.
+   * one of the page's own requests was refused, and every comparison made after the run answered a dialog of a
+   * country, region, language or currency whose answer was refused (`SessionGuard.undecided`), left out of the
+   * result's list the same way.
    */
   setAside?: AssertionResult[];
   /** What the page sent by itself that the record names, each once (`PageRequest`). */
@@ -737,17 +739,28 @@ const CONSENT_TOOLS = [
 ];
 
 /**
- * Words with which a dialog asks about cookies, consent to tracking, or which country, region, language or currency a
- * visitor wants. Read only inside a dialog (`PREFERENCE_DIALOG_AT`).
+ * Words with which a dialog asks about cookies or consent to them, and words with which it asks which country, region,
+ * language or currency a visitor wants. Read only inside a dialog (`PREFERENCE_DIALOG_AT`).
  */
-const PREFERENCE_WORDS = /\b(cookies?|consent|privacy|tracking|country|countries|region|location|language|currency)\b/i;
+const CONSENT_WORDS = /\b(cookies?|consent)\b/i;
+const CHOICE_WORDS = /\b(country|countries|region|language|currency)\b/i;
+/**
+ * Words a dialog about anything may use (a privacy notice, a request to track an item, a store's location): they make a
+ * dialog one about a visitor's preferences only beside a chooser of a list of places (a select or a list box).
+ */
+const LOOSE_WORDS = /\b(privacy|tracking|location)\b/i;
+/** A chooser of one of a list (a country, a region), as a dialog that asks for one holds it. */
+const CHOOSER = 'select, [role="listbox"], [role="combobox"]';
+/** Every word of the three, as a scenario's assertion would name a dialog about a visitor's preferences. */
+const PREFERENCE_WORDS = new RegExp(`${CONSENT_WORDS.source}|${CHOICE_WORDS.source}|${LOOSE_WORDS.source}`, "i");
 
 /**
  * The dialog an element lies in, when it is one that asks only for a visitor's preferences: a consent tool's
  * (`CONSENT_TOOLS`), or a modal one (a dialog element shown as such, role "dialog" or "alertdialog", or
- * aria-modal) whose words are about cookies, consent, or a country, region, language or currency. Never one that asks
- * to sign in, to pay, to subscribe or to prove the visitor is human: a dialog with a password, email, telephone or
- * card field, or a CAPTCHA, is not one of these, whatever its words. Run in the page; null for any other element.
+ * aria-modal) whose words are about cookies, consent, or a country, region, language or currency, or that holds a
+ * chooser beside words about privacy, tracking or a location. Never one that asks to sign in, to pay, to subscribe or
+ * to prove the visitor is human: a dialog with a password, email, telephone or card field, or a CAPTCHA, is not one of
+ * these, whatever its words. Run in the page; null for any other element.
  */
 const PREFERENCE_DIALOG_AT = `
   ${CAPTCHA_MARKERS}
@@ -757,9 +770,21 @@ const PREFERENCE_DIALOG_AT = `
   const dialog = managed || modal;
   if (!dialog) return null;
   if (dialog.querySelector('input[type="password"], input[type="email"], input[type="tel"], [autocomplete^="cc-"]') || captchaIn(dialog)) return null;
-  if (!managed && !${PREFERENCE_WORDS}.test((dialog.innerText || "").slice(0, 5000))) return null;
+  const said = (dialog.innerText || "").slice(0, 5000);
+  const asks = ${CONSENT_WORDS}.test(said) || ${CHOICE_WORDS}.test(said) || (${LOOSE_WORDS}.test(said) && dialog.querySelector(${JSON.stringify(CHOOSER)}) !== null);
+  if (!managed && !asks) return null;
   return dialog;
 `;
+
+/**
+ * Whether a dialog that asks for a visitor's preferences (`PREFERENCE_DIALOG_AT`) asks for more than consent to
+ * cookies: a country, region, language or currency, or a chooser of one. Its answer changes what the page shows; the
+ * answer to a consent tool's question about cookies alone does not. Run in the page, on the dialog.
+ */
+const CHOICE_DIALOG = `(dialog) => {
+  const said = (dialog.innerText || "").slice(0, 5000);
+  return ${CHOICE_WORDS}.test(said) || dialog.querySelector(${JSON.stringify(CHOOSER)}) !== null || !(${CONSENT_WORDS}.test(said) || dialog.matches(${JSON.stringify(CONSENT_TOOLS.join(", "))}));
+}`;
 
 /** Whether a dialog is still in the page and shown. Run in the page, on the dialog. */
 const STILL_SHOWN = `(dialog) => {
@@ -1391,11 +1416,16 @@ export class SessionGuard {
    */
   private refusedSince?: { at: number; outcome: string };
   /**
-   * The dialog the current action answers, when it asks only for a visitor's preferences (`preferenceDialogAt`), and
-   * the stop that a request refused while it was answered would have made (`interfere`), held until it is known
-   * whether the dialog closed (`settleAnswer`).
+   * The first answer to a dialog of a country, region, language or currency whose request was refused, though the
+   * dialog closed (`settleAnswer`): how many comparisons the scenario had recorded by then.
    */
-  private inDialog?: { dialog: ElementHandle<Element>; held?: SafeguardStop };
+  private answeredSince?: { at: number };
+  /**
+   * The dialog the current action answers, when it asks only for a visitor's preferences (`preferenceDialogAt`);
+   * whether it asks for more than consent to cookies (`CHOICE_DIALOG`); and the stop that a request refused while it
+   * was answered would have made (`interfere`), held until it is known whether the dialog closed (`settleAnswer`).
+   */
+  private inDialog?: { dialog: ElementHandle<Element>; choice: boolean; held?: SafeguardStop };
 
   constructor(
     readonly run: Safeguards,
@@ -1560,18 +1590,39 @@ export class SessionGuard {
    * match says nothing about the requirement: the page may not have behaved as it does for a visitor. Such comparisons
    * are set aside, with every other comparison of the same assertion, and the reason says why. The verdict is then
    * computed from the rest: couldn't test, unless a comparison made before the refusal did not match. A comparison that
-   * matched stays as it is. Undefined when there is nothing to set aside.
+   * matched stays as it is.
+   *
+   * Once the run answered a dialog of a country, region, language or currency and its answer was refused
+   * (`answeredSince`), what the page shows from then on may be another country's or language's than the one answered,
+   * and a match says no more than a mismatch: every comparison made from then on is set aside, matches as well. Undefined
+   * when there is nothing to set aside.
    */
   undecided(results: AssertionResult[]): { kept: AssertionResult[]; setAside: AssertionResult[]; reason: string } | undefined {
     const since = this.refusedSince;
-    if (since === undefined) return undefined;
-    const before = new Set(results.slice(0, since.at).filter((r) => !r.pass).map((r) => r.assertionId));
-    const after = new Set(results.slice(since.at).filter((r) => !r.pass && !before.has(r.assertionId)).map((r) => r.assertionId));
+    const answered = this.answeredSince;
+    const failedBefore = (at: number) => new Set(results.slice(0, at).filter((r) => !r.pass).map((r) => r.assertionId));
+    const refused = new Set<string>();
+    if (since !== undefined) {
+      const before = failedBefore(since.at);
+      for (const r of results.slice(since.at)) if (!r.pass && !before.has(r.assertionId)) refused.add(r.assertionId);
+    }
+    const afterAnswer = new Set<string>();
+    if (answered !== undefined) {
+      const before = failedBefore(answered.at);
+      for (const r of results.slice(answered.at)) if (!before.has(r.assertionId)) afterAnswer.add(r.assertionId);
+    }
+    const after = new Set([...refused, ...afterAnswer]);
     if (after.size === 0) return undefined;
+    const reasons = [
+      ...(refused.size > 0 && since !== undefined ? [`a request the page made was ${since.outcome}, so the page may not have behaved as it does for a visitor. What did not match after it is set aside`] : []),
+      ...(afterAnswer.size > 0
+        ? ["the run answered a dialog of a country, region, language or currency, and what the answer sent was refused, so the page may not show what it shows a visitor who answered so. What was compared after it is set aside, matches as well"]
+        : []),
+    ];
     return {
       kept: results.filter((r) => !after.has(r.assertionId)),
       setAside: results.filter((r) => after.has(r.assertionId)),
-      reason: `Couldn't test: a request the page made was ${since.outcome}, so the page may not have behaved as it does for a visitor. What did not match after it is set aside: it says nothing about whether the requirement is met.`,
+      reason: `Couldn't test: ${reasons.join("; and ")}: it says nothing about whether the requirement is met.`,
     };
   }
 
@@ -1869,7 +1920,24 @@ export class SessionGuard {
     await answering.dialog.dispose().catch(() => undefined);
     if (answering.held === undefined) return;
     if (open) this.pending ??= answering.held;
+    else if (answering.choice) this.answeredSince ??= { at: this.session.assertionResults.length };
     else this.refusedSince ??= { at: this.session.assertionResults.length, outcome: "refused as the run answered a cookie or region dialog" };
+  }
+
+  /**
+   * Whether an assertion of the scenario is about a dialog: one names cookies, consent, privacy, tracking, a country,
+   * region, location, language or currency, or expects text the dialog shows. The dialog is then what is under test,
+   * and is not answered as one that only asks for a visitor's preferences.
+   */
+  private async aboutDialog(dialog: ElementHandle<Element>): Promise<boolean> {
+    const assertions = this.session.scenario.assertions;
+    const expected = (a: (typeof assertions)[number]) => (a.expected !== undefined && "literal" in a.expected ? String(a.expected.literal) : "");
+    if (assertions.some((a) => PREFERENCE_WORDS.test(`${a.description} ${expected(a)}`))) return true;
+    const texts = assertions.map((a) => expected(a).replace(/\s+/g, " ").trim().toLowerCase()).filter((t) => t.length >= 3);
+    if (texts.length === 0) return false;
+    const said = await dialog.evaluate((el) => ((el as HTMLElement).innerText || "").replace(/\s+/g, " ").toLowerCase()).catch(() => undefined);
+    // Unread, it may be about the dialog: it is not taken as one only for preferences.
+    return said === undefined || texts.some((t) => said.includes(t));
   }
 
   /**
@@ -1901,7 +1969,12 @@ export class SessionGuard {
     if ((tool === "click" || tool === "select" || tool === "press") && given.element) {
       const located = await locate(this.session.page, given.element).catch(() => undefined);
       const dialog = located === undefined ? undefined : await preferenceDialogAt(located);
-      this.inDialog = dialog === undefined ? undefined : { dialog };
+      if (dialog !== undefined && (await this.aboutDialog(dialog))) await dialog.dispose().catch(() => undefined);
+      else if (dialog !== undefined) {
+        // Unread, it is taken as one whose answer changes what the page shows.
+        const choice = await dialog.evaluate(new Function(`return (${CHOICE_DIALOG})(arguments[0]);`) as (dialog: Element) => boolean).catch(() => true);
+        this.inDialog = { dialog, choice };
+      } else this.inDialog = undefined;
     }
     if (tool === "navigate" && typeof given.path === "string") this.checkAddress(given.path);
     if (tool === "api_request") this.checkRequest(String(given.method), String(given.path), given.body);
@@ -1959,7 +2032,7 @@ export class SessionGuard {
       ...(setAside.length > 0 ? { setAside } : {}),
       ...(this.pageRequests.length > 0 ? { pageRequests: [...this.pageRequests] } : {}),
       ...(this.pageRequestsNotKept > 0 ? { pageRequestsNotKept: this.pageRequestsNotKept } : {}),
-      ...(this.refusedSince !== undefined ? { pageRefused: true as const } : {}),
+      ...(this.refusedSince !== undefined || this.answeredSince !== undefined ? { pageRefused: true as const } : {}),
     };
   }
 
