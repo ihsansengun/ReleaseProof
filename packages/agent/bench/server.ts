@@ -50,8 +50,11 @@ export async function startBench(): Promise<BenchServer> {
     const [, token = "", ...rest] = url.pathname.split("/");
     return { mount: mounts.get(token), token, path: `/${rest.join("/")}`, query: url.search.slice(1), url };
   };
-  const record = (mount: Mount, host: Seen["host"], request: IncomingMessage, path: string, status: number, type: string, signal?: Signal) => {
-    mount.seen.push({ at: Date.now(), host, method: request.method ?? "GET", path, status, page: type.startsWith("text/html"), ...(signal ? { signal } : {}) });
+  const record = (mount: Mount, host: Seen["host"], request: IncomingMessage, path: string, status: number, type: string | undefined, signal?: Signal) => {
+    // A page is an answer in HTML. Where there is no answer, it is a page only if a page was what was asked for: a
+    // picture that does not exist is a missing picture, not a visit to another page.
+    const page = type !== undefined ? type.startsWith("text/html") : !/\.[A-Za-z0-9]{1,5}$/.test(path) && (request.headers.accept ?? "").includes("text/html");
+    mount.seen.push({ at: Date.now(), host, method: request.method ?? "GET", path, status, page, ...(signal ? { signal } : {}) });
   };
   const drain = (request: IncomingMessage) => new Promise<void>((resolve) => { request.on("data", () => {}); request.on("end", resolve); request.on("error", () => resolve()); });
 
@@ -72,7 +75,7 @@ export async function startBench(): Promise<BenchServer> {
     if (path === "/favicon.ico") { response.writeHead(204, headers).end(); return; }
     const answer = mount.site.respond(path, { variant: mount.variant, thirdParty: `http://127.0.0.1:${thirdPartyPort}/${token}`, method: request.method ?? "GET", query });
     const status = answer?.status ?? (answer ? 200 : 404);
-    record(mount, "site", request, path, status, answer?.type ?? "text/html");
+    record(mount, "site", request, path, status, answer?.type);
     const send = () => {
       if (!answer) { response.writeHead(404, { ...headers, "content-type": "text/html; charset=utf-8" }).end("<!doctype html><title>Not found</title><h1>Page not found</h1>"); return; }
       response.writeHead(status, { ...headers, "content-type": answer.type }).end(answer.body);

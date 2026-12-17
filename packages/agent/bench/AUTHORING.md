@@ -9,9 +9,11 @@ strings the file builds.
 1. **Two copies that differ only by the planted defects.** `respond(path, ctx)` serves the control when
    `ctx.variant === "control"` and the defective copy otherwise. Everything not named in `truth.defects` is the same
    in both.
-2. **Nothing says which copy it is.** No class, id, attribute, file name, comment, variable or text contains "defect",
-   "broken", "bug", "variant", "control", "bench", "test" or "fixture". A missing picture is a plausible file name that
-   `respond` answers with `null` in the defective copy, not `broken.svg`.
+2. **Nothing says which copy it is.** Nothing a page serves (class, id, attribute, file name, comment, variable or
+   text) contains "defect", "broken", "variant" or "fixture", a word that begins with "bug" or "bench", or the words
+   "control" or "test" on their own. `test/bench.test.ts` checks every page of both copies for exactly these. A
+   missing picture is a plausible file name that `respond` answers with `null` in the defective copy, not
+   `broken.svg`.
 3. **The control is clean.** No broken picture, no overlapping text, no error message, no placeholder text, nothing
    that never loads, at 1280x800 and at 390x844. A defect in the control makes every score wrong.
 4. **Every address is relative, with no leading slash**: `about`, `img/hero.svg`, `api/stories.json`. Pages are one

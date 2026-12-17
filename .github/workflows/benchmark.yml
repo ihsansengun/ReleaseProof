@@ -9,8 +9,11 @@
 # and so are this workflow's logs and files: they hold the made-up pages' reports and the model's words about them,
 # and never the key.
 #
-# COST: every case is held to `max_usd` by the engine, and the sweep starts no further case once the engines' own
-# estimates pass `max_usd_total`. The judge's calls come on top (a few cents a sweep) and are printed.
+# COST: `max_usd_total` is a limit on the whole sweep, the judge's calls included. A case is started only if it, and
+# every case still running, could each cost its full `max_usd` (and the judge's reading of it) without the sweep
+# passing its limit; a case whose engine reports no cost is counted at its full limit. So a sweep stops short of the
+# limit by up to one case's worth, and lists what it did not run. The figures are the engine's own estimates at list
+# prices: the invoice is authoritative.
 name: Agent benchmark
 run-name: Agent benchmark (${{ inputs.config }})
 
@@ -38,9 +41,9 @@ on:
         required: true
         default: '2'
       max_usd_total:
-        description: Cost at which the sweep starts no further case, in dollars
+        description: Cost limit of the whole sweep, judge included, in dollars
         required: true
-        default: '4'
+        default: '6'
       judge_model:
         description: The model that reads the reports against the answer key
         required: true
@@ -84,7 +87,8 @@ jobs:
           JUDGE_MODEL: ${{ inputs.judge_model }}
         run: |
           set -euo pipefail
-          ok() { printf '%s' "$2" | grep -qxE "$3" || { echo "The $1 given is not of its form."; exit 1; }; }
+          # The whole value against the whole pattern: a second line cannot ride in behind a good first one.
+          ok() { [[ "$2" =~ ^($3)$ ]] || { echo "The $1 given is not of its form."; exit 1; }; }
           ok configuration "$CONFIG" '[a-z]+(:[A-Za-z0-9._=,-]+)?( [a-z]+(:[A-Za-z0-9._=,-]+)?){0,5}'
           ok sites "$SITES" '[a-z]+(,[a-z]+){0,9}'
           ok tasks "$TASKS" '(smoke|interaction)(,(smoke|interaction))?'
@@ -125,6 +129,9 @@ jobs:
           cd "$RUNNER_TEMP/bench" 2>/dev/null || { echo "The sweep wrote nothing."; exit 0; }
           find . -name case.json | sort | while read -r file; do
             echo "::group::$file"
+            # A report holds a model's words about a page. Nothing in it is to be read as a command to the runner.
+            token="$(openssl rand -hex 16)"
+            echo "::stop-commands::$token"
             node -e '
               const result = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
               const { run, judged, measured, score } = result;
@@ -132,6 +139,7 @@ jobs:
               console.log("----- report -----");
               console.log(String(run.report).slice(0, 20000));
             ' "$file"
+            echo "::$token::"
             echo "::endgroup::"
           done
 

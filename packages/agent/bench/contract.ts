@@ -14,7 +14,7 @@ export type SmokeCriterion = "loads" | "header" | "banner" | "scroll";
 
 export type DefectClass = "broken-image" | "overlap" | "visible-error" | "missing-element" | "content-not-loading" | "broken-interaction";
 
-/** What an agent needs in order to see a defect. Results are broken down by these. */
+/** What an agent needs in order to see a defect. The scorecard counts the defects found under each. */
 export type Needs = "scroll" | "dismiss-overlay" | "visual" | "interaction";
 
 export type Defect = {

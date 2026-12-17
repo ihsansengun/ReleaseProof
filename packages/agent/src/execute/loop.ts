@@ -66,6 +66,8 @@ export async function runAgentLoop(session: Session, job: SessionJob, options: L
           : {}),
       });
     } catch (error) {
+      // The wait for a call that failed is still time the run spent on the model.
+      options.budget.timed("model", Date.now() - asked);
       // Bad credentials will not get better by carrying on: fail the run.
       if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
         options.budget.noteError(`HTTP ${error.status}: credentials rejected`);
