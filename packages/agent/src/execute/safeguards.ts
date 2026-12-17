@@ -120,6 +120,7 @@ export const STOP_WORDS = {
   "page-refused": "the website refused a page or a request the run needed",
   "safeguard-interfered": "a safeguard stopped one of the run's actions",
   "real-payment": "a real payment would be needed",
+  "human-check": "the form asks to prove the visitor is human",
   "account-limit": "the run reached its limit of test accounts",
   "submission-limit": `the run reached its limit of ${WRITE_LIMITS.submissions} writes`,
   "page-write-limit": "the website's pages sent more writes by themselves than a run lets through",
@@ -141,6 +142,11 @@ export type SafeguardStop = {
   words: string;
   /** What the engine saw, in its own words: never text of the website or anything typed. */
   detail: string;
+  /**
+   * For a bot challenge, a block, or a form that asks to prove the visitor is human: how the engine told, in the
+   * closed set of `CHALLENGE_SIGNALS`. Never an address, a path, a header or the page's text.
+   */
+  signal?: ChallengeSignal;
   /** Whether the whole run ended, or only the scenario. */
   run: boolean;
   scenario?: string;
@@ -438,54 +444,8 @@ function testCardsFor(provider: string | undefined): ReadonlySet<string> {
 
 // ---- bot challenges (S6) ---------------------------------------------------------------------------------------
 
-/**
- * Finds a bot challenge on the page: a challenge provider's frame or widget, a challenge page's own markers, or a
- * short page that asks the visitor to prove they are human. Only general markers of common providers and general
- * words: nothing that belongs to one website. Returns what was found, in the engine's words, or "".
- */
-const CHALLENGE_SCRIPT = `(() => {
-  const shown = (el) => {
-    const box = el.getBoundingClientRect();
-    if (box.width < 20 || box.height < 20) return false;
-    const style = getComputedStyle(el);
-    return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || "1") > 0.05;
-  };
-  const vendors = [
-    [/^https?:\\/\\/(www\\.)?(google\\.com|recaptcha\\.net)\\/recaptcha\\//i, "a reCAPTCHA challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*hcaptcha\\.com\\//i, "an hCaptcha challenge"],
-    [/^https?:\\/\\/challenges\\.cloudflare\\.com\\//i, "a Cloudflare challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*(arkoselabs\\.com|funcaptcha\\.com)\\//i, "an Arkose Labs challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha-delivery\\.com\\//i, "a DataDome challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*geetest\\.com\\//i, "a GeeTest challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*(friendlycaptcha\\.com|frcapi\\.com)\\//i, "a Friendly Captcha challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha\\.awswaf\\.com\\//i, "an AWS WAF challenge"],
-    [/^https?:\\/\\/([a-z0-9-]+\\.)*mtcaptcha\\.com\\//i, "an MTCaptcha challenge"],
-    [/\\/_Incapsula_Resource\\b/i, "an Imperva challenge"],
-    [/\\/_sec\\/cp_challenge\\//i, "an Akamai challenge"],
-  ];
-  for (const frame of Array.from(document.querySelectorAll("iframe, frame"))) {
-    let src = frame.getAttribute("src") || frame.getAttribute("data-src") || "";
-    try { src = new URL(src, document.baseURI).href; } catch (e) {}
-    if (/[?&#]size=invisible\\b/i.test(src)) continue;
-    for (const [pattern, what] of vendors) if (pattern.test(src) && shown(frame)) return what;
-  }
-  const widgets = document.querySelectorAll(".g-recaptcha[data-sitekey], .h-captcha[data-sitekey], .cf-turnstile[data-sitekey], .frc-captcha[data-sitekey]");
-  for (const widget of Array.from(widgets)) {
-    const size = (widget.getAttribute("data-size") || "").toLowerCase();
-    const appearance = (widget.getAttribute("data-appearance") || "").toLowerCase();
-    if (size === "invisible" || appearance === "interaction-only" || appearance === "execute") continue;
-    const style = getComputedStyle(widget);
-    if (widget.getClientRects().length === 0 || style.visibility === "hidden") continue;
-    return "a CAPTCHA widget";
-  }
-  const ids = ["challenge-form", "challenge-running", "challenge-stage", "cf-challenge-running", "challenge-error-text", "px-captcha", "sec-if-cpt-container", "sec-cpt-if"];
-  for (const id of ids) if (document.getElementById(id)) return "a challenge page";
-  if (window._cf_chl_opt || window.gokuProps) return "a challenge page";
-  const title = (document.title || "").replace(/\\s+/g, " ").trim();
-  if (/^(just a moment|attention required|human verification|security check(point)?|verify(ing)? you are (a )?human|are you a (robot|human))\\b/i.test(title)) return "a challenge page";
-  const text = document.body ? (document.body.innerText || "") : "";
-  if (text.length > 3000) return "";
-  const asks = [
+/** Words with which a page asks the visitor to prove they are human, as a regular-expression list in the page's script. */
+const HUMAN_CHECK_WORDS = `[
     /\\bverify(ing)?\\s+(that\\s+)?you\\s*(are|'re|\\u2019re)\\s+(a\\s+)?human\\b/i,
     /\\bare\\s+you\\s+(a\\s+)?(human|robot)\\s*\\?/i,
     /\\b(confirm|prove)\\s+(that\\s+)?you\\s*(are|'re|\\u2019re)\\s+not\\s+a\\s+(robot|bot)\\b/i,
@@ -497,15 +457,192 @@ const CHALLENGE_SCRIPT = `(() => {
     /\\b(solve|complete)\\s+(the|this)\\s+captcha\\b/i,
     /\\bunusual\\s+traffic\\s+from\\s+your\\s+(computer\\s+)?network\\b/i,
     /\\bpardon\\s+our\\s+interruption\\b/i,
+  ]`;
+
+/**
+ * How the engine told that the website challenged the run, in a closed set of words: never an address, a path, a
+ * header or anything the page says.
+ *
+ * - "challenge-header": the answer to a page load carried a provider's challenge header;
+ * - "firewall-block": a firewall or bot-management service blocked a page load (`FIREWALL_BLOCKS`);
+ * - "challenge-markers": the page carries a challenge page's own markers (its element ids, or its script's globals);
+ * - "challenge-title": the page's title is a challenge page's;
+ * - "human-check-words": a short page that offers nothing to fill in asks the visitor to prove they are human;
+ * - "challenge-frame": a provider's challenge (the puzzle itself, not the box that opens it) is shown on the page;
+ * - "covering-frame": a provider's frame or widget covers most of the page;
+ * - "lone-human-check": a provider's checkbox or widget is shown on a page with next to nothing else on it;
+ * - "form-human-check": a form the scenario had to use asks to prove the visitor is human (`human-check`).
+ */
+export const CHALLENGE_SIGNALS = [
+  "challenge-header",
+  "firewall-block",
+  "challenge-markers",
+  "challenge-title",
+  "human-check-words",
+  "challenge-frame",
+  "covering-frame",
+  "lone-human-check",
+  "form-human-check",
+] as const;
+export type ChallengeSignal = (typeof CHALLENGE_SIGNALS)[number];
+
+/**
+ * The least text a page holds, outside the providers' frames, for a provider's checkbox on it to be one part of a page
+ * among others rather than all there is to the page.
+ */
+export const PAGE_CONTENT_LEAST = 200;
+
+/**
+ * What marks a CAPTCHA in a page, in the page's own script: the providers' frames by address, their widgets by class,
+ * and the fields their widgets fill in. General markers of common providers only, as in `CHALLENGE_SCRIPT`.
+ *
+ * A frame is of one of two kinds. "challenge": the provider's puzzle itself, or a provider whose every frame is one;
+ * shown, it is a challenge put in the run's way. "check": the small box that opens one (a checkbox, a widget); in or
+ * beside a form on a page with content of its own, it protects that form and challenges nobody until the form is used.
+ */
+const CAPTCHA_MARKERS = `
+  const FRAMES = [
+    [/^https?:\\/\\/(www\\.)?(google\\.com|recaptcha\\.net)\\/recaptcha\\/(api2|enterprise)\\/bframe\\b/i, "a reCAPTCHA challenge", "challenge"],
+    [/^https?:\\/\\/(www\\.)?(google\\.com|recaptcha\\.net)\\/recaptcha\\//i, "a reCAPTCHA challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*hcaptcha\\.com\\/.*[#&?]frame=challenge\\b/i, "an hCaptcha challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*hcaptcha\\.com\\//i, "an hCaptcha challenge", "check"],
+    [/^https?:\\/\\/challenges\\.cloudflare\\.com\\//i, "a Cloudflare challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*(friendlycaptcha\\.com|frcapi\\.com)\\//i, "a Friendly Captcha challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*mtcaptcha\\.com\\//i, "an MTCaptcha challenge", "check"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*(arkoselabs\\.com|funcaptcha\\.com)\\//i, "an Arkose Labs challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha-delivery\\.com\\//i, "a DataDome challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*geetest\\.com\\//i, "a GeeTest challenge", "challenge"],
+    [/^https?:\\/\\/([a-z0-9-]+\\.)*captcha\\.awswaf\\.com\\//i, "an AWS WAF challenge", "challenge"],
+    [/\\/_Incapsula_Resource\\b/i, "an Imperva challenge", "challenge"],
+    [/\\/_sec\\/cp_challenge\\//i, "an Akamai challenge", "challenge"],
   ];
-  for (const pattern of asks) if (pattern.test(text)) return "a page that asks to prove the visitor is human";
-  return "";
+  const WIDGETS = ".g-recaptcha, .h-captcha, .cf-turnstile, .frc-captcha, .mtcaptcha";
+  const ANSWERS = '[name="g-recaptcha-response"], [name="h-captcha-response"], [name="cf-turnstile-response"], [name="frc-captcha-solution"], [name="mtcaptcha-verifiedtoken"]';
+  const frameOf = (frame) => {
+    let src = frame.getAttribute("src") || frame.getAttribute("data-src") || "";
+    try { src = new URL(src, document.baseURI).href; } catch (e) {}
+    for (const [pattern, what, kind] of FRAMES) if (pattern.test(src)) return { src, what, kind };
+    return null;
+  };
+  const captchaIn = (root) => {
+    if (!root || !root.querySelector) return false;
+    if (root.matches && (root.matches(WIDGETS) || root.matches(ANSWERS))) return true;
+    if (root.querySelector(WIDGETS) || root.querySelector(ANSWERS)) return true;
+    return Array.from(root.querySelectorAll("iframe, frame")).some((frame) => frameOf(frame) !== null);
+  };
+`;
+
+/**
+ * Finds a bot challenge on the page: a challenge page's own markers or title, a provider's challenge shown on the page,
+ * a provider's frame or widget that covers the page or is all there is to it, or a short page that offers nothing to
+ * fill in and asks the visitor to prove they are human. Only general markers of common providers and general words:
+ * nothing that belongs to one website. Returns what was found, in the engine's words, and how (`ChallengeSignal`).
+ *
+ * A provider's checkbox or widget in or beside a form, on a page with content of its own, is not a challenge: it
+ * protects that form (a sign-up, a contact form) and asks nothing of a visitor who only reads the page. The page is
+ * read as any other; a scenario that has to use the form stops before it does (`human-check`). Nor is a frame that is
+ * not shown: one with no size, hidden by its own style or a container's, clipped away, or moved off the page, as a
+ * provider keeps its challenge frame until it presents it.
+ */
+const CHALLENGE_SCRIPT = `(() => {
+  ${CAPTCHA_MARKERS}
+  const hidden = (node) => {
+    const style = getComputedStyle(node);
+    return style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity || "1") <= 0.05;
+  };
+  const shown = (el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width < 20 || box.height < 20) return false;
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      if (hidden(node)) return false;
+      if (node !== el) {
+        const style = getComputedStyle(node);
+        const clips = style.overflow !== "visible" || style.overflowX !== "visible" || style.overflowY !== "visible";
+        const room = node.getBoundingClientRect();
+        if (clips && (room.width < 20 || room.height < 20)) return false;
+      }
+    }
+    // On the page: across the viewport's width, and not above the top of the document, where a provider parks the frame
+    // it is not showing.
+    const top = box.top + window.scrollY;
+    return box.right > 0 && box.left < window.innerWidth && top + box.height > 0;
+  };
+  const covers = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.width >= window.innerWidth * 0.5 && box.height >= window.innerHeight * 0.5;
+  };
+  const text = document.body ? (document.body.innerText || "") : "";
+  // A field of the page's own that a visitor fills in: not a provider's, not hidden, not a button.
+  const fillable = Array.from(document.querySelectorAll("input, textarea, select")).filter((field) => {
+    if (field.matches(ANSWERS) || field.closest(WIDGETS)) return false;
+    const type = (field.getAttribute("type") || "text").toLowerCase();
+    if (field.tagName === "INPUT" && ["hidden", "submit", "button", "reset", "image"].includes(type)) return false;
+    return field.getClientRects().length > 0 && !hidden(field);
+  });
+  const content = text.replace(/\\s+/g, " ").trim().length >= ${PAGE_CONTENT_LEAST};
+  // In or beside a form, on a page with content of its own: a form's protection, not a challenge.
+  const protects = (el) => content && (el.closest("form") !== null || fillable.length > 0);
+  for (const frame of Array.from(document.querySelectorAll("iframe, frame"))) {
+    const found = frameOf(frame);
+    if (!found || /[?&#]size=invisible\\b/i.test(found.src) || !shown(frame)) continue;
+    if (found.kind === "challenge") return { what: found.what, signal: "challenge-frame" };
+    if (covers(frame)) return { what: found.what, signal: "covering-frame" };
+    if (!protects(frame)) return { what: found.what, signal: "lone-human-check" };
+  }
+  for (const widget of Array.from(document.querySelectorAll(WIDGETS))) {
+    if (!widget.hasAttribute("data-sitekey")) continue;
+    const size = (widget.getAttribute("data-size") || "").toLowerCase();
+    const appearance = (widget.getAttribute("data-appearance") || "").toLowerCase();
+    if (size === "invisible" || appearance === "interaction-only" || appearance === "execute") continue;
+    if (widget.getClientRects().length === 0 || hidden(widget)) continue;
+    if (covers(widget)) return { what: "a CAPTCHA widget", signal: "covering-frame" };
+    if (!protects(widget)) return { what: "a CAPTCHA widget", signal: "lone-human-check" };
+  }
+  const ids = ["challenge-form", "challenge-running", "challenge-stage", "cf-challenge-running", "challenge-error-text", "px-captcha", "sec-if-cpt-container", "sec-cpt-if"];
+  for (const id of ids) if (document.getElementById(id)) return { what: "a challenge page", signal: "challenge-markers" };
+  if (window._cf_chl_opt || window.gokuProps) return { what: "a challenge page", signal: "challenge-markers" };
+  const title = (document.title || "").replace(/\\s+/g, " ").trim();
+  if (/^(just a moment|attention required|human verification|security check(point)?|verify(ing)? you are (a )?human|are you a (robot|human))\\b/i.test(title)) return { what: "a challenge page", signal: "challenge-title" };
+  // A long page, or one with fields of its own to fill in, is a page that mentions a check, or a form that has one.
+  if (text.length > 3000 || fillable.length > 0) return null;
+  for (const pattern of ${HUMAN_CHECK_WORDS}) if (pattern.test(text)) return { what: "a page that asks to prove the visitor is human", signal: "human-check-words" };
+  return null;
 })()`;
 
 /** Whether the page shows a bot challenge, and what kind. */
 export async function challengeOn(page: Page): Promise<string | undefined> {
-  const found = await page.evaluate(CHALLENGE_SCRIPT).catch(() => "");
-  return typeof found === "string" && found !== "" ? found : undefined;
+  return (await challengeFound(page))?.what;
+}
+
+/** The bot challenge the page shows, if it shows one: what it is, in the engine's words, and how it was told. */
+export async function challengeFound(page: Page): Promise<{ what: string; signal: ChallengeSignal } | undefined> {
+  const found = (await page.evaluate(CHALLENGE_SCRIPT).catch(() => null)) as { what?: unknown; signal?: unknown } | null;
+  if (found === null || typeof found !== "object" || typeof found.what !== "string") return undefined;
+  const signal = CHALLENGE_SIGNALS.find((known) => known === found.signal);
+  return signal === undefined ? undefined : { what: found.what, signal };
+}
+
+/**
+ * Where a check that the visitor is human meets the element a step acts on. `own`: the element is a CAPTCHA, holds
+ * one, lies inside one, or is a field named for one. `form`: the form the element belongs to holds a CAPTCHA (the
+ * markers of `CAPTCHA_MARKERS`), or its own text asks to prove the visitor is human. Run in the page.
+ */
+const HUMAN_CHECK_AT = `
+  ${CAPTCHA_MARKERS}
+  const attr = (name) => (el.getAttribute ? el.getAttribute(name) || "" : "");
+  const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText).join(" ") : "";
+  const named = !!(el.matches && el.matches("input, textarea")) && /captcha/i.test([attr("name"), attr("id"), attr("placeholder"), attr("aria-label"), labels].join(" "));
+  const own = captchaIn(el) || !!(el.closest && el.closest(WIDGETS)) || named;
+  const form = el.form instanceof HTMLFormElement ? el.form : el.closest ? el.closest("form") : null;
+  if (!form) return { own, form: false };
+  const text = form.innerText || "";
+  return { own, form: captchaIn(form) || ${HUMAN_CHECK_WORDS}.some((pattern) => pattern.test(text)) || /\\bcaptcha\\b/i.test(text) };
+`;
+
+/** Where a check that the visitor is human meets the element a step acts on (`HUMAN_CHECK_AT`). */
+export async function humanCheckAt(located: Locator): Promise<{ own: boolean; form: boolean }> {
+  const found = (await located.evaluate(new Function("el", HUMAN_CHECK_AT) as (el: Element) => { own: unknown; form: unknown }).catch(() => null)) ?? { own: false, form: false };
+  return { own: found.own === true, form: found.form === true };
 }
 
 /** Answer headers with which common providers mark an answer that is a challenge, whatever its status. */
@@ -1132,8 +1269,8 @@ export class SessionGuard {
     return { scenario: this.session.scenario.id, attempt: this.attempt, step: this.session.steps.length + 1 };
   }
 
-  private stopOf(kind: StopKind, detail: string): SafeguardStop {
-    return { kind, words: STOP_WORDS[kind], detail, run: RUN_STOPS.has(kind), ...this.where() };
+  private stopOf(kind: StopKind, detail: string, signal?: ChallengeSignal): SafeguardStop {
+    return { kind, words: STOP_WORDS[kind], detail, ...(signal === undefined ? {} : { signal }), run: RUN_STOPS.has(kind), ...this.where() };
   }
 
   /**
@@ -1364,9 +1501,9 @@ export class SessionGuard {
     const method = request.method().toUpperCase();
     const what = page ? "a page load" : this.named(this.sentOf(url, method));
     const headers = response.headers();
-    if (challengeHeader(headers)) return this.blocked(page, used, what, "a bot challenge");
+    if (challengeHeader(headers)) return this.blocked(page, used, what, "a bot challenge", "challenge-header");
     const firewall = firewallBlock(status, headers);
-    if (firewall !== undefined) return this.blocked(page, used, what, `a block by ${firewall}`);
+    if (firewall !== undefined) return this.blocked(page, used, what, `a block by ${firewall}`, "firewall-block");
     if (used && (page || this.judged) && mayBeBlockPage(status, headers)) this.inspect(response, page, what);
     if (!isRefusal(status)) return;
     // The run's end (S6): the page itself, or the application answering a request an action of the run set off. A
@@ -1386,9 +1523,9 @@ export class SessionGuard {
    * challenge or a block: on the page itself it ends the run, as a challenge found on the page does; on anything else
    * the page uses, of any origin, it ends the scenario as couldn't test.
    */
-  private blocked(page: boolean, used: boolean, what: string, how: string): void {
-    if (page) this.end(this.stopOf("bot-challenge", `the website answered a page load with ${how}`));
-    else if (used && this.judged) this.end(this.stopOf("page-refused", `it answered ${what} with ${how}`));
+  private blocked(page: boolean, used: boolean, what: string, how: string, signal: ChallengeSignal): void {
+    if (page) this.end(this.stopOf("bot-challenge", `the website answered a page load with ${how}`, signal));
+    else if (used && this.judged) this.end(this.stopOf("page-refused", `it answered ${what} with ${how}`, signal));
   }
 
   /** Reads an answer that may be a firewall's block page (`FIREWALL_BLOCKS`), in memory, and applies `blocked`. */
@@ -1397,7 +1534,7 @@ export class SessionGuard {
       try {
         const body = await response.body();
         const found = firewallBlock(response.status(), response.headers(), body.subarray(0, BLOCK_PAGE.bytes).toString("latin1"));
-        if (found !== undefined) this.blocked(page, true, what, `a block by ${found}`);
+        if (found !== undefined) this.blocked(page, true, what, `a block by ${found}`, "firewall-block");
       } catch {
         // An answer whose page cannot be read (the browser has let it go): not a block page anyone can tell.
       }
@@ -1556,11 +1693,17 @@ export class SessionGuard {
   /**
    * Looks at the page for a bot challenge: one ends the run. Also on a page whose scenario a safeguard has stopped,
    * a page the website refused among them: a challenge there ends the run all the same.
+   *
+   * Wherever it is met, on the first page or on any other, in discovery or in a scenario: a challenge says that the
+   * website's bot protection has singled out this visitor, and every later request of the run would come from the
+   * visitor it challenged. Going on elsewhere would be going round it. The run is not left with nothing to test for
+   * it: discovery loads only the pages the criteria lead to, and a CAPTCHA that only protects a form is not a
+   * challenge (`CHALLENGE_SCRIPT`).
    */
   private async lookForChallenge(): Promise<void> {
     if (this.run.stop !== undefined) return;
-    const challenge = await challengeOn(this.session.page);
-    if (challenge) this.end(this.stopOf("bot-challenge", `${challenge} on a page the run loaded`));
+    const challenge = await challengeFound(this.session.page);
+    if (challenge) this.end(this.stopOf("bot-challenge", `${challenge.what} on a page the run loaded`, challenge.signal));
   }
 
   /**
@@ -1757,6 +1900,9 @@ export class SessionGuard {
   private async checkTyping(element: Parameters<typeof locate>[1], text: string): Promise<void> {
     this.checkAddresses(text, "The text");
     const located = await locate(this.session.page, element);
+    // A CAPTCHA's own field is never answered for the visitor. Other fields of a form that has one may be filled in;
+    // sending the form is what is refused (`checkControl`).
+    if ((await humanCheckAt(located)).own) this.raise(this.stopOf("human-check", "the step would answer a CAPTCHA", "form-human-check"));
     const field = (await located.evaluate(new Function("el", INSPECT_FIELD) as (el: Element) => { type: string; text: string })) ?? { type: "", text: "" };
     const payment = PAYMENT_FIELD.test(words(field.text));
     const cards = cardNumbersIn(text);
@@ -1786,6 +1932,11 @@ export class SessionGuard {
     const facts = (await located.evaluate(new Function("el", "pressed", INSPECT_CONTROL) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;
+    // A CAPTCHA is never clicked, and a form that holds one, or asks to prove the visitor is human, is never sent: that
+    // would be answering the check for the visitor. What the form would do is left untested, as couldn't test.
+    const check = await humanCheckAt(located);
+    if (check.own) this.raise(this.stopOf("human-check", "the step would act on a CAPTCHA", "form-human-check"));
+    if (facts.submits && check.form) this.raise(this.stopOf("human-check", "the step would send a form that asks to prove the visitor is human", "form-human-check"));
     // Deleting, removing, cancelling: this run cannot tell reliably that what would go is something it made itself
     // in this run, so it removes nothing. Closing a dialog and clearing a filter are not removals. ("Cancel" that
     // only closes a dialog is let through; a cancellation it sends all the same is stopped on its way, `send`.)
