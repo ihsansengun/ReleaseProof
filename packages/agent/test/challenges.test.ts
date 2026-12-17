@@ -135,6 +135,49 @@ test("a CAPTCHA that protects a form on an ordinary page is not a challenge; one
   }
 });
 
+test("a challenge set in the website's own layout is a challenge, beside a search of the whole website; a form with fields of its own is still protected", async () => {
+  // The header every page of a website carries: a search field in a search landmark, or one named for a search.
+  const HEADER = `<header><nav><a href="/">Home</a> <a href="/about">About</a></nav><form role="search" action="/find"><input type="search" name="term" aria-label="Search"><button>Go</button></form></header>`;
+  const NAMED = `<header><input name="q" placeholder="Search the site"><button>Go</button></header>`;
+  const FOOTER = `<footer>${PROSE}</footer>`;
+  const CHECKBOX = `<iframe title="reCAPTCHA" width="304" height="78" style="border:0" src="${ANCHOR}"></iframe>`;
+  const pages: Record<string, string> = {
+    // A provider's checkbox in the main content, under a header with a search: the check is all the page asks.
+    "/layout-checkbox": `<title>One moment</title>${HEADER}<main><h1>One moment</h1>${CHECKBOX}</main>${FOOTER}`,
+    "/layout-widget": `<title>One moment</title>${NAMED}<main><h1>One moment</h1><div class="g-recaptcha" data-sitekey="key" style="width:304px;height:78px"></div></main>${FOOTER}`,
+    // In a form of its own with nothing to fill in but the check.
+    "/layout-own-form": `<title>One moment</title>${HEADER}<main><h1>One moment</h1><form method="post" action="/go">${CHECKBOX}<button>Continue</button></form></main>${FOOTER}`,
+    // Words that ask for the check in the main content, with a long footer around them and a search above.
+    "/layout-words": `<title>One moment</title>${HEADER}<main><h1>Please verify you are human</h1><p>Press and hold the button.</p></main>${FOOTER}${FOOTER}`,
+    // A form with fields of its own and a checkbox in it, under the same header: a form's protection, as before.
+    "/layout-form": `<title>Contact</title>${HEADER}<main><h1>Contact</h1>${PROSE}${FORM(CHECKBOX)}</main>${FOOTER}`,
+    "/layout-form-words": `<title>Contact</title>${HEADER}<main><h1>Contact</h1>${FORM("<p>Please verify you are human before sending.</p>")}</main>`,
+    // A long text in the main content that mentions a check: not a challenge.
+    "/layout-article": `<title>On checks</title>${HEADER}<main><article><h1>How a website asks you to verify you are human</h1>${PROSE}${PROSE}</article></main>`,
+  };
+  const app = await site(pages);
+  const s = await open(app.baseUrl, undefined, {});
+  try {
+    const found: Record<string, unknown> = {};
+    for (const where of Object.keys(pages)) {
+      await s.session.page.goto(`${app.baseUrl}${where}`);
+      found[where] = await challengeFound(s.session.page);
+    }
+    assert.deepEqual(found, {
+      "/layout-checkbox": { what: "a reCAPTCHA challenge", signal: "lone-human-check" },
+      "/layout-widget": { what: "a CAPTCHA widget", signal: "lone-human-check" },
+      "/layout-own-form": { what: "a reCAPTCHA challenge", signal: "lone-human-check" },
+      "/layout-words": { what: "a page that asks to prove the visitor is human", signal: "human-check-words" },
+      "/layout-form": undefined,
+      "/layout-form-words": undefined,
+      "/layout-article": undefined,
+    });
+  } finally {
+    await s.close();
+    app.close();
+  }
+});
+
 test("discovery maps a page whose form a CAPTCHA protects, and goes on; nothing in the form is filled, clicked or sent", async () => {
   const app = await site({
     "/": `<title>Home</title><h1>Home</h1><a href="/contact">Contact</a> <a href="/about">About us</a>`,

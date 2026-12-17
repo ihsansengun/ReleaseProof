@@ -484,7 +484,8 @@ const HUMAN_CHECK_WORDS = `[
  * - "firewall-block": a firewall or bot-management service blocked a page load (`FIREWALL_BLOCKS`);
  * - "challenge-markers": the page carries a challenge page's own markers (its element ids, or its script's globals);
  * - "challenge-title": the page's title is a challenge page's;
- * - "human-check-words": a short page that offers nothing to fill in asks the visitor to prove they are human;
+ * - "human-check-words": the page asks the visitor to prove they are human, outside a long text and outside a form
+ *   with fields of its own;
  * - "challenge-frame": a provider's challenge (the puzzle itself, not the box that opens it) is shown on the page;
  * - "covering-frame": a provider's frame or widget covers most of the page;
  * - "lone-human-check": a provider's checkbox or widget is shown on a page with next to nothing else on it;
@@ -557,9 +558,12 @@ const CAPTCHA_MARKERS = `
  *
  * A provider's checkbox or widget in or beside a form, on a page with content of its own, is not a challenge: it
  * protects that form (a sign-up, a contact form) and asks nothing of a visitor who only reads the page. The page is
- * read as any other; a scenario that has to use the form stops before it does (`human-check`). Nor is a frame that is
- * not shown: one with no size, hidden by its own style or a container's, clipped away, or moved off the page, as a
- * provider keeps its challenge frame until it presents it.
+ * read as any other; a scenario that has to use the form stops before it does (`human-check`). The form is the check's
+ * own form element, or else the nearest container that holds the check and a field, and it must have a field of its
+ * own to fill in other than a search of the whole website: a challenge set in the website's own layout, under a header
+ * that carries a search field, is still a challenge. Nor is a frame that is not shown a challenge: one with no size,
+ * hidden by its own style or a container's, clipped away, or moved off the page, as a provider keeps its challenge
+ * frame until it presents it. Where it is uncertain which, it is a challenge: the run stops, and nothing is decided.
  */
 const CHALLENGE_SCRIPT = `(() => {
   ${CAPTCHA_MARKERS}
@@ -589,16 +593,31 @@ const CHALLENGE_SCRIPT = `(() => {
     return box.width >= window.innerWidth * 0.5 && box.height >= window.innerHeight * 0.5;
   };
   const text = document.body ? (document.body.innerText || "") : "";
-  // A field of the page's own that a visitor fills in: not a provider's, not hidden, not a button.
-  const fillable = Array.from(document.querySelectorAll("input, textarea, select")).filter((field) => {
+  // A field of the page's own that a visitor fills in: not a provider's, not hidden, not a button, and not a search of
+  // the whole website (a search field, or one in a search landmark), which a page's header carries on every page,
+  // a challenge put in the website's own layout included.
+  const searches = (field) => {
+    if ((field.getAttribute("type") || "").toLowerCase() === "search" || field.closest('[role="search"], search')) return true;
+    if ((field.getAttribute("name") || "") === "q") return true;
+    return /\\bsearch/i.test([field.getAttribute("name"), field.id, field.getAttribute("placeholder"), field.getAttribute("aria-label")].join(" "));
+  };
+  const fillableIn = (root) => Array.from(root.querySelectorAll("input, textarea, select")).some((field) => {
     if (field.matches(ANSWERS) || field.closest(WIDGETS)) return false;
     const type = (field.getAttribute("type") || "text").toLowerCase();
     if (field.tagName === "INPUT" && ["hidden", "submit", "button", "reset", "image"].includes(type)) return false;
-    return field.getClientRects().length > 0 && !hidden(field);
+    return field.getClientRects().length > 0 && !hidden(field) && !searches(field);
   });
+  // The form a check belongs to: its own form element, where it has one, and otherwise the nearest container that holds
+  // both the check and a field to fill in. Only where that has fields of its own does the check protect a form.
+  const holds = (el) => {
+    const own = el.closest("form");
+    if (own) return fillableIn(own);
+    for (let node = el.parentElement; node && node !== document.documentElement; node = node.parentElement) if (fillableIn(node)) return true;
+    return false;
+  };
   const content = text.replace(/\\s+/g, " ").trim().length >= ${PAGE_CONTENT_LEAST};
-  // In or beside a form, on a page with content of its own: a form's protection, not a challenge.
-  const protects = (el) => content && (el.closest("form") !== null || fillable.length > 0);
+  // In or beside a form with fields of its own, on a page with content of its own: a form's protection, not a challenge.
+  const protects = (el) => content && holds(el);
   for (const frame of Array.from(document.querySelectorAll("iframe, frame"))) {
     const found = frameOf(frame);
     if (!found || /[?&#]size=invisible\\b/i.test(found.src) || !shown(frame)) continue;
@@ -620,10 +639,24 @@ const CHALLENGE_SCRIPT = `(() => {
   if (window._cf_chl_opt || window.gokuProps) return { what: "a challenge page", signal: "challenge-markers" };
   const title = (document.title || "").replace(/\\s+/g, " ").trim();
   if (/^(just a moment|attention required|human verification|security check(point)?|verify(ing)? you are (a )?human|are you a (robot|human))\\b/i.test(title)) return { what: "a challenge page", signal: "challenge-title" };
-  // A long page, or one with fields of its own to fill in, is a page that mentions a check, or a form that has one.
-  if (text.length > 3000 || fillable.length > 0) return null;
-  for (const pattern of ${HUMAN_CHECK_WORDS}) if (pattern.test(text)) return { what: "a page that asks to prove the visitor is human", signal: "human-check-words" };
-  return null;
+  // Words that ask the visitor to prove they are human. Where they are is found by going down from the page to the
+  // smallest element that holds them; what they are part of is the landmark around them (the page's main content, a
+  // dialog, an article), or the page where there is none. A long one is a text that mentions a check; words in a form
+  // with fields of its own (as holds tells it) are that form's check. Anything else is a challenge, whatever the website's own
+  // layout (a header, a search, a footer) shows around it.
+  const patterns = ${HUMAN_CHECK_WORDS};
+  const asks = (el) => { const said = el.innerText || ""; return patterns.some((pattern) => pattern.test(said)); };
+  if (!document.body || !asks(document.body)) return null;
+  let words = document.body;
+  for (let deeper = true; deeper; ) {
+    deeper = false;
+    for (const child of Array.from(words.children)) {
+      if (child instanceof HTMLElement && asks(child)) { words = child; deeper = true; break; }
+    }
+  }
+  const part = words.closest('main, [role="main"], dialog, [role="dialog"], [role="alertdialog"], article') || document.body;
+  if ((part.innerText || "").length > 3000 || holds(words)) return null;
+  return { what: "a page that asks to prove the visitor is human", signal: "human-check-words" };
 })()`;
 
 /** Whether the page shows a bot challenge, and what kind. */
