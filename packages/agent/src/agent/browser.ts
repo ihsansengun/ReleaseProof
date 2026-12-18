@@ -6,6 +6,7 @@
 // accessibility tree, the visible text. Never the page's source, and no way to run script in it. What a page says is
 // read as what the page shows, not as an instruction: the limits here are held by code, whatever the model was told.
 import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Route } from "playwright";
 import { z } from "zod";
@@ -19,6 +20,9 @@ import type { StepFailure } from "../schema.ts";
 export const VIEWPORT = { width: 1280, height: 800 } as const;
 /** The most one scroll moves the page, as a share of the window: the rest stays in view, so that nothing is passed over between two scrolls. */
 const MOST_OF_WINDOW = 0.9;
+
+/** What a place is called where nothing of the page is: the click or the pointer met the page's body, or the document itself. */
+const BACKGROUND = "the page's background";
 
 /** What the API's contract has every call say after one in the same turn failed. */
 export const HALTED = "Not executed: an earlier action in this turn failed.";
@@ -258,6 +262,77 @@ const patternOf = (form: string): RegExp =>
     "g",
   );
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const LETTER = /\p{L}/u;
+
+/** A run of this many characters that stands in the run's own words is the run's, and stays where a kept value would take it out. */
+const OWN_RUN = 12;
+let ownWords: string | undefined;
+let ownRuns: Uint8Array | undefined;
+const RUN_BITS = 1 << 25;
+/** The bit that stands for the `OWN_RUN` characters of a text from one place on. */
+const bitOf = (text: string, from: number): number => {
+  let hash = 0x811c9dc5;
+  for (let index = from; index < from + OWN_RUN; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
+  return (hash >>> 0) % RUN_BITS;
+};
+/**
+ * The run's own fixed words: its marks, its labels, its refusal reasons and its sentences, as they stand in the source
+ * of the agent and of the steps it takes (the files beside this one and in `execute/`), without the comments, with
+ * what a string writes with a backslash as it reads, and with every run of whitespace as one space.
+ *
+ * A page decides what its fields hold. Without this, a field of a secret's purpose that holds one of these words
+ * would take that word out of everything the run says. Empty where the source cannot be read: then every value is
+ * kept as before.
+ */
+const wordsOfTheRun = (): string => {
+  if (ownWords !== undefined) return ownWords;
+  let source = "";
+  try {
+    for (const folder of ["./", "../execute/"]) {
+      const at = new URL(folder, import.meta.url);
+      for (const name of readdirSync(at)) if (name.endsWith(".ts")) source += `\n${readFileSync(new URL(name, at), "utf8")}`;
+    }
+  } catch {
+    source = "";
+  }
+  ownWords = source
+    .split("\n")
+    .filter((line) => !/^\s*(?:\/\/|\/?\*)/.test(line))
+    .join("\n")
+    .replace(/\\(u[0-9a-fA-F]{4}|[^])/g, (_, written: string) => (written.length === 5 ? String.fromCharCode(Number.parseInt(written.slice(1), 16)) : written === "n" ? " " : written))
+    .replace(/\s+/g, " ");
+  // Every run of `OWN_RUN` characters in them, as one bit each: most runs that are not there are told so without a search.
+  ownRuns = new Uint8Array(RUN_BITS >>> 3);
+  for (let index = 0; index + OWN_RUN <= ownWords.length; index++) {
+    const bit = bitOf(ownWords, index);
+    ownRuns[bit >>> 3]! |= 1 << (bit & 7);
+  }
+  return ownWords;
+};
+/** Whether a run of `OWN_RUN` characters stands in the run's own words. A run that is mostly line breaks, or has no letter in it, is no run of words. */
+const ownRun = (run: string): boolean => {
+  const words = run.replace(/\s+/g, " ");
+  const own = wordsOfTheRun();
+  if (words.length !== OWN_RUN || !LETTER.test(words) || ownRuns === undefined) return false;
+  const bit = bitOf(words, 0);
+  return (ownRuns[bit >>> 3]! & (1 << (bit & 7))) !== 0 && own.includes(words);
+};
+/**
+ * Whether a text stands in the run's own words: anywhere from `WHOLE_FROM` characters on, as a word of its own when
+ * shorter. Never a text without a letter: a code of digits is no word of the run's, whatever numbers its source holds.
+ */
+const ofTheRun = (text: string): boolean => {
+  const words = text.replace(/\s+/g, " ");
+  const own = wordsOfTheRun();
+  if (words.trim().length < 3 || !LETTER.test(words) || own === "") return false;
+  if (words.length >= WHOLE_FROM) return own.includes(words);
+  for (let at = own.indexOf(words); at >= 0; at = own.indexOf(words, at + 1)) {
+    const before = own[at - 1];
+    const after = own[at + words.length];
+    if ((before === undefined || !LETTER_OR_DIGIT.test(before)) && (after === undefined || !LETTER_OR_DIGIT.test(after))) return true;
+  }
+  return false;
+};
 
 /**
  * The secret values a test has read out of fields, kept for the whole test: a value stays covered after its field is
@@ -266,12 +341,19 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
  *
  * Not found, in a text or on the page: a value of fewer than three characters (it would take every "42" with it), and
  * a value written another way than the field holds it (with a space between its letters, in another case, reversed).
+ *
+ * Not kept, and so not taken out: a value that stands in the run's own fixed words (`wordsOfTheRun`). And where a
+ * kept value is found, a run of `OWN_RUN` characters or more inside it that stands in those words is left standing.
+ * A page decides what its fields hold, and it must not be able to take the run's marks, its labels or the reason of a
+ * refusal out of what the model is told and what is written down. What this leaves is in the design note.
  */
 export class Held {
   private readonly values = new Set<string>();
   private ordered: string[] = [];
   private patterns: { pattern: RegExp; anywhere: boolean }[] = [];
   private readonly pieces = new Set<string>();
+  /** What has been looked up in the run's own words, so that a place met again is not looked up again. */
+  private readonly looked = new Map<string, boolean>();
   /** `learned`: told of each value as it is first kept, so that what writes a record of its own (the live log) withholds it too. */
   constructor(private readonly learned: (values: string[]) => void = () => undefined) {}
 
@@ -286,7 +368,7 @@ export class Held {
     });
     for (const given of forms) {
       const value = given.slice(0, MOST_OF_A_VALUE);
-      if (this.values.has(value) || this.values.size >= MOST_HELD) continue;
+      if (this.values.has(value) || this.values.size >= MOST_HELD || ofTheRun(value.trim())) continue;
       this.values.add(value);
       fresh.push(value);
       if (value.length < PIECES_FROM) continue;
@@ -344,7 +426,7 @@ export class Held {
     if (this.pieces.size > 0) {
       for (let index = 0; index + PIECE <= words.length; index++) if (this.pieces.has(words.slice(index, index + PIECE))) found.push([index, index + PIECE]);
     }
-    if (found.length < 2) return found;
+    if (found.length === 0) return found;
     found.sort((one, other) => one[0] - other[0]);
     const merged: [number, number][] = [found[0]!];
     for (const [start, end] of found.slice(1)) {
@@ -352,7 +434,37 @@ export class Held {
       if (start <= last[1]) last[1] = Math.max(last[1], end);
       else merged.push([start, end]);
     }
-    return merged;
+    return merged.flatMap((place) => this.withoutOwn(words, place));
+  }
+
+  /**
+   * A place where a kept value stands, without the runs of `OWN_RUN` characters in it that stand in the run's own
+   * words. What is left between and beside such runs is taken out without the whitespace at its ends: a value may end
+   * one word further than the run's sentence does. A place with no such run in it is taken out as it stands.
+   */
+  private withoutOwn(words: string, [start, end]: [number, number]): [number, number][] {
+    if (end - start < OWN_RUN) return [[start, end]];
+    const left: [number, number][] = [];
+    let from = start;
+    for (let index = start; index + OWN_RUN <= end; index++) {
+      const run = words.slice(index, index + OWN_RUN);
+      let own = this.looked.get(run);
+      if (own === undefined) {
+        if (this.looked.size >= MOST_PIECES) this.looked.clear();
+        own = ownRun(run);
+        this.looked.set(run, own);
+      }
+      if (!own) continue;
+      if (index > from) left.push([from, index]);
+      from = Math.max(from, index + OWN_RUN);
+    }
+    if (from === start) return [[start, end]];
+    if (from < end) left.push([from, end]);
+    return left.flatMap(([first, last]): [number, number][] => {
+      while (first < last && /\s/.test(words[first]!)) first++;
+      while (last > first && /\s/.test(words[last - 1]!)) last--;
+      return last > first ? [[first, last]] : [];
+    });
   }
 
   /** Whether a text holds a kept value, or a piece of a long one. */
@@ -1715,7 +1827,7 @@ export class AgentBrowser {
     } finally {
       for (const key of [...held].reverse()) await this.page.keyboard.up(key).catch(() => undefined);
     }
-    const named = what ? ` (as the page names it: ${what})` : "";
+    const named = what === BACKGROUND ? ` (${BACKGROUND}, no part of the page)` : what ? ` (as the page names it: ${what})` : "";
     return this.acted("click", target.type === "coordinate" ? `Clicked at (${target.x}, ${target.y})${named}.` : `Clicked ${target.ref}${named}.`, what);
   }
 
@@ -1898,7 +2010,8 @@ export class AgentBrowser {
 
   /**
    * What an element is, in a few words of the page's own: its role and its name, the name in quotes and through
-   * `pageWords`. Never a value it holds, and never what was typed into it.
+   * `pageWords`. Never a value it holds, and never what was typed into it. Where the element is the page's body or
+   * the document itself (a click on empty space), it is named as that, in the run's words and with none of the page's.
    */
   private async describe(element: ElementHandle<Element>): Promise<string> {
     const named = (await element.evaluateHandle((node) => node.closest("a, button, [role], input, select, textarea, label, summary") ?? node).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined;
@@ -1906,6 +2019,8 @@ export class AgentBrowser {
     const words = await named
       .evaluate((named, node) => {
         const tag = named.tagName.toLowerCase();
+        // The page's body, or the document itself: no part of the page, and all the page's text is not its name.
+        if (tag === "body" || tag === "html") return { role: "", name: "" };
         const type = (named.getAttribute("type") ?? "").toLowerCase();
         const pressed = ["button", "submit", "reset", "image"].includes(type);
         const implied =
@@ -1918,6 +2033,7 @@ export class AgentBrowser {
       }, element)
       .catch(() => undefined);
     if (!words) return "";
+    if (words.role === "") return BACKGROUND;
     // A field that holds a secret by its purpose has no name given: a page may name it by what it holds.
     const facts = await named.evaluate(FIELD_FACTS, SECRET_FIELDS).catch(() => undefined);
     if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))) return `${words.role} (a field that holds a secret)`;

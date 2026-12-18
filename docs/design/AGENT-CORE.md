@@ -53,13 +53,25 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    Both are held where they take effect, not only where they can be foreseen (see "Where the limits are held").
 
    Whether the customer set them does not rest on the model's reading alone. Code reads the instructions too,
-   for plain phrases in their ordinary variations ("stay on the homepage", "do not navigate away", "don't
-   leave this page", "never open other pages"; "do not submit any forms", "without submitting", "no form
-   submissions", "forms must not be sent"), and either reading arms a limit. Code can only arm one, never
-   disarm one. It reads what is addressed to the tester, not what a sentence says of the page ("the form must
-   not submit when the e-mail is empty" is something to verify), and instructions that say the opposite
-   ("submit the contact form", "you do not need to stay on the homepage") arm nothing. A test that could not
-   begin because no brief could be read reports the limits code read.
+   and either reading arms a limit. Code can only arm one, never disarm one, and it would rather miss a limit
+   than set one the customer did not: a limit that was not meant ends a test before it has tested anything.
+   So code arms one only on a plain instruction to the tester that stands as its own sentence, clause or list
+   item: an imperative ("stay on the homepage", "do not navigate away", "don't leave this page", "never open
+   other pages", "homepage only", "test just the homepage"; "do not submit any forms", "don't press Send",
+   "no submissions please", "without submitting, look at the forms"), or one in the form "you must not …",
+   "the test must not …", "forms must not be submitted". A prohibition joined by "or", or by "and" after a
+   limit was named, covers both ("do not navigate to other pages or submit forms" arms both). Code arms
+   nothing:
+   - on what a sentence says of the page ("the form must not submit when the e-mail is empty", "check that
+     the menu opens without leaving the page": things to verify);
+   - on words inside quotation marks;
+   - on a limit that is narrowed ("do not submit the form twice", "do not leave the page until it has
+     loaded");
+   - where the same instructions go on to ask for the opposite ("stay on the homepage, then open the pricing
+     page"; "… then submit the contact form").
+
+   In each of these the model's reading still stands on its own. A test that could not begin because no brief
+   could be read reports the limits code read.
 
    Any other limit the customer wrote ("do not open the menu") is given to the model as an instruction and
    printed in the report; code does not hold it. Nothing is discovered that the task does not call for.
@@ -129,15 +141,20 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    step, a live line, a note, a finding, the brief, the report) first loses the Unicode format characters (the
    bidirectional controls, the zero-width characters, the soft hyphen, tags) and has a space for each control
    character; a line break and a tab stay. A name can otherwise read one way and be another, in a page's words
-   as in the model's. The page is still read and matched as it is: a limit judges a control by the name the
-   page holds. Because the model now asks by the name it was told, `find` looks for a word in both forms of a
-   name, and a choice of a list that is written with such a character is chosen by the name it was told under.
+   as in the model's. A limit judges a name as it reads, in every run: the name of a control, the texts of
+   its field and of its form, and a choice of a list lose the format characters before any rule reads them,
+   so a button written "De", a zero-width character, "lete my account" is the button "Delete my account". An
+   address is matched as it is written and as its percent signs decode, with nothing taken out: a character
+   of this kind in an address is part of the address the server gets. Because the model asks by the name it
+   was told, `find` looks for a word in both forms of a name, and a choice of a list that is written with
+   such a character is chosen by the name it was told under.
 
    Only code writes the run's own mark. A check's note can end with "[Set by the run, not by the agent: …]",
    which whoever reads the report takes as the run's statement. A passage the model writes in that form (in
-   any case, with its letters spaced, in full-width brackets, with a character that is not seen inside it) is
-   taken out of a note, a finding, a summary and the brief before anything is kept, and the place says that
-   the agent wrote a passage in that form and that it was taken out.
+   any case, with its letters spaced, in full-width brackets, with a character that is not seen inside it,
+   with up to three words between the bracket and "set by the run") is taken out of a note, a finding, a
+   summary and the brief before anything is kept, and the place says that the agent wrote a passage in that
+   form and that it was taken out.
 8. **Refusals do not end a run, and are not ignored.** A refused request is still refused and recorded. A ping, a
    beacon or a tracking pixel cannot change what a page shows, and the run goes on. Anything else that was refused
    may have: a script, a frame, and any request a script sends to another website whose answer the page could
@@ -176,18 +193,25 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      what the dialog said (as the page's words) and what the run chose; the report counts them under its
      limits and says at its head that nothing below is definite.
    - *Features the run's browser lacks.* So that nothing is sent past the request filter, every run takes
-     `SharedWorker` and `fetchLater` away, has `navigator.sendBeacon` send nothing (it answers false), sends a
-     `fetch` marked `keepalive` as an ordinary one, and never tells the page's script that the page is being
-     left or hidden (its `pagehide`, `unload` and `freeze` listeners, and `visibilitychange` to hidden, do not
-     run), so what a page does at that moment does not happen. The standing instructions and every report say
-     all of this. An error is tied to it by code only when it is the error the missing feature itself
-     produces: an uncaught error that the browser raised, of the browser's own kind and with exactly its own
-     message ("SharedWorker is not defined", "window.fetchLater is not a function"). `inspect` marks that one
-     as caused by the run, and the report counts it and then says at its head that nothing below is definite.
-     Everything else stays the site's: a line the page writes to its console, an error its script made
-     itself, any error that only mentions one of the names. `sendBeacon` throws nothing, so no error is ever
-     tied to it. What a page does about a missing feature without that error (it catches it and shows a
-     message of its own) is not tied to it by code; the standing words tell the agent what the browser lacks.
+     `SharedWorker` and `fetchLater` away, has `navigator.sendBeacon` send nothing (it answers false), sends
+     a `fetch` marked `keepalive` as an ordinary one, and never tells the page's script that the page is
+     being left or hidden (its `pagehide`, `unload` and `freeze` listeners, and `visibilitychange` to hidden,
+     do not run), so what a page does at that moment does not happen. It also loads nothing ahead (see
+     "Loading ahead"): a page's rules for it are taken out of the page, so a script of the page that handles
+     its own rules script afterwards may stop with an error that a visitor would not get. The standing
+     instructions and every report say all of this; an error of that last kind is not marked by code. An
+     error is tied to it by code only when it is the error the missing feature itself produces: an uncaught
+     error that the browser raised, of the browser's own kind and with exactly its own message ("SharedWorker
+     is not defined", "window.fetchLater is not a function"). `inspect` marks that one as caused by the run,
+     and the report counts it and then says at its head that nothing below is definite. Everything else stays
+     the site's: a line the page writes to its console, an error its script made itself in words of its own,
+     any error that only mentions one of the names. One case cannot be told apart and is marked too: an error
+     the page's script makes itself of the browser's own kind and with exactly the browser's words (it throws
+     `new ReferenceError("fetchLater is not defined")` and does not catch it). `sendBeacon` throws nothing,
+     so no error is ever tied to it. What a page does about a missing feature without that error (it catches
+     it and shows a message of its own) is not tied to it by code; the standing words tell the agent what the
+     browser lacks.
+
 9. **What it reports.** Observations, each labelled "not independently verified", with the picture and any
    measurement. They never read as Passed by themselves. Verdicts stay with code, and with Phase 2. The records
    (`run.json`, `report.md`, the live log) hold no address with its query or fragment, in the model's words as
@@ -226,6 +250,18 @@ field of the page, so one inside a closed component or a frame is found as one i
   characters or more, any piece of 16 characters or more is taken out as well, since a page, or a record that
   is cut to a length, may show only part of it. If the fields of a page cannot be read, nothing of the page
   is given out.
+- *Not the run's own words.* A page decides what its fields hold, so a field of a secret's purpose could hold
+  the run's own words (the mark the page's text opens with, a label, the sentence of a refusal) and have them
+  taken out of everything the model is told and everything that is written down. Two rules keep that from
+  happening. A value that stands in the run's own fixed words is not kept at all: eight characters or more
+  anywhere in them, a shorter one as a word of its own. A value without a letter in it (a code of digits) is
+  always kept. And where a kept value is found, any run of twelve
+  characters or more inside it that stands in those words is left standing, and only the rest is taken out.
+  The run's fixed words are read from its own source (the agent's files and those of the steps it takes), so
+  a sentence that is added later is covered without a list to keep. If the source cannot be read, every
+  value is kept as before. Taking the page's words out where they enter, and never touching the run's, would
+  be the cleaner rule; the page's words enter in too many places for that to be a small change, and the last
+  pass over the records works on whole sentences. What this leaves is under "What it cannot do yet".
 - *A page with very many fields.* Inputs that are no field and draw no text (hidden ones, checkboxes and their
   like) are never asked, however many a page has. Up to 1,500 fields are asked one by one through the
   browser's own channel, which reaches into closed components. Past that, the fields of each document are
@@ -277,8 +313,13 @@ So each limit is now held at the point where it would take effect, in the browse
   the page has a "Remove" somewhere. What the page draws as something to press, although its markup makes it
   no control (an element under the hand pointer, as far up as the pointer holds, or one with a click handler
   written on it), is judged by all its words as a control is: a press on the icon beside "Remove all" is a
-  press on "Remove all". The page's body is never taken for one. Enter or Space with nothing focused is a key
-  and no more.
+  press on "Remove all". That holds only while the element is small: its words are few (120 characters at
+  most) and it covers less than half the window. A wrapper of the whole application that carries a click
+  handler is no button, and neither is a card with a paragraph in it. Where the page's body or the document
+  itself carries the hand pointer, the pointer says nothing anywhere on that page. The page's body is never
+  taken for something to press. A click that meets the body or the document is told and recorded as "the
+  page's background", with none of the page's words: the document's text holds its title and its style sheet
+  too. Enter or Space with nothing focused is a key and no more.
 - **Loading ahead.** A page can tell the browser to load other pages before anyone asks for them (speculation
   rules: a `script` of that type in the page, or a file of rules named in a response header). The browser
   sends those requests itself, past every rule above: they are not shown to the request filter, to the
@@ -361,16 +402,30 @@ for this.
   - a value shorter than eight characters, except where it stands as a word of its own;
   - of a value of 32 characters or more, a cut piece shorter than 16 characters; of a shorter value, any cut
     piece;
-  - of a value longer than 20,000 characters, what lies past them.
+  - of a value longer than 20,000 characters, what lies past them;
+  - a value that stands in the run's own fixed words (see "Not the run's own words"): "password", "test" or
+    another word the run itself uses is not kept, so a page that repeats such a value shows it. Of a kept
+    value, a run of twelve characters or more that also stands in the run's words stays where the page
+    repeats it. The secrets the customer supplied are taken out by another rule, which this does not touch.
+- What a field that holds a secret can still take out of the run's words: a word the run computes and does
+  not hold fixed (a number of pixels, a reference such as `ref_3`, the address), and fixed words shorter than
+  twelve characters that stand between two such ("it refused" before the kind of action). The sentence still
+  reads, with "[not shown]" in that place. The page's own words (its title, its path, a name) can be taken
+  out as before, since the page may hold them as a secret. The live record takes a kept value out whole only.
+- The two limits as code reads them, what it does not arm (the model's reading can): instructions in another
+  language than English; a limit named by what would happen ("do not place an order or sign up"); a limit
+  after another instruction in the same clause ("check the homepage and do not submit any forms") or in the
+  middle of a sentence ("look at the forms, without submitting"); items numbered on one line. Any request for
+  another page or for a submission, anywhere in the instructions, leaves that limit to the model's reading.
 - A page with more than 1,500 fields in closed components gets no picture (see "Secrets").
 - Characters that are not seen: only the format class and the control characters are taken out. A letter of
   another script that looks like a Latin one, a filler character that counts as a letter, and a variation
   selector stay as written. With the format class go the joiners that some scripts and some emoji are
   written with: a word of Persian, or a family emoji, is told and kept without them, and can look different
   from the page.
-- A passage in the form of the run's own note is recognised by its opening bracket and its first words. The
-  same words in round brackets, or with a letter of another script among them, are the agent's own words and
-  stay.
+- A passage in the form of the run's own note is recognised by its opening bracket and its first words, with
+  up to three words between them. The same words in round brackets, with a letter of another script among
+  them, or after more words than that, are the agent's own words and stay.
 - A page that catches the error of a missing feature and writes it to its console itself shows a line that
   code does not mark as the run's doing (see "Features the run's browser lacks").
 - Loading ahead, one case left open: rules that ask for a load at once (not on hover), placed inside a closed
@@ -378,7 +433,11 @@ for this.
   answered, so the pages they name are asked for unseen. A page has to be written that way on purpose; rules
   of every other kind, and these with any trigger but "at once", start no load (see "Loading ahead").
 - What the page draws as something to press is recognised by the hand pointer or by a click handler written
-  on the element. A press-able area that has neither (a handler set by script, with the ordinary pointer),
+  on the element, while the element is small (see "What a click names"). A press-able area with more than
+  120 characters of words, or one that covers half the window, is judged by the words of the element the
+  click lands on only; so is every such area on a page that puts the hand pointer on its body. A wrapper
+  with few words that covers less than half the window still counts as something to press. A press-able
+  area that has neither (a handler set by script, with the ordinary pointer),
   whose label sits in an element inside it, is judged by the words of the element the click lands on only.
   What such a press would send is still held by the request rules.
 - A page whose tree cannot be read within the time a reading has (eight seconds; a page of about 90,000
@@ -396,7 +455,7 @@ has tested the new core and said otherwise.
 ### What this branch changes in code every run shares
 
 The changes this core needed outside `src/agent/`, file by file. Each is an addition, or acts only in an agent
-session, except the last two:
+session, except the last three:
 
 - `cli.ts`: the switch (`--core pipeline|agent`); with `agent` it runs the agent core and writes `run.json`
   and `report.md`. Without it, nothing else runs.
@@ -425,6 +484,12 @@ session, except the last two:
 - `execute/safeguards.ts`, for every session: an address that acts when opened is matched also as its percent
   signs decode. This is a correction, and it changes the default pipeline too: an address such as
   `/%75nsubscribe` is now refused there as `/unsubscribe` is.
+- `execute/safeguards.ts`, for every session: the name of a control, the texts of its field and of its form,
+  and a choice of a list are read without the Unicode format characters before any rule reads them. This is
+  a correction too, and it changes the default pipeline: a button named "Delete" with a zero-width character
+  inside the word is refused there as "Delete" is. It can only refuse a name that reads as one a rule
+  refuses, or let through a name that reads as one a rule lets through ("Cancel" with such a character at
+  its end is the "Cancel" that closes a dialog).
 
 ## The switch
 

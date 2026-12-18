@@ -23,10 +23,12 @@ export const refusedByRun = (session: Session, method: string, address: string):
 /**
  * What this run's browser lacks that a visitor's has, in words for the model and for the report. The isolation script
  * of every session of the engine (`UNSEEN_SENDS_REMOVED`) takes these away, so that a page cannot send what the run
- * would not see. All of what that script changes is named here.
+ * would not see. All of what that script changes is named here, and with it what keeping a page's preloading rules
+ * from the browser changes for the page (`execute/preloading.ts`): the rules script is gone from the page. An error a
+ * page's script raises over that is not marked by code as the run's doing; these words are what tells the agent.
  */
 export const REMOVED_FEATURES =
-  "it has no SharedWorker and no fetchLater, navigator.sendBeacon sends nothing (it answers false), a fetch marked keepalive is sent as an ordinary one, and the page's script is never told that the page is being left or hidden (its pagehide, unload and freeze listeners, and visibilitychange to hidden, do not run), so what a page does at that moment, such as saving a draft, does not happen. A page that depends on one of these may behave as it would not for a visitor.";
+  "it has no SharedWorker and no fetchLater, navigator.sendBeacon sends nothing (it answers false), a fetch marked keepalive is sent as an ordinary one, and the page's script is never told that the page is being left or hidden (its pagehide, unload and freeze listeners, and visibilitychange to hidden, do not run), so what a page does at that moment, such as saving a draft, does not happen. It also loads nothing ahead: a page's rules for loading pages before anyone goes to them (its speculation rules) are taken out of the page as the page puts them in, so a script of the page that handles its own rules script afterwards may stop with an error that a visitor would not get. A page that depends on one of these may behave as it would not for a visitor.";
 
 /**
  * The error the browser itself raises when a script uses a global this run's browser takes away: "SharedWorker is not
@@ -41,8 +43,10 @@ const NOT_CALLABLE = /^(?:[A-Za-z_$][\w$]*\.)*(?:SharedWorker|fetchLater) is not
 /**
  * Whether an uncaught error is the one a feature this run's browser takes away produces by being missing. Only an
  * error the browser raised, by its kind (a ReferenceError for a name that is not there, a TypeError for a call of
- * one that is undefined) and with exactly its own message: never a line the page writes to the console, never an
- * `Error` the page's script made itself, and never an error that names the feature among other words.
+ * one that is undefined) and with exactly its own message: never a line the page writes to the console, never a
+ * plain `Error` the page's script made itself, and never an error that names the feature among other words. An error
+ * the page's script makes itself of the browser's own kind and with the browser's own words (it throws
+ * `new ReferenceError("fetchLater is not defined")`) cannot be told from the browser's, and is marked as well.
  */
 export const causedByMissingFeature = (error: { name?: string; message: string }): boolean =>
   (error.name === "ReferenceError" && NOT_DEFINED.test(error.message.trim())) || (error.name === "TypeError" && NOT_CALLABLE.test(error.message.trim()));

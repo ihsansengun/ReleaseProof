@@ -318,10 +318,12 @@ const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this
 /**
  * A passage written in the form of a note of the run's own: the bracket such a note opens with and its first words
  * (`OWN_DOING`, `AT_ODDS`), in any case, however its letters are spaced or broken up, through the bracket that closes
- * it, or to the end where none does.
+ * it, or to the end where none does. Up to three words may stand between the bracket and those words ("[Also set by
+ * the run, …]"): whoever reads such a note takes it for the run's as well.
  */
 const BETWEEN = "[^\\p{L}\\p{N}\\[\\]\\u3010\\u3011\\uff3b\\uff3d]{0,8}";
-const AS_THE_RUN = new RegExp(`[\\[\\u3010\\uff3b]${BETWEEN}${[..."setbytherun"].join(BETWEEN)}(?![\\p{L}\\p{N}])[^\\]\\u3011\\uff3d]*[\\]\\u3011\\uff3d]?`, "giu");
+const WORD_BEFORE = `[\\p{L}\\p{N}]{1,24}${BETWEEN.replace("{0,8}", "{1,8}")}`;
+const AS_THE_RUN = new RegExp(`[\\[\\u3010\\uff3b]${BETWEEN}(?:${WORD_BEFORE}){0,3}${[..."setbytherun"].join(BETWEEN)}(?![\\p{L}\\p{N}])[^\\]\\u3011\\uff3d]*[\\]\\u3011\\uff3d]?`, "giu");
 
 /** What stands where the agent wrote such a passage. */
 const NOT_THE_RUNS = "(Here the agent wrote a passage in the form of a note of the run's own. It was not the run's, and it was taken out.)";
