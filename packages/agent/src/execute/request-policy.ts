@@ -1,5 +1,6 @@
 import type { APIResponse, Request, Route } from "playwright";
 import { accessHeadersFor, type TargetAccess } from "../target-access.ts";
+import { PRELOADING_RULES_HEADER } from "./preloading.ts";
 import { requestAllowed, type Session } from "./tools.ts";
 
 /** A request the browser is about to send, as the run's network filter sees it. */
@@ -221,8 +222,9 @@ async function answerHere(route: FilterRoute, policy: RequestPolicy, first: Brow
     // Not answered (the address did not answer, or the page went away): the browser is told the request failed.
     return route.abort().catch(() => {});
   }
-  // The body was decoded when it was fetched; the browser is not to decode it again.
-  const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => name !== "content-encoding" && name !== "content-length"));
+  // The body was decoded when it was fetched; the browser is not to decode it again. Nor is it told of files of
+  // preloading rules: what the browser would load from them is asked of no route (`preloading.ts`).
+  const headers = Object.fromEntries(Object.entries(response.headers()).filter(([name]) => name !== "content-encoding" && name !== "content-length" && name !== PRELOADING_RULES_HEADER));
   notices.answering?.(route.request());
   return route.fulfill({ response, headers }).catch(() => route.abort().catch(() => {}));
 }
