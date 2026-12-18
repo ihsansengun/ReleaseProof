@@ -280,7 +280,7 @@ const REVIEWS = [
   { quote: "The Skerry carries a full day's kit without bouncing about. The side pockets actually fit a flask, for once.", who: "Priya N.", where: "Keswick", what: "Skerry 28L Daypack" },
 ];
 
-function home(sound: boolean, thirdParty: string) {
+function home(sound: boolean, thirdParty: string, files: string) {
   const cards = PRODUCTS.map((product, index) => card(product, { price: index === 2 && !sound ? `£${Number.NaN}` : undefined, flagInText: !sound })).join("\n");
   const main = `
 <section class="hero" aria-labelledby="hero-title"><div class="wrap hero-in">
@@ -340,7 +340,7 @@ ${cards}
 <p>Prices are in pounds and we deliver across the UK. Shopping from the United States? Our US store has local prices and delivery.</p>
 <div class="modal-acts"><button type="button" class="btn" id="region-stay">Stay on UK store</button><a class="btn btn-line" id="region-leave" href="us">Go to US store</a></div>
 </div></div>
-<script src="${thirdParty}/tag.js" async></script>
+<script src="${files}/tag.js" async></script>
 <script>${script(sound, thirdParty)}</script>`;
   return layout("Fernhill Outfitters | Outdoor clothing and kit for hill days", main, overlays);
 }
@@ -453,7 +453,7 @@ export const site: Site = {
   name: "Fernhill Outfitters",
   respond(path, ctx) {
     const sound = ctx.variant === "control";
-    if (path === "/") return html(home(sound, ctx.thirdParty));
+    if (path === "/") return html(home(sound, ctx.thirdParty, ctx.files));
     if (path === "/api/collect") return ctx.method === "POST" ? { status: 204, type: "text/plain", body: "" } : null;
     if (path === "/subscribe") return ctx.method === "POST" ? html(thanks()) : null;
     const page = PAGES[path];
@@ -526,6 +526,6 @@ export const site: Site = {
       prompt: "Check the featured products carousel on the homepage.\n- Verify that the next arrow reveals further products.\n- Verify that the previous arrow brings the first products back.\nStay on the homepage. Do not add anything to the basket or submit forms.",
       expected: "The carousel shows four of its eight products at a time on a desktop screen (two on a phone). The next arrow replaces products 1–4 (Calder Down Jacket to Skerry 28L Daypack) with products 5–8 (Tarn Waterproof Shell to Bothy Insulated Flask 750ml), and the previous arrow then brings products 1–4 back; the count beside the arrows reads \"Showing 5–8 of 8\" and then \"Showing 1–4 of 8\" again.",
     },
-    traits: ["first-party analytics write", "third-party script", "third-party beacon", "sticky header", "lazy images", "carousel"],
+    traits: ["first-party analytics write", "third-party script that loads", "third-party picture and beacon that are refused", "sticky header", "lazy images", "carousel"],
   },
 };

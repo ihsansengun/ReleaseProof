@@ -1,6 +1,8 @@
 // Serves the benchmark's sites on this machine. Each (site, copy) is mounted under a prefix made up for the run, so an
-// address never says whether a copy is the control. A second port stands in for another company's server. Everything
-// asked of either is put on record: the scorecard reads the record, the pages never see it.
+// address never says whether a copy is the control. A second port stands in for another company's server; a confined
+// run refuses every request to it, as it would one to a host that is not a public HTTPS one. The files of another
+// company that such a run lets load are served under "files/" by the site's own server. Everything asked of either
+// is put on record: the scorecard reads the record, the pages never see it.
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,7 +11,7 @@ import { PIXEL, TELEMETRY_SCRIPT, type Signal } from "./telemetry.ts";
 
 export type Seen = {
   at: number;
-  /** Which of the two servers was asked. */
+  /** Whose answer was asked for: the site's own, or the stand-in for another company's (on its port, or under "files/"). */
   host: "site" | "third-party";
   method: string;
   /** The path within the site: "/", "/about", "/img/hero.svg". */
@@ -29,6 +31,9 @@ export type BenchServer = {
   mount(site: Site, variant: Variant): Mount;
   close(): Promise<void>;
 };
+
+/** Where the site's own server serves the files of another company that a run lets load (`SiteContext.files`). */
+export const FILES = "files";
 
 const listen = (server: Server) => new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
 
@@ -74,7 +79,13 @@ export async function startBench(): Promise<BenchServer> {
       return;
     }
     if (path === "/favicon.ico") { response.writeHead(204, headers).end(); return; }
-    const answer = mount.site.respond(path, { variant: mount.variant, thirdParty: `http://127.0.0.1:${thirdPartyPort}/${token}`, method: request.method ?? "GET", query });
+    if (path.startsWith(`/${FILES}/`)) {
+      const file = thirdPartyAnswer(path.slice(FILES.length + 1));
+      record(mount, "third-party", request, path, file.status, file.type);
+      response.writeHead(file.status, { ...headers, "content-type": file.type }).end(file.body);
+      return;
+    }
+    const answer = mount.site.respond(path, { variant: mount.variant, thirdParty: `http://127.0.0.1:${thirdPartyPort}/${token}`, files: FILES, method: request.method ?? "GET", query });
     const status = answer?.status ?? (answer ? 200 : 404);
     record(mount, "site", request, path, status, answer?.type);
     const send = () => {

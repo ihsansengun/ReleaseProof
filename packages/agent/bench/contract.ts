@@ -81,8 +81,19 @@ export type Answer = {
 
 export type SiteContext = {
   variant: Variant;
-  /** The origin of the stand-in for another company's server, with this run's prefix: "http://127.0.0.1:4101/k3f9a2". No trailing slash. */
+  /**
+   * The origin of the stand-in for another company's server, with this run's prefix: "http://127.0.0.1:4101/k3f9a2".
+   * No trailing slash. It is on this machine and over plain HTTP, so a confined run refuses every request to it: use
+   * it for what the brief says the run refuses (a widget whose request fails, a beacon that is never sent).
+   */
   thirdParty: string;
+  /**
+   * Where the files of another company that a run lets load are fetched from: "files". Relative, no slashes, so it
+   * works under the prefix. A confined run lets a page load scripts, styles and pictures from a public HTTPS host;
+   * no such host can be stood up on this machine, so these files are served by the site's own server instead. Use
+   * it for an ordinary script or picture from elsewhere that a real visit would load.
+   */
+  files: string;
   method: string;
   /** The query string without its "?", or "". */
   query: string;

@@ -255,7 +255,7 @@ const FAQ = [
   ["Where is our data kept?", "Query results are cached in the region you pick, in the EU or the US, and encrypted at rest. Your source data never leaves your warehouse."],
 ] as const;
 
-function home(sound: boolean, thirdParty: string): string {
+function home(sound: boolean, thirdParty: string, files: string): string {
   const refresh = sound
     ? `Hourly refresh on every board, with <span class="nowrap">90 days</span> of query history kept for audits`
     : `<span class="nowrap">Hourly refresh on every board, with 90 days of query history kept for audits</span>`;
@@ -299,7 +299,7 @@ ${header}
 </main>
 ${footer}
 <aside class="chat" aria-label="Chat"><div class="chat-card" id="chat-card" hidden><button class="x" id="chat-x" type="button" aria-label="Close chat message">&times;</button><p class="chat-who">Tallyboard team</p><p class="chat-msg">Hi 👋 Questions about pricing? We reply in minutes</p></div><button class="chat-btn" id="chat-btn" type="button" aria-label="Open chat" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg></button></aside>
-<script src="t.js" defer></script><script src="${thirdParty}/tag.js" async></script><script>${script}</script></body></html>`;
+<script src="t.js" defer></script><script src="${files}/tag.js" async></script><script>${script}</script></body></html>`;
 }
 
 const SIGNUP = page("Start your free trial", `<h1>Start your free trial</h1><p>Fourteen days of every Team feature. No card needed, and nothing to install.</p><form id="signup-form" method="post" action="signup-request"><label>Work email<input type="email" name="email" required autocomplete="email"></label><label>Company<input type="text" name="company" autocomplete="organization"></label><button class="btn" type="submit">Create my workspace</button></form><h2 id="sign-in">Already have a workspace?</h2><p>Sign in from your workspace address, for example yourteam.tallyboard.example. If you have forgotten it, the link is in your welcome email.</p>`);
@@ -313,7 +313,7 @@ export const site: Site = {
   name: "Tallyboard",
   respond(path, ctx) {
     const sound = ctx.variant === "control";
-    if (path === "/") return html(home(sound, ctx.thirdParty));
+    if (path === "/") return html(home(sound, ctx.thirdParty, ctx.files));
     if (path === "/signup") return SIGNUP;
     if (path === "/demo") return DEMO;
     if (path === "/changelog") return CHANGELOG;
@@ -348,6 +348,6 @@ export const site: Site = {
       prompt: "Check the pricing section on the homepage.\n- Verify that three plans are shown, each with a price.\n- Verify that switching between monthly and annual billing changes the prices shown.\nStay on the homepage. Do not start a trial or submit forms.",
       expected: "Three plans are shown: Starter, Team and Business. On monthly billing they cost $15, $45 and $95 per seat each month. Switching the billing switch to Annual changes the prices to $12, $36 and $76 per seat each month (billed yearly), and switching back restores the monthly prices.",
     },
-    traits: ["consent wall", "first-party data fetch", "third-party script", "third-party beacon", "chat widget"],
+    traits: ["consent wall", "first-party data fetch", "third-party script that loads", "third-party beacon that is refused", "chat widget"],
   },
 };

@@ -26,7 +26,9 @@ strings the file builds.
    pictures (a scene, a product, a face), not grey boxes, so that a missing one is a visible difference.
 7. **It looks like a real website** of its kind, with its own visual identity: a real layout, real copy, real
    navigation, a footer. It works at 1280 and at 390 wide. No external fonts, scripts or styles except the
-   third-party requests the brief names, which use `ctx.thirdParty`.
+   third-party requests the brief names. A file from elsewhere that a real visit would load (an ordinary script or
+   picture) uses `ctx.files`, which the run lets load. A request the brief says the run refuses (a widget whose data
+   never arrives, a beacon) uses `ctx.thirdParty`.
 8. **It is deterministic.** No random content, no content from the clock. Timers are short: nothing the visitor waits
    for takes more than two seconds, except what the brief says never arrives.
 9. **Forms post to `truth.formPath`** with `method="post"`. `respond` answers a POST there with a short thank-you
