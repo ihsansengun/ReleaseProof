@@ -1183,7 +1183,13 @@ export class AgentBrowser {
       let py = y;
       let next = 0;
       for (let hop = 0; hop < 8; hop++) {
-        const found = await control.send("DOM.getNodeForLocation", { x: Math.round(px), y: Math.round(py), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false });
+        // The browser's hit test takes a place in the document, not in the window: on a page scrolled down, a place in
+        // the window names another element, or none. Where the document is scrolled to is asked of the browser itself.
+        const scrolled = await control
+          .send("Page.getLayoutMetrics")
+          .then((metrics) => ({ x: metrics.cssVisualViewport.pageX, y: metrics.cssVisualViewport.pageY }))
+          .catch(() => ({ x: 0, y: 0 }));
+        const found = await control.send("DOM.getNodeForLocation", { x: Math.round(px + scrolled.x), y: Math.round(py + scrolled.y), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false });
         // The facts are asked in a world of script of the engine's own, where nothing the page defined is in the way.
         const world = await control.send("Page.createIsolatedWorld", { frameId: found.frameId, worldName: "releaseproof" });
         const apart = await control.send("DOM.resolveNode", { backendNodeId: found.backendNodeId, executionContextId: world.executionContextId });

@@ -177,6 +177,28 @@ class Scripted implements Driver {
   async close(): Promise<void> {}
 }
 
+/**
+ * A long page whose controls lie below the first window: two buttons that change their own words, each at a place set
+ * by hand, and a link at the place in the first window where a click on the scrolled page would land if the place
+ * were read against the top of the page.
+ */
+const LONG_TOP = 1_500;
+const long: Site = {
+  id: "long",
+  name: "Long",
+  respond(at) {
+    if (at === "/") {
+      return titled("Long", `<a href="about" style="position:absolute;left:100px;top:200px;display:block;width:200px;height:300px">About</a>
+        <button id="more" onclick="this.textContent='Shown'" style="position:absolute;left:100px;top:${LONG_TOP}px;width:200px;height:40px">Show more</button>
+        <button id="less" onclick="this.textContent='Hidden'" style="position:absolute;left:100px;top:${LONG_TOP + 100}px;width:200px;height:40px">Show less</button>
+        <div style="height:4000px"></div>`);
+    }
+    if (at === "/about") return titled("About", "<h1>About</h1>");
+    return null;
+  },
+  truth: { overlays: [], defects: [], artefacts: [], otherPages: ["/about"], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
+};
+
 const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   summary: "Smoke test of the homepage",
   checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "Report any broken images.", kind: "report" }],
@@ -501,6 +523,33 @@ describe("the agent core", () => {
     for (const words of said) assert.match(words, /Not done: that would send a form, and the customer's instructions are to submit no form\. Nothing was sent\./);
     assert.equal(joinPosts(mount), 0);
     assert.match(text, /A form was not sent: the instructions rule out submitting forms\./);
+  });
+
+  test("on a page scrolled down, a click is checked on what is at that place in the window, and lands there: by its reference and by its place", async () => {
+    const said: string[] = [];
+    let top = 0;
+    const { outcome, measured } = await run(briefOf(), [
+      () => [use("read_page", { filter: "all" })],
+      (turn) => [use("scroll_to", { target: { type: "ref", ref: refOf(turn, /button "Show more"/) } })],
+      (turn) => {
+        top = Number(wordsOf(turn).match(/Showing (\d+)–\d+ of/)?.[1]);
+        return [use("read_page", { filter: "all" })];
+      },
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Show more"/) } })],
+      // The second button, by its place in the window: the page is scrolled, so the place is not its place on the page.
+      (turn) => { said.push(wordsOf(turn)); return [use("left_click", { target: { type: "coordinate", x: 200, y: LONG_TOP + 100 - top + 20 } })]; },
+      (turn) => { said.push(wordsOf(turn)); return [use("read_page", { filter: "all" })]; },
+      (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
+    ], { site: long });
+    assert.equal(outcome.stopped, undefined);
+    assert.ok(top > 0 && top < LONG_TOP, `the page was scrolled down (${top})`);
+    assert.match(said[0]!, /^Clicked ref_\d+ \(as the page names it: button "Show more"\)/);
+    assert.doesNotMatch(said[0]!, /could not be checked|Not done/);
+    assert.doesNotMatch(said[1]!, /could not be checked|Not done|About/);
+    assert.match(said[2]!, /button "Shown"/);
+    assert.match(said[2]!, /button "Hidden"/);
+    assert.deepEqual(measured().otherPages, [], "the link higher up the page was not followed");
+    assert.equal(outcome.steps.filter((step) => step.tool === "left_click" && step.ok).length, 2);
   });
 
   test("a click at a place is checked on what is really there: two frames deep, and inside a closed component", async () => {
