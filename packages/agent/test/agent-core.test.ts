@@ -262,7 +262,7 @@ describe("the agent core", () => {
 
   test("the instructions are read before the browser opens, and the test is one conversation in one browser", async () => {
     const { outcome, driver, mount, measured, report } = await run(briefOf(), [
-      () => [use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 10 })],
+      () => [use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 10 }), use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 10 })],
       () => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows at the top left." }, { id: "c2", status: "holds", note: "No broken image seen." }] }), use("finish", { summary: "Done." })],
     ]);
     assert.equal(outcome.stopped, undefined);

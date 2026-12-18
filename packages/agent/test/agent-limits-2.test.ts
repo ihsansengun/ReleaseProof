@@ -640,14 +640,17 @@ describe("the agent's limits, second part", () => {
       () => { asked.push(since(from, "GET /stayq").length); return [down()]; },
       (turn) => { said.push(wordsOf(turn)); return [down()]; },
       (turn) => { said.push(wordsOf(turn)); return [down()]; },
+      (turn) => { said.push(wordsOf(turn)); return [down()]; },
       (turn) => { said.push(wordsOf(turn)); asked.push(since(from, "GET /stayq").length); return [click(100, 75)]; },
       (turn) => { said.push(wordsOf(turn)); return answered(); },
     ], { brief: { stayOnStartPage: true } });
-    assert.match(said[0]!, /Scrolled down\. Page: "\/stayq\?seen=products"/);
-    assert.match(said[1]!, /Scrolled down\. Page: "\/stayq\?seen=products"[^\n]*Showing 2290–3090 of 3090px/, "the page was scrolled on, to its end");
-    for (const words of said.slice(0, 3)) assert.equal(/left the page under test/.test(words), false);
+    // A scroll asked to go as far as it may moves the page by a little less than one window: each window shows the foot of the one before it.
+    assert.match(said[0]!, /Scrolled down\. Page: "\/stayq\?seen=products"[^\n]*Showing 720–1520 of 3090px/);
+    assert.match(said[1]!, /Scrolled down\. Page: "\/stayq\?seen=products"[^\n]*Showing 1440–2240 of 3090px/);
+    assert.match(said[3]!, /Scrolled down\. Page: "\/stayq\?seen=products"[^\n]*Showing 2290–3090 of 3090px/, "the page was scrolled on, to its end");
+    for (const words of said.slice(0, 4)) assert.equal(/left the page under test/.test(words), false);
     // A move to another path is another page, however it is made: undone and told, as before.
-    assert.match(said[3]!, /That left the page under test for "\/elsewhere"/);
+    assert.match(said[4]!, /That left the page under test for "\/elsewhere"/);
     assert.deepEqual(outcome.declined.map((entry) => entry.words), ["A step left the page under test, and the browser was returned to it: the instructions are to stay on that page."]);
     assert.equal(asked[1], asked[0], "scrolling did not have the page asked for again");
     assert.equal(since(from, "GET /stayq").length, asked[0]! + 1, "the page is asked for again once, to return from the other path");

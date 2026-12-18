@@ -17,6 +17,8 @@ import type { StepFailure } from "../schema.ts";
 
 /** The window the agent looks through. Every picture it is given is this size, so a place in one is a place in the window. */
 export const VIEWPORT = { width: 1280, height: 800 } as const;
+/** The most one scroll moves the page, as a share of the window: the rest stays in view, so that nothing is passed over between two scrolls. */
+const MOST_OF_WINDOW = 0.9;
 
 /** What the API's contract has every call say after one in the same turn failed. */
 export const HALTED = "Not executed: an earlier action in this turn failed.";
@@ -1081,7 +1083,9 @@ export class AgentBrowser {
         const amount = scroll_amount ?? 3;
         await guard?.before("observe", undefined);
         const before = await this.page.evaluate(() => [window.scrollX, window.scrollY]);
-        const by = amount * 120;
+        // One scroll moves the page by a little less than one window at most, however far it was asked to go: what lies
+        // between two scrolls has then been in the window, and a picture after each scroll leaves no part of the page unseen.
+        const by = Math.min(amount * 120, Math.round((direction === "left" || direction === "right" ? VIEWPORT.width : VIEWPORT.height) * MOST_OF_WINDOW));
         await this.page.mouse.move(target.x, target.y);
         await this.page.mouse.wheel(direction === "left" ? -by : direction === "right" ? by : 0, direction === "up" ? -by : direction === "down" ? by : 0);
         await this.calm(1_500);
