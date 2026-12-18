@@ -803,7 +803,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           if (result.changed) changed = true;
           if (call.name === "screenshot" && !result.error) changed = false;
           pictures += result.parts.filter((part) => part.type === "image").length;
-          results.push({ type: "tool_result", tool_use_id: call.id, content: result.parts, is_error: result.error, ...echo });
+          // The model API takes only text in a result marked as an error: a picture is left out of one.
+          const sent = result.error ? result.parts.filter((part) => part.type === "text") : result.parts;
+          results.push({ type: "tool_result", tool_use_id: call.id, content: sent.length > 0 ? sent : [said("The step failed.")], is_error: result.error, ...echo });
           last = result;
         }
         // What the run has to tell the agent goes with the last result: what it refused meanwhile, a window it closed, and the window as it now is.
