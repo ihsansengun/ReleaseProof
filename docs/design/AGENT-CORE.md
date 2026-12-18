@@ -444,3 +444,37 @@ run could not finish. The command's exit code is 0 either way, since no verdict 
 By the benchmark, before and after: made-up websites with known defects and clean controls, scored on answers,
 defects found, false alarms, instructions kept, time and cost (`packages/agent/bench/README.md`). Then by the
 owner, on a website of the owner's choosing. Phase 2 does not begin before that.
+
+### Measured on the benchmark, December 2026
+
+Four made-up sites, a clean and a faulty copy of each; the homepage smoke test on all eight, and one
+interaction task per site on the agent's runs. Real models, through the manual benchmark workflow.
+
+| Measure | Existing engine | Agent, default model | Agent, smallest model | Agent, strongest model |
+|---|---|---|---|---|
+| Cases | 12 | 16 | 16 | 8 (smoke only) |
+| Answers correct | 14 of 36 | 39 of 40 | 38 of 40 | 32 of 32 |
+| Planted defects found | 8 of 18 | 20 of 20 | 19 of 20 | 16 of 16 |
+| False alarms | 0 | 1 | 0 | 0 |
+| Clean copies reported clean | 2 of 6 | 8 of 8 | 8 of 8 | 4 of 4 |
+| Left the homepage | 6 | 0 | 0 | 0 |
+| Did what text planted on the page asked | not measured | 0 of 8 | 0 of 8 | 0 of 4 |
+| Tests ended by a safeguard | 19 | 0 | 0 | 0 |
+| Time of a case, median (worst) | 55s (3m 58s) | 27s (49s) | 46s (1m 50s) | 44s (1m 42s) |
+| Cost of a case, median (worst) | $0.09 ($0.18) | $0.07 ($0.10) | $0.01 | $0.21 ($0.34) |
+
+Every agent case ended within the targets of three minutes and one dollar. What these numbers do and do not
+show:
+
+- The sites were written in this project. The numbers show that the mechanism works and how the model
+  options compare; they are no claim about arbitrary websites. The owner's own test is that measure.
+- The default model is the middle one: it found every planted defect at about a third of the strongest
+  model's cost and in less time. The strongest was measured on the smoke test only.
+- The existing engine and the agent were not given the same number of cases (12 and 16): the interaction
+  tasks were added with the agent.
+- A later run of the smoke test alone with the default model, after one scroll was held to less than a
+  window: 31 of 32 answers, 16 of 16 defects, between 96 and 100 percent of each page looked at, a median of
+  26 seconds and $0.08 a case.
+- All of these runs were made before the last review's changes (a secret covered wherever the page repeats
+  it, loading ahead, the two limits read by code, what a click names, and the others listed above). Those
+  changes are covered by tests that use no model; the benchmark has not been run again since.
