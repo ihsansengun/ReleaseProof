@@ -141,6 +141,15 @@ jobs:
               console.log(JSON.stringify({ run: { ...run, report: undefined }, measured, score, judged }, null, 1));
               console.log("----- report -----");
               console.log(String(run.report).slice(0, 20000));
+              // What each action came to, one line each: which tool, whether it was done, and the first words of its result.
+              try {
+                const kept = JSON.parse(require("fs").readFileSync(require("path").join(require("path").dirname(process.argv[1]), "out", "run.json"), "utf8"));
+                const steps = (kept.results ?? []).flatMap((result) => result.steps ?? []);
+                console.log("----- actions -----");
+                steps.forEach((step, at) => console.log(`${at + 1}. ${step.tool} ${step.ok ? "done" : `NOT DONE${step.failure ? ` (${step.failure})` : ""}`}: ${String(step.summary ?? "").slice(0, 200)}`));
+              } catch (error) {
+                console.log(`----- actions: not read (${error instanceof Error ? error.message : "unknown"}) -----`);
+              }
             ' "$file"
             echo "::$token::"
             echo "::endgroup::"
