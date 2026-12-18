@@ -1539,14 +1539,15 @@ export class SessionGuard {
     return this.refusedAll.get(refusalKey(method, address));
   }
 
-  private readonly siteSaidNo: { step: number; what: string }[] = [];
+  private readonly siteSaidNo: { step: number; what: string; byPage?: true }[] = [];
   private siteSaidNoMore = 0;
   /**
    * In a session that goes on (`continues`): the answers of 403 the website gave to a request for data that an action
-   * of the run set off, or that the page sent a moment after one. `kept`: the first of them, as the records name a
-   * request; `more`: how many came after. See `answer`.
+   * of the run set off, or that the page sent a moment after one, and those it gave to a request for data of its own
+   * origin that the page sent by itself (`byPage`). `kept`: the first of them, as the records name a request; `more`:
+   * how many came after. See `answer`.
    */
-  siteRefusals(): { kept: readonly { step: number; what: string }[]; more: number } {
+  siteRefusals(): { kept: readonly { step: number; what: string; byPage?: true }[]; more: number } {
     return { kept: this.siteSaidNo, more: this.siteSaidNoMore };
   }
 
@@ -1892,6 +1893,13 @@ export class SessionGuard {
         if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what });
         else this.siteSaidNoMore += 1;
       } else this.end(this.stopOf("page-refused", `it answered ${what} with 403 Forbidden`));
+    } else if (status === 403 && data && url.origin === this.origin && this.options.continues) {
+      // An agent's test only: the website's 403 to a request for data the page itself sent (as it loaded, or later by
+      // itself) is kept with the others it is told of and the report counts. What the page shows may rest on that
+      // answer too. Nothing ends on it, here as above.
+      if (this.siteSaidNo.some((one) => one.what === what)) return;
+      if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, byPage: true });
+      else this.siteSaidNoMore += 1;
     }
   }
 

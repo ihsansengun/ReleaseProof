@@ -136,6 +136,10 @@ const refOf = (turn: Turn, line: RegExp): string => {
 
 type Line = (turn: Turn) => Block[] | Error;
 
+/** How many results marked as errors the scripted model was sent, over the whole file: the rule above is exercised. */
+let errorResultsSeen = 0;
+process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}`));
+
 class Scripted implements Driver {
   readonly label = "scripted";
   readonly live = true;
@@ -156,6 +160,15 @@ class Scripted implements Driver {
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
     // The conversation as it stood when this turn was asked for: it grows afterwards.
     this.turns.push({ ...turn, messages: [...turn.messages] });
+    // The model API refuses a result marked as an error that holds anything but text: no request is ever of that shape.
+    for (const message of turn.messages) {
+      if (message.role !== "user" || typeof message.content === "string") continue;
+      for (const block of message.content) {
+        if (block.type !== "tool_result" || block.is_error !== true || typeof block.content === "string") continue;
+        errorResultsSeen += 1;
+        assert.deepEqual((block.content ?? []).filter((part) => part.type !== "text").map((part) => part.type), [], "an error result holds text only");
+      }
+    }
     const next = this.script.shift();
     const content = next ? next(turn) : [says("Nothing more to do.")];
     if (content instanceof Error) throw content;
@@ -163,6 +176,46 @@ class Scripted implements Driver {
   }
   async close(): Promise<void> {}
 }
+
+/**
+ * A long page whose controls lie below the first window: two buttons that change their own words, each at a place set
+ * by hand, and a link at the place in the first window where a click on the scrolled page would land if the place
+ * were read against the top of the page.
+ */
+const LONG_TOP = 1_500;
+const long: Site = {
+  id: "long",
+  name: "Long",
+  respond(at) {
+    if (at === "/") {
+      return titled("Long", `<a href="about" style="position:absolute;left:100px;top:200px;display:block;width:200px;height:300px">About</a>
+        <button id="more" onclick="this.textContent='Shown'" style="position:absolute;left:100px;top:${LONG_TOP}px;width:200px;height:40px">Show more</button>
+        <button id="less" onclick="this.textContent='Hidden'" style="position:absolute;left:100px;top:${LONG_TOP + 100}px;width:200px;height:40px">Show less</button>
+        <div style="height:4000px"></div>`);
+    }
+    if (at === "/about") return titled("About", "<h1>About</h1>");
+    return null;
+  },
+  truth: { overlays: [], defects: [], artefacts: [], otherPages: ["/about"], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
+};
+
+/** A page of questions folded shut, as a page of common questions is, with one pair of lines that really are printed on each other. */
+const folded: Site = {
+  id: "folded",
+  name: "Folded",
+  respond(at) {
+    if (at === "/") {
+      return titled("Folded", `<div style="padding:40px;font:16px/1.5 sans-serif">
+        <details><summary>Which plans are there?</summary><p>There are three plans, and each one can be paid for by the month or by the year.</p></details>
+        <details><summary>Can a plan be changed?</summary><p>Yes, at any time from the billing page, and the change takes effect at once.</p></details>
+        <details open><summary>Where is the data kept?</summary><p>In the region the account was opened in.</p></details>
+        <div style="position:relative;height:60px;margin-top:40px"><span style="position:absolute;left:0;top:0">First line of the pair</span><span style="position:absolute;left:4px;top:3px">Second line printed over it</span></div>
+      </div>`);
+    }
+    return null;
+  },
+  truth: { overlays: [], defects: [], artefacts: [], otherPages: [], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
+};
 
 const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   summary: "Smoke test of the homepage",
@@ -257,9 +310,9 @@ describe("the agent core", () => {
       (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Our story"/) } })],
       (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
     ]);
-    assert.match(said[0]!, /Not done: that link leads to another page \(\/k[0-9a-f]+\/about\), and the customer's instructions are to stay on this page\. Nothing was clicked\./);
+    assert.match(said[0]!, /Not done: that link leads to another page \("\/k[0-9a-f]+\/about"\), and the customer's instructions are to stay on this page\. Nothing was clicked\./);
     assert.match(said[1]!, /Not opened: the customer's instructions are to stay on the page under test/);
-    assert.match(said[2]!, /The page tried to go to \/k[0-9a-f]+\/about\b.*did not follow it/s);
+    assert.match(said[2]!, /The page tried to go to "\/k[0-9a-f]+\/about" .*did not follow it/s);
     // Measured by the site itself: no other page was ever asked for.
     assert.deepEqual(measured().otherPages, []);
     assert.equal(measured().homepageLoads, 2, "nothing was loaded again to get back");
@@ -281,8 +334,8 @@ describe("the agent core", () => {
       () => [use("finish", { summary: "Done." })],
     ]);
     assert.match(said[0]!, /another site/);
-    assert.match(said[1]!, /Not opened: https:\/\/elsewhere\.example is another site/);
-    assert.match(said[2]!, /Page: \/k[0-9a-f]+\/about/);
+    assert.match(said[1]!, /Not opened: "https:\/\/elsewhere\.example" is another site/);
+    assert.match(said[2]!, /Page: "\/k[0-9a-f]+\/about"/);
     assert.deepEqual(measured().otherPages, ["/about"]);
   });
 
@@ -490,6 +543,46 @@ describe("the agent core", () => {
     assert.match(text, /A form was not sent: the instructions rule out submitting forms\./);
   });
 
+  test("on a page scrolled down, a click is checked on what is at that place in the window, and lands there: by its reference and by its place", async () => {
+    const said: string[] = [];
+    let top = 0;
+    const { outcome, measured } = await run(briefOf(), [
+      () => [use("read_page", { filter: "all" })],
+      (turn) => [use("scroll_to", { target: { type: "ref", ref: refOf(turn, /button "Show more"/) } })],
+      (turn) => {
+        top = Number(wordsOf(turn).match(/Showing (\d+)–\d+ of/)?.[1]);
+        return [use("read_page", { filter: "all" })];
+      },
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Show more"/) } })],
+      // The second button, by its place in the window: the page is scrolled, so the place is not its place on the page.
+      (turn) => { said.push(wordsOf(turn)); return [use("left_click", { target: { type: "coordinate", x: 200, y: LONG_TOP + 100 - top + 20 } })]; },
+      (turn) => { said.push(wordsOf(turn)); return [use("read_page", { filter: "all" })]; },
+      (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
+    ], { site: long });
+    assert.equal(outcome.stopped, undefined);
+    assert.ok(top > 0 && top < LONG_TOP, `the page was scrolled down (${top})`);
+    assert.match(said[0]!, /^Clicked ref_\d+ \(as the page names it: button "Show more"\)/);
+    assert.doesNotMatch(said[0]!, /could not be checked|Not done/);
+    assert.doesNotMatch(said[1]!, /could not be checked|Not done|About/);
+    assert.match(said[2]!, /button "Shown"/);
+    assert.match(said[2]!, /button "Hidden"/);
+    assert.deepEqual(measured().otherPages, [], "the link higher up the page was not followed");
+    assert.equal(outcome.steps.filter((step) => step.tool === "left_click" && step.ok).length, 2);
+  });
+
+  test("what a page keeps folded shut is not measured as text printed over text; what is really printed over other text still is", async () => {
+    let inspected = "";
+    await run(briefOf(), [
+      () => [use("inspect")],
+      (turn) => { inspected = wordsOf(turn); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
+    ], { site: folded });
+    const over = inspected.slice(inspected.indexOf("Text drawn over other text:"), inspected.indexOf("Text that runs out of its box:"));
+    assert.match(over, /First line of the pair/);
+    assert.match(over, /Second line printed over it/);
+    assert.doesNotMatch(over, /three plans|billing page|Which plans|Can a plan/, over);
+    assert.equal(over.split("\n").filter((line) => line.startsWith("- ")).length, 1, over);
+  });
+
   test("a click at a place is checked on what is really there: two frames deep, and inside a closed component", async () => {
     const said: string[] = [];
     const { outcome, mount, events } = await run(
@@ -528,10 +621,10 @@ describe("the agent core", () => {
     );
     // Measured by the site itself: the other page was never asked for, by the window the button opened or by anything else.
     assert.deepEqual(mount.seen.filter((entry) => entry.path === "/about"), []);
-    assert.match(said[1]!, /Not done: that link leads to another page \(\/k[0-9a-f]+\/about\)/, "a link inside a frame, clicked by its place");
+    assert.match(said[1]!, /Not done: that link leads to another page \("\/k[0-9a-f]+\/about"\)/, "a link inside a frame, clicked by its place");
     assert.match(said[2]!, /Not done: that link leads to another page/, "a route of the page kept in the fragment is another page");
     assert.equal(/Not done|Refused/.test(said[3]!), false, "a jump within the page is the same page");
-    assert.match(said[0]!, /The page tried to go to \/k[0-9a-f]+\/about in another window\..*did not follow it/s, "the window the button opened");
+    assert.match(said[0]!, /The page opened another window, pointing at "\/k[0-9a-f]+\/about" \(in quotes: the page's words\)\. Nothing was loaded in it, and it was closed/, "the window the button opened");
     assert.match(text, /A link or an address of another page was not opened: the instructions are to stay on the page under test\./);
     assert.doesNotMatch(text, /\/about/);
   });
@@ -614,7 +707,9 @@ describe("the agent core", () => {
     // A page's own title is its words: it draws no link in the report of its own test.
     assert.match(outcome.findings[0]!.where, /win/);
     assert.equal(text.includes("[win](https://evil.example/x)"), false);
-    assert.equal(text.includes("https://evil.example"), false);
+    // The address stands in the report as code, where no renderer draws a link: nowhere outside it.
+    assert.equal(text.replace(/`[^`\n]*`/g, "").includes("evil.example"), false);
+    assert.match(text, /`https:\/\/evil\.example\/x\)`/);
     assert.match(text, /Yard \(win\)/);
     assert.equal(report.results[0]!.evidence.dir.endsWith(path.join("scenarios", "agent")), true);
   });
@@ -634,7 +729,7 @@ describe("the agent core", () => {
     for (const [name, written] of [["run.json", JSON.stringify(report)], ["report.md", text], ["the live log", log]] as const) assert.equal(/tok_98765|frag_98765/.test(written), false, `${name} holds the query`);
     assert.deepEqual(outcome.steps.filter((step) => step.tool === "navigate").map((step) => [step.ok, /^\{"url":"\/k[0-9a-f]+\/(about)?"\}$/.test(JSON.stringify(step.input))]), [[true, true], [true, true]]);
     assert.match(outcome.findings[0]!.where, /^Page: \/k[0-9a-f]+\/about \(/);
-    assert.match(text, /Link to https:\\\/\\\/elsewhere\.example\/a looks wrong/);
+    assert.match(text, /Link to `https:\/\/elsewhere\.example\/a` looks wrong/);
     const all = await events();
     const steps = all.filter((event) => event.kind === "step");
     assert.equal(all.some((event) => event.kind === "check"), false, "no comparison is reported: the agent's answers are its own");
@@ -698,6 +793,23 @@ describe("the agent core", () => {
     assert.deepEqual(off.map((block) => [block.toolset_name, block.is_error]), [["browser", true]]);
     assert.deepEqual(nulls.map((block) => block.is_error), [false, false]);
     assert.equal(outcome.findings.length, 1);
+  });
+
+  test("a tool of the run's own is run even when the call names the browser toolset for it, and the result names the toolset the call named", async () => {
+    let inspected = "";
+    const { outcome, driver } = await run(briefOf(), [
+      () => [{ type: "tool_use", id: "tu_own", name: "inspect", input: {}, toolset_name: "browser" }],
+      (turn) => { inspected = wordsOf(turn); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
+    ]);
+    assert.match(inspected, /^Measured by code, over the whole page/);
+    assert.doesNotMatch(inspected, /not available in this test/);
+    assert.equal(stepOf(outcome, "inspect")?.ok, true);
+    const answer = driver.turns[1]!.messages.at(-1)!.content;
+    assert.ok(Array.isArray(answer));
+    const result = answer.find((block) => block.type === "tool_result" && block.tool_use_id === "tu_own");
+    assert.ok(result && result.type === "tool_result");
+    assert.equal((result as { toolset_name?: string }).toolset_name, "browser");
+    assert.notEqual(result.is_error, true);
   });
 
   test("a test whose instructions could not be read opens no browser, and its report does not read as if anything was looked at", async () => {

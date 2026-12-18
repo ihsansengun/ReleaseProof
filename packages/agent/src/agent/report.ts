@@ -9,7 +9,9 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
+import { DIALOG_ANSWERED } from "./browser.ts";
 import { EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { REMOVED_FEATURES } from "./probes.ts";
 
 /** The agent core's part of `run.json`. */
 export type AgentSection = {
@@ -30,8 +32,12 @@ export type AgentSection = {
   sessions: number;
   /** A request this run refused, or one the website refused it, may have changed what the page showed, so nothing in the run is definite. */
   evidenceMayBeAffected: boolean;
-  /** How many requests for data, sent on or just after an action of the run, the website answered with 403 Forbidden. Absent when none. */
+  /** How many requests for data the website answered with 403 Forbidden: sent on or just after an action of the run, or by the page itself. Absent when none. */
   siteRefused?: number;
+  /** How many dialogs of the browser the run answered itself. Absent when none. */
+  dialogs?: number;
+  /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
+  removedFeatureErrors?: number;
 };
 
 export type AgentRunReport = RunReport & { agent: AgentSection };
@@ -64,7 +70,9 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   const stopped = outcome.stopped;
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
-  const mayBeAffected = outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0;
+  // So does everything else the run itself did to the page: a dialog it answered, an error it caused by what its browser lacks.
+  const mayBeAffected =
+    outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0 || (outcome.dialogs ?? 0) > 0 || (outcome.removedFeatureErrors ?? 0) > 0;
   const reason = stopped
     ? `Couldn't finish: ${stopped}`
     : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.`;
@@ -132,25 +140,47 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       sessions: outcome.sessions,
       evidenceMayBeAffected: mayBeAffected,
       ...((outcome.siteRefused ?? 0) > 0 ? { siteRefused: outcome.siteRefused } : {}),
+      ...((outcome.dialogs ?? 0) > 0 ? { dialogs: outcome.dialogs } : {}),
+      ...((outcome.removedFeatureErrors ?? 0) > 0 ? { removedFeatureErrors: outcome.removedFeatureErrors } : {}),
     },
   };
 }
 
+/** Where, in a word, something begins that a renderer may draw as a link by itself: a scheme, an address written without one, or an e-mail address. */
+const LINKABLE = /[A-Za-z][A-Za-z0-9+.-]*:(?=[^\s:])|www\.|[A-Za-z0-9._%+-]+@(?=[^\s@])|[A-Za-z0-9-]+\.[A-Za-z]{2}/i;
+const escaped = (words: string): string => words.replace(/[\\`*_[\]~]/g, "\\$&").replace(/</g, "&lt;");
+
+/** A word as code, between more backticks than it holds in a row: nothing inside is read as markup, and no renderer draws a link in it. */
+const asCode = (word: string): string => {
+  const fence = "`".repeat(Math.max(0, ...(word.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+  const pad = word.startsWith("`") || word.endsWith("`") ? " " : "";
+  return `${fence}${pad}${word}${pad}${fence}`;
+};
+
 /**
  * One line of a table or a list: no line breaks, no cell breaks, and nothing that starts markup of its own. Much of
  * what is written here is a page's own words (a title, a name, what the agent quoted of it), and a page must not be
- * able to draw a link, a picture or a heading in the report of its own test: the characters markup is made of are
- * written as themselves, and an address is written so that it is not turned into a link.
+ * able to draw a link, a picture or a heading in the report of its own test. The characters markup is made of are
+ * written as themselves. A word that a renderer may turn into a link by itself (an address, with its scheme or
+ * without, an e-mail address) is written as code from where the address begins: escaping does not hold against every
+ * renderer, and code does.
  */
 const line = (text: string, most = 600) =>
   text
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, most)
-    .replace(/[\\`*_[\]|~]/g, "\\$&")
-    .replace(/</g, "&lt;")
-    .replace(/:\/\//g, ":\\/\\/")
-    .replace(/\bwww\./gi, "www\\.");
+    .split(/([ |])/)
+    .map((word) => {
+      if (word === " ") return word;
+      if (word === "|") return "\\|";
+      const found = LINKABLE.exec(word)?.index;
+      if (found === undefined) return escaped(word);
+      // A backtick before the address would stand against the code's own: the whole word is code then.
+      const from = word.slice(0, found).includes("`") ? 0 : found;
+      return `${escaped(word.slice(0, from))}${asCode(word.slice(from))}`;
+    })
+    .join("");
 /** A picture of the test's, by where it is kept under the run's directory. */
 const pictureAt = (file: string) => `${EVIDENCE_DIR}/${file}`;
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
@@ -202,8 +232,9 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (agent.evidenceMayBeAffected) {
     const count = may.length + agent.refusedNotListedMay;
     if (count > 0) lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(count, "request")} that the page may depend on (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
+    else if ((agent.dialogs ?? 0) > 0 || (agent.removedFeatureErrors ?? 0) > 0) lines.push(`**This run itself may have changed what the page showed.** ${[(agent.dialogs ?? 0) > 0 ? `It answered ${many(agent.dialogs ?? 0, "dialog")} of the page itself` : "", (agent.removedFeatureErrors ?? 0) > 0 ? `${(agent.dialogs ?? 0) > 0 ? "its" : "Its"} browser lacks a feature the page used` : ""].filter(Boolean).join(", and ")} (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
     else if (saidNo === 0) lines.push(`**This run's own limits may have changed what the page showed.** It stopped something the page did by itself (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
-    if (saidNo > 0) lines.push(`**The website refused part of what the page asked for.** It answered ${many(saidNo, "request")} for data with 403 Forbidden, on or just after an action of this run, as a website may answer an automated browser. What is reported below may differ from what a visitor sees, and is not definite.`, "");
+    if (saidNo > 0) lines.push(`**The website refused part of what the page asked for.** It answered ${many(saidNo, "request")} for data with 403 Forbidden, as a website may answer an automated browser. What is reported below may differ from what a visitor sees, and is not definite.`, "");
   }
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
 
@@ -242,8 +273,10 @@ export function renderAgentReport(report: AgentRunReport): string {
   }
 
   lines.push("## Limits this run met", "");
-  if (agent.refused.length === 0 && agent.declined.length === 0 && saidNo === 0) lines.push("None: the run refused no request and declined no action.", "");
-  if (saidNo > 0) lines.push(`The website answered ${many(saidNo, "request")} for data with 403 Forbidden, on or just after an action of this run. The test went on; what those answers would have shown is missing from what the agent saw.`, "");
+  if (agent.refused.length === 0 && agent.declined.length === 0 && saidNo === 0 && (agent.dialogs ?? 0) === 0 && (agent.removedFeatureErrors ?? 0) === 0) lines.push("None: the run refused no request and declined no action.", "");
+  if (saidNo > 0) lines.push(`The website answered ${many(saidNo, "request")} for data with 403 Forbidden (sent on or just after an action of this run, or by the page itself). The test went on; what those answers would have shown is missing from what the agent saw.`, "");
+  if ((agent.dialogs ?? 0) > 0) lines.push(`${DIALOG_ANSWERED} This happened ${many(agent.dialogs ?? 0, "time")}.`, "");
+  if ((agent.removedFeatureErrors ?? 0) > 0) lines.push(`The page's script raised ${many(agent.removedFeatureErrors ?? 0, "error")} that ${agent.removedFeatureErrors === 1 ? "names" : "name"} a feature this run's browser takes away (below). That is this run's doing: a visitor's browser has the feature, and what followed from the error on the page may not be what a visitor sees.`, "");
   if (agent.refused.length > 0) {
     const group = (weight: "may" | "unlikely" | "harmless", heading: string) => {
       const of = agent.refused.filter((request) => request.weight === weight);
@@ -266,6 +299,9 @@ export function renderAgentReport(report: AgentRunReport): string {
     for (const declined of agent.declined.slice(0, 25)) lines.push(`- ${declined.step > 0 ? `Step ${declined.step}: ` : ""}${line(declined.words, 300)}`);
     lines.push("");
   }
+
+  // Said of every test: it holds whether or not this page ran into it.
+  if (began) lines.push(`In every test, this run's browser is not quite a visitor's: ${REMOVED_FEATURES}`, "");
 
   lines.push("## How the test ran", "");
   const usd = report.usage?.estimatedUsd;

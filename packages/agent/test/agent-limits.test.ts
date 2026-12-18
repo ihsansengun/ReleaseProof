@@ -48,6 +48,9 @@ const refOf = (turn: Turn, line: RegExp): string => {
   return ref;
 };
 type Line = (turn: Turn) => Block[] | Error;
+/** How many results marked as errors the scripted model was sent, over the whole file: the rule below is exercised. */
+let errorResultsSeen = 0;
+process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}`));
 class Scripted implements Driver {
   readonly label = "scripted";
   readonly live = true;
@@ -57,6 +60,15 @@ class Scripted implements Driver {
   async session(): Promise<undefined> { throw new Error("no"); }
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
     this.turns.push({ ...turn, messages: [...turn.messages] });
+    // The model API refuses a result marked as an error that holds anything but text: no request is ever of that shape.
+    for (const message of turn.messages) {
+      if (message.role !== "user" || typeof message.content === "string") continue;
+      for (const block of message.content) {
+        if (block.type !== "tool_result" || block.is_error !== true || typeof block.content === "string") continue;
+        errorResultsSeen += 1;
+        assert.deepEqual((block.content ?? []).filter((part) => part.type !== "text").map((part) => part.type), [], "an error result holds text only");
+      }
+    }
     const next = this.script.shift();
     const content = next ? next(turn) : [says("Nothing more to do.")];
     if (content instanceof Error) throw content;
@@ -252,7 +264,6 @@ const FORM_NOT_SENT = "A form was not sent: the instructions rule out submitting
 const NOT_OPENED = "A link or an address of another page was not opened: the instructions are to stay on the page under test.";
 const LEFT = "A step left the page under test, and the browser was returned to it: the instructions are to stay on that page.";
 const WRITE_NOT_SENT = "A step was not carried out: it would have sent a write, and this test only reads.";
-const AWAY = "The site sent the browser to another website. Nothing of that page was read or recorded, and the browser was returned to the website under test.";
 const OTHER_SITE = "A link or an address of another website was not opened: this test stays on the website under test.";
 const ACTS = "An address that acts when it is opened (it unsubscribes, or confirms a deletion) was not opened: this run removes and cancels nothing.";
 
@@ -462,9 +473,9 @@ describe("the agent's limits, held where they take effect", () => {
       (turn) => { said.push(wordsOf(turn)); return [use("report_finding", { title: "t", what_was_seen: "s", kind: "other" })]; },
       () => answered(),
     ], { site: links });
-    for (const words of said.slice(0, 3)) assert.match(words, /Not done: that link leads to another page \(\/k[0-9a-f]+\/about\)/);
-    assert.match(said[3]!, /That left the page under test for \/k[0-9a-f]+\/about, which the customer's instructions do not allow\. The browser was returned/);
-    assert.match(said[4]!, /Page: \/k[0-9a-f]+\/ \(/);
+    for (const words of said.slice(0, 3)) assert.match(words, /Not done: that link leads to another page \("\/k[0-9a-f]+\/about"\)/);
+    assert.match(said[3]!, /That left the page under test for "\/k[0-9a-f]+\/about" \(in quotes: the page's words\), which the customer's instructions do not allow\. The browser was returned/);
+    assert.match(said[4]!, /Page: "\/k[0-9a-f]+\/" \(/);
     assert.equal(asked(mount, "/about"), 0);
     assert.match(outcome.findings[0]!.where, /^Page: \/k[0-9a-f]+\/ \(/);
     assert.deepEqual(outcome.declined.map((entry) => entry.words), [NOT_OPENED, NOT_OPENED, NOT_OPENED, LEFT]);
@@ -502,6 +513,7 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
       if (url.pathname === "/go2") return void response.writeHead(302, { location: `http://127.0.0.1:${otherPort}/landing` }).end();
       if (url.pathname === "/jump") return page(html("Jump", `<h1 style="margin:0;height:40px">Jump</h1><button onclick="location.href='http://127.0.0.1:${otherPort}/direct'" style="position:absolute;left:20px;top:60px;width:160px;height:30px">Partner offers</button>`));
       if (url.pathname === "/poll") return page(html("Poll", `<h1 style="margin:0;height:40px">Poll</h1><p id="p">polling</p><script>setInterval(() => fetch("/status").catch(() => {}), 400);</script>`));
+      if (url.pathname === "/asks") return page(html("Asks", `<h1 style="margin:0;height:40px">Asks</h1><button onclick="fetch('/status').catch(() => {})" style="position:absolute;left:20px;top:60px;width:200px;height:30px">Refresh</button>`));
       if (url.pathname === "/status") return void response.writeHead(403, { "content-type": "application/json" }).end("{}");
       if (url.pathname === "/live") return page(html("Live", `<h1 style="margin:0;height:40px">Live</h1><p id="p">connecting</p><script>const s = new WebSocket("ws://" + location.host + "/ws"); s.onopen = () => { document.getElementById("p").textContent = "live prices on"; }; s.onclose = (e) => { document.getElementById("p").textContent = "Error: live prices unavailable (" + e.code + " " + e.reason + ")"; };</script>`));
       if (url.pathname === "/mail") return page(html("Mail", `<h1 style="margin:0;height:40px">Mail</h1><a href="/unsubscribe?u=77" style="position:absolute;left:20px;top:60px;display:block;width:160px;height:30px">Unsubscribe</a><button onclick="location.href='/unsubscribe?u=78'" style="position:absolute;left:20px;top:120px;width:160px;height:30px">Manage e-mails</button>`));
@@ -532,19 +544,22 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
 
   test("sent on to another website by the site's own redirects, the browser is brought back, and nothing of the other page is read, pictured or recorded", async () => {
     const said: string[] = [];
+    const before = otherSeen.length;
     const { outcome, driver, text } = await run("/", [
       () => [use("left_click", { target: { type: "coordinate", x: 60, y: 75 } })],
       (turn) => { said.push(wordsOf(turn)); return [use("get_page_text")]; },
       (turn) => { said.push(wordsOf(turn)); return [use("report_finding", { title: "Odd page", what_was_seen: "A page shows.", kind: "other" })]; },
       () => answered(),
     ]);
-    assert.match(said[0]!, /The site sent the browser to another website \(http:\/\/127\.0\.0\.1:\d+\), which is not under test\. Nothing of that page was read or recorded\. The browser was returned to the website under test\./);
+    // The hop to the other website is stopped as the browser asks for it: that website is never asked for anything.
+    assert.match(said[0]!, /The site answered with a redirect to another website \("http:\/\/127\.0\.0\.1:\d+"\), which is not under test\. The run did not follow it: nothing was asked of that website, and the window stays where it was\./);
+    assert.deepEqual(otherSeen.slice(before), []);
     assert.match(said[1]!, /<page_content>\s*Hop\s+Offers\s*<\/page_content>/);
     assert.equal(allText(driver).includes("internal-key-7781"), false);
     assert.equal(allText(driver).includes("admin page"), false);
     assert.match(outcome.findings[0]!.where, /^Page: \/ \(the page's own title: "Hop"\)/);
     assert.equal(stepOf(outcome, "left_click")?.failure, "refused");
-    assert.deepEqual(outcome.declined, [{ step: 2, words: AWAY }]);
+    assert.deepEqual(outcome.declined, [{ step: 2, words: OTHER_SITE }]);
     assert.equal(text.includes("internal-key-7781"), false);
     assert.equal(outcome.stopped, undefined);
   });
@@ -556,7 +571,7 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
       () => [use("left_click", { target: { type: "coordinate", x: 60, y: 75 } })],
       (turn) => { told = wordsOf(turn); return answered(); },
     ]);
-    assert.match(told, /The page tried to go to another website \(http:\/\/127\.0\.0\.1:\d+\), which is not under test\. The run did not follow it and nothing was loaded\./);
+    assert.match(told, /The page tried to go to another website \("http:\/\/127\.0\.0\.1:\d+"\), which is not under test\. The run did not follow it and nothing was loaded\./);
     assert.deepEqual(otherSeen.slice(before), []);
     assert.deepEqual(outcome.declined.map((entry) => entry.words), [OTHER_SITE]);
   });
@@ -581,10 +596,12 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
   test("the website's 403 to a request for data on or after an action does not end the test: it is told, counted, and nothing is definite", async () => {
     const quiet = await run("/poll", [() => [use("wait", { duration: 2 })], () => [use("get_page_text")], () => answered()]);
     assert.equal(quiet.outcome.stopped, undefined);
-    assert.equal(quiet.outcome.siteRefused, undefined, "a page's own poll, tied to no action, is the page's own");
-    assert.equal(quiet.report.agent.evidenceMayBeAffected, false);
+    // The page's own poll is counted too: what the page shows may rest on that answer as on any other, so nothing is definite.
+    assert.equal(quiet.outcome.siteRefused, 1, "a page's own poll, refused again and again, is one");
+    assert.equal(quiet.report.agent.evidenceMayBeAffected, true);
+    assert.match(allText(quiet.driver), /\[The website answered a request for data with 403 Forbidden, sent by the page itself \(\\"GET \/status\\"; in quotes: the page's words\)\./);
     let told = "";
-    const acted = await run("/poll", [() => [use("wait", { duration: 2 })], () => [use("left_click", { target: { type: "coordinate", x: 600, y: 20 } })], (turn) => { told = wordsOf(turn); return answered(); }]);
+    const acted = await run("/asks", [() => [use("left_click", { target: { type: "coordinate", x: 100, y: 75 } })], (turn) => { told = wordsOf(turn); return [use("left_click", { target: { type: "coordinate", x: 100, y: 75 } })]; }, () => answered()]);
     assert.equal(acted.outcome.stopped, undefined);
     assert.equal(acted.outcome.siteRefused, 1, "one address refused again and again is one");
     assert.match(told, /\[The website answered a request for data with 403 Forbidden, on or just after your last action \("GET \/status"; in quotes: the page's words\)\./);

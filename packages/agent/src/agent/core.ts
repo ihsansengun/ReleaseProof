@@ -25,8 +25,8 @@ import type { LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, keptWords, pageWords, picturePart, VIEWPORT, type Outcome, type Part } from "./browser.ts";
-import { inspect, refusedByRun, watch, type Watch } from "./probes.ts";
+import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, pageWords, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
+import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
 
@@ -86,10 +86,14 @@ export type AgentOutcome = {
   /** How many of those not listed may have changed what the page showed, or came too late for the run to tell. */
   refusedNotListedMay: number;
   declined: { step: number; words: string }[];
-  /** How many requests for data, sent on or just after an action of the run, the website answered with 403 Forbidden: the test went on, and what those answers would have shown is missing. */
+  /** How many requests for data the website answered with 403 Forbidden, sent on or just after an action of the run or by the page itself: the test went on, and what those answers would have shown is missing. */
   siteRefused?: number;
   /** How many things a limit of this test stopped that the page did by itself (a move to another page, a form it sent): the page may then show something else than a visitor sees. */
   stoppedOfThePage?: number;
+  /** How many dialogs of the browser (a notice, a confirmation, a question) the run answered itself: the page may then show something else than a visitor who answered sees. */
+  dialogs?: number;
+  /** How many different errors the page's script raised that name a feature this run's browser takes away (`REMOVED_FEATURES`): the run's doing, not the website's. */
+  removedFeatureErrors?: number;
   /** Which commit the website said it runs, and what the run was told to expect, where either is known. */
   environment?: { deployedSha?: string; expectedSha?: string; commitEstablished?: string };
   startedAt: string;
@@ -116,6 +120,8 @@ export type AgentOptions = {
   maxTurns?: number;
   /** The most fresh browser sessions the agent may ask for. */
   maxFresh?: number;
+  /** How long one step may take before the page is taken to have stopped responding, in milliseconds. */
+  stepDeadlineMs?: number;
 };
 
 const MAX_TURNS = 60;
@@ -131,6 +137,25 @@ export const SCENARIO_ID = "agent";
 export const EVIDENCE_DIR = `scenarios/${SCENARIO_ID}`;
 /** What a model is charged for a picture of the window, roughly, in tokens. */
 const PICTURE_TOKENS = 1_600;
+/**
+ * How long one step may take: a call of a tool, and what the run does around it (reading the page for secrets, a
+ * picture). Every step ends by itself well within this when the page answers; one that does not has a page that has
+ * stopped responding (a script that never ends, dialog after dialog), and the test ends there.
+ */
+const STEP_DEADLINE_MS = 45_000;
+/** Opening a browser and the page under test takes longer than a step. */
+const OPEN_DEADLINE_MS = 150_000;
+
+/** The page stopped responding during a step, or the run's time ran out while one was under way: the test ends, and the browser is closed without waiting on the page. */
+class StepAbandoned extends Error {}
+
+/** A copy of a value with `scrub` applied to every string in it. Numbers are left as they are. */
+function scrubbed<T>(value: T, scrub: (words: string) => string): T {
+  if (typeof value === "string") return scrub(value) as T;
+  if (Array.isArray(value)) return value.map((item) => scrubbed(item, scrub)) as T;
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item, scrub)])) as T;
+  return value;
+}
 
 /**
  * A step as the live log names it: the action a person would recognise, in the words every run's log uses. Several of
@@ -163,8 +188,9 @@ How to test
 What to record
 - report_finding for each separate problem you have seen, while it is in the window: code takes the picture at that moment. Say plainly what you saw and where. One finding per problem, not one per symptom.
 - update_checklist as you go. "holds": you saw it hold. "does_not_hold": you saw it fail, and recorded the finding. "could_not_tell": you could not establish either; say what stopped you. Change an earlier answer when later evidence changes it.
+- "holds" means all of what the item asks is so. When part of it is not (a part the item names is missing, a section it covers stays empty or never loads), the answer is "does_not_hold", with the finding, even when the rest is fine.
 - Only what you observed. No guesses, nothing assumed from how such sites usually are. If you did not look, the answer is could_not_tell.
-- For a "report any…" item with nothing found after a real look over the whole page, the answer is "holds" with a note of what you looked at.
+- For a "report any…" item with nothing found after a real look over the whole page, the answer is "holds" with a note of what you looked at. When you recorded a finding about the website for it, the answer is "does_not_hold".
 
 Looking again from a clean start
 - You work in one browser session that stays open, so the page remembers what you did in it. That is right for testing, and it means a second look in the same session is not independent of the first.
@@ -174,6 +200,9 @@ Looking again from a clean start
 The run's own limits
 - This run works under limits that code holds: it stays on the site under test, sends nothing that would change anything there, and declines sensitive actions. When a step is refused, that is final: do not try another route to the same end. Record what could not be tested and go on.
 - The run also refuses some requests the page makes in the background. If something is missing or shows an error because this run refused a request (inspect tells you which), that is the run's doing, not a fault of the site. Do not report it as a fault; say it in the checklist note.
+- This run's browser is not quite a visitor's: ${REMOVED_FEATURES} An error that names one of these (inspect marks it) is the run's doing, not a fault of the site.
+- A dialog of the browser itself (alert, confirm, prompt) is answered by the run at once, before you see it: a notice is closed, a confirmation or a question is cancelled. You are told what it said and how it was answered. What the page shows afterwards may depend on that answer.
+- Text reaches a field through type, or as characters sent with key, which are checked the same way; a paste is refused. A field that holds a secret (a password, a card number, a code, a key) is shown to you without what it holds, and is covered in every picture.
 
 Finishing
 - Call finish when every item of the checklist has an answer and every problem you saw is recorded. Be thorough and economical: a one-page test usually takes 15 to 40 actions.`;
@@ -253,6 +282,10 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
   },
 ];
 
+/** The names of the run's own tools. None is the name of a member of the browser toolset, offered or switched off. */
+const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
+for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
+
 // A model may send null where a field is optional: it is read as left out.
 const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish() })).min(1).max(40) });
 const FindingInput = z.object({ title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
@@ -280,8 +313,9 @@ function settle(checks: Check[], findings: readonly Finding[]): Check[] {
   for (const check of checks) {
     const rests = findings.filter((finding) => check.findings.includes(finding.id) || finding.checkId === check.id);
     // "Holds", with a finding about the website recorded against the same item: the two cannot both stand, and code
-    // does not choose between them.
-    if (check.status === "holds" && check.kind === "verify" && rests.some((finding) => !finding.ownRefusal)) {
+    // does not choose between them. An item that asks for a report is no different: with a finding against it, it
+    // cannot read as observed to hold.
+    if (check.status === "holds" && rests.some((finding) => !finding.ownRefusal)) {
       check.status = "could not tell";
       check.note = `${check.note} ${AT_ODDS}`.trim();
       changed.push(check);
@@ -307,6 +341,8 @@ function keptInput(name: string, input: unknown, kept: (words: string) => string
   const all = (value: unknown): unknown =>
     typeof value === "string" ? kept(value).slice(0, 600) : Array.isArray(value) ? value.map(all) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, all(item)])) : value;
   if (name === "type") return { text: "{{typed}}" };
+  // A character sent as a key is typed text: the keys are kept by their names, and no character of them.
+  if (name === "key") return { text: keptKeys(String(given.text ?? "")), ...(typeof given.repeat === "number" ? { repeat: given.repeat } : {}) };
   // An address as given may be a bare name or a path with no slash before it: whatever its form, its query and fragment are not kept.
   if (name === "navigate") return { url: kept(String(given.url ?? "")).split(/[?#]/)[0]!.slice(0, 300) };
   if (name === "form_input") return { target: given.target };
@@ -414,6 +450,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     return found.reason;
   };
   const limits = { stay: brief.stayOnStartPage, noSubmit: brief.noFormSubmission };
+  // What the test reads out of fields that hold a secret, kept for all of its sessions. The live log withholds the
+  // longer values itself from then on, in whatever is written to it; a short one (a three-digit code) is taken out of
+  // each event's words here, where it stands as a word of its own, so that it does not take a number of the log with it.
+  const held = new Held((values) => live?.withhold(values.filter((value) => value.length >= 8)));
   let open: Opened;
   try {
     open = await openOne();
@@ -430,7 +470,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let browser: AgentBrowser;
   try {
     watched = watch(session);
-    browser = new AgentBrowser(session, start, limits);
+    browser = new AgentBrowser(session, start, limits, held);
   } catch (error) {
     // Nothing is left open behind a test that could not be set up.
     endCapture(session);
@@ -453,8 +493,16 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // A method and a kind are the page's to choose: kept only when they read as one.
     const method = /^[A-Z]{1,12}$/.test(request.method) ? request.method : "OTHER";
     const resourceType = /^[a-z_]{1,24}$/.test(request.resourceType) ? request.resourceType : "other";
-    return { weight: weightOf(request), method, address: pageWords(shown, 200), resourceType, why: request.why, step: request.step };
+    // As every address a record keeps: nothing in its path that reads as a token (`keptWords`). The model is told of it in the same form.
+    return { weight: weightOf(request), method, address: pageWords(keptWords(shown), 200), resourceType, why: request.why, step: request.step };
   };
+  /** Every word that is written down or told passes through here: the run's own secrets, and what the test read out of fields that hold one. */
+  const clean = (words: string): string => held.scrub(session.vault.scrub(words));
+  /** Set when a step was abandoned (`StepAbandoned`): nothing waits on the page from then on. */
+  let abandoned = false;
+  /** Set when the test is over: a step still under way behind an abandoned one records nothing more. */
+  let over = false;
+  const soon = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
   /** Ends the open session: what it refused and declined is kept for the report, and its browser is closed. */
   const closeSession = async (): Promise<void> => {
     if (!sessionOpen) return;
@@ -465,6 +513,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // One refused after even its key could no longer be kept is counted with those that may have mattered: the run cannot tell.
     outcome.refusedNotListedMay += (all?.notKeptMay ?? 0) + (all?.unkeyed ?? 0);
     outcome.stoppedOfThePage = (outcome.stoppedOfThePage ?? 0) + browser.notFollowed.length;
+    if (browser.dialogs > 0) outcome.dialogs = (outcome.dialogs ?? 0) + browser.dialogs;
+    if (watched.removedFeatureErrors > 0) outcome.removedFeatureErrors = (outcome.removedFeatureErrors ?? 0) + watched.removedFeatureErrors;
     const saidNo = session.guard?.siteRefusals();
     if (saidNo && saidNo.kept.length + saidNo.more > 0) outcome.siteRefused = (outcome.siteRefused ?? 0) + saidNo.kept.length + saidNo.more;
     outcome.declined.push(
@@ -475,9 +525,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       ...browser.notFollowed.map((words) => ({ step: 0, words })),
     );
     watched.stop();
-    await session.guard?.settled().catch(() => undefined);
+    // Never waited on for long, and not at all on a page that stopped responding: the browser is closed whatever the page does.
+    if (!abandoned) await Promise.race([session.guard?.settled().catch(() => undefined), soon(10_000)]);
     endCapture(session);
-    await open.browser.close().catch(() => undefined);
+    await Promise.race([open.browser.close().catch(() => undefined), soon(15_000)]);
   };
   live?.emit({ kind: "stage", stage: "execute", state: "started" });
   live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: session.scenario.title, attempt: "first" });
@@ -494,19 +545,19 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
     const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
     // What is written down of a step names no address with its query: a token or a visitor's data can ride there.
-    const step: Step = { tool: name, input: keptInput(name, input, (said) => keptWords(session.vault.scrub(said))), ok: !result.error, summary: keptWords(words.split("\n")[0]!).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
+    const step: Step = { tool: name, input: keptInput(name, input, (said) => keptWords(clean(said))), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
     session.steps.push(step);
     // A step a limit of the test refused is listed in the report with the other limits the run met.
     if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
     if (!live) return;
-    const shown = frame ? live.frame(await liveFrame(session)) : undefined;
+    const shown = frame && !abandoned ? live.frame(await liveFrame(session)) : undefined;
     let at: string | undefined;
     try {
       at = new URL(session.page.url()).pathname;
     } catch {
       at = undefined;
     }
-    live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(result.target) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown } : {}) });
+    live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown } : {}) });
   };
 
   /** One of the agent's own tools. */
@@ -528,7 +579,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           continue;
         }
         check.status = STATUS[item.status]!;
-        check.note = keptWords(session.vault.scrub(item.note.trim()));
+        check.note = keptWords(clean(item.note.trim()));
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
@@ -571,17 +622,20 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           // Kept as given.
         }
         const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
-        const bySite = methods.some((method) => watched.failedKeys.has(refusalKey(method, named)) && refusedByRun(session, method, named) === undefined);
+        // The site failed it itself: it answered this very address with an error, or a request to it failed that the run did not refuse.
+        const bySite = methods.some((method) => watched.answeredBadly.has(`${method} ${named.split("#")[0]}`) || (watched.failedKeys.has(refusalKey(method, named)) && refusedByRun(session, method, named) === undefined));
         const weights = methods.map((method) => refusedByRun(session, method, named)).filter((weight): weight is RefusalWeight => weight !== undefined);
         // Only what a refused request can explain: a picture whose own request was refused (code ties the two
-        // itself), or something that did not load or is missing (the agent's reading; code confirms the refusal).
-        const picture = given.kind === "broken image" && [...watched.brokenPictures].some((address) => refusalKey("GET", address) === refusalKey("GET", named));
+        // itself: the same whole address, query included, asked for as a picture, and never answered), or something
+        // that did not load or is missing (the agent's reading; code confirms the refusal).
+        const picture = given.kind === "broken image" && pictureRefusedByRun(session, watched, named);
         const explains = picture || given.kind === "content not loading" || given.kind === "missing content";
         ownRefusal = !bySite && weights.includes("may") && explains;
         tied = ownRefusal && picture;
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
-      const finding: Finding = { id, title: keptWords(session.vault.scrub(given.title.trim())), seen: keptWords(session.vault.scrub(given.what_was_seen.trim())), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: await browser.where(true), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
+      if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
+      const finding: Finding = { id, title: keptWords(clean(given.title.trim())), seen: keptWords(clean(given.what_was_seen.trim())), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       const notes = [`Finding ${id} recorded${picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
       if (tied) notes.push("Code checked the resource you named: it is a picture whose own request THIS RUN refused. That is the run's doing and not a fault of the site; it is recorded as such and does not count against a checklist item.");
@@ -614,10 +668,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       outcome.sessions += 1;
       openedAtTurn = outcome.turns;
       watched = watch(session);
-      browser = new AgentBrowser(session, start, limits);
+      browser = new AgentBrowser(session, start, limits, held);
       toldRefused = 0;
       toldSiteRefused = 0;
       const opened = await browser.open();
+      await browser.refresh();
       const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
       freshOpened = !opened.error;
       if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${words.slice(0, 300)}`)], error: true, failure: "browser", changed: true };
@@ -652,7 +707,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       } catch {
         picture = undefined;
       }
-      finding.again = { seen: given.seen_again, note: keptWords(session.vault.scrub(given.note.trim())), where: await browser.where(true), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions };
+      if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
+      finding.again = { seen: given.seen_again, note: keptWords(clean(given.note.trim())), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions };
       return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${picture ? ", with a picture of the window as it is now" : "; no picture could be kept"}.`)], error: false };
     }
     if (name === "finish") {
@@ -663,7 +719,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         finishRefused = true;
         return { parts: [said(`Not finished: ${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, failure: "form" };
       }
-      outcome.summary = keptWords(session.vault.scrub(parsed.data.summary.trim()));
+      outcome.summary = keptWords(clean(parsed.data.summary.trim()));
       finished = true;
       return { parts: [said("The test has ended.")], error: false };
     }
@@ -691,18 +747,64 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     toldSiteRefused = all.length;
     if (fresh.length === 0) return undefined;
     const named = fresh.slice(0, 4).map((one) => `"${pageWords(one.what, 160)}"`).join(", ");
-    return `[The website answered ${fresh.length === 1 ? "a request" : `${fresh.length} requests`} for data with 403 Forbidden, on or just after your last action (${named}; in quotes: the page's words). A website may answer an automated browser so, or the page may have asked for something it is not allowed. What rested on that answer may not be what a visitor sees: do not report it as a fault of the site on this alone. If what you did had no effect, answer "could not tell" for what you could not check, and say why.]`;
+    return `[The website answered ${fresh.length === 1 ? "a request" : `${fresh.length} requests`} for data with 403 Forbidden, ${fresh.every((one) => one.byPage) ? "sent by the page itself" : "on or just after your last action"} (${named}; in quotes: the page's words). A website may answer an automated browser so, or the page may have asked for something it is not allowed. What rested on that answer may not be what a visitor sees: do not report it as a fault of the site on this alone. If what you did had no effect, answer "could not tell" for what you could not check, and say why.]`;
   };
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
   const tools: Anthropic.Beta.BetaToolUnion[] = [browserToolset(), ...CUSTOM_TOOLS];
+  /**
+   * The one place a message for the model is put together and sent on. Every text in it, at any depth, has the run's
+   * secrets and every value read from a field that holds a secret taken out. A tool result marked as an error holds
+   * text only, and never nothing (the model API refuses anything else in one); no text part is empty.
+   */
+  const tell = (content: Anthropic.Beta.BetaContentBlockParam[]): void => {
+    const textOnly = (parts: Part[]): Part[] => parts.filter((part) => part.type !== "text" || part.text !== "").map((part) => (part.type === "text" ? { ...part, text: clean(part.text) } : part));
+    const shaped = content.flatMap((block): Anthropic.Beta.BetaContentBlockParam[] => {
+      if (block.type === "text") return block.text === "" ? [] : [{ ...block, text: clean(block.text) }];
+      if (block.type !== "tool_result") return [block];
+      const parts = textOnly(typeof block.content === "string" ? [said(block.content)] : ((block.content ?? []) as Part[]));
+      const kept = block.is_error ? parts.filter((part) => part.type === "text") : parts;
+      return [{ ...block, content: kept.length > 0 ? kept : [said(block.is_error ? "The step failed." : "Done.")] }];
+    });
+    messages.push({ role: "user", content: shaped });
+  };
+  /**
+   * Runs work that waits on the page against a deadline: the step's own, and the run's time limit, which holds while
+   * a step is under way as it does between steps. A page that never answers (a script that does not end, dialog after
+   * dialog) ends the test here, with the reason, and nothing waits on it again.
+   */
+  const inTime = async <T>(work: Promise<T>, what: string, ms = options.stepDeadlineMs ?? STEP_DEADLINE_MS): Promise<T> => {
+    const left = Math.max(0, (budget.limits.maxMinutes - budget.minutes()) * 60_000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new StepAbandoned(left < ms ? `time limit of ${budget.limits.maxMinutes} minutes reached while a step was under way (${what}).` : `The page stopped responding during a step (${what}): the step did not end within ${Math.round(ms / 1000)} seconds. The test ended there, and the answers given before it are kept.`)),
+        Math.min(ms, left),
+      );
+    });
+    const stuck = browser.stuck.then((why) => {
+      throw new StepAbandoned(`The page stopped responding during a step (${what}): ${why}. The test ended there, and the answers given before it are kept.`);
+    });
+    // Whichever loses the race is not waited on, and fails unheard.
+    stuck.catch(() => undefined);
+    work.catch(() => undefined);
+    try {
+      return await Promise.race([work, expired, stuck]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const firstText = (result: Outcome): string => result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
   try {
-    const opened = await browser.open();
-    await record("navigate", { url: outcome.startPath }, opened, true);
+    const opened = await inTime(browser.open(), "opening the page", Math.max(OPEN_DEADLINE_MS, options.stepDeadlineMs ?? 0));
+    // What the page's secret fields hold is read before anything of the page is told or written down.
+    await inTime(browser.refresh(), "reading the page");
+    await inTime(record("navigate", { url: outcome.startPath }, opened, true), "recording the first step");
     const stopped = session.guard?.halted();
     if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
-    else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "no reason given").slice(0, 300)}`;
+    else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
     else {
+      const notes = browser.takeNotes();
       const first: Anthropic.Beta.BetaContentBlockParam[] = [
         said(
           [
@@ -720,15 +822,17 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
-            `The browser has opened the page under test. ${opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? ""}`,
+            `The browser has opened the page under test. ${firstText(opened)}`,
             newlyRefused() ?? "",
+            // What the page did as it loaded that the run stopped or answered (a move it made by itself, a dialog).
+            ...notes.map((note) => `[${note}]`),
             "The window as it is now:",
           ].join("\n"),
         ),
-        await browser.picture(),
+        await inTime(browser.picture(), "taking a picture"),
       ];
       pictures += 1;
-      messages.push({ role: "user", content: first });
+      tell(first);
 
       let promptTokens = Math.ceil((SYSTEM.length + JSON.stringify(CUSTOM_TOOLS).length + JSON.stringify(first[0]).length) / 3) + 8_500;
       /** What the last message added to the prompt, roughly: its text, and a picture's worth for each picture. */
@@ -774,7 +878,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             outcome.stopped = "The agent stopped without finishing the test.";
             break;
           }
-          messages.push({ role: "user", content: [said("[The test goes on until you call finish. Carry on with the checklist, or call finish if every item has an answer.]")] });
+          tell([said("[The test goes on until you call finish. Carry on with the checklist, or call finish if every item has an answer.]")]);
           added = 100;
           continue;
         }
@@ -796,13 +900,29 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           }
           budget.toolCall();
           const asked = Date.now();
-          const result = toolset ? await browser.run(call.name, call.input) : await own(call.name, call.input);
+          // A wait is as long as it was asked to be, and opening a fresh browser takes what opening the first took.
+          const waits = call.name === "wait" && typeof (call.input as { duration?: unknown } | null)?.duration === "number" ? Math.min(30, Math.max(0, (call.input as { duration: number }).duration)) * 1000 : 0;
+          const deadline = call.name === "fresh_session" ? Math.max(OPEN_DEADLINE_MS, options.stepDeadlineMs ?? 0) : (options.stepDeadlineMs ?? STEP_DEADLINE_MS) + waits;
+          let result: Outcome;
+          try {
+            // A tool of the run's own is run as one even when the model's call names the browser toolset for it (a model
+            // does: "inspect" was sent that way in real tests, and was answered as not available). No name is in both
+            // lists, so the name alone says which tool is meant; the result still names the toolset the call named.
+            result = await inTime(toolset && !OWN_NAMES.has(call.name) ? browser.run(call.name, call.input) : own(call.name, call.input), call.name, deadline);
+          } catch (error) {
+            // The step that was abandoned is in the record as that, with no word of the page's.
+            if (error instanceof StepAbandoned) session.steps.push({ tool: call.name, input: keptInput(call.name, call.input, (words) => keptWords(clean(words))), ok: false, summary: "The step did not end: the page stopped responding, or the run's time ran out.", failure: "timeout" });
+            throw error;
+          }
           budget.timed("tool", Date.now() - asked);
+          // What the page's secret fields hold now is read before the step is written down or told.
+          if (sessionOpen) await inTime(browser.refresh(), "reading the page");
           await record(call.name, call.input, result, false);
           if (result.error) failed = true;
           if (result.changed) changed = true;
           if (call.name === "screenshot" && !result.error) changed = false;
-          pictures += result.parts.filter((part) => part.type === "image").length;
+          // A picture in a result that is an error is not sent (`tell`), so it is not counted either.
+          if (!result.error) pictures += result.parts.filter((part) => part.type === "image").length;
           results.push({ type: "tool_result", tool_use_id: call.id, content: result.parts, is_error: result.error, ...echo });
           last = result;
         }
@@ -814,32 +934,52 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const saidNoNow = newlySiteRefused();
         if (saidNoNow) extra.push(said(saidNoNow));
         // The window is never pictured on a page of another website.
-        const away = sessionOpen && !finished ? await browser.home() : undefined;
+        const away = sessionOpen && !finished ? await inTime(browser.home(), "returning to the website") : undefined;
         if (away) extra.push(said(`[${away}]`));
         for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
         const stopped = session.guard?.halted();
         if (!stopped && !finished && sessionOpen && outcome.stopped === undefined && (changed || failed) && last !== undefined) {
           if (pictures < MOST_PICTURES) {
-            extra.push(said(`[The window now. ${await browser.where()}]`), await browser.picture());
+            extra.push(said(`[The window now. ${await inTime(browser.where(), "reading the page")}]`), await inTime(browser.picture(), "taking a picture"));
             pictures += 1;
-          } else extra.push(said(`[${await browser.where()} No picture is attached from here on: take a screenshot when you need one.]`));
+          } else extra.push(said(`[${await inTime(browser.where(), "reading the page")} No picture is attached from here on: take a screenshot when you need one.]`));
         }
-        if (extra.length > 0) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
-        messages.push({ role: "user", content: results });
-        added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? Math.ceil(result.content.length / 3) : sizeOf((result.content ?? []) as Part[])), 0);
+        // A result marked as an error takes text only (the model API refuses a picture in one), so what the run adds to
+        // such a result follows the results as parts of the same message.
+        const after: Part[] = final.is_error ? extra : [];
+        if (extra.length > 0 && !final.is_error) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
+        tell([...results, ...after]);
+        added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? Math.ceil(result.content.length / 3) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
         if (live && changed && sessionOpen) {
-          const shown = live.frame(await liveFrame(session));
+          const shown = live.frame(await inTime(liveFrame(session), "taking a picture"));
           if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
         }
         if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
       }
     }
+  } catch (error) {
+    if (!(error instanceof StepAbandoned)) throw error;
+    // The page stopped responding, or the run's time ran out during a step: the test ends as one that could not be
+    // finished, with what was answered so far, and the browser is closed without waiting on the page.
+    abandoned = true;
+    outcome.stopped ??= error.message;
   } finally {
+    over = true;
     await closeSession();
     outcome.steps = session.steps;
     // A finding may have been tied to a check after the check was answered: the checklist is settled once more.
     settle(checks, findings);
     if (outcome.stopped !== undefined) outcome.stopped = keptWords(outcome.stopped);
+    // Everything the test wrote down passes once more through what it has read of secrets by its end: a value is
+    // taken out of what was written before the field that holds it was seen. `run.json` and the report are made of this.
+    const written = scrubbed({ checks: outcome.checks, findings: outcome.findings, steps: outcome.steps, declined: outcome.declined, refused: outcome.refused }, (words) => held.scrub(words));
+    checks.splice(0, checks.length, ...written.checks);
+    findings.splice(0, findings.length, ...written.findings);
+    outcome.steps = written.steps;
+    outcome.declined = written.declined;
+    outcome.refused = written.refused;
+    if (outcome.summary !== undefined) outcome.summary = held.scrub(outcome.summary);
+    if (outcome.stopped !== undefined) outcome.stopped = held.scrub(outcome.stopped);
     if (safeguards) outcome.safeguards = safeguards.record;
     outcome.durationMs = Date.now() - startedAt.getTime();
     live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
