@@ -244,7 +244,8 @@ describe("the agent core", () => {
     const driver = new Scripted(brief, script);
     if (briefFails) driver.briefFails = briefFails;
     const outcome = await runAgent({
-      instructions: "Smoke test the homepage. Stay on the homepage. Do not submit forms.",
+      // The instructions say what each test's brief says, no more: code reads them for the two limits as well, and either reading arms one.
+      instructions: `Smoke test the homepage.${brief.stayOnStartPage ? " Stay on the homepage." : ""}${brief.noFormSubmission ? " Do not submit forms." : ""}`,
       manifest,
       driver,
       budget,

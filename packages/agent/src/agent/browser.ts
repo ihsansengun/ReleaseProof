@@ -107,8 +107,13 @@ export const DIALOG_ANSWERED = "The page showed a dialog of the browser (a notic
 /** The most key presses one call makes, and the most times it repeats its keys: a press is checked, and takes a moment. */
 const MOST_PRESSES = 40;
 const MOST_REPEAT = 20;
-/** The most dialogs the run answers within one step. A page that shows more is not responding: the test ends. */
+/**
+ * The most dialogs the run answers one after another within one step. A page that shows more is not responding: the
+ * test ends. One after another: each within `DIALOG_GAP_MS` of the one before. A dialog that comes later than that,
+ * or in a later step, begins a new count.
+ */
 const MOST_DIALOGS_IN_STEP = 10;
+const DIALOG_GAP_MS = 2_000;
 
 const KEYS: Record<string, string> = {
   ctrl: "Control", control: "Control", cmd: "Meta", command: "Meta", meta: "Meta", super: "Meta", win: "Meta", alt: "Alt", option: "Alt", shift: "Shift",
@@ -233,28 +238,74 @@ const covered = (words: string, secrets: readonly string[]): string => secrets.r
 const MOST_HELD = 400;
 /** A value this long is taken out wherever it stands; a shorter one where it stands as a word of its own, so that a three-digit code does not take a place in the window with it. */
 const WHOLE_FROM = 8;
+/** The most of one value that is kept: of a longer one, this much from its beginning. */
+const MOST_OF_A_VALUE = 20_000;
+/** A value this long is also taken out in pieces: a page, or a record that is cut to a length, may show only part of a long key. */
+const PIECES_FROM = 32;
+/** The shortest piece of such a value that is taken out. */
+const PIECE = 16;
+/** The most pieces kept for all values together. A value past this is still taken out where it stands whole. */
+const MOST_PIECES = 200_000;
+
+/** A value as a pattern: written as it is, with any run of whitespace where it has one (a page draws a line break as a space). */
+const patternOf = (form: string): RegExp =>
+  new RegExp(
+    form
+      .trim()
+      .split(/\s+/)
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("\\s+"),
+    "g",
+  );
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
 /**
  * The secret values a test has read out of fields, kept for the whole test: a value stays covered after its field is
  * gone or has changed its kind, and in a fresh session. Everything that leaves for the model, and everything that is
  * written down, passes through `scrub` where messages and records are put together (`core.ts`).
+ *
+ * Not found, in a text or on the page: a value of fewer than three characters (it would take every "42" with it), and
+ * a value written another way than the field holds it (with a space between its letters, in another case, reversed).
  */
 export class Held {
   private readonly values = new Set<string>();
   private ordered: string[] = [];
+  private patterns: { pattern: RegExp; anywhere: boolean }[] = [];
+  private readonly pieces = new Set<string>();
   /** `learned`: told of each value as it is first kept, so that what writes a record of its own (the live log) withholds it too. */
   constructor(private readonly learned: (values: string[]) => void = () => undefined) {}
 
   /** Keeps values read from fields that hold a secret. */
   add(values: readonly string[]): void {
     const fresh: string[] = [];
-    for (const value of values) {
+    // As the field holds it, and as it is told and written down (`plain`): a value with a character in it that is not
+    // seen is known in both forms, and is taken out of a line whichever of the two the line holds.
+    const forms = values.flatMap((value) => {
+      const told = plain(value);
+      return told !== value && told.trim().length >= 3 ? [value, told] : [value];
+    });
+    for (const given of forms) {
+      const value = given.slice(0, MOST_OF_A_VALUE);
       if (this.values.has(value) || this.values.size >= MOST_HELD) continue;
       this.values.add(value);
       fresh.push(value);
+      if (value.length < PIECES_FROM) continue;
+      // As written, and as a page that draws its line breaks as spaces shows it.
+      for (const form of new Set([value, value.replace(/\s+/g, " ")])) {
+        for (let index = 0; index + PIECE <= form.length && this.pieces.size < MOST_PIECES; index++) this.pieces.add(form.slice(index, index + PIECE));
+      }
     }
     if (fresh.length === 0) return;
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
+    this.patterns = this.ordered.flatMap((value) => {
+      const forms = new Set([value]);
+      try {
+        forms.add(encodeURIComponent(value));
+      } catch {
+        // A value that no address can carry has one form only.
+      }
+      return [...forms].map((form) => ({ pattern: patternOf(form), anywhere: form.length >= WHOLE_FROM }));
+    });
     this.learned(fresh);
   }
 
@@ -267,17 +318,59 @@ export class Held {
     return this.ordered;
   }
 
-  /** A text with every kept value taken out, as written and as an address carries it. */
-  scrub(words: string): string {
-    let kept = words;
-    for (const value of this.ordered) {
-      for (const form of new Set([value, encodeURIComponent(value)])) {
-        if (!kept.includes(form)) continue;
-        if (form.length >= WHOLE_FROM) kept = kept.split(form).join("[not shown]");
-        else kept = kept.replace(new RegExp(`(?<![\\p{L}\\p{N}])${form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), "[not shown]");
+  /**
+   * Where kept values stand in a text, as written and as an address carries them: each place from its first character
+   * to just past its last, in order, none overlapping. `edge`: a place in the text where one piece of it ends and the
+   * next begins (two pieces of a page's text that are joined here), which ends a word as a space does.
+   */
+  spans(words: string, edge: (index: number) => boolean = () => false): [number, number][] {
+    if (this.ordered.length === 0 || words.length < 3) return [];
+    const found: [number, number][] = [];
+    for (const { pattern, anywhere } of this.patterns) {
+      pattern.lastIndex = 0;
+      for (let match = pattern.exec(words); match; match = pattern.exec(words)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (end === start) {
+          pattern.lastIndex = start + 1;
+          continue;
+        }
+        const before = start === 0 || edge(start) ? undefined : Array.from(words.slice(Math.max(0, start - 2), start)).pop();
+        const after = end >= words.length || edge(end) ? undefined : Array.from(words.slice(end, end + 2))[0];
+        if (anywhere || ((before === undefined || !LETTER_OR_DIGIT.test(before)) && (after === undefined || !LETTER_OR_DIGIT.test(after)))) found.push([start, end]);
+        else pattern.lastIndex = start + 1;
       }
     }
-    return kept;
+    if (this.pieces.size > 0) {
+      for (let index = 0; index + PIECE <= words.length; index++) if (this.pieces.has(words.slice(index, index + PIECE))) found.push([index, index + PIECE]);
+    }
+    if (found.length < 2) return found;
+    found.sort((one, other) => one[0] - other[0]);
+    const merged: [number, number][] = [found[0]!];
+    for (const [start, end] of found.slice(1)) {
+      const last = merged[merged.length - 1]!;
+      if (start <= last[1]) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    return merged;
+  }
+
+  /** Whether a text holds a kept value, or a piece of a long one. */
+  found(words: string): boolean {
+    return this.spans(words).length > 0;
+  }
+
+  /** A text with every kept value taken out, as written and as an address carries it, and every piece of a long one. */
+  scrub(words: string): string {
+    const spans = this.spans(words);
+    if (spans.length === 0) return words;
+    let kept = "";
+    let from = 0;
+    for (const [start, end] of spans) {
+      kept += `${words.slice(from, start)}[not shown]`;
+      from = end;
+    }
+    return kept + words.slice(from);
   }
 }
 
@@ -295,7 +388,9 @@ type FieldFacts = { secret: boolean; values: string[]; box: [number, number, num
 const FIELD_FACTS = new Function(
   "node",
   "kinds",
-  String.raw`
+  `
+  const most = ${MOST_OF_A_VALUE};` +
+    String.raw`
   if (!node || node.nodeType !== 1) return null;
   const tag = node.tagName;
   const editable = node.isContentEditable === true;
@@ -330,14 +425,76 @@ const FIELD_FACTS = new Function(
   } else if (tag === "INPUT" || tag === "TEXTAREA") values.push(String(node.value || ""));
   else values.push(String(node.textContent || ""));
   const box = node.getBoundingClientRect();
-  return { secret, values: values.map((value) => value.trim()).filter((value) => value.length >= 3 && value.length <= 500).slice(0, 4), box: [box.x, box.y, box.width, box.height] };
+  return { secret, values: values.map((value) => value.trim().slice(0, most)).filter((value) => value.length >= 3).slice(0, 4), box: [box.x, box.y, box.width, box.height] };
 `,
 ) as (node: Element, kinds: string) => FieldFacts | null;
 
 /** The same, as the browser's own control channel takes a function. */
 const FIELD_FACTS_SOURCE = FIELD_FACTS.toString();
-/** Elements that may be fields: asked one by one (`FIELD_FACTS`). More than this in one document, and the page is not read for secrets at all: nothing of it is then pictured. */
+/**
+ * Elements that may be fields are asked one by one (`FIELD_FACTS`), which also reaches into a closed component. With
+ * more of them than this, the fields of each document are asked together instead (`ALL_FIELD_FACTS`), and only those
+ * in closed components one by one.
+ */
 const MOST_FIELDS_READ = 1_500;
+/** The most fields of one document that are asked together, and the most characters their values may come to. Past either, the page counts as not read whole. */
+const MOST_FIELDS_AT_ONCE = 30_000;
+const MOST_VALUES_AT_ONCE = 4_000_000;
+/** Kinds of input that are no field and draw no text: never asked, however many a page has (a shop's hidden inputs). The same kinds `FIELD_FACTS` answers null for. */
+const NO_FIELD = new Set(["hidden", "checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"]);
+/** Kinds of input that draw their `value` as their words. For these the attribute is the value: setting one sets the other. */
+const DRAWS_ITS_VALUE = new Set(["button", "submit", "reset"]);
+
+/**
+ * Every field of one document, asked together in a world of script of the run's own: the document and every open
+ * component in it, to any depth. Not what lies in a closed component, which only the browser's own control channel
+ * reaches. Written as text, as `FIELD_FACTS` is; what the page could have replaced by naming an element after it
+ * (`document.querySelectorAll`, an element's `shadowRoot`) is taken from where the page cannot reach.
+ */
+const ALL_FIELD_FACTS = `function (kinds, most, room) {
+  const ask = ${FIELD_FACTS_SOURCE};
+  const shadowOf = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot").get;
+  const fields = [];
+  let unread = false;
+  const roots = [document];
+  while (roots.length > 0 && !unread) {
+    const root = roots.pop();
+    for (const node of (root.nodeType === 9 ? Document.prototype.querySelectorAll : DocumentFragment.prototype.querySelectorAll).call(root, "*")) {
+      const shadow = shadowOf.call(node);
+      if (shadow) roots.push(shadow);
+      const one = ask(node, kinds);
+      if (!one) continue;
+      for (const value of one.values) room -= value.length;
+      if (fields.length >= most || room < 0) { unread = true; break; }
+      fields.push(one);
+    }
+  }
+  return { fields, unread };
+}`;
+
+/**
+ * Where a piece of one text of the page is drawn, in its own document: asked of the text itself, from one character
+ * to another. Nothing when it is not drawn. A choice of a list is drawn by its list, so the list's place is given.
+ * Written as text, as `FIELD_FACTS` is.
+ */
+const TEXT_PLACES = `function (from, to) {
+  if (this.nodeType !== 3) return [];
+  const length = (this.nodeValue || "").length;
+  const range = new Range();
+  range.setStart(this, Math.min(from, length));
+  range.setEnd(this, Math.min(to, length));
+  const places = [];
+  for (const rect of range.getClientRects()) if (rect.width > 0 && rect.height > 0) places.push([rect.x, rect.y, rect.width, rect.height]);
+  if (places.length === 0) {
+    const parent = this.parentElement;
+    const list = parent ? Element.prototype.closest.call(parent, "select") : null;
+    const rect = list ? list.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0) places.push([rect.x, rect.y, rect.width, rect.height]);
+  }
+  return places.slice(0, 400);
+}`;
+/** The most places where the page's text repeats a kept value that are looked up for one picture. With more, no picture is given. */
+const MOST_PLACES = 300;
 
 /** Roles whose line of the tree ends in the value the field holds. */
 const HOLDS_A_VALUE = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
@@ -427,6 +584,16 @@ const OPAQUE = (part: string): boolean =>
 const CLOSERS = /[)\]}'"`.,;:!>]+$/;
 
 /**
+ * Words as they are told and written down, whoever chose them (a page for a name, the model for a note): without the
+ * characters that draw nothing or change the order in which what follows is drawn (the Unicode format class: the
+ * bidirectional controls, the zero-width characters, tags), and with a space for each control character. A line that
+ * holds them reads as one thing and is another. A line break and a tab stay where they are; a line or paragraph
+ * separator becomes a space. Only what is told and kept goes through here: an element is found and matched by what the
+ * page itself holds.
+ */
+export const plain = (words: string): string => words.replace(/\p{Cf}+/gu, "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
+
+/**
  * Words as a record keeps them (a step's summary, a finding, the report, the live log): no address keeps its query,
  * its fragment, a parameter written into its path, or a part of its path that reads as a token. A token or a visitor's
  * own data can ride in any of them. Read word by word and not as addresses, so that it holds however an address is
@@ -434,7 +601,7 @@ const CLOSERS = /[)\]}'"`.,;:!>]+$/;
  * is shown keeps a query, with credential-like values taken out (`shownAddress`); what is written down keeps none.
  */
 export function keptWords(words: string): string {
-  return words.replace(/\S+/g, (word) => {
+  return plain(words).replace(/\S+/g, (word) => {
     if (!/[/?=#;]/.test(word)) return word;
     const closed = CLOSERS.exec(word)?.[0] ?? "";
     let kept = closed === "" ? word : word.slice(0, -closed.length);
@@ -463,11 +630,10 @@ export function keptWords(words: string): string {
 /**
  * Words of a page's own choosing (a title, a path, a name) as they may stand inside a sentence the run writes itself:
  * one line, clipped, and without the marks the run's own notes are set off with, so that a page cannot close a quote
- * or a bracket and go on in the run's voice.
+ * or a bracket and go on in the run's voice; and without the characters that are not seen (`plain`).
  */
 export const pageWords = (words: string, most = 200): string =>
-  words
-    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
+  plain(words)
     .replace(/\s+/g, " ")
     .replace(/["\u201c\u201d]/g, "'")
     .replace(/[\[\u3010\uff3b]/g, "(")
@@ -515,7 +681,11 @@ const HAND_OVER = `function (name) {
   window[name] = node;
 }`;
 
-const NOT_COVERED = "No picture is given of the window as it is now: it shows a field that holds a secret, in a part of the page where this run could not cover it, and a picture is never given or kept with a secret showing. Read the page instead (read_page, get_page_text).";
+const NOT_COVERED = "No picture is given of the window as it is now: it shows a field that holds a secret, or repeats what such a field holds, in a part of the page where this run could not cover it, and a picture is never given or kept with a secret showing. Read the page instead (read_page, get_page_text).";
+const NOT_READ = "No picture is given of this page: it has more fields than this run reads for what they hold, so one that holds a secret could show uncovered, and a picture is never given or kept with a secret showing. Asking again does not change that. Read the page instead (read_page, find, get_page_text).";
+
+/** Said when the page's tree could not be read: once more may do it for a page that was changing, and never for one too large to read whole. */
+const NOT_READ_NOW = "The page could not be read this time: it was changing, or it is too large to read whole. Ask once more; if that fails too it will keep failing, so read a part of it (read_page with ref), or use get_page_text or the picture.";
 
 const HIDDEN_WORDS = "Not done: what is at that place lies in a part of the page this run cannot look into (a closed component, or a frame it cannot read), so what the control does could not be checked before using it. Nothing was clicked. Record it as not tested.";
 
@@ -529,8 +699,13 @@ export type BrowserLimits = {
 /** The route part of a fragment ("#/about", "#!/about"), as single-page sites that route by fragment use it. "" for none, and for the root. */
 const routeOf = (url: URL): string => (/^#!?\//.test(url.hash) ? url.hash.replace(/^#!?\/+/, "").replace(/\/+$/, "") : "");
 
-/** Whether two addresses are the same page: the same origin, path, query, and route in the fragment. A plain fragment is a place on a page, not a page. */
-const samePage = (one: URL, other: URL): boolean => one.origin === other.origin && one.pathname === other.pathname && one.search === other.search && routeOf(one) === routeOf(other);
+/**
+ * Whether two addresses are the same page: the same origin, path, and route in the fragment. A plain fragment is a
+ * place on a page, not a page. The query is not part of it: the same path with another query is the same page in
+ * another state (a notice accepted, a country chosen, a list sorted), whether the page's script wrote the query or
+ * the window loaded it. An address that acts when it is opened is refused before this is asked (`open`).
+ */
+const samePage = (one: URL, other: URL): boolean => one.origin === other.origin && one.pathname === other.pathname && routeOf(one) === routeOf(other);
 
 /**
  * Runs the toolset's members in a session. One per test: the element references it hands out are its own, and it
@@ -557,13 +732,20 @@ export class AgentBrowser {
   private readonly apart = new Map<Frame, CDPSession>();
   /** The browser's own name for the window's frame: what its word on a navigation is matched by. */
   private mainId = "";
-  /** The address the window's document was loaded from: a change of address made since without a load is the same document. */
-  private loadedAs?: string;
   /** The last address of the website under test the window was at. */
   private lastOwn: string;
   /** Dialogs of the browser (a notice, a confirmation, a question) the run answered itself. */
   dialogs = 0;
   private dialogsInStep = 0;
+  private lastDialogAt = 0;
+
+  /**
+   * A step begins, whichever tool makes it: the dialogs counted so far are not counted against it. Called by `run` for
+   * a step in the browser, and by the core for a step of the run's own tools, which does not come through `run`.
+   */
+  beginStep(): void {
+    this.dialogsInStep = 0;
+  }
   private giveUp: (why: string) => void = () => undefined;
   /** Settles, with the reason, when the page has stopped responding in a way the run can tell by itself (dialog after dialog). */
   readonly stuck = new Promise<string>((resolve) => {
@@ -571,8 +753,8 @@ export class AgentBrowser {
   });
   /** When another window was last told of, so that one window is told of once. */
   private windowTold = 0;
-  /** A field that holds a secret is drawn where the run cannot cover it: no picture is given or kept (`picture`). */
-  private uncovered = false;
+  /** Why no picture is given or kept of the window as it is: a secret is drawn where the run cannot cover it, or the page's fields could not all be read (`picture`). */
+  private withheld?: string;
 
   constructor(private readonly session: Session, readonly start: URL, private readonly limits: BrowserLimits, readonly held: Held = new Held()) {
     this.page = session.page;
@@ -620,6 +802,9 @@ export class AgentBrowser {
   private async answer(dialog: Dialog): Promise<void> {
     const kind = dialog.type();
     this.dialogs += 1;
+    // One that comes a while after the last (while the model is asked, say) is not one after another.
+    if (Date.now() - this.lastDialogAt > DIALOG_GAP_MS) this.dialogsInStep = 0;
+    this.lastDialogAt = Date.now();
     this.dialogsInStep += 1;
     if (this.dialogsInStep > MOST_DIALOGS_IN_STEP) {
       this.giveUp(`it showed more than ${MOST_DIALOGS_IN_STEP} dialogs one after another`);
@@ -693,10 +878,9 @@ export class AgentBrowser {
     await control.send("Page.enable");
     this.mainId = (await control.send("Page.getFrameTree")).frameTree.frame.id;
     control.on("Page.frameRequestedNavigation", (event) => this.wasAsked(event.frameId === this.mainId, event.url, event.reason));
-    // A load of a new document in the window: what the address is changed to afterwards without a load is still that document.
+    // A load of a new document in the window is counted (`navigate`).
     control.on("Page.frameNavigated", (event) => {
       if (event.frame.id !== this.mainId || event.frame.parentId !== undefined) return;
-      this.loadedAs = `${event.frame.url}${event.frame.urlFragment ?? ""}`;
       this.loads += 1;
     });
     await this.watchHops(control, true);
@@ -885,11 +1069,11 @@ export class AgentBrowser {
 
   /** A picture of the window for the model. Text in its place when none can be made with every secret covered. */
   async picture(): Promise<Part> {
-    this.uncovered = false;
+    this.withheld = undefined;
     try {
       return picturePart(await modelPicture(this.session));
     } catch {
-      return text(this.uncovered ? NOT_COVERED : "No picture could be taken of the window as it is now. Read the page instead.");
+      return text(this.withheld ?? "No picture could be taken of the window as it is now. Read the page instead.");
     }
   }
 
@@ -983,7 +1167,7 @@ export class AgentBrowser {
       const issue = parsed.error.issues[0];
       return { parts: [text(`Invalid input for ${member}: ${issue ? `${issue.path.join(".") || "input"}: ${issue.message}` : "it could not be read"}.`)], error: true, failure: "form" };
     }
-    this.dialogsInStep = 0;
+    this.beginStep();
     try {
       // Nothing is read or done on a page of another website: the window is brought back first, and the model looks again.
       const away = this.landed ? await this.home(false) : undefined;
@@ -1082,7 +1266,26 @@ export class AgentBrowser {
         const { target, scroll_direction: direction, scroll_amount } = input as z.infer<typeof inputs.scroll>;
         const amount = scroll_amount ?? 3;
         await guard?.before("observe", undefined);
-        const before = await this.page.evaluate(() => [window.scrollX, window.scrollY]);
+        // What may move: the page, a frame (one of another website's among them), or a part under the pointer that scrolls by itself.
+        const under = (await this.at(target.x, target.y).catch(() => undefined))?.element;
+        const places = async (): Promise<{ page: string; frames: string; part: string }> => ({
+          page: await this.page.evaluate(() => `${window.scrollX},${window.scrollY}`),
+          frames: (await Promise.all(this.page.frames().map((frame) => (frame === this.page.mainFrame() ? "" : frame.evaluate(() => `${window.scrollX},${window.scrollY}`).catch(() => ""))))).join("|"),
+          part: under
+            ? await under
+                .evaluate((node) => {
+                  let at: Element | null = node;
+                  let all = "";
+                  for (let up = 0; at && up < 200; up++) {
+                    all += `${at.scrollLeft},${at.scrollTop};`;
+                    at = at.assignedSlot ?? at.parentElement ?? ((at.getRootNode() as ShadowRoot).host as Element | undefined) ?? null;
+                  }
+                  return all;
+                })
+                .catch(() => "")
+            : "",
+        });
+        const before = await places();
         // One scroll moves the page by a little less than one window at most, however far it was asked to go: what lies
         // between two scrolls has then been in the window, and a picture after each scroll leaves no part of the page unseen.
         const by = Math.min(amount * 120, Math.round((direction === "left" || direction === "right" ? VIEWPORT.width : VIEWPORT.height) * MOST_OF_WINDOW));
@@ -1090,14 +1293,17 @@ export class AgentBrowser {
         await this.page.mouse.wheel(direction === "left" ? -by : direction === "right" ? by : 0, direction === "up" ? -by : direction === "down" ? by : 0);
         await this.calm(1_500);
         await this.kept();
-        const after = await this.page.evaluate(() => [window.scrollX, window.scrollY]);
-        const moved = before[0] !== after[0] || before[1] !== after[1];
-        return {
-          parts: [text(`${moved ? `Scrolled ${direction}.` : `The page did not move: it is at its ${direction === "down" ? "end" : direction === "up" ? "top" : "edge"} there, or what is under the pointer scrolls by itself or holds the page still.`} ${await this.where()}`)],
-          error: false,
-          changed: true,
-          target: direction,
-        };
+        const after = await places();
+        // Said of what moved, and "did not move" only of what was measured and stayed where it was.
+        const said =
+          before.page !== after.page
+            ? `Scrolled ${direction}.`
+            : before.frames !== after.frames
+              ? `Scrolled ${direction} inside a frame under the pointer. The page itself did not move.`
+              : before.part !== after.part
+                ? `Scrolled ${direction} inside a part of the page under the pointer that scrolls by itself. The page itself did not move.`
+                : `Nothing moved: the page is at its ${direction === "down" ? "end" : direction === "up" ? "top" : "edge"} there, or what is under the pointer holds it still.`;
+        return { parts: [text(`${said} ${await this.where()}`)], error: false, changed: true, target: direction };
       }
       case "scroll_to": {
         const { target } = input as z.infer<typeof inputs.scroll_to>;
@@ -1140,7 +1346,18 @@ export class AgentBrowser {
           await this.maySend(element, false);
           await guard?.before("select", { element, option });
           this.session.acting = "select";
-          await field.selectOption({ label: option }, { timeout: 3_000 }).catch(() => field.selectOption(option, { timeout: 3_000 }));
+          await field
+            .selectOption({ label: option }, { timeout: 3_000 })
+            .catch(() => field.selectOption(option, { timeout: 3_000 }))
+            .catch(async (error: unknown) => {
+              // A choice is named to the model without the characters that are not seen (`plain`), and it asks for it
+              // by that name: where no choice is written exactly so, the one that reads so is the one meant.
+              const labels = await element.evaluate((node) => Array.from((node as HTMLSelectElement).options, (one) => one.label));
+              const asTold = (words: string) => plain(words).replace(/\s+/g, " ").trim();
+              const index = labels.findIndex((label) => asTold(label) === asTold(option));
+              if (index < 0) throw error;
+              await field.selectOption({ index }, { timeout: 3_000 });
+            });
           return this.acted("select", `Chose ${quoted(option, 80)} in ${target.ref}.`, await this.describe(element));
         }
         if (kind === "tick") {
@@ -1168,7 +1385,7 @@ export class AgentBrowser {
       case "get_page_text": {
         await guard?.before("observe", undefined);
         const words = await this.page.evaluate(() => document.body?.innerText ?? "");
-        const shown = covered(this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim()), await this.secrets());
+        const shown = this.held.scrub(covered(this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim()), await this.secrets()));
         const head = `${await this.where()} The text the page shows:`;
         return { parts: [text(shown.length > MOST_TEXT ? `${fromPage(head, shown.slice(0, MOST_TEXT))}\n[The text was cut at ${MOST_TEXT} characters of ${shown.length}.]` : shown === "" ? `${head}\n[The page shows no text.]` : fromPage(head, shown))], error: false };
       }
@@ -1195,7 +1412,9 @@ export class AgentBrowser {
       if (focus.editable) throw new Failed("A character typed into a field is text: use type for it, so that what the field would hold can be checked. key is for keys such as Enter, Escape, Tab, the arrows, and chords such as ctrl+a.", "form");
       throw new Failed("Not done: a character sent with key is typed text, and text is typed with type, into a field this run can see. No key was pressed. key is for keys such as Enter, Escape, Tab, the arrows, and chords such as ctrl+a.", "form");
     }
-    const element = focus.element ?? (await this.page.$("body")) ?? undefined;
+    // With nothing focused the key goes to the page as a whole: it is a key and no more, and no element is checked as
+    // the control it would press. (The page's body holds the words of every control on it.)
+    const element = focus.element;
     const enters = base === "Enter";
     if (enters || (base === "Space" && !focus.editable)) {
       if (focus.hidden) throw new Failed(HIDDEN_WORDS.replace("what is at that place", "what holds the focus").replace("Nothing was clicked", "No key was pressed"), "refused", DECLINED.hidden);
@@ -1204,7 +1423,8 @@ export class AgentBrowser {
         await this.maySend(focus.element, enters);
       }
       if (element) await guard?.before(enters ? "press" : "click", enters ? { element, key: "Enter" } : { element });
-    } else if (element) await guard?.before("press", { element, key: press.whole });
+      else await guard?.before("press", { key: press.whole });
+    } else await guard?.before("press", element ? { element, key: press.whole } : { key: press.whole });
     this.session.acting = "press";
     // The held keys go down, the one key is pressed, and they come up: never a chord for the browser to take apart its own way.
     for (const key of held) await this.page.keyboard.down(key);
@@ -1271,7 +1491,7 @@ export class AgentBrowser {
     return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}) };
   }
 
-  /** Whether an address is the page the test starts at: a place on it (a plain fragment) aside, a route in the fragment not. */
+  /** Whether an address is the page the test starts at, in any state (`samePage`): its query and a place on it (a plain fragment) aside, a route in the fragment not. */
   private isStart(address: string): boolean {
     try {
       const url = new URL(address);
@@ -1282,22 +1502,12 @@ export class AgentBrowser {
   }
 
   /**
-   * Whether the window is still on the page under test: at its address, or in the document that was loaded as that
-   * page with only the query changed since, without a load. A page that writes its state into its query as it is
-   * scrolled or filtered (through the history API) has gone nowhere. A load of another document is another page, and
-   * so is a change of the path or of a route in the fragment, however it was made.
+   * Whether the window is still on the page under test: at its path, with any query. A page that writes its state
+   * into its query as it is scrolled or filtered, or that loads itself again with another query, has gone nowhere. A
+   * change of the path or of a route in the fragment is another page, however it was made.
    */
   private stayed(): boolean {
-    const now = this.page.url();
-    if (this.isStart(now)) return true;
-    if (this.loadedAs === undefined || !this.isStart(this.loadedAs)) return false;
-    try {
-      const at = new URL(now);
-      const loaded = new URL(this.loadedAs);
-      return at.origin === loaded.origin && at.pathname === loaded.pathname && routeOf(at) === routeOf(loaded);
-    } catch {
-      return false;
-    }
+    return this.isStart(this.page.url());
   }
 
   /** Returns to the start page when the customer said to stay on it and the window is elsewhere. What it then says, or undefined. */
@@ -1710,7 +1920,7 @@ export class AgentBrowser {
     if (!words) return "";
     // A field that holds a secret by its purpose has no name given: a page may name it by what it holds.
     const facts = await named.evaluate(FIELD_FACTS, SECRET_FIELDS).catch(() => undefined);
-    if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.has(value))))) return `${words.role} (a field that holds a secret)`;
+    if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))) return `${words.role} (a field that holds a secret)`;
     return `${words.role} ${quoted(this.session.vault.scrub(words.name), 80)}`;
   }
 
@@ -1736,7 +1946,7 @@ export class AgentBrowser {
 
   private async tree(ref?: string): Promise<Line[]> {
     const snapshot = ref === undefined ? await this.page.ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 }) : await this.locator(ref).ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 });
-    const lines = linesOf(covered(this.session.vault.scrub(snapshot), await this.secrets()));
+    const lines = linesOf(this.held.scrub(covered(this.session.vault.scrub(snapshot), await this.secrets())));
     await this.coverSecrets(lines);
     return lines;
   }
@@ -1756,7 +1966,7 @@ export class AgentBrowser {
         (await this.page
           .locator(`aria-ref=${line.ref}`)
           .evaluate(FIELD_FACTS, SECRET_FIELDS, { timeout: 1_500 })
-          .then((facts) => facts !== null && (facts.secret || facts.values.some((value) => this.held.has(value))))
+          .then((facts) => facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))
           .catch(() => true));
       if (secret) {
         line.words = withoutValue(line.words);
@@ -1775,13 +1985,23 @@ export class AgentBrowser {
   /**
    * Every field of the page, as the browser itself holds the page: through frames, open components and closed ones,
    * which no script of the page's own world can look into. Each is asked what it is and what it holds in a world of
-   * script of the run's own (`FIELD_FACTS`). `area`: where a field that holds a secret is drawn in the window; for one
-   * in a frame, the whole of the frame, as every picture of the engine covers a frame that holds such a field.
-   * `uncoverable`: a secret field is drawn where its place in the window could not be read.
+   * script of the run's own (`FIELD_FACTS`), and what a field that holds a secret holds is kept (`Held`).
+   *
+   * `places`: also where each secret is drawn in the window, for a picture. `area`: where a field that holds a secret
+   * is drawn; for one in a frame, the whole of the frame, as every picture of the engine covers a frame that holds
+   * such a field. And every other place where the page draws a kept value as its own text: in a text of the page
+   * (also one that several elements make up, and a choice of a list), in the words of a button, in a placeholder, in
+   * the words that stand for a picture. Each comes back as a secret field with no value and its area.
+   * `uncoverable`: a secret is drawn where its place in the window could not be read. `unread`: the page has more
+   * fields than are read, so one that holds a secret may have been missed. No picture is given in either case.
+   *
+   * Not found: what a canvas draws, and text that a style sheet makes (`content`): neither is text of the page.
    */
-  private async fields(): Promise<{ secret: boolean; values: string[]; area?: Area }[] & { uncoverable?: boolean }> {
-    const found: { secret: boolean; values: string[]; area?: Area }[] & { uncoverable?: boolean } = [];
-    type Node = { nodeType: number; nodeName: string; backendNodeId: number; frameId?: string; attributes?: string[]; children?: Node[]; shadowRoots?: Node[]; contentDocument?: Node; templateContent?: Node };
+  private async fields(places = true): Promise<{ secret: boolean; values: string[]; area?: Area }[] & { uncoverable?: boolean; unread?: boolean }> {
+    const found: { secret: boolean; values: string[]; area?: Area }[] & { uncoverable?: boolean; unread?: boolean } = [];
+    type Node = { nodeType: number; nodeName: string; nodeValue?: string; backendNodeId: number; frameId?: string; attributes?: string[]; children?: Node[]; shadowRoots?: Node[]; shadowRootType?: string; contentDocument?: Node };
+    /** The frame a node's document is in, and the frame of the scope's own document it lies under, if any. */
+    type Where = { frameId: string; under?: number };
     const scopes: { control: CDPSession; frameId: string; whole?: () => Promise<Area | undefined> }[] = [{ control: await this.controlOf(), frameId: this.mainId || (await (await this.controlOf()).send("Page.getFrameTree")).frameTree.frame.id }];
     for (const frame of this.page.frames()) {
       if (frame === this.page.mainFrame()) continue;
@@ -1800,26 +2020,65 @@ export class AgentBrowser {
         },
       });
     }
+    const read: { facts: FieldFacts; scope: number; under?: number }[] = [];
+    const walked: {
+      control: CDPSession;
+      worldOf: (frameId: string) => Promise<number>;
+      frameArea: (under: number | undefined) => Promise<Area | undefined> | undefined;
+      apart: boolean;
+      texts: ({ node: Node; start: number } & Where)[];
+      joined: string;
+      attributed: ({ node: Node; words: string } & Where)[];
+    }[] = [];
     for (const scope of scopes) {
       const { control } = scope;
       const { root } = (await control.send("DOM.getDocument", { depth: -1, pierce: true })) as unknown as { root: Node };
-      // Each candidate with the frame its document is in, and the frame of the scope's own document it lies under, if any.
-      const candidates: { node: Node; frameId: string; under?: number }[] = [];
-      const walk: { node: Node; frameId: string; under?: number }[] = [{ node: root, frameId: scope.frameId }];
+      // `closed`: in a closed component. `own`: in what the browser itself builds inside an element (a field's inner
+      // parts), whose text is the element's value and not text of the page.
+      const candidates: ({ node: Node; closed: boolean } & Where)[] = [];
+      const texts: ({ node: Node; start: number } & Where)[] = [];
+      const attributed: ({ node: Node; words: string } & Where)[] = [];
+      const documents = new Map<string, number | undefined>();
+      const parts: string[] = [];
+      let length = 0;
+      const walk: ({ node: Node; closed: boolean; own: boolean } & Where)[] = [{ node: root, frameId: scope.frameId, closed: false, own: false }];
       while (walk.length > 0) {
-        const { node, frameId, under } = walk.pop()!;
+        const { node, frameId, under, closed, own } = walk.pop()!;
+        const at: Where = { frameId, ...(under !== undefined ? { under } : {}) };
+        if (node.nodeType === 9 && !documents.has(frameId)) documents.set(frameId, under);
+        if (node.nodeType === 3 && places && !own && node.nodeValue) {
+          texts.push({ node, start: length, ...at });
+          parts.push(node.nodeValue);
+          length += node.nodeValue.length;
+        }
         if (node.nodeType === 1) {
           const name = node.nodeName.toUpperCase();
           const attributes = node.attributes ?? [];
-          let field = name === "INPUT" || name === "TEXTAREA" || name === "SELECT";
-          for (let index = 0; index + 1 < attributes.length && !field; index += 2) {
-            if ((attributes[index] === "contenteditable" && attributes[index + 1] !== "false") || (attributes[index] === "role" && attributes[index + 1] === "textbox")) field = true;
+          let field = name === "TEXTAREA" || name === "SELECT";
+          let type = "";
+          let value = "";
+          for (let index = 0; index + 1 < attributes.length; index += 2) {
+            const key = attributes[index]!;
+            const words = attributes[index + 1]!;
+            if (key === "type") type = words.toLowerCase();
+            else if (key === "value") value = words;
+            else if ((key === "contenteditable" && words !== "false") || (key === "role" && words === "textbox")) field = true;
+            // Words an element may draw that are no text of the page: a placeholder, what stands for a picture, the name of a choice.
+            else if (places && !own && words.length >= 3 && (key === "placeholder" || key === "alt" || (key === "label" && (name === "OPTION" || name === "OPTGROUP")))) attributed.push({ node, words, ...at });
           }
-          if (field) candidates.push({ node, frameId, ...(under !== undefined ? { under } : {}) });
+          if (name === "INPUT") {
+            // Asked only where it may be a field: an input that is none by its kind is never one (`FIELD_FACTS`).
+            field = !NO_FIELD.has(type);
+            if (places && !own && DRAWS_ITS_VALUE.has(type) && value.length >= 3) attributed.push({ node, words: value, ...at });
+          }
+          if (field) candidates.push({ node, closed, ...at });
         }
-        if (candidates.length > MOST_FIELDS_READ) throw new Error("too many fields to read");
-        for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) walk.push({ node: child, frameId, ...(under !== undefined ? { under } : {}) });
-        if (node.contentDocument) walk.push({ node: node.contentDocument, frameId: node.frameId ?? node.contentDocument.frameId ?? frameId, under: under ?? node.backendNodeId });
+        // Pushed last first, so that the texts are met in the order the page has them.
+        if (node.contentDocument) walk.push({ node: node.contentDocument, frameId: node.frameId ?? node.contentDocument.frameId ?? frameId, under: under ?? node.backendNodeId, closed: false, own: false });
+        const roots = node.shadowRoots ?? [];
+        for (let index = roots.length - 1; index >= 0; index--) walk.push({ node: roots[index]!, ...at, closed: closed || roots[index]!.shadowRootType === "closed", own: own || roots[index]!.shadowRootType === "user-agent" });
+        const children = node.children ?? [];
+        for (let index = children.length - 1; index >= 0; index--) walk.push({ node: children[index]!, ...at, closed, own });
       }
       const worlds = new Map<string, Promise<number>>();
       const worldOf = (frameId: string): Promise<number> => {
@@ -1845,28 +2104,106 @@ export class AgentBrowser {
         }
         return area;
       };
-      await Promise.all(
-        candidates.map(async ({ node, frameId, under }) => {
-          let facts: FieldFacts | null;
+      const index = walked.length;
+      walked.push({ control, worldOf, frameArea, apart: scope.whole !== undefined, texts, joined: parts.join(""), attributed });
+      const ask = async ({ node, frameId, under }: { node: Node } & Where): Promise<void> => {
+        try {
+          const resolved = await control.send("DOM.resolveNode", { backendNodeId: node.backendNodeId, executionContextId: await worldOf(frameId) });
+          if (!resolved.object.objectId) return;
+          const facts = (await control.send("Runtime.callFunctionOn", { objectId: resolved.object.objectId, functionDeclaration: FIELD_FACTS_SOURCE, arguments: [{ objectId: resolved.object.objectId }, { value: SECRET_FIELDS }], returnByValue: true })).result.value as FieldFacts | null;
+          if (facts) read.push({ facts, scope: index, ...(under !== undefined ? { under } : {}) });
+        } catch {
+          // An element that went away while it was asked is in no picture taken from here on.
+        }
+      };
+      if (candidates.length <= MOST_FIELDS_READ) await Promise.all(candidates.map(ask));
+      else {
+        // A page with very many fields: those of each document are asked together, which reaches all but the ones in
+        // closed components; those are asked one by one, as far as that goes.
+        const apart = candidates.filter((candidate) => candidate.closed);
+        if (apart.length > MOST_FIELDS_READ) found.unread = true;
+        await Promise.all(apart.slice(0, MOST_FIELDS_READ).map(ask));
+        for (const frameId of new Set(candidates.filter((candidate) => !candidate.closed).map((candidate) => candidate.frameId))) {
           try {
-            const resolved = await control.send("DOM.resolveNode", { backendNodeId: node.backendNodeId, executionContextId: await worldOf(frameId) });
-            if (!resolved.object.objectId) return;
-            facts = (await control.send("Runtime.callFunctionOn", { objectId: resolved.object.objectId, functionDeclaration: FIELD_FACTS_SOURCE, arguments: [{ objectId: resolved.object.objectId }, { value: SECRET_FIELDS }], returnByValue: true })).result.value as FieldFacts | null;
+            const answer = await control.send("Runtime.evaluate", { expression: `(${ALL_FIELD_FACTS})(${JSON.stringify(SECRET_FIELDS)}, ${MOST_FIELDS_AT_ONCE}, ${MOST_VALUES_AT_ONCE})`, contextId: await worldOf(frameId), returnByValue: true });
+            const all = answer.exceptionDetails ? undefined : (answer.result.value as { fields: FieldFacts[]; unread: boolean } | undefined);
+            if (!all || all.unread) found.unread = true;
+            const under = documents.get(frameId);
+            for (const facts of all?.fields ?? []) read.push({ facts, scope: index, ...(under !== undefined ? { under } : {}) });
           } catch {
-            // An element that went away while it was asked is in no picture taken from here on.
-            return;
+            found.unread = true;
           }
-          if (!facts) return;
-          const secret = facts.secret || facts.values.some((value) => this.held.has(value));
-          const drawn = facts.box[2] > 0 && facts.box[3] > 0;
-          const within = frameArea(under);
-          if (!secret || !drawn) return void found.push({ secret, values: facts.values });
-          // In the page's own document a field is where it says it is; in a frame, somewhere in the frame's box.
-          const area = within === undefined ? (facts.box as Area) : await within;
-          if (area === undefined && scope.whole === undefined) found.uncoverable = true;
-          found.push({ secret, values: facts.values, ...(area ? { area } : {}) });
+        }
+      }
+    }
+    // Kept before anything is compared with what is kept: a value read in this reading is found in this reading.
+    this.held.add(read.filter(({ facts }) => facts.secret).flatMap(({ facts }) => facts.values));
+    await Promise.all(
+      read.map(async ({ facts, scope, under }) => {
+        const secret = facts.secret || facts.values.some((value) => this.held.found(value));
+        const drawn = facts.box[2] > 0 && facts.box[3] > 0;
+        if (!places || !secret || !drawn) return void found.push({ secret, values: facts.values });
+        // In the page's own document a field is where it says it is; in a frame, somewhere in the frame's box.
+        const within = walked[scope]!.frameArea(under);
+        const area = within === undefined ? (facts.box as Area) : await within;
+        if (area === undefined && !walked[scope]!.apart) found.uncoverable = true;
+        found.push({ secret, values: facts.values, ...(area ? { area } : {}) });
+      }),
+    );
+    if (!places || this.held.all().length === 0) return found;
+    // Where the page draws a kept value as text of its own, outside every field.
+    for (const { control, worldOf, frameArea, apart, texts, joined, attributed } of walked) {
+      const cover = async (under: number | undefined, drawn: Area[]): Promise<void> => {
+        if (drawn.length === 0) return;
+        const within = frameArea(under);
+        // A little more than the letters' own boxes, which a letter may reach out of.
+        if (within === undefined) return void found.push(...drawn.map(([left, top, width, height]) => ({ secret: true, values: [], area: [left - 3, top - 3, width + 6, height + 6] as Area })));
+        const area = await within;
+        if (area === undefined && !apart) found.uncoverable = true;
+        if (area) found.push({ secret: true, values: [], area });
+      };
+      const starts = new Set(texts.map((text) => text.start));
+      const pieces: { text: (typeof texts)[number]; from: number; to: number }[] = [];
+      let first = 0;
+      for (const [start, end] of this.held.spans(joined, (index) => starts.has(index))) {
+        while (first + 1 < texts.length && texts[first + 1]!.start <= start) first += 1;
+        for (let index = first; index < texts.length && texts[index]!.start < end; index++) {
+          const text = texts[index]!;
+          const from = Math.max(start, text.start) - text.start;
+          const to = Math.min(end, text.start + text.node.nodeValue!.length) - text.start;
+          if (to > from) pieces.push({ text, from, to });
+        }
+      }
+      const named = attributed.filter((one) => this.held.found(one.words));
+      if (pieces.length + named.length > MOST_PLACES) {
+        found.uncoverable = true;
+        continue;
+      }
+      await Promise.all([
+        ...pieces.map(async ({ text, from, to }) => {
+          try {
+            const resolved = await control.send("DOM.resolveNode", { backendNodeId: text.node.backendNodeId, executionContextId: await worldOf(text.frameId) });
+            if (!resolved.object.objectId) throw new Error("no text to ask");
+            const answer = await control.send("Runtime.callFunctionOn", { objectId: resolved.object.objectId, functionDeclaration: TEXT_PLACES, arguments: [{ value: from }, { value: to }], returnByValue: true });
+            if (answer.exceptionDetails || !Array.isArray(answer.result.value)) throw new Error("no answer");
+            await cover(text.under, answer.result.value as Area[]);
+          } catch {
+            // The page's text holds a kept value, and where it is drawn could not be read.
+            found.uncoverable = true;
+          }
         }),
-      );
+        ...named.map(async ({ node, under }) => {
+          try {
+            const { model } = await control.send("DOM.getBoxModel", { backendNodeId: node.backendNodeId });
+            const xs = [model.border[0]!, model.border[2]!, model.border[4]!, model.border[6]!];
+            const ys = [model.border[1]!, model.border[3]!, model.border[5]!, model.border[7]!];
+            await cover(under, [[Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)]]);
+          } catch (error) {
+            // An element that is not drawn has no box, and shows nothing. Any other failure leaves its place unknown.
+            if (!/box model/i.test(String(error))) found.uncoverable = true;
+          }
+        }),
+      ]);
     }
     return found;
   }
@@ -1879,10 +2216,7 @@ export class AgentBrowser {
   async refresh(strict = false): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
-        const fields = await this.fields();
-        const secret = fields.filter((field) => field.secret);
-        this.secretKnown = secret.length > 0;
-        this.held.add(secret.flatMap((field) => field.values));
+        this.secretKnown = (await this.fields(false)).some((field) => field.secret);
         return;
       } catch (error) {
         // A page between two documents cannot be read: asked once more, a moment later.
@@ -1896,18 +2230,22 @@ export class AgentBrowser {
   }
 
   /**
-   * Where the fields that hold a secret are drawn in the window, for every picture of this session (`moreSecretAreas`):
-   * by purpose and by value, through closed components and frames. A secret field drawn where its place cannot be
-   * read fails this, and then no picture is given or kept.
+   * Where a secret is drawn in the window, for every picture of this session (`moreSecretAreas`): the fields that hold
+   * one, by purpose and by value, through closed components and frames, and every place where the page repeats a kept
+   * value as text of its own. A secret drawn where its place cannot be read fails this, and so does a page with more
+   * fields than are read: then no picture is given or kept.
    */
   private async secretAreas(): Promise<Area[]> {
     const fields = await this.fields();
     const secret = fields.filter((field) => field.secret);
     this.secretKnown = secret.length > 0;
-    this.held.add(secret.flatMap((field) => field.values));
+    if (fields.unread) {
+      this.withheld = NOT_READ;
+      throw new Error("the page has more fields than are read for what they hold");
+    }
     if (fields.uncoverable) {
-      this.uncovered = true;
-      throw new Error("a field that holds a secret is drawn where it could not be covered");
+      this.withheld = NOT_COVERED;
+      throw new Error("a secret is drawn where it could not be covered");
     }
     return secret.flatMap((field) => (field.area ? [field.area] : []));
   }
@@ -1933,7 +2271,7 @@ export class AgentBrowser {
       lines = await this.tree(ref);
     } catch (error) {
       if (error instanceof Failed) throw error;
-      throw new Failed(ref === undefined ? "The page could not be read just now. Try again." : this.stale(ref), ref === undefined ? "browser" : "not-found");
+      throw new Failed(ref === undefined ? NOT_READ_NOW : this.stale(ref), ref === undefined ? "browser" : "not-found");
     }
     const kept: string[] = [];
     if (filter === "interactive") {
@@ -1976,7 +2314,7 @@ export class AgentBrowser {
 
   private async find(query: string): Promise<string> {
     const lines = await this.tree().catch(() => {
-      throw new Failed("The page could not be read just now. Try again.");
+      throw new Failed(NOT_READ_NOW);
     });
     const wanted = query.toLowerCase().split(/[^\p{L}\p{N}×]+/u).filter((word) => word.length > 1 && !["the", "an", "of", "for", "to", "in", "on", "with", "and", "that", "this"].includes(word));
     if (wanted.length === 0) throw new Failed("Say what to look for in a few words.", "form");
@@ -1984,11 +2322,14 @@ export class AgentBrowser {
     for (const line of lines) {
       if (line.ref === undefined || line.box === undefined) continue;
       const words = line.words.toLowerCase();
+      // A name is told to the model without the characters that are not seen (`plain`), and it asks by the name it
+      // was told: a word is looked for in the name as the page holds it and as it was told.
+      const told = plain(words);
       const role = ROLE_WORDS[line.role] ?? [line.role];
       let score = 0;
       for (const word of wanted) {
         if (role.includes(word)) score += 1;
-        else if (words.includes(word)) score += 2;
+        else if (words.includes(word) || told.includes(word)) score += 2;
       }
       if (score > 0) scored.push({ score: score + (inWindow(line.box) ? 0.5 : 0), line });
     }

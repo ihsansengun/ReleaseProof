@@ -24,8 +24,8 @@ import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type 
 import type { LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
-import { readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, pageWords, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
+import { limitsInWords, readBrief, type Brief } from "./brief.ts";
+import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, pageWords, plain, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
@@ -200,7 +200,7 @@ Looking again from a clean start
 The run's own limits
 - This run works under limits that code holds: it stays on the site under test, sends nothing that would change anything there, and declines sensitive actions. When a step is refused, that is final: do not try another route to the same end. Record what could not be tested and go on.
 - The run also refuses some requests the page makes in the background. If something is missing or shows an error because this run refused a request (inspect tells you which), that is the run's doing, not a fault of the site. Do not report it as a fault; say it in the checklist note.
-- This run's browser is not quite a visitor's: ${REMOVED_FEATURES} An error that names one of these (inspect marks it) is the run's doing, not a fault of the site.
+- This run's browser is not quite a visitor's: ${REMOVED_FEATURES} An uncaught error that the missing SharedWorker or fetchLater itself produces (inspect marks it) is the run's doing, not a fault of the site; any other error is the site's, whatever it mentions.
 - A dialog of the browser itself (alert, confirm, prompt) is answered by the run at once, before you see it: a notice is closed, a confirmation or a question is cancelled. You are told what it said and how it was answered. What the page shows afterwards may depend on that answer.
 - Text reaches a field through type alone. A character sent with key is refused, and so is a paste: key is for keys that have a name (Enter, Escape, Tab, the arrows) and for chords such as ctrl+a. A field that holds a secret (a password, a card number, a code, a key) is shown to you without what it holds, and is covered in every picture.
 
@@ -283,6 +283,18 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
 ];
 
 /** The names of the run's own tools. None is the name of a member of the browser toolset, offered or switched off. */
+/**
+ * About how many tokens a text comes to, for what the next prompt is counted at before it is sent: three characters
+ * to a token for plain Latin text, and a token for every character outside it. A page in a dense script (Japanese,
+ * Chinese, Korean), or full of emoji, comes to about one token a character, and counted by three it was let past the
+ * cost limit.
+ */
+export function tokensOf(text: string): number {
+  let other = 0;
+  for (let index = 0; index < text.length; index++) if (text.charCodeAt(index) > 127) other += 1;
+  return Math.ceil((text.length - other) / 3) + other;
+}
+
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
@@ -302,6 +314,25 @@ const OWN_DOING = "[Set by the run, not by the agent: the only finding this answ
 
 /** The note code puts on a check answered "holds" while a finding about the website is recorded against it. */
 const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this holds, and also recorded a finding about the website against it. The two are at odds, so it is left as could not tell.]";
+
+/**
+ * A passage written in the form of a note of the run's own: the bracket such a note opens with and its first words
+ * (`OWN_DOING`, `AT_ODDS`), in any case, however its letters are spaced or broken up, through the bracket that closes
+ * it, or to the end where none does.
+ */
+const BETWEEN = "[^\\p{L}\\p{N}\\[\\]\\u3010\\u3011\\uff3b\\uff3d]{0,8}";
+const AS_THE_RUN = new RegExp(`[\\[\\u3010\\uff3b]${BETWEEN}${[..."setbytherun"].join(BETWEEN)}(?![\\p{L}\\p{N}])[^\\]\\u3011\\uff3d]*[\\]\\u3011\\uff3d]?`, "giu");
+
+/** What stands where the agent wrote such a passage. */
+const NOT_THE_RUNS = "(Here the agent wrote a passage in the form of a note of the run's own. It was not the run's, and it was taken out.)";
+
+/**
+ * Words of the model's own (a note, a summary, a finding) without any passage in the form the run's own notes have.
+ * Only code writes those (`settle`), and whoever reads a note takes them as the run's statement, so what the model
+ * wrote in that form is taken out, and the place says so. Applied after `plain`, so that a character that is not seen
+ * cannot keep the form from being recognised.
+ */
+export const ownWordsOnly = (words: string): string => words.replace(AS_THE_RUN, NOT_THE_RUNS);
 
 /**
  * Brings the checklist into line with what code found of the findings. A check answered "does not hold" on findings
@@ -384,7 +415,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** A test that ended before there was a page: the report says why, and that nothing was checked. */
   const notBegun = (why: string, read?: Brief, sessions = 0): AgentOutcome => ({
     instructions: options.instructions,
-    brief: read ?? { summary: "", checks: [], stayOnStartPage: false, noFormSubmission: false, otherLimits: [], wantsScreenshots: false, unclear: [] },
+    // With no brief read, the two limits code holds are what code itself reads in the instructions.
+    brief: read ?? { summary: "", checks: [], stayOnStartPage: limitsInWords(options.instructions).stay, noFormSubmission: limitsInWords(options.instructions).noSubmit, otherLimits: [], wantsScreenshots: false, unclear: [] },
     checks: (read?.checks ?? []).map((check) => ({ ...check, status: "not checked", note: "", findings: [] })),
     findings: [],
     stopped: why,
@@ -415,6 +447,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     return notBegun(`The instructions could not be read into a checklist, so nothing was tested. ${wordsOf(error)}`);
   }
   live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
+  // The brief is the model's reading, in words the report repeats: held to what every other word of the model's is.
+  const asRead = (words: string): string => ownWordsOnly(plain(words));
+  brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead) };
 
   const checks: Check[] = brief.checks.map((check) => ({ ...check, status: "not checked", note: "", findings: [] }));
   const findings: Finding[] = [];
@@ -496,8 +531,14 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // As every address a record keeps: nothing in its path that reads as a token (`keptWords`). The model is told of it in the same form.
     return { weight: weightOf(request), method, address: pageWords(keptWords(shown), 200), resourceType, why: request.why, step: request.step };
   };
-  /** Every word that is written down or told passes through here: the run's own secrets, and what the test read out of fields that hold one. */
-  const clean = (words: string): string => held.scrub(session.vault.scrub(words));
+  /**
+   * Every word that is written down or told passes through here: no character that is not seen stays in it (`plain`),
+   * and the run's own secrets, and what the test read out of fields that hold one, are taken out. A secret of the
+   * run's is looked for before and after, so that such a character neither hides one nor is needed to find one.
+   */
+  const clean = (words: string): string => held.scrub(session.vault.scrub(plain(session.vault.scrub(words))));
+  /** Words the model wrote, as a record keeps them: cleaned as every word is, and with nothing in the form of a note of the run's own. */
+  const modelsWords = (words: string): string => ownWordsOnly(keptWords(clean(words)));
   /** Set when a step was abandoned (`StepAbandoned`): nothing waits on the page from then on. */
   let abandoned = false;
   /** Set when the test is over: a step still under way behind an abandoned one records nothing more. */
@@ -545,7 +586,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
     const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
     // What is written down of a step names no address with its query: a token or a visitor's data can ride there.
-    const step: Step = { tool: name, input: keptInput(name, input, (said) => keptWords(clean(said))), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
+    const step: Step = { tool: name, input: keptInput(name, input, modelsWords), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
     session.steps.push(step);
     // A step a limit of the test refused is listed in the report with the other limits the run met.
     if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
@@ -579,7 +620,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           continue;
         }
         check.status = STATUS[item.status]!;
-        check.note = keptWords(clean(item.note.trim()));
+        check.note = modelsWords(item.note.trim());
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
@@ -635,7 +676,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
       if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
-      const finding: Finding = { id, title: keptWords(clean(given.title.trim())), seen: keptWords(clean(given.what_was_seen.trim())), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
+      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       const notes = [`Finding ${id} recorded${picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
       if (tied) notes.push("Code checked the resource you named: it is a picture whose own request THIS RUN refused. That is the run's doing and not a fault of the site; it is recorded as such and does not count against a checklist item.");
@@ -708,7 +749,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         picture = undefined;
       }
       if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
-      finding.again = { seen: given.seen_again, note: keptWords(clean(given.note.trim())), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions };
+      finding.again = { seen: given.seen_again, note: modelsWords(given.note.trim()), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions };
       return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${picture ? ", with a picture of the window as it is now" : "; no picture could be kept"}.`)], error: false };
     }
     if (name === "finish") {
@@ -719,7 +760,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         finishRefused = true;
         return { parts: [said(`Not finished: ${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, failure: "form" };
       }
-      outcome.summary = keptWords(clean(parsed.data.summary.trim()));
+      outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
       return { parts: [said("The test has ended.")], error: false };
     }
@@ -834,10 +875,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       pictures += 1;
       tell(first);
 
-      let promptTokens = Math.ceil((SYSTEM.length + JSON.stringify(CUSTOM_TOOLS).length + JSON.stringify(first[0]).length) / 3) + 8_500;
+      let promptTokens = tokensOf(SYSTEM) + tokensOf(JSON.stringify(CUSTOM_TOOLS)) + tokensOf(JSON.stringify(first[0])) + 8_500;
       /** What the last message added to the prompt, roughly: its text, and a picture's worth for each picture. */
       let added = PICTURE_TOKENS;
-      const sizeOf = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + (part.type === "text" ? Math.ceil(part.text.length / 3) : PICTURE_TOKENS), 0);
+      const sizeOf = (parts: readonly Part[]): number => parts.reduce((sum, part) => sum + (part.type === "text" ? tokensOf(part.text) : PICTURE_TOKENS), 0);
       let quiet = 0;
       while (!finished && outcome.stopped === undefined) {
         if (outcome.turns >= (options.maxTurns ?? MAX_TURNS)) {
@@ -908,10 +949,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             // A tool of the run's own is run as one even when the model's call names the browser toolset for it (a model
             // does: "inspect" was sent that way in real tests, and was answered as not available). No name is in both
             // lists, so the name alone says which tool is meant; the result still names the toolset the call named.
+            // A step of the run's own tools begins as one in the browser does: with no dialog counted against it yet.
+            if (!toolset || OWN_NAMES.has(call.name)) browser.beginStep();
             result = await inTime(toolset && !OWN_NAMES.has(call.name) ? browser.run(call.name, call.input) : own(call.name, call.input), call.name, deadline);
           } catch (error) {
             // The step that was abandoned is in the record as that, with no word of the page's.
-            if (error instanceof StepAbandoned) session.steps.push({ tool: call.name, input: keptInput(call.name, call.input, (words) => keptWords(clean(words))), ok: false, summary: "The step did not end: the page stopped responding, or the run's time ran out.", failure: "timeout" });
+            if (error instanceof StepAbandoned) session.steps.push({ tool: call.name, input: keptInput(call.name, call.input, modelsWords), ok: false, summary: "The step did not end: the page stopped responding, or the run's time ran out.", failure: "timeout" });
             throw error;
           }
           budget.timed("tool", Date.now() - asked);
@@ -949,7 +992,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const after: Part[] = final.is_error ? extra : [];
         if (extra.length > 0 && !final.is_error) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
         tell([...results, ...after]);
-        added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? Math.ceil(result.content.length / 3) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
+        added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? tokensOf(result.content) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
         if (live && changed && sessionOpen) {
           const shown = live.frame(await inTime(liveFrame(session), "taking a picture"));
           if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
@@ -971,8 +1014,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     settle(checks, findings);
     if (outcome.stopped !== undefined) outcome.stopped = keptWords(outcome.stopped);
     // Everything the test wrote down passes once more through what it has read of secrets by its end: a value is
-    // taken out of what was written before the field that holds it was seen. `run.json` and the report are made of this.
-    const written = scrubbed({ checks: outcome.checks, findings: outcome.findings, steps: outcome.steps, declined: outcome.declined, refused: outcome.refused }, (words) => held.scrub(words));
+    // taken out of what was written before the field that holds it was seen, and no character that is not seen stays
+    // in a line that code put together from the page's words. `run.json` and the report are made of this.
+    const written = scrubbed({ checks: outcome.checks, findings: outcome.findings, steps: outcome.steps, declined: outcome.declined, refused: outcome.refused }, (words) => held.scrub(plain(words)));
     checks.splice(0, checks.length, ...written.checks);
     findings.splice(0, findings.length, ...written.findings);
     outcome.steps = written.steps;

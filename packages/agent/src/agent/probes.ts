@@ -22,12 +22,30 @@ export const refusedByRun = (session: Session, method: string, address: string):
 
 /**
  * What this run's browser lacks that a visitor's has, in words for the model and for the report. The isolation script
- * of every session of the engine takes these away, so that a page cannot send what the run would not see.
+ * of every session of the engine (`UNSEEN_SENDS_REMOVED`) takes these away, so that a page cannot send what the run
+ * would not see. All of what that script changes is named here.
  */
-export const REMOVED_FEATURES = "it has no SharedWorker and no fetchLater, and navigator.sendBeacon sends nothing. A page that depends on one of them may show an error a visitor would not see.";
+export const REMOVED_FEATURES =
+  "it has no SharedWorker and no fetchLater, navigator.sendBeacon sends nothing (it answers false), a fetch marked keepalive is sent as an ordinary one, and the page's script is never told that the page is being left or hidden (its pagehide, unload and freeze listeners, and visibilitychange to hidden, do not run), so what a page does at that moment, such as saving a draft, does not happen. A page that depends on one of these may behave as it would not for a visitor.";
 
-/** An error of the page's script that names a feature this run's browser takes away: the run's doing, not the website's. */
-const NAMES_REMOVED = /\b(?:SharedWorker|fetchLater|sendBeacon)\b/;
+/**
+ * The error the browser itself raises when a script uses a global this run's browser takes away: "SharedWorker is not
+ * defined", "fetchLater is not defined", "window.fetchLater is not a function", "self.SharedWorker is not a
+ * constructor" (seen with Chromium 153). The whole message, and nothing around it: a line that only mentions one of
+ * the names is the page's own. `navigator.sendBeacon` is still there and throws nothing, so no error is ever tied to
+ * it.
+ */
+const NOT_DEFINED = /^(?:SharedWorker|fetchLater) is not defined$/;
+const NOT_CALLABLE = /^(?:[A-Za-z_$][\w$]*\.)*(?:SharedWorker|fetchLater) is not a (?:function|constructor)$/;
+
+/**
+ * Whether an uncaught error is the one a feature this run's browser takes away produces by being missing. Only an
+ * error the browser raised, by its kind (a ReferenceError for a name that is not there, a TypeError for a call of
+ * one that is undefined) and with exactly its own message: never a line the page writes to the console, never an
+ * `Error` the page's script made itself, and never an error that names the feature among other words.
+ */
+export const causedByMissingFeature = (error: { name?: string; message: string }): boolean =>
+  (error.name === "ReferenceError" && NOT_DEFINED.test(error.message.trim())) || (error.name === "TypeError" && NOT_CALLABLE.test(error.message.trim()));
 
 /** An address as two of the same are compared: whole, query included, without its fragment. */
 const whole = (address: string): string => address.split("#")[0]!;
@@ -53,9 +71,9 @@ export type Watch = {
   failed: FailedRequest[];
   /** Every failed request by its key (`refusalKey`), listed or not: for telling whether the site failed an address itself. Never shown. */
   failedKeys: Set<string>;
-  /** `removed`: the line names a feature this run's browser takes away (`REMOVED_FEATURES`). */
+  /** `removed`: an uncaught error that a feature this run's browser takes away produces by being missing (`causedByMissingFeature`). */
   console: { words: string; count: number; removed?: true }[];
-  /** How many different console errors name a feature this run's browser takes away. */
+  /** How many different uncaught errors of that kind there were. */
   removedFeatureErrors: number;
   /** Addresses of pictures that failed, whole, for matching against what the page draws. Never shown. */
   brokenPictures: Set<string>;
@@ -104,14 +122,19 @@ export function watch(session: Session): Watch {
     }
     note({ address: shown(request.url()), method: request.method(), whole: request.url(), kind: request.resourceType() });
   };
-  const said = (words: string): void => {
+  const said = (words: string, removed = false): void => {
     const line = session.vault.scrub(words.replace(/\s+/g, " ").trim()).replace(/https?:\/\/[^\s)'"]+/g, (address) => shown(address)).slice(0, 300);
     if (line === "") return;
     const same = kept.console.find((other) => other.words === line);
-    if (same) same.count += 1;
-    else {
+    if (same) {
+      same.count += 1;
+      // The page wrote the same words to the console first: the uncaught error is still the run's.
+      if (removed && !same.removed) {
+        same.removed = true;
+        kept.removedFeatureErrors += 1;
+      }
+    } else {
       // Counted whether or not the line is listed: an error the run itself caused is an intervention of the run's.
-      const removed = NAMES_REMOVED.test(line);
       if (removed) kept.removedFeatureErrors += 1;
       if (kept.console.length < MOST_KEPT) kept.console.push({ words: line, count: 1, ...(removed ? { removed: true as const } : {}) });
     }
@@ -119,7 +142,8 @@ export function watch(session: Session): Watch {
   const onConsole = (message: ConsoleMessage): void => {
     if (message.type() === "error") said(message.text());
   };
-  const onError = (error: Error): void => said(`Uncaught: ${error.message}`);
+  // A console line is the page's own words, whatever it names: only an uncaught error can be the run's doing.
+  const onError = (error: Error): void => said(`Uncaught: ${error.message}`, causedByMissingFeature(error));
   session.context.on("response", onResponse);
   session.context.on("requestfailed", onFailed);
   session.page.on("console", onConsole);
@@ -461,7 +485,7 @@ export async function inspect(session: Session, watched: Watch): Promise<string>
 
   out.push("", "Errors in the browser's console:");
   if (watched.console.length === 0) out.push("- none.");
-  for (const line of watched.console.slice(0, 12)) out.push(`- ${scrub(line.words)}${line.count > 1 ? ` (${line.count} times)` : ""}${line.removed ? " CAUSED BY THIS RUN, not a fault of the site: this run's browser takes away what the line names, and a visitor's has it. Do not report it, or what follows from it on the page, as a fault." : ""}`);
+  for (const line of watched.console.slice(0, 12)) out.push(`- ${scrub(line.words)}${line.count > 1 ? ` (${line.count} times)` : ""}${line.removed ? " CAUSED BY THIS RUN, not a fault of the site: it is the error a browser raises for a feature it does not have, this run's browser takes that feature away, and a visitor's has it. Do not report it, or what follows from it on the page, as a fault." : ""}`);
   out.push(`(This run's browser is not quite a visitor's: ${REMOVED_FEATURES})`);
 
   const report = out.join("\n");
