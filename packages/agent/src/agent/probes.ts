@@ -111,6 +111,9 @@ const measure = (broken: string[]): Measured => {
   const squash = (words: string | null | undefined, most = 90) => (words ?? "").replace(/\s+/g, " ").trim().slice(0, most);
   const placeOf = (box: DOMRect): Place => ({ top: Math.round(box.top + window.scrollY), left: Math.round(box.left + window.scrollX), width: Math.round(box.width), height: Math.round(box.height) });
   const shownAt = (element: Element): boolean => {
+    // What the browser itself does not draw: the answer inside a closed <details>, anything a page keeps folded away
+    // with content-visibility. Its box is still on record, and would read as text printed over what follows it.
+    if (typeof element.checkVisibility === "function" && !element.checkVisibility()) return false;
     for (let node: Element | null = element; node; node = node.parentElement) {
       const style = getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return false;

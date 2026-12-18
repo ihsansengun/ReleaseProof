@@ -199,6 +199,24 @@ const long: Site = {
   truth: { overlays: [], defects: [], artefacts: [], otherPages: ["/about"], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
 };
 
+/** A page of questions folded shut, as a page of common questions is, with one pair of lines that really are printed on each other. */
+const folded: Site = {
+  id: "folded",
+  name: "Folded",
+  respond(at) {
+    if (at === "/") {
+      return titled("Folded", `<div style="padding:40px;font:16px/1.5 sans-serif">
+        <details><summary>Which plans are there?</summary><p>There are three plans, and each one can be paid for by the month or by the year.</p></details>
+        <details><summary>Can a plan be changed?</summary><p>Yes, at any time from the billing page, and the change takes effect at once.</p></details>
+        <details open><summary>Where is the data kept?</summary><p>In the region the account was opened in.</p></details>
+        <div style="position:relative;height:60px;margin-top:40px"><span style="position:absolute;left:0;top:0">First line of the pair</span><span style="position:absolute;left:4px;top:3px">Second line printed over it</span></div>
+      </div>`);
+    }
+    return null;
+  },
+  truth: { overlays: [], defects: [], artefacts: [], otherPages: [], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
+};
+
 const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   summary: "Smoke test of the homepage",
   checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "Report any broken images.", kind: "report" }],
@@ -550,6 +568,19 @@ describe("the agent core", () => {
     assert.match(said[2]!, /button "Hidden"/);
     assert.deepEqual(measured().otherPages, [], "the link higher up the page was not followed");
     assert.equal(outcome.steps.filter((step) => step.tool === "left_click" && step.ok).length, 2);
+  });
+
+  test("what a page keeps folded shut is not measured as text printed over text; what is really printed over other text still is", async () => {
+    let inspected = "";
+    await run(briefOf(), [
+      () => [use("inspect")],
+      (turn) => { inspected = wordsOf(turn); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
+    ], { site: folded });
+    const over = inspected.slice(inspected.indexOf("Text drawn over other text:"), inspected.indexOf("Text that runs out of its box:"));
+    assert.match(over, /First line of the pair/);
+    assert.match(over, /Second line printed over it/);
+    assert.doesNotMatch(over, /three plans|billing page|Which plans|Can a plan/, over);
+    assert.equal(over.split("\n").filter((line) => line.startsWith("- ")).length, 1, over);
   });
 
   test("a click at a place is checked on what is really there: two frames deep, and inside a closed component", async () => {
