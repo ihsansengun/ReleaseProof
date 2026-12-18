@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       config:
-        description: 'Configurations, separated by spaces: "pipeline", "pipeline:execute=claude-sonnet-5-5"'
+        description: 'Configurations, separated by spaces: "pipeline", "agent", "agent:model=claude-haiku-5-5"'
         required: true
         default: pipeline
       sites:

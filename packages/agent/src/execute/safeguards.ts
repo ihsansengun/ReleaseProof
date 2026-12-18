@@ -1169,10 +1169,41 @@ export type RefusedRequest = {
   why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "a limit on writes was reached";
 };
 
+/** How far a refused request may have changed what the page showed. */
+export type RefusalWeight = "harmless" | "unlikely" | "may";
+
+/**
+ * Harmless: a kind of request whose answer a page cannot read (a beacon, a ping, a report). Unlikely: a write sent to
+ * another site, as analytics and tag managers send. May: anything else, a request to the site under test or a
+ * resource the page loads.
+ */
+export const weightOf = (request: Pick<RefusedRequest, "unread" | "ownSite" | "method">): RefusalWeight => (request.unread ? "harmless" : !request.ownSite && request.method !== "GET" && request.method !== "HEAD" ? "unlikely" : "may");
+
+/**
+ * A request by how it was sent and what it asked for (its method, origin and decoded path): for telling whether a
+ * request a page made is one this run refused. A GET and a POST to one address are two requests. Never shown.
+ */
+export function refusalKey(method: string, address: string): string {
+  try {
+    const url = new URL(address);
+    let path = url.pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // Kept as it is.
+    }
+    return `${method.toUpperCase()} ${url.origin}${path}`;
+  } catch {
+    return `${method.toUpperCase()} ${address}`;
+  }
+}
+
 /** The stops that refuse one action and no more, in a session that goes on after a refusal. */
 const ACTION_STOPS: ReadonlySet<string> = new Set(["human-check", "real-payment"]);
-/** How many refused requests such a session keeps. */
+/** How many refused requests such a session keeps in full, for its report. */
 export const REFUSED_KEPT = 200;
+/** How many it keeps by key alone (`refusalKey`), so that what it refused can be told from a fault of the site well past what it lists. */
+export const REFUSED_KEYS = 5_000;
 
 /** Actions the pace counts: what the run does to the website. */
 const ACTIONS: ReadonlySet<string> = new Set(["navigate", "click", "fill", "select", "press", "upload", "api_request"]);
@@ -1436,7 +1467,7 @@ export class SessionGuard {
   private readonly submissions: Submission[] = [];
   private readonly writes: ActionWrite[] = [];
   private readonly interference: Interference[] = [];
-  /** Actions refused for a human check or a payment in a session that goes on after a refusal. */
+  /** Actions a safeguard refused in a session that goes on after a refusal. */
   private readonly declined: { kind: StopKind; detail: string; step: number }[] = [];
   /** Whether what this session sees decides a verdict. Discovery maps pages and compares nothing. */
   private readonly judged: boolean;
@@ -1479,23 +1510,49 @@ export class SessionGuard {
 
   private readonly refusedKept: RefusedRequest[] = [];
   private refusedNotKept = 0;
-  /** The requests the run refused, for a session that goes on after a refusal; and how many more were not kept. */
-  refusedRequests(): { kept: readonly RefusedRequest[]; notKept: number } {
-    return { kept: this.refusedKept, notKept: this.refusedNotKept };
+  private refusedNotKeptMay = 0;
+  /** Every refused request by its key, with the most it may have changed; and how many came after there was no room for more keys. */
+  private readonly refusedAll = new Map<string, RefusalWeight>();
+  private refusedUnkeyed = 0;
+  /**
+   * The requests the run refused, for a session that goes on after a refusal. `kept`: those listed in full.
+   * `notKept`: how many more there were, and `notKeptMay` how many of those may have changed what the page showed.
+   * `unkeyed`: how many were refused after even their keys were no longer kept, so that `refusalOf` cannot answer for them.
+   */
+  refusedRequests(): { kept: readonly RefusedRequest[]; notKept: number; notKeptMay: number; unkeyed: number } {
+    return { kept: this.refusedKept, notKept: this.refusedNotKept, notKeptMay: this.refusedNotKeptMay, unkeyed: this.refusedUnkeyed };
   }
 
-  /** The actions refused for a human check or a payment, in a session that goes on after a refusal. */
+  /**
+   * Whether this session refused a request sent this way to this address, and if so the most that refusal may have
+   * changed. Answers for every refusal it has a key for, listed in full or not.
+   */
+  refusalOf(method: string, address: string): RefusalWeight | undefined {
+    return this.refusedAll.get(refusalKey(method, address));
+  }
+
+  /** The actions a safeguard refused, in a session that goes on after a refusal: by the kind of stop each would have been, and why. */
   declinedActions(): readonly { kind: StopKind; detail: string; step: number }[] {
     return this.declined;
   }
 
   private noteRefused(url: URL, method: string, resourceType: string, why: RefusedRequest["why"]): void {
     if (!this.options.continues) return;
+    const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why };
+    const weight = weightOf(refused);
+    const key = refusalKey(method, url.toString());
+    const known = this.refusedAll.get(key);
+    const order: readonly RefusalWeight[] = ["harmless", "unlikely", "may"];
+    if (known !== undefined) {
+      if (order.indexOf(weight) > order.indexOf(known)) this.refusedAll.set(key, weight);
+    } else if (this.refusedAll.size < REFUSED_KEYS) this.refusedAll.set(key, weight);
+    else this.refusedUnkeyed += 1;
     if (this.refusedKept.length >= REFUSED_KEPT) {
       this.refusedNotKept += 1;
+      if (weight === "may") this.refusedNotKeptMay += 1;
       return;
     }
-    this.refusedKept.push({ step: this.session.steps.length + 1, method, address: this.addressOf(url), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why });
+    this.refusedKept.push(refused);
   }
 
   /** The element a check looks at: one already found in the page (a handle), or one to find by its description. */
@@ -1553,7 +1610,11 @@ export class SessionGuard {
    */
   private refuse(kind: InterferenceKind, why: string): never {
     this.interference.push({ kind, ...this.where(), ...(this.tool ? { tool: this.tool } : {}) });
-    if (this.options.continues) throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
+    if (this.options.continues) {
+      // Kept for the report beside the actions refused for a human check or a payment: what was not done is said.
+      this.declined.push({ kind: "safeguard-interfered", detail: `it refused ${INTERFERENCE[kind]}`, step: this.session.steps.length + 1 });
+      throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
+    }
     const stop = this.end(this.stopOf("safeguard-interfered", `it refused ${INTERFERENCE[kind]}`));
     throw new SafeguardStopped(`Refused by a safeguard: ${why} Nothing was done. The scenario ends here: ${stop.words}, so what would follow says nothing about the requirement.`);
   }
@@ -1889,7 +1950,7 @@ export class SessionGuard {
         const submission: Submission = { ...this.where(), tool: this.session.acting ?? "the page", page: this.pathOf(this.session.page.url()), form: sent.path, requests: [] };
         if (!this.admitSubmission(submission)) {
           this.noteRefused(url, method, type, "a limit on writes was reached");
-      this.interfere("write-limit", sent, type, this.stopOf("submission-limit", this.run.writesSent()));
+          this.interfere("write-limit", sent, type, this.stopOf("submission-limit", this.run.writesSent()));
           return route.abort("blockedbyclient");
         }
         this.current = { action: this.action, submission };

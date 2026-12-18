@@ -17,7 +17,7 @@ import { manifestPolicy, runScenario } from "./execute/run.ts";
 import { Safeguards } from "./execute/safeguards.ts";
 import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadPullRequestFile } from "./ingest/github.ts";
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
-import { retestRun, runPipeline } from "./pipeline.ts";
+import { retestRun, runPipeline, withheldOf } from "./pipeline.ts";
 import { LiveLog } from "./live.ts";
 import { ACCESS_FILE_MOST_BYTES, ACCESS_HEADER_NAMES, accessSecrets, loadTargetAccess, TargetAccessRefused, type TargetAccess } from "./target-access.ts";
 import { withheldScrubber } from "./secrets.ts";
@@ -1127,7 +1127,8 @@ async function main(): Promise<number> {
         return 2;
       }
     }
-    const core = values.core ?? process.env.RELEASEPROOF_CORE ?? "pipeline";
+    // An empty setting is no setting: the default.
+    const core = values.core || process.env.RELEASEPROOF_CORE || "pipeline";
     if (core !== "pipeline" && core !== "agent") {
       console.error(`--core must be "pipeline" or "agent", not "${core}"`);
       return 2;
@@ -1147,14 +1148,31 @@ async function main(): Promise<number> {
         console.error("--core agent needs the customer's instructions: the ticket has no description");
         return 2;
       }
+      if (manifest.scope !== "read_only") {
+        console.error('--core agent carries out read-only tests: the manifest must say scope: "read_only"');
+        return 2;
+      }
       const agent = agentRoutingFromEnv(process.env);
       const driver = new ApiDriver({ routing: routingFromEnv(process.env), budget, agent });
       try {
         await mkdir(outDir, { recursive: true });
-        const outcome = await runAgent({ instructions, manifest, driver, budget, outDir, ...(values.live ? { live: new LiveLog(values.live) } : {}), ...(access ? { app: { access } } : {}) });
+        const app = access ? { access } : undefined;
+        const outcome = await runAgent({
+          instructions,
+          manifest,
+          driver,
+          budget,
+          outDir,
+          ...(values.live ? { live: new LiveLog(values.live) } : {}),
+          ...(app ? { app } : {}),
+          // As every run is held to the pull request's commit unless it is told not to be.
+          ...(values["allow-sha-mismatch"] ? {} : { expectedSha: pullRequest.headSha }),
+        });
         const report = agentReport(outcome, { ticketKey: ticket.key, pullRequest, manifest, model: agent.model, budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
-        await writeFile(path.join(outDir, "run.json"), JSON.stringify(report, null, 2));
-        await writeFile(path.join(outDir, "report.md"), renderAgentReport(report));
+        // The access a customer gave is written nowhere, in whatever encoding a page or a model repeated it.
+        const withheld = withheldOf(app);
+        await writeFile(path.join(outDir, "run.json"), JSON.stringify(withheld(report), null, 2));
+        await writeFile(path.join(outDir, "report.md"), withheld(renderAgentReport(report)));
         const count = (status: string) => outcome.checks.filter((check) => check.status === status).length;
         console.log(`\n${outcome.stopped ? `Couldn't finish: ${outcome.stopped}` : "The agent finished."}`);
         console.log(`AI observations, not independently verified: ${count("holds")} observed, ${count("does not hold")} mismatches observed, ${count("could not tell")} couldn't confirm, ${count("not checked")} not checked; ${outcome.findings.length} findings.`);

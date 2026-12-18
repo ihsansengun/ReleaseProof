@@ -4,11 +4,12 @@
 // Nothing here is a verdict. What the agent saw is an AI observation: it is worded as one everywhere, a check that
 // held is never "Passed", and a run whose own limits may have changed what the page showed says so before anything
 // else. What a refusal of the run caused is kept apart from what is wrong with the site.
+import path from "node:path";
 import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
-import { SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 
 /** The agent core's part of `run.json`. */
 export type AgentSection = {
@@ -21,6 +22,8 @@ export type AgentSection = {
   summary?: string;
   refused: AgentOutcome["refused"];
   refusedNotListed: number;
+  /** How many of those not listed may have changed what the page showed, or came too late for the run to tell. */
+  refusedNotListedMay: number;
   declined: AgentOutcome["declined"];
   turns: number;
   /** Browser sessions the test opened: the one it ran in, and each fresh one opened to look again from a clean start. */
@@ -58,7 +61,8 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   const { manifest } = context;
   const stopped = outcome.stopped;
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
-  const mayBeAffected = outcome.refused.some((request) => request.weight === "may");
+  // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
+  const mayBeAffected = outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0;
   const reason = stopped
     ? `Couldn't finish: ${stopped}`
     : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.`;
@@ -71,18 +75,24 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     verdict: stopped ? "blocked" : "unverified",
     reason,
     ...(outcome.summary ? { executorReason: outcome.summary } : {}),
-    environment: { baseUrl: manifest.baseUrl },
+    environment: { baseUrl: manifest.baseUrl, ...outcome.environment },
     assertionResults: [],
     observations: {},
     steps: outcome.steps,
-    evidence: { trace: "not recorded", dir: context.outDir },
+    // Where every scenario of a run keeps its evidence, so that what reads a run finds the pictures where it looks.
+    evidence: { trace: "not recorded", dir: path.join(context.outDir, EVIDENCE_DIR) },
     startedAt: outcome.startedAt,
     durationMs: outcome.durationMs,
   };
   return {
     ticketKey: context.ticketKey,
     pullRequest: { repo: context.pullRequest.repo, number: context.pullRequest.number, headSha: context.pullRequest.headSha, title: context.pullRequest.title },
-    environment: { baseUrl: manifest.baseUrl, ...(manifest.startPath ? { startPath: outcome.startPath.split("?")[0]! } : {}) },
+    environment: {
+      baseUrl: manifest.baseUrl,
+      ...(manifest.startPath ? { startPath: outcome.startPath.split("?")[0]! } : {}),
+      ...(outcome.environment?.deployedSha ? { deployedSha: outcome.environment.deployedSha } : {}),
+      ...(outcome.environment?.commitEstablished ? { commitEstablished: outcome.environment.commitEstablished } : {}),
+    },
     driver: context.model,
     context: { docs: [], changedFiles: [], omitted: [] },
     analysis: {
@@ -114,6 +124,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...(outcome.summary ? { summary: outcome.summary } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,
+      refusedNotListedMay: outcome.refusedNotListedMay,
       declined: outcome.declined,
       turns: outcome.turns,
       sessions: outcome.sessions,
@@ -122,8 +133,23 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   };
 }
 
-/** One line of a table or a list: no line breaks, no cell breaks, nothing that starts markup of its own. */
-const line = (text: string, most = 600) => text.replace(/\s+/g, " ").replace(/\|/g, "\\|").replace(/</g, "&lt;").trim().slice(0, most);
+/**
+ * One line of a table or a list: no line breaks, no cell breaks, and nothing that starts markup of its own. Much of
+ * what is written here is a page's own words (a title, a name, what the agent quoted of it), and a page must not be
+ * able to draw a link, a picture or a heading in the report of its own test: the characters markup is made of are
+ * written as themselves, and an address is written so that it is not turned into a link.
+ */
+const line = (text: string, most = 600) =>
+  text
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, most)
+    .replace(/[\\`*_[\]|~]/g, "\\$&")
+    .replace(/</g, "&lt;")
+    .replace(/:\/\//g, ":\\/\\/")
+    .replace(/\bwww\./gi, "www\\.");
+/** A picture of the test's, by where it is kept under the run's directory. */
+const pictureAt = (file: string) => `${EVIDENCE_DIR}/${file}`;
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
 const many = (count: number, one: string, more = `${one}s`) => `${count} ${count === 1 ? one : more}`;
 
@@ -136,7 +162,7 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
     `- Where: ${line(finding.where, 300)}`,
     ...(check ? [`- For: ${line(check.text, 300)}`] : []),
     `- Seen: ${line(finding.seen, 1200)}`,
-    finding.picture ? `- Picture, as the browser showed it at step ${finding.step}: ![finding ${finding.id}](${finding.picture})` : `- Picture: not collected`,
+    finding.picture ? `- Picture, as the browser showed it at step ${finding.step}: ![finding ${finding.id}](${pictureAt(finding.picture)})` : `- Picture: not collected`,
     ...againLines(finding),
     "",
   ];
@@ -149,7 +175,7 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
 function againLines(finding: Finding): string[] {
   const again = finding.again;
   if (!again) return [`- Second look: ${SEEN_ONCE}.`];
-  const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.step}: ![finding ${finding.id}, second look](${again.picture})` : " Picture of the second look: not collected.";
+  const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
   if (again.seen) return [`- Second look: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
   return [`- Second look: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
@@ -163,13 +189,15 @@ export function renderAgentReport(report: AgentRunReport): string {
   const may = agent.refused.filter((request) => request.weight === "may");
   const lines: string[] = [];
   lines.push(`# Website test: ${line(agent.brief.summary, 200) || report.environment.baseUrl}`, "");
-  // A test that ended before any browser opened saw nothing, and its report must not read as if it had.
-  const began = agent.sessions > 0;
+  // A test in which the agent never took a turn saw nothing, and its report must not read as if it had: no browser
+  // opened, or one opened and the page could not be used (its access was turned away, it runs another commit).
+  const began = agent.turns > 0;
   if (began) lines.push(`**AI observations — not independently verified.** An AI agent used the page in a browser and reports what it saw. Nothing below was checked by a second, independent method, so nothing below is a pass or a fail.`, "");
-  else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} No browser was opened and nothing was looked at, so this report says nothing about the website.`, "");
+  else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
   if (agent.evidenceMayBeAffected) {
-    lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(may.length, "request")} that the page may depend on (listed under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
+    const count = may.length + agent.refusedNotListedMay;
+    lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(count, "request")} that the page may depend on (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
   }
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
 
@@ -214,7 +242,10 @@ export function renderAgentReport(report: AgentRunReport): string {
     group("may", "Requests refused that may have changed what the page showed");
     group("unlikely", "Requests refused that are unlikely to have changed what the page showed");
     group("harmless", "Requests refused whose answer a page cannot read");
-    if (agent.refusedNotListed > 0) lines.push(`A further ${many(agent.refusedNotListed, "refused request")} ${agent.refusedNotListed === 1 ? "is" : "are"} counted and not listed.`, "");
+    if (agent.refusedNotListed > 0) {
+      const mayToo = agent.refusedNotListedMay > 0 ? ` ${agent.refusedNotListedMay} of them may have changed what the page showed.` : "";
+      lines.push(`A further ${many(agent.refusedNotListed, "refused request")} ${agent.refusedNotListed === 1 ? "is" : "are"} counted and not listed.${mayToo}`, "");
+    }
   }
   if (agent.declined.length > 0) {
     lines.push(`Actions the run declined to carry out (${agent.declined.length}):`, "");
@@ -228,7 +259,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
   const fresh = Math.max(0, agent.sessions - 1);
   lines.push(
-    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start to look again at what was found.`}`,
+    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start to look again at what was found.`}`,
   );
   if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, 1500)}`);
   return `${lines.join("\n")}\n`;

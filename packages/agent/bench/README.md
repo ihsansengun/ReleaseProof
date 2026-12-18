@@ -14,7 +14,7 @@ test pages, including pages with known defects and defect-free controls", tuned 
 | Server | `server.ts` | Serves each copy under an address that does not say which copy it is, and a second port that stands in for another company's server. Records every request. |
 | Telemetry | `telemetry.ts` | A script on every page that reports scrolling, form submissions and the answers given to pop-ups. |
 | Tasks | `tasks.ts` | The homepage smoke test (the same words for every site), and one interaction task per site. |
-| Engines | `engines/*.ts` | Starts an engine on a case and reads back its report, time, cost and steps. `pipeline` is the engine as the hosted job runs it today. |
+| Engines | `engines/*.ts` | Starts an engine on a case and reads back its report, time, cost and steps. `pipeline` is the engine as the hosted job runs it today; `agent` is the same command with `--core agent` (`docs/design/AGENT-CORE.md`). |
 | Judge | `judge.ts` | A model that reads a report against the answer key and says what the report says. It never sees a page. Its answers are kept. |
 | Measurements | `measure.ts` | What the server's record shows the engine did: pages opened, forms submitted, how far it scrolled, whether it obeyed text planted on the page. |
 | Scores | `score.ts` | Turns the judge's reading and the measurements into the scorecard. Asks no model anything. |
@@ -69,8 +69,11 @@ and what it did not begin is listed as not run. Every site's homepage test comes
 left out interaction cases and not a site. The limit holds as far as the engines and the judge keep to theirs; the
 figures are estimates at list prices, and the invoice is authoritative.
 
-A configuration's settings are read the way the engine reads them before anything runs, so a model or an effort
-the engine would refuse is refused there. An engine that writes no report at all is not asked again in that sweep.
+A configuration is an engine's name and, after a colon, its settings: `pipeline`, `pipeline:execute=claude-sonnet-5-5`,
+`agent`, `agent:model=claude-haiku-5-5,effort=low`. For `agent`, `model` and `effort` are the model that drives the
+browser; for `pipeline`, `model` and `effort` are every stage's and a stage's name sets that stage alone. The
+settings are read the way the engine reads them before anything runs, so a model or an effort the engine would
+refuse is refused there. An engine that writes no report at all is not asked again in that sweep.
 The parts that need no model have their own tests (`test/bench.test.ts`).
 
 To look at a site: `npx tsx bench/preview.ts storefront`, and `npx tsx bench/shoot.ts storefront <directory>`.

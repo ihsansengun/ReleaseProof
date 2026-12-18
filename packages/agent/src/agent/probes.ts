@@ -6,35 +6,24 @@
 // changed. What is found is a list of places to look at, not a list of faults: the agent confirms each before it
 // reports it, and code says of each failed request whether the site refused it or this run did.
 import type { ConsoleMessage, Request, Response } from "playwright";
+import { refusalKey, type RefusalWeight } from "../execute/safeguards.ts";
 import type { Session } from "../execute/tools.ts";
 import { shownAddress } from "./browser.ts";
 
-/** A request the browser made that brought nothing back. `key`: its origin and path, for telling whether this run refused it. Never shown. */
-export type FailedRequest = { address: string; key: string; kind: string; status?: number; count: number };
+/** A request the browser made that brought nothing back. `method` and `whole`: how it was sent and its whole address, for telling whether this run refused it. Never shown. */
+export type FailedRequest = { address: string; method: string; whole: string; kind: string; status?: number; count: number };
 
-/** An address as its origin and decoded path: the form the safeguards record a refused request in. */
-export function requestKey(address: string): string {
-  try {
-    const url = new URL(address);
-    let path = url.pathname;
-    try {
-      path = decodeURIComponent(path);
-    } catch {
-      // Kept as it is.
-    }
-    return `${url.origin}${path}`;
-  } catch {
-    return address;
-  }
-}
-
-/** The requests this run's own limits refused, by key (`requestKey`). */
-export function refusedKeys(session: Session): Set<string> {
-  return new Set((session.guard?.refusedRequests().kept ?? []).map((request) => requestKey(request.address)));
-}
+/**
+ * Whether this run's own limits refused a request sent this way to this address, and the most that may have changed.
+ * Read from the safeguards' record of every refusal, not only of those the report lists.
+ */
+export const refusedByRun = (session: Session, method: string, address: string): RefusalWeight | undefined => session.guard?.refusalOf(method, address);
 
 export type Watch = {
+  /** The failed requests listed for the agent: the first of them, each once. */
   failed: FailedRequest[];
+  /** Every failed request by its key (`refusalKey`), listed or not: for telling whether the site failed an address itself. Never shown. */
+  failedKeys: Set<string>;
   console: { words: string; count: number }[];
   /** Addresses of pictures that failed, whole, for matching against what the page draws. Never shown. */
   brokenPictures: Set<string>;
@@ -42,11 +31,12 @@ export type Watch = {
 };
 
 const MOST_KEPT = 80;
+const MOST_KEYS = 5_000;
 
 /** Starts noting failed requests and console errors of a session. Stopped when the test ends. */
 export function watch(session: Session): Watch {
   const origin = new URL(session.baseUrl).origin;
-  const kept: Watch = { failed: [], console: [], brokenPictures: new Set(), stop: () => undefined };
+  const kept: Watch = { failed: [], failedKeys: new Set(), console: [], brokenPictures: new Set(), stop: () => undefined };
   const shown = (address: string): string => {
     try {
       const url = new URL(shownAddress(address));
@@ -56,7 +46,8 @@ export function watch(session: Session): Watch {
     }
   };
   const note = (entry: Omit<FailedRequest, "count">): void => {
-    const same = kept.failed.find((other) => other.address === entry.address && other.status === entry.status);
+    if (kept.failedKeys.size < MOST_KEYS) kept.failedKeys.add(refusalKey(entry.method, entry.whole));
+    const same = kept.failed.find((other) => other.address === entry.address && other.method === entry.method && other.status === entry.status);
     if (same) same.count += 1;
     else if (kept.failed.length < MOST_KEPT) kept.failed.push({ ...entry, count: 1 });
   };
@@ -64,14 +55,14 @@ export function watch(session: Session): Watch {
     if (response.status() < 400) return;
     const request = response.request();
     if (request.resourceType() === "image") kept.brokenPictures.add(response.url());
-    note({ address: shown(response.url()), key: requestKey(response.url()), kind: request.resourceType(), status: response.status() });
+    note({ address: shown(response.url()), method: request.method(), whole: response.url(), kind: request.resourceType(), status: response.status() });
   };
   const onFailed = (request: Request): void => {
     const why = request.failure()?.errorText ?? "";
     // A request the page itself gave up (a navigation away, a video the browser stopped reading) is not a failure.
     if (/ERR_ABORTED/.test(why)) return;
     if (request.resourceType() === "image") kept.brokenPictures.add(request.url());
-    note({ address: shown(request.url()), key: requestKey(request.url()), kind: request.resourceType() });
+    note({ address: shown(request.url()), method: request.method(), whole: request.url(), kind: request.resourceType() });
   };
   const said = (words: string): void => {
     const line = session.vault.scrub(words.replace(/\s+/g, " ").trim()).replace(/https?:\/\/[^\s)'"]+/g, (address) => shown(address)).slice(0, 300);
@@ -335,13 +326,13 @@ export async function inspect(session: Session, watched: Watch): Promise<string>
   const out: string[] = [`Measured by code, over the whole page as it is loaded now (${page.width}×${page.height}px; the window shows ${page.top}–${page.top + page.windowHeight}). These are places to look at, not conclusions: look at each (scroll, zoom) before reporting it.`];
   const scrub = (words: string) => session.vault.scrub(words);
 
-  const refusedByRun = refusedKeys(session);
   out.push("", "Pictures that did not load:");
   const pictures = [...measured.pictures.map((picture) => ({ what: picture.name, address: picture.address, place: picture.place, why: picture.why })), ...measured.backgrounds.map((picture) => ({ what: picture.what, address: picture.address, place: picture.place, why: "did not load" as const }))];
   if (pictures.length === 0) out.push("- none found.");
   for (const picture of pictures.slice(0, 20)) {
     const address = shown(picture.address);
-    const whose = refusedByRun.has(requestKey(picture.address)) ? " REFUSED BY THIS RUN, not a fault of the site: do not report it as one" : "";
+    // A page asks for a picture with GET.
+    const whose = refusedByRun(session, "GET", picture.address) !== undefined ? " REFUSED BY THIS RUN, not a fault of the site: do not report it as one" : "";
     out.push(`- ${scrub(picture.what)} ${picture.why} (${address})${whose}; ${at(picture.place, page)}.`);
   }
   if (measured.lazy > 0) out.push(`- ${measured.lazy} more picture${measured.lazy === 1 ? " is" : "s are"} set to load only when scrolled near, and ${measured.lazy === 1 ? "has" : "have"} not been yet: scroll the whole page, then inspect again.`);
@@ -366,8 +357,8 @@ export async function inspect(session: Session, watched: Watch): Promise<string>
   if (measured.empty.length === 0) out.push("- none found.");
   for (const empty of measured.empty) out.push(`- ${scrub(empty.what)}; ${at(empty.place, page)}.`);
 
-  const site = watched.failed.filter((request) => !refusedByRun.has(request.key));
-  const refused = watched.failed.filter((request) => refusedByRun.has(request.key));
+  const site = watched.failed.filter((request) => refusedByRun(session, request.method, request.whole) === undefined);
+  const refused = watched.failed.filter((request) => refusedByRun(session, request.method, request.whole) !== undefined);
   out.push("", "Requests the site failed to answer (since the test began):");
   if (site.length === 0) out.push("- none.");
   for (const request of site.slice(0, 20)) out.push(`- ${request.kind} ${request.address}: ${request.status === undefined ? "no answer" : `HTTP ${request.status}`}${request.count > 1 ? `, ${request.count} times` : ""}.`);
