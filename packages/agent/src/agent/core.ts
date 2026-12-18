@@ -25,7 +25,7 @@ import type { LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, keptWords, picturePart, VIEWPORT, type Outcome, type Part } from "./browser.ts";
+import { AgentBrowser, browserToolset, HALTED, keptWords, pageWords, picturePart, VIEWPORT, type Outcome, type Part } from "./browser.ts";
 import { inspect, refusedByRun, watch, type Watch } from "./probes.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
@@ -57,9 +57,15 @@ export type Finding = {
   again?: { seen: boolean; note: string; where: string; picture?: string; step: number; session: number };
   /**
    * Set by code, never by the model: the resource the finding rests on is one this run's own limits refused, and the
-   * page may have needed it, so what was seen is the run's doing and no fault of the site.
+   * page may have needed it, so what was seen is put down to the run and not to the site. Only for a kind of finding a
+   * refused request can explain (something that did not load, or is missing), and never for one the site failed itself.
    */
   ownRefusal?: true;
+  /**
+   * Set by code: code itself tied what was seen to the refusal (a picture whose own request this run refused). Without
+   * it, code confirmed that the request was refused, and that it explains what was seen is the agent's reading.
+   */
+  ownRefusalTied?: true;
 };
 
 export type AgentOutcome = {
@@ -80,6 +86,10 @@ export type AgentOutcome = {
   /** How many of those not listed may have changed what the page showed, or came too late for the run to tell. */
   refusedNotListedMay: number;
   declined: { step: number; words: string }[];
+  /** How many requests for data, sent on or just after an action of the run, the website answered with 403 Forbidden: the test went on, and what those answers would have shown is missing. */
+  siteRefused?: number;
+  /** How many things a limit of this test stopped that the page did by itself (a move to another page, a form it sent): the page may then show something else than a visitor sees. */
+  stoppedOfThePage?: number;
   /** Which commit the website said it runs, and what the run was told to expect, where either is known. */
   environment?: { deployedSha?: string; expectedSha?: string; commitEstablished?: string };
   startedAt: string;
@@ -257,6 +267,9 @@ const said = (words: string): Part => ({ type: "text", text: words });
 /** The note code puts on a check it took back from "does not hold": see `settle`. */
 const OWN_DOING = "[Set by the run, not by the agent: the only finding this answer rests on was caused by a request this run itself refused, so it says nothing about the website.]";
 
+/** The note code puts on a check answered "holds" while a finding about the website is recorded against it. */
+const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this holds, and also recorded a finding about the website against it. The two are at odds, so it is left as could not tell.]";
+
 /**
  * Brings the checklist into line with what code found of the findings. A check answered "does not hold" on findings
  * that are all the run's own doing (`Finding.ownRefusal`) says nothing against the website: it could not be told.
@@ -265,8 +278,16 @@ const OWN_DOING = "[Set by the run, not by the agent: the only finding this answ
 function settle(checks: Check[], findings: readonly Finding[]): Check[] {
   const changed: Check[] = [];
   for (const check of checks) {
-    if (check.status !== "does not hold") continue;
     const rests = findings.filter((finding) => check.findings.includes(finding.id) || finding.checkId === check.id);
+    // "Holds", with a finding about the website recorded against the same item: the two cannot both stand, and code
+    // does not choose between them.
+    if (check.status === "holds" && check.kind === "verify" && rests.some((finding) => !finding.ownRefusal)) {
+      check.status = "could not tell";
+      check.note = `${check.note} ${AT_ODDS}`.trim();
+      changed.push(check);
+      continue;
+    }
+    if (check.status !== "does not hold") continue;
     if (rests.length === 0 || !rests.every((finding) => finding.ownRefusal)) continue;
     check.status = "could not tell";
     check.note = `${check.note} ${OWN_DOING}`.trim();
@@ -297,7 +318,14 @@ function keptInput(name: string, input: unknown, kept: (words: string) => string
 
 /** Runs one test and gives back what the agent recorded. The browser is closed when this returns, whatever happened. */
 export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
-  const outcome = await carryOut(options);
+  let outcome: AgentOutcome;
+  try {
+    outcome = await carryOut(options);
+  } catch (error) {
+    // As every run's log ends, also one that failed: with that it did not get to its end.
+    options.live?.emit({ kind: "ended", stopped: "The run failed before the test ended." });
+    throw error;
+  }
   // As every run's log ends: with whether the run got to its end.
   options.live?.emit({ kind: "ended", ...(outcome.stopped === undefined ? {} : { stopped: outcome.stopped }) });
   return outcome;
@@ -422,7 +450,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     } catch {
       // Kept as recorded.
     }
-    return { weight: weightOf(request), method: request.method, address: shown, resourceType: request.resourceType, why: request.why, step: request.step };
+    // A method and a kind are the page's to choose: kept only when they read as one.
+    const method = /^[A-Z]{1,12}$/.test(request.method) ? request.method : "OTHER";
+    const resourceType = /^[a-z_]{1,24}$/.test(request.resourceType) ? request.resourceType : "other";
+    return { weight: weightOf(request), method, address: pageWords(shown, 200), resourceType, why: request.why, step: request.step };
   };
   /** Ends the open session: what it refused and declined is kept for the report, and its browser is closed. */
   const closeSession = async (): Promise<void> => {
@@ -433,6 +464,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     outcome.refusedNotListed += all?.notKept ?? 0;
     // One refused after even its key could no longer be kept is counted with those that may have mattered: the run cannot tell.
     outcome.refusedNotListedMay += (all?.notKeptMay ?? 0) + (all?.unkeyed ?? 0);
+    outcome.stoppedOfThePage = (outcome.stoppedOfThePage ?? 0) + browser.notFollowed.length;
+    const saidNo = session.guard?.siteRefusals();
+    if (saidNo && saidNo.kept.length + saidNo.more > 0) outcome.siteRefused = (outcome.siteRefused ?? 0) + saidNo.kept.length + saidNo.more;
     outcome.declined.push(
       ...(session.guard?.declinedActions() ?? []).map((declined) => {
         const words = `${STOP_WORDS[declined.kind]} (${declined.detail}).`;
@@ -453,6 +487,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let finishRefused = false;
   let pictures = 0;
   let toldRefused = 0;
+  let toldSiteRefused = 0;
+  /** Whether the page under test opened in the fresh session now open. */
+  let freshOpened = false;
 
   const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
     const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
@@ -474,6 +511,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
 
   /** One of the agent's own tools. */
   const own = async (name: string, input: unknown): Promise<Outcome> => {
+    // Nothing is measured, pictured or recorded on a page of another website: the window is brought back first.
+    if (name === "inspect" || name === "report_finding" || name === "recheck_finding") {
+      const away = await browser.home();
+      if (away) return { parts: [said(`Not done. ${away}`)], error: true, failure: "refused" };
+    }
     if (name === "inspect") return { parts: [said(await inspect(session, watched))], error: false };
     if (name === "update_checklist") {
       const parsed = ChecklistInput.safeParse(input);
@@ -519,6 +561,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       // may have needed it. A refusal the page cannot read the answer of explains nothing the page shows, and a
       // request to the same address that the site itself failed is the site's.
       let ownRefusal = false;
+      let tied = false;
       let refusedButNotWhy = false;
       if (given.resource) {
         let named = given.resource.trim();
@@ -530,14 +573,20 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
         const bySite = methods.some((method) => watched.failedKeys.has(refusalKey(method, named)) && refusedByRun(session, method, named) === undefined);
         const weights = methods.map((method) => refusedByRun(session, method, named)).filter((weight): weight is RefusalWeight => weight !== undefined);
-        ownRefusal = !bySite && weights.includes("may");
+        // Only what a refused request can explain: a picture whose own request was refused (code ties the two
+        // itself), or something that did not load or is missing (the agent's reading; code confirms the refusal).
+        const picture = given.kind === "broken image" && [...watched.brokenPictures].some((address) => refusalKey("GET", address) === refusalKey("GET", named));
+        const explains = picture || given.kind === "content not loading" || given.kind === "missing content";
+        ownRefusal = !bySite && weights.includes("may") && explains;
+        tied = ownRefusal && picture;
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
-      const finding: Finding = { id, title: keptWords(session.vault.scrub(given.title.trim())), seen: keptWords(session.vault.scrub(given.what_was_seen.trim())), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: await browser.where(true), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}) };
+      const finding: Finding = { id, title: keptWords(session.vault.scrub(given.title.trim())), seen: keptWords(session.vault.scrub(given.what_was_seen.trim())), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: await browser.where(true), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       const notes = [`Finding ${id} recorded${picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
-      if (ownRefusal) notes.push("Code checked the resource you named: THIS RUN refused that request. This is the run's doing and not a fault of the site; it is recorded as such and must not count against a checklist item.");
-      if (refusedButNotWhy) notes.push("Code checked the resource you named: this run did refuse a request to that address, but not one that explains what you saw (the page cannot read its answer, or the site failed the same address itself). The finding is recorded as one about the website.");
+      if (tied) notes.push("Code checked the resource you named: it is a picture whose own request THIS RUN refused. That is the run's doing and not a fault of the site; it is recorded as such and does not count against a checklist item.");
+      else if (ownRefusal) notes.push("Code checked the resource you named: THIS RUN refused that request. That this explains what you saw is your reading, and the report says so: the finding is listed apart from those about the website, and does not count against a checklist item.");
+      if (refusedButNotWhy) notes.push("Code checked the resource you named: this run did refuse a request to that address, but not one that can explain this finding (it is not a kind of finding a refused request explains, the page cannot read the request's answer, or the site failed the same address itself). The finding is recorded as one about the website.");
       return { parts: [said(notes.join(" "))], error: false };
     }
     if (name === "fresh_session") {
@@ -567,8 +616,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       watched = watch(session);
       browser = new AgentBrowser(session, start, limits);
       toldRefused = 0;
+      toldSiteRefused = 0;
       const opened = await browser.open();
       const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
+      freshOpened = !opened.error;
       if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${words.slice(0, 300)}`)], error: true, failure: "browser", changed: true };
       return {
         parts: [said(`A fresh browser has opened the page under test (session ${outcome.sessions} of this test): no cookies, no storage, nothing the earlier session did. Notices you closed are back, and element references from before no longer work. ${words}`)],
@@ -584,6 +635,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (!finding) return { parts: [said(`No such finding: ${given.finding_id}.`)], error: true, failure: "form" };
       // Held by code: a second look in the session a finding was recorded in is not a look from a clean start.
       if (finding.session >= outcome.sessions) return { parts: [said(`Not recorded: finding ${finding.id} was reported in this same browser session, so a second look here is not independent of the first. Call fresh_session first if a clean start is needed.`)], error: true, failure: "form" };
+      // And one in a fresh session whose page never opened is no look at all.
+      if (!freshOpened) return { parts: [said(`Not recorded: the page under test did not open in the fresh browser, so nothing of finding ${finding.id} could be seen there. Say so in your summary.`)], error: true, failure: "form" };
       // Held by code as well: an answer given in the turn that opened the fresh browser was given before anything of it was seen.
       if (outcome.turns <= openedAtTurn) return { parts: [said(`Not recorded: the fresh browser has only just opened, and you have not seen it yet. Look at it first (the picture that comes back with this turn, then whatever it takes to get to where finding ${finding.id} was), and record what you see in a later turn.`)], error: true, failure: "form" };
       let mark: Area | undefined;
@@ -624,10 +677,21 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     toldRefused = all.length;
     if (fresh.length === 0) return undefined;
     const lines = fresh.slice(0, 8).map((request) => {
-      const { weight, address: shown } = listed(request);
-      return `${request.method} ${shown} (${request.resourceType}; ${weight === "harmless" ? "the page cannot read its answer" : weight === "unlikely" ? "a write to another site, unlikely to change what the page shows" : "the page may have needed it"})`;
+      // The address and the kind are the page's own words: in quotes, and without the marks a note of the run's is set off with.
+      const { weight, address: shown, method, resourceType } = listed(request);
+      return `${method} "${shown}" (${resourceType}; ${weight === "harmless" ? "the page cannot read its answer" : weight === "unlikely" ? "a write to another site, unlikely to change what the page shows" : request.ownSite || method === "GET" || method === "HEAD" ? "the page may have needed it" : "a write to another site that a script sent: the page may have waited on its answer"})`;
     });
-    return `[This run refused ${fresh.length} request${fresh.length === 1 ? "" : "s"} the page made: ${lines.join("; ")}${fresh.length > lines.length ? "; and more" : ""}. That is the run's own limit, not a fault of the site.]`;
+    return `[This run refused ${fresh.length} request${fresh.length === 1 ? "" : "s"} (the page's own, or set off by your last action; addresses in quotes are the page's words): ${lines.join("; ")}${fresh.length > lines.length ? "; and more" : ""}. That is the run's own limit, not a fault of the site.]`;
+  };
+
+  /** What the website answered with 403 since the agent was last told, in words for it. */
+  const newlySiteRefused = (): string | undefined => {
+    const all = session.guard?.siteRefusals().kept ?? [];
+    const fresh = all.slice(toldSiteRefused);
+    toldSiteRefused = all.length;
+    if (fresh.length === 0) return undefined;
+    const named = fresh.slice(0, 4).map((one) => `"${pageWords(one.what, 160)}"`).join(", ");
+    return `[The website answered ${fresh.length === 1 ? "a request" : `${fresh.length} requests`} for data with 403 Forbidden, on or just after your last action (${named}; in quotes: the page's words). A website may answer an automated browser so, or the page may have asked for something it is not allowed. What rested on that answer may not be what a visitor sees: do not report it as a fault of the site on this alone. If what you did had no effect, answer "could not tell" for what you could not check, and say why.]`;
   };
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [];
@@ -747,7 +811,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const extra: Part[] = [];
         const refusedNow = newlyRefused();
         if (refusedNow) extra.push(said(refusedNow));
-        for (const note of browser.notes.splice(0)) extra.push(said(`[${note}]`));
+        const saidNoNow = newlySiteRefused();
+        if (saidNoNow) extra.push(said(saidNoNow));
+        // The window is never pictured on a page of another website.
+        const away = sessionOpen && !finished ? await browser.home() : undefined;
+        if (away) extra.push(said(`[${away}]`));
+        for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
         const stopped = session.guard?.halted();
         if (!stopped && !finished && sessionOpen && outcome.stopped === undefined && (changed || failed) && last !== undefined) {
           if (pictures < MOST_PICTURES) {

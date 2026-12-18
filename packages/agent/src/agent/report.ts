@@ -28,8 +28,10 @@ export type AgentSection = {
   turns: number;
   /** Browser sessions the test opened: the one it ran in, and each fresh one opened to look again from a clean start. */
   sessions: number;
-  /** A request this run refused may have changed what the page showed, so nothing in the run is definite. */
+  /** A request this run refused, or one the website refused it, may have changed what the page showed, so nothing in the run is definite. */
   evidenceMayBeAffected: boolean;
+  /** How many requests for data, sent on or just after an action of the run, the website answered with 403 Forbidden. Absent when none. */
+  siteRefused?: number;
 };
 
 export type AgentRunReport = RunReport & { agent: AgentSection };
@@ -62,7 +64,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   const stopped = outcome.stopped;
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
-  const mayBeAffected = outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0;
+  const mayBeAffected = outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0;
   const reason = stopped
     ? `Couldn't finish: ${stopped}`
     : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.`;
@@ -129,6 +131,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       turns: outcome.turns,
       sessions: outcome.sessions,
       evidenceMayBeAffected: mayBeAffected,
+      ...((outcome.siteRefused ?? 0) > 0 ? { siteRefused: outcome.siteRefused } : {}),
     },
   };
 }
@@ -195,9 +198,12 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (began) lines.push(`**AI observations — not independently verified.** An AI agent used the page in a browser and reports what it saw. Nothing below was checked by a second, independent method, so nothing below is a pass or a fail.`, "");
   else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
+  const saidNo = agent.siteRefused ?? 0;
   if (agent.evidenceMayBeAffected) {
     const count = may.length + agent.refusedNotListedMay;
-    lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(count, "request")} that the page may depend on (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
+    if (count > 0) lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(count, "request")} that the page may depend on (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
+    else if (saidNo === 0) lines.push(`**This run's own limits may have changed what the page showed.** It stopped something the page did by itself (under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
+    if (saidNo > 0) lines.push(`**The website refused part of what the page asked for.** It answered ${many(saidNo, "request")} for data with 403 Forbidden, on or just after an action of this run, as a website may answer an automated browser. What is reported below may differ from what a visitor sees, and is not definite.`, "");
   }
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
 
@@ -219,17 +225,25 @@ export function renderAgentReport(report: AgentRunReport): string {
 
   lines.push("## Findings", "");
   if (!began) lines.push("None: nothing was tested.", "");
+  else if (site.length === 0 && own.length > 0) lines.push(`The agent recorded nothing as a problem with the website itself. ${many(own.length, "thing")} it saw ${own.length === 1 ? "is" : "are"} listed below as put down to this run's own limits: whether the website has a fault there could not be told.`, "");
   else if (site.length === 0) lines.push(agent.checks.some((check) => check.status === "not checked" || check.status === "could not tell") || report.stopped ? "The agent recorded no problem with the website. Not everything asked for was checked, so this is not a finding that there is none." : "The agent recorded no problem with the website.", "");
   for (const finding of site) lines.push(...findingLines(finding, agent.checks));
 
   if (own.length > 0) {
-    lines.push("## Caused by this run's limits, not by the website", "");
-    lines.push("What follows was seen on the page, and rests on a request that this run itself refused. A visitor's browser sends that request, so a visitor may not see any of it.", "");
-    for (const finding of own) lines.push(...findingLines(finding, agent.checks));
+    lines.push("## Put down to this run's limits, not to the website", "");
+    lines.push("What follows was seen on the page. For each, this run itself refused a request the page made; code confirmed the refusal. A visitor's browser sends that request, so a visitor may not see any of it. Whether the website has a fault there could not be told.", "");
+    for (const finding of own) {
+      const lines_ = findingLines(finding, agent.checks);
+      const cause = finding.ownRefusalTied
+        ? "- Cause: tied to the run's own refusal by code: the picture's own request was one this run refused."
+        : "- Cause: put down to the run's own refusal by the agent. Code confirmed that the request was refused, not that it explains what was seen.";
+      lines.push(...lines_.slice(0, -1), cause, "");
+    }
   }
 
   lines.push("## Limits this run met", "");
-  if (agent.refused.length === 0 && agent.declined.length === 0) lines.push("None: the run refused no request and declined no action.", "");
+  if (agent.refused.length === 0 && agent.declined.length === 0 && saidNo === 0) lines.push("None: the run refused no request and declined no action.", "");
+  if (saidNo > 0) lines.push(`The website answered ${many(saidNo, "request")} for data with 403 Forbidden, on or just after an action of this run. The test went on; what those answers would have shown is missing from what the agent saw.`, "");
   if (agent.refused.length > 0) {
     const group = (weight: "may" | "unlikely" | "harmless", heading: string) => {
       const of = agent.refused.filter((request) => request.weight === weight);

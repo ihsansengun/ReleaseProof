@@ -1173,11 +1173,19 @@ export type RefusedRequest = {
 export type RefusalWeight = "harmless" | "unlikely" | "may";
 
 /**
- * Harmless: a kind of request whose answer a page cannot read (a beacon, a ping, a report). Unlikely: a write sent to
- * another site, as analytics and tag managers send. May: anything else, a request to the site under test or a
- * resource the page loads.
+ * Kinds of request whose answer the page reads, or that put a page in the window: what a script sends for data, a
+ * document, a socket. A write among them is not told apart from an analytics call by anything the run can see, so a
+ * refused one is taken as one the page may have waited on.
  */
-export const weightOf = (request: Pick<RefusedRequest, "unread" | "ownSite" | "method">): RefusalWeight => (request.unread ? "harmless" : !request.ownSite && request.method !== "GET" && request.method !== "HEAD" ? "unlikely" : "may");
+const ANSWER_READ: ReadonlySet<string> = new Set(["fetch", "xhr", "document", "websocket", "eventsource"]);
+
+/**
+ * Harmless: a kind of request whose answer a page cannot read (a beacon, a ping, a report). Unlikely: a write sent to
+ * another site in a way the page does not read the answer of. May: anything else, a request to the site under test, a
+ * resource the page loads, or a write to another site that a script sent and may read the answer of.
+ */
+export const weightOf = (request: Pick<RefusedRequest, "unread" | "ownSite" | "method"> & { resourceType?: string }): RefusalWeight =>
+  request.unread ? "harmless" : !request.ownSite && request.method !== "GET" && request.method !== "HEAD" && !ANSWER_READ.has(request.resourceType ?? "") ? "unlikely" : "may";
 
 /**
  * A request by how it was sent and what it asked for (its method, origin and decoded path): for telling whether a
@@ -1531,6 +1539,17 @@ export class SessionGuard {
     return this.refusedAll.get(refusalKey(method, address));
   }
 
+  private readonly siteSaidNo: { step: number; what: string }[] = [];
+  private siteSaidNoMore = 0;
+  /**
+   * In a session that goes on (`continues`): the answers of 403 the website gave to a request for data that an action
+   * of the run set off, or that the page sent a moment after one. `kept`: the first of them, as the records name a
+   * request; `more`: how many came after. See `answer`.
+   */
+  siteRefusals(): { kept: readonly { step: number; what: string }[]; more: number } {
+    return { kept: this.siteSaidNo, more: this.siteSaidNoMore };
+  }
+
   /** The actions a safeguard refused, in a session that goes on after a refusal: by the kind of stop each would have been, and why. */
   declinedActions(): readonly { kind: StopKind; detail: string; step: number }[] {
     return this.declined;
@@ -1815,6 +1834,18 @@ export class SessionGuard {
     if (this.loading && this.acted.has(request) && this.mainDocument(request)) this.committed = true;
   }
 
+  /**
+   * A WebSocket the run closed as the page opened it (`openSession`): kept with the requests the run refused, in a
+   * session that goes on after one. A page may have been waiting on what the socket would have brought.
+   */
+  socketClosed(address: string): void {
+    try {
+      this.noteRefused(new URL(address.replace(/^ws/i, "http")), "GET", "websocket", "not allowed in this run");
+    } catch {
+      // An address that cannot be read names nothing to keep.
+    }
+  }
+
   /** Counts a refusal or a challenge in an answer (S6), and applies the evidence rule to it. */
   private answer(response: Response): void {
     let request: Request;
@@ -1850,7 +1881,18 @@ export class SessionGuard {
     if (!this.judged) return;
     // The evidence rule.
     if (status === 429 && used) this.end(this.stopOf("page-refused", `it answered ${what} with 429 Too Many Requests`));
-    else if (status === 403 && (page || (data && acted))) this.end(this.stopOf("page-refused", `it answered ${what} with 403 Forbidden`));
+    else if (status === 403 && (page || (data && acted))) {
+      // One planned scenario ends here: what it was to compare may rest on that answer. An agent's whole test does not
+      // end on one such answer to a request for data, which may as well be the page's own poll sent a moment after an
+      // action: it is kept and told, the report says nothing in it is definite, and the test goes on. The page
+      // itself refused, a 429, a challenge, a firewall's block, and refusal after refusal (S6) end it as ever.
+      if (!page && this.options.continues) {
+        // One address answered so again and again is one.
+        if (this.siteSaidNo.some((one) => one.what === what)) return;
+        if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what });
+        else this.siteSaidNoMore += 1;
+      } else this.end(this.stopOf("page-refused", `it answered ${what} with 403 Forbidden`));
+    }
   }
 
   /**

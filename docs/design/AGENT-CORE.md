@@ -47,6 +47,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      page (`#foot`) is not.
    - *Submit no form.* A form's button is not pressed and Enter is not pressed in its fields.
 
+   Both are held where they take effect, not only where they can be foreseen (see "Where the limits are held").
+
    Any other limit the customer wrote ("do not open the menu") is given to the model as an instruction and
    printed in the report; code does not hold it. Nothing is discovered that the task does not call for.
 2. **It sees the page.** After each action that may have changed the window, the model is given a picture of it
@@ -67,6 +69,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    - A key that acts is checked as the click it amounts to: Enter in a field, a line break in typed text, and
      Space or Enter on a button. Text is typed with `type`, so that what the field would then hold can be
      checked before a character is sent.
+   - A key press is keys held (Control, Shift, Alt, Meta) and then exactly one key; anything else is refused
+     whole, so that no key is pressed without the check its kind calls for. The keys held during a click are
+     those four and no other.
    - Where the element cannot be established (a frame that cannot be read; a component that holds the keyboard
      focus and shows nothing of what is inside it), the action is refused and the agent is told to record it as
      not tested. Such a component can still be clicked; typing into a field inside one is not possible.
@@ -93,19 +98,41 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
    depend on the model declining. A page's words are written into the report as words: they draw no link, no
-   picture and no heading there.
+   picture and no heading there. Wherever code tells the model something in its own voice (a step's outcome,
+   what `inspect` measured, a note about a refusal), a word that came from the page is put in quotes and has its
+   brackets and line breaks taken out, so a page cannot write a line that reads as the run's. The measurements
+   run apart from the page's own script, which cannot change what they return.
+
+   What a field holds is left out by its value as well as by its place: the run reads what each secret field
+   holds and removes that text wherever it would otherwise reach the model or a record. If the fields of the
+   page cannot be read, nothing of the page is sent.
 8. **Refusals do not end a run, and are not ignored.** A refused request is still refused and recorded. A ping, a
    beacon or a tracking pixel cannot change what a page shows, and the run goes on. Anything else that was refused
-   (a script, a frame, a request for data) may have: the run goes on, and what it then reports about that part of
-   the page is marked as possibly affected, never definite. A refused action of the agent's own is refused as that
-   action, and listed in the report with the other limits the run met. A bot challenge or the website's own
-   refusal still ends the run.
+   may have: a script, a frame, and any request a script sends to another website whose answer the page could
+   read (a search, a query for data, a live connection, which the run closes as the page opens it). The run goes
+   on, the model is told at its next turn, and the report says at its head that what follows may differ from
+   what a visitor sees and is not definite. A refused action of the agent's own is refused as that action, and
+   listed in the report with the other limits the run met, in fixed words that hold no address.
 
-   Whose doing a finding is, is decided by code from the run's record of every request it refused (well past
-   the 200 the report lists), by how the request was sent as well as where. A finding that rests only on a
-   request the run refused is reported apart, as caused by the run, and a checklist item answered "does not
-   hold" on nothing else is changed by code to "couldn't confirm". A failure of the site's own is not the run's
-   because the run refused a different request to the same address.
+   The website's own refusals are told apart. A bot challenge, a firewall's block, a refusal of the page itself,
+   "too many requests", and several refusals close together still end the test: the run does not press on
+   against a website that has said no. One request for data answered 403 on or just after an action does not
+   end it. It is counted, the model is told that a website may answer an automated browser so and that this
+   alone is no fault of the site, and the report says so at its head.
+
+   Whose doing a finding is: the agent may name the resource a finding rests on, and code checks that name
+   against the run's record of every request it refused (well past the 200 the report lists), by how the request
+   was sent as well as where. Two cases are kept apart, and the report says which one a finding is:
+   - *Tied by code.* The resource is a picture whose own request this run refused. That is the run's doing.
+   - *The agent's reading.* The run refused a request the page could have read the answer of, and the agent
+     reads what it saw as the result. Code confirms the refusal, not the explanation.
+
+   Either way the finding is reported apart, under "Put down to this run's limits, not to the website", and does
+   not count against a checklist item: an item answered "does not hold" on nothing else is changed by code to
+   "could not tell". A failure of the site's own is not the run's because the run refused a different request
+   to the same address, and a kind of finding no refused request explains (wording, layout) is never moved. An
+   item answered "holds" with a finding about the website recorded against it is at odds with itself, and is
+   left as "could not tell".
 9. **What it reports.** Observations, each labelled "not independently verified", with the picture and any
    measurement. They never read as Passed by themselves. Verdicts stay with code, and with Phase 2. The records
    (`run.json`, `report.md`, the live log) hold no address with its query or fragment, in the model's words as
@@ -114,6 +141,48 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    comparison (the agent's answers are its own), and ends as every run's does.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
+
+## Where the limits are held
+
+An earlier version of this core decided, before each action, whether the element it was about to reach would
+leave the page or send a form, and refused the action if so. An independent review showed how much that
+misses: a button outside its form, a label, a field that submits when its value changes, a key held during a
+click, a control inside a frame drawn at another scale. Predicting what a page will do from how it looks cannot
+be made complete.
+
+So each limit is now held at the point where it would take effect, in the browser, whatever started it:
+
+- **Sending a form.** With "submit no form", any navigation the browser itself says began with a form being
+  sent is stopped before its request leaves, as is any navigation that is not a plain read. A form sent by
+  script as a background request is a write, and the request filter refuses it as it always has.
+- **Leaving the page.** With "stay on this page", any navigation of the window to another page is stopped
+  before its request leaves, in the window and in any window the page opens.
+- **Another website.** A navigation to another website is stopped before its request leaves, whoever began it.
+  One case cannot be stopped there: a page of the website under test that answers with a redirect to another
+  website. The browser follows a redirect within one request, so the other website receives one plain read.
+  Nothing of what it answers is read, pictured or recorded, and the window is brought back.
+- **An address that acts when opened** (it unsubscribes, it confirms a deletion) is not opened, by the agent or
+  by the page.
+
+The checks made before an action remain, because they give the agent a better answer sooner ("that would send
+a form", before anything is pressed). They are no longer what the limit rests on.
+
+One rule for the code follows from how it is built: a function that runs inside the page must name no function
+within itself. The build step wraps a named inner function in a helper that does not exist in the page, the
+call fails there, and a check that fails silently reads as "nothing found". A test scans the page functions
+for this.
+
+## What it cannot do yet
+
+- A control whose element cannot be established is refused, not tried: one in a frame that cannot be read, or
+  Enter and Space on a component that holds the focus and shows nothing of its inside. Typing into a field
+  inside such a component is not possible.
+- A request a page's script sends to another website is refused when it is a write, as in every run. Many
+  commercial pages search or load their catalogue that way, so on those the report will carry the "may differ
+  from what a visitor sees" line. That is the standing policy, not a choice of this core.
+- A page that sends the window to another website each time it is brought back ends with an empty window.
+- A start address that redirects to another host (a bare domain to its `www`) must be given as the final host.
+- A short token in a path (under twenty characters) is kept in the records as part of the path.
 
 ## What stays exactly as it is
 

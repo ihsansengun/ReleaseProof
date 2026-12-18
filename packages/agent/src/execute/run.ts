@@ -259,6 +259,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
       same = false;
     }
     if (session.writes === "all" && (same || !options.confine)) return void socket.connectToServer();
+    // Kept with what the run refused, where a session goes on after a refusal: the page may have waited on it.
+    session.guard?.socketClosed(socket.url());
     void socket.close({ code: 1008, reason: session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
   });
 

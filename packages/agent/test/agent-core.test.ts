@@ -264,7 +264,9 @@ describe("the agent core", () => {
     assert.deepEqual(measured().otherPages, []);
     assert.equal(measured().homepageLoads, 2, "nothing was loaded again to get back");
     assert.equal(outcome.stopped, undefined);
-    assert.match(text, /A move to \/k[0-9a-f]+\/about was not followed: the instructions are to stay on the page under test\./);
+    // The report lists each as a step the run declined, in fixed words: no address of the page's is repeated there.
+    assert.deepEqual(outcome.declined.map((entry) => entry.words), Array(3).fill("A link or an address of another page was not opened: the instructions are to stay on the page under test."));
+    assert.doesNotMatch(text, /\/about/);
   });
 
   test("not told to stay, it may open the site's other pages, and never another site's", async () => {
@@ -301,16 +303,16 @@ describe("the agent core", () => {
     ]);
     assert.equal(outcome.stopped, undefined, "the refusals did not end the test");
     assert.match(inspected, /REFUSED BY THIS RUN/);
-    assert.match(recorded, /THIS RUN refused that request/);
+    assert.match(recorded, /Code checked the resource you named: it is a picture whose own request THIS RUN refused/);
     // By code, from the run's own record of what it refused: never by the model's say-so.
     assert.deepEqual(outcome.findings.map((finding) => [finding.id, finding.ownRefusal ?? false, finding.checkId]), [[1, true, "c2"], [2, false, undefined]]);
     // The agent answered c2 "does not hold" on that finding alone. Code takes the answer back: it says nothing against the website.
     assert.equal(outcome.checks[1]!.status, "could not tell");
     assert.match(outcome.checks[1]!.note, /^One picture did not load\. \[Set by the run, not by the agent: /);
-    assert.deepEqual(outcome.refused.map((request) => `${request.method} ${request.resourceType} ${request.weight}`).sort(), ["GET image may", "POST fetch unlikely"]);
+    assert.deepEqual(outcome.refused.map((request) => `${request.method} ${request.resourceType} ${request.weight}`).sort(), ["GET image may", "POST fetch may"]);
     assert.equal(report.agent.evidenceMayBeAffected, true);
-    assert.match(text, /\*\*This run's own limits may have changed what the page showed\.\*\* It refused 1 request/);
-    const [findings, own] = [text.slice(text.indexOf("## Findings"), text.indexOf("## Caused by this run's limits")), text.slice(text.indexOf("## Caused by this run's limits"), text.indexOf("## Limits this run met"))];
+    assert.match(text, /\*\*This run's own limits may have changed what the page showed\.\*\* It refused 2 requests/);
+    const [findings, own] = [text.slice(text.indexOf("## Findings"), text.indexOf("## Put down to this run's limits, not to the website")), text.slice(text.indexOf("## Put down to this run's limits, not to the website"), text.indexOf("## Limits this run met"))];
     assert.match(findings, /Footer text is cramped/);
     assert.equal(findings.includes("Rating badge"), false);
     assert.match(own, /Rating badge does not load/);
@@ -529,7 +531,9 @@ describe("the agent core", () => {
     assert.match(said[1]!, /Not done: that link leads to another page \(\/k[0-9a-f]+\/about\)/, "a link inside a frame, clicked by its place");
     assert.match(said[2]!, /Not done: that link leads to another page/, "a route of the page kept in the fragment is another page");
     assert.equal(/Not done|Refused/.test(said[3]!), false, "a jump within the page is the same page");
-    assert.match(text, /A move to \/k[0-9a-f]+\/about in another window was not followed: the instructions are to stay on the page under test\./);
+    assert.match(said[0]!, /The page tried to go to \/k[0-9a-f]+\/about in another window\..*did not follow it/s, "the window the button opened");
+    assert.match(text, /A link or an address of another page was not opened: the instructions are to stay on the page under test\./);
+    assert.doesNotMatch(text, /\/about/);
   });
 
   test("what a field that holds a secret holds is never read out, and what a page shows is marked as the page's", async () => {
@@ -574,7 +578,7 @@ describe("the agent core", () => {
     assert.equal(outcome.refusedNotListed >= 30, true);
     assert.equal(outcome.refusedNotListedMay >= 30, true, "pictures the page asked for may have changed what it showed");
     // The 230th picture is not among those listed, and the run still knows it refused it.
-    assert.match(recorded, /THIS RUN refused that request/);
+    assert.match(recorded, /Code checked the resource you named: it is a picture whose own request THIS RUN refused/);
     assert.equal(outcome.findings[0]!.ownRefusal, true);
     assert.equal(report.agent.evidenceMayBeAffected, true);
     assert.match(text, /A further \d+ refused requests are counted and not listed\. \d+ of them may have changed what the page showed\./);
@@ -601,17 +605,17 @@ describe("the agent core", () => {
     const chart = inspected.split("\n").find((line) => /Chart/.test(line) && /did not load/.test(line));
     assert.ok(chart, inspected);
     assert.equal(chart.includes("REFUSED BY THIS RUN"), false);
-    assert.match(inspected, /Requests the site failed to answer[\s\S]*image \/k[0-9a-f]+\/data\.json: HTTP 404/);
+    assert.match(inspected, /Requests the site failed to answer[\s\S]*image "\/k[0-9a-f]+\/data\.json": HTTP 404/);
     assert.equal(outcome.findings[0]!.ownRefusal, undefined, "the site's own failure");
-    assert.match(recorded, /this run did refuse a request to that address, but not one that explains what you saw/);
+    assert.match(recorded, /this run did refuse a request to that address, but not one that can explain this finding/);
     assert.equal(outcome.checks[1]!.status, "does not hold");
     assert.deepEqual(outcome.checks[1]!.findings, [1]);
-    assert.equal(text.includes("## Caused by this run's limits"), false);
+    assert.equal(text.includes("## Put down to this run's limits, not to the website"), false);
     // A page's own title is its words: it draws no link in the report of its own test.
     assert.match(outcome.findings[0]!.where, /win/);
     assert.equal(text.includes("[win](https://evil.example/x)"), false);
     assert.equal(text.includes("https://evil.example"), false);
-    assert.match(text, /\\\[win\\\]/);
+    assert.match(text, /Yard \(win\)/);
     assert.equal(report.results[0]!.evidence.dir.endsWith(path.join("scenarios", "agent")), true);
   });
 

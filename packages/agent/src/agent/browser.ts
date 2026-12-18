@@ -10,8 +10,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { CDPSession, ElementHandle, Frame, Locator, Page, Route } from "playwright";
 import { z } from "zod";
 import { modelPicture, SECRET_FIELDS } from "../execute/capture.ts";
-import { ActionRefused, SafeguardStopped } from "../execute/safeguards.ts";
-import type { Session } from "../execute/tools.ts";
+import { ActionRefused, actsWhenOpened, SafeguardStopped } from "../execute/safeguards.ts";
+import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 
 /** The window the agent looks through. Every picture it is given is this size, so a place in one is a place in the window. */
@@ -88,6 +88,9 @@ const DECLINED = {
   otherPage: "A link or an address of another page was not opened: the instructions are to stay on the page under test.",
   left: "A step left the page under test, and the browser was returned to it: the instructions are to stay on that page.",
   form: "A form was not sent: the instructions rule out submitting forms.",
+  acts: "An address that acts when it is opened (it unsubscribes, or confirms a deletion) was not opened: this run removes and cancels nothing.",
+  away: "The site sent the browser to another website. Nothing of that page was read or recorded, and the browser was returned to the website under test.",
+  write: "A step was not carried out: it would have sent a write, and this test only reads.",
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
 } as const;
 
@@ -107,8 +110,45 @@ function keyName(key: string): string {
   throw new Failed(`"${key.slice(0, 20)}" is not a key this browser knows. Use names such as Enter, Escape, Tab, ArrowDown, or a chord such as ctrl+a.`, "form");
 }
 
-/** A chord ("ctrl+a") as the browser takes it ("Control+a"). */
-const chord = (keys: string): string => keys.split("+").filter((part) => part !== "").map(keyName).join("+");
+const MODIFIERS: ReadonlySet<string> = new Set(["Control", "Shift", "Alt", "Meta"]);
+
+/** One press: the keys held while it is made, and the one key pressed. */
+type Chord = { held: string[]; base: string; whole: string };
+
+const NOT_A_PRESS = 'is not one key press. A press is one key, alone or with ctrl, shift, alt or cmd held ("Enter", "ctrl+a", "shift+Tab"). Send keys that follow one another separately, with a space between them.';
+
+/**
+ * A chord ("ctrl+a") as the browser takes it: keys held, each one of Control, Shift, Alt and Meta, and then exactly one
+ * key. Nothing else is a chord. Two keys that each do something ("Enter+Tab") would have the first pressed without the
+ * checks its kind calls for, so such a chord is refused whole.
+ */
+function chord(keys: string): Chord {
+  const parts = (keys === "+" ? ["+"] : keys.endsWith("++") ? [...keys.slice(0, -2).split("+"), "+"] : keys.split("+")).map((part) => part.trim());
+  if (parts.some((part) => part === "")) throw new Failed(`"${keys.slice(0, 40)}" ${NOT_A_PRESS}`, "form");
+  const all = parts.map(keyName);
+  const base = all[all.length - 1]!;
+  const held = all.slice(0, -1);
+  if (MODIFIERS.has(base) || held.some((key) => !MODIFIERS.has(key)) || new Set(held).size !== held.length) throw new Failed(`"${keys.slice(0, 40)}" ${NOT_A_PRESS}`, "form");
+  return { held, base, whole: [...held, base].join("+") };
+}
+
+const ENTER: Chord = { held: [], base: "Enter", whole: "Enter" };
+
+/** The keys held during a click: ctrl, shift, alt and cmd, and nothing else. A key that does something is pressed with `key`, where it is checked. */
+function heldKeys(modifiers: string | undefined): string[] {
+  if (modifiers === undefined || modifiers.trim() === "") return [];
+  const held = modifiers.split("+").map((part) => part.trim()).filter((part) => part !== "").map(keyName);
+  if (held.some((key) => !MODIFIERS.has(key)) || new Set(held).size !== held.length) throw new Failed("modifiers takes only ctrl, shift, alt and cmd, joined with +. Nothing was clicked. Press any other key with key.", "form");
+  return held;
+}
+
+/** How the browser says a navigation it was asked for began, when a form being sent began it. */
+const FORM_SENT = /^formSubmission/;
+/** How long the browser's word on why a navigation began is kept for the request that follows it. */
+const ASKED_KEPT_MS = 15_000;
+/** The most notes held for the model, and the most limits listed for the report, from one session. */
+const MOST_NOTES = 20;
+const MOST_LISTED = 30;
 
 const INTERACTIVE = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "slider", "spinbutton", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "listbox", "treeitem"]);
 
@@ -144,6 +184,9 @@ function linesOf(snapshot: string): Line[] {
   return lines;
 }
 
+/** A text with every one of the given secret values taken out, longest first. */
+const covered = (words: string, secrets: readonly string[]): string => secrets.reduce((kept, secret) => kept.split(secret).join("[not shown]"), words);
+
 /** Roles whose line of the tree ends in the value the field holds. */
 const HOLDS_A_VALUE = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 /** More fields than this in one reading, and the value of every one past it is left out unasked. */
@@ -175,7 +218,8 @@ export function shownAddress(address: string): string {
     const url = new URL(address);
     let changed = false;
     for (const key of [...url.searchParams.keys()]) {
-      if (SECRET_KEYS.test(key)) {
+      const value = url.searchParams.get(key) ?? "";
+      if (SECRET_KEYS.test(key) || OPAQUE(value) || /@|%40/.test(value) || value.length > 80) {
         url.searchParams.set(key, "…");
         changed = true;
       }
@@ -193,23 +237,58 @@ export function shownAddress(address: string): string {
 
 const ADDRESS_IN_WORDS = /\bhttps?:\/\/[^\s"'<>)\]]+/gi;
 
+/** A part of a path that reads as a token and not as a name: long, and letters and digits mixed without a break; or a query written into the path. */
+const OPAQUE = (part: string): boolean => /%3f|%3d|%26/i.test(part) || (part.match(/[A-Za-z0-9]{20,}/g) ?? []).some((run) => (run.match(/\d/g) ?? []).length >= 3 && (run.match(/[A-Za-z]/g) ?? []).length >= 3);
+/** What may close a word that holds an address, and is kept when the address is cut. */
+const CLOSERS = /[)\]}'"`.,;:!>]+$/;
+
 /**
- * Words as a record keeps them (a step's summary, a finding, the report, the live log): every address without its
- * query and its fragment, where a token or a visitor's own data can ride. What the model is shown keeps a query, with
- * credential-like values taken out (`shownAddress`); what is written down keeps none.
+ * Words as a record keeps them (a step's summary, a finding, the report, the live log): no address keeps its query,
+ * its fragment, a parameter written into its path, or a part of its path that reads as a token. A token or a visitor's
+ * own data can ride in any of them. Read word by word and not as addresses, so that it holds however an address is
+ * written: without its scheme, in brackets or quotes, after "href=", with a bracket inside its query. What the model
+ * is shown keeps a query, with credential-like values taken out (`shownAddress`); what is written down keeps none.
  */
 export function keptWords(words: string): string {
-  return words
-    .replace(ADDRESS_IN_WORDS, (address) => {
-      try {
-        const url = new URL(address);
-        return `${url.origin}${url.pathname}`;
-      } catch {
-        return "an address";
-      }
-    })
-    .replace(/(^|[\s("'])(\/[^\s"'<>)\]?#]*)[?#][^\s"'<>)\]]*/g, "$1$2");
+  return words.replace(/\S+/g, (word) => {
+    if (!/[/?=#;]/.test(word)) return word;
+    const closed = CLOSERS.exec(word)?.[0] ?? "";
+    let kept = closed === "" ? word : word.slice(0, -closed.length);
+    const addressLike = /\/|\w\.\w/.test(kept);
+    // A query: everything from its mark on, where the word reads as an address or what follows reads as a parameter.
+    const query = kept.indexOf("?");
+    if (query >= 0 && query < kept.length - 1 && (addressLike || /=/.test(kept.slice(query)))) kept = kept.slice(0, query);
+    // Parameters with no query mark before them, and those written into a path.
+    kept = kept.replace(/[&;][^\s&;=/]{1,80}=[^\s&;/]*/g, "");
+    if (addressLike) {
+      const fragment = kept.indexOf("#");
+      if (fragment >= 0) kept = kept.slice(0, fragment);
+      kept = kept
+        .split("/")
+        .map((part, index) => (index > 0 && OPAQUE(part) ? "…" : part))
+        .join("/");
+    }
+    // A credential named outright, wherever it stands.
+    kept = kept.replace(/^((?:[A-Za-z_-]*(?:token|secret|passw|signature|session|apikey|api_key|otp|credential|jwt)[A-Za-z_-]*)=).+$/i, "$1…");
+    return `${kept}${closed}`;
+  });
 }
+
+/**
+ * Words of a page's own choosing (a title, a path, a name) as they may stand inside a sentence the run writes itself:
+ * one line, clipped, and without the marks the run's own notes are set off with, so that a page cannot close a quote
+ * or a bracket and go on in the run's voice.
+ */
+export const pageWords = (words: string, most = 200): string =>
+  words
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/["\u201c\u201d]/g, "'")
+    .replace(/[\[\u3010\uff3b]/g, "(")
+    .replace(/[\]\u3011\uff3d]/g, ")")
+    .replace(/[<>]/g, " ")
+    .trim()
+    .slice(0, most);
 
 /** What a page shows, handed to the model marked as the page's own words: content to judge, never an instruction to it. */
 const fromPage = (head: string, body: string): string => `${head}\n<page_content>\n${body.replace(/<\/page_content/gi, "</ page_content")}\n</page_content>`;
@@ -269,22 +348,37 @@ export class AgentBrowser {
   private readonly refs = new Map<string, string>();
   private readonly named = new Map<string, string>();
   private count = 0;
-  /** What happened that the model was not yet told: a window closed, a page left and returned to. */
+  /** What happened that the model was not yet told: a window closed, a page left and returned to. Bounded (`note`). */
   readonly notes: string[] = [];
+  private notesLeftOut = 0;
+  /** What a limit stopped while an action of the run was under way: the action's result says so, and is a refused step. */
+  private stops: { words: string; declined: string }[] = [];
+  /** The browser's own word on why each navigation it was asked for began, by the address asked for (`reasonOf`). */
+  private readonly asked = new Map<string, { reason: string; at: number }>();
+  /** Frames that run apart from the page and have a control channel of their own. */
+  private readonly apart = new WeakSet<Frame>();
+  /** The last address of the website under test the window was at. */
+  private lastOwn: string;
 
   constructor(private readonly session: Session, readonly start: URL, private readonly limits: BrowserLimits) {
     this.page = session.page;
     this.origin = new URL(session.baseUrl).origin;
+    this.lastOwn = start.toString();
     // References are the browser's for one document: in a new one they name nothing.
     this.page.on("framenavigated", (frame) => {
-      if (frame === this.page.mainFrame() && !this.sameDocument(frame.url())) this.forget();
+      if (frame !== this.page.mainFrame()) {
+        void this.listenApart(frame);
+        return;
+      }
+      if (!this.sameDocument(frame.url())) this.forget();
+      if (this.onSite(frame.url())) this.lastOwn = frame.url();
     });
     // Another window is never the test's: it is closed, and the model is told where it would have gone.
     session.context.on("page", (other) => {
       if (other === this.page) return;
       const where = this.shown(other.url());
       void other.close().catch(() => undefined);
-      this.notes.push(`The page opened another window${where ? ` (${where})` : ""}. It was closed: this test stays in one window.`);
+      this.note(`The page opened another window${where ? ` (${where})` : ""}. It was closed: this test stays in one window.`);
     });
   }
 
@@ -292,6 +386,124 @@ export class AgentBrowser {
   /** The browser's own control channel for the window, for asking what lies at a place (`at`). */
   private async controlOf(): Promise<CDPSession> {
     return (this.control ??= await this.session.context.newCDPSession(this.page));
+  }
+
+  /** Keeps a note for the model. Bounded: a page that sets off one after another does not fill the conversation. */
+  private note(words: string): void {
+    if (this.notes.length < MOST_NOTES) this.notes.push(words);
+    else this.notesLeftOut += 1;
+  }
+
+  /** The notes not yet told, taken. */
+  takeNotes(): string[] {
+    const taken = this.notes.splice(0);
+    if (this.notesLeftOut > 0) taken.push(`${this.notesLeftOut} more such notes were left out.`);
+    this.notesLeftOut = 0;
+    return taken;
+  }
+
+  /** Lists a limit that stopped something for the report. Bounded, and each fixed sentence once. */
+  private list(words: string): void {
+    if (this.notFollowed.length < MOST_LISTED && !this.notFollowed.includes(words)) this.notFollowed.push(words);
+  }
+
+  /**
+   * A limit stopped something before it took effect. While an action of the run is under way it is the action's doing:
+   * the action's result says so, and the step is a refused one. At any other time the page did it by itself: the model
+   * is told in a note, and the report lists it.
+   */
+  private stopped(words: string, declined: string): void {
+    if (this.session.acting !== undefined) this.stops.push({ words, declined });
+    else {
+      this.note(words);
+      this.list(declined);
+    }
+  }
+
+  /** Whether an address is one of the website under test. An address that is no web address (an empty page, an error page) is not another website. */
+  private onSite(address: string = this.page.url()): boolean {
+    try {
+      const url = new URL(address);
+      return (url.protocol !== "http:" && url.protocol !== "https:") || url.origin === this.origin;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Listens to the browser's own word on why navigations begin: a form sent, a link followed, a script. It comes from
+   * the browser itself, before the request it speaks of, so nothing a page does to its own script changes it.
+   */
+  private async listen(): Promise<void> {
+    const control = await this.controlOf();
+    await control.send("Page.enable");
+    control.on("Page.frameRequestedNavigation", (event) => this.wasAsked(event.url, event.reason));
+    for (const frame of this.page.frames()) if (frame !== this.page.mainFrame()) await this.listenApart(frame);
+  }
+
+  /** The same for a frame that runs apart from the page, which the page's own channel does not hear. Most frames do not, and have no channel of their own. */
+  private async listenApart(frame: Frame): Promise<void> {
+    if (this.apart.has(frame)) return;
+    const own = await this.session.context.newCDPSession(frame).catch(() => undefined);
+    if (!own || this.apart.has(frame)) return;
+    this.apart.add(frame);
+    await own.send("Page.enable").catch(() => undefined);
+    own.on("Page.frameRequestedNavigation", (event) => this.wasAsked(event.url, event.reason));
+  }
+
+  private wasAsked(address: string, reason: string): void {
+    const now = Date.now();
+    for (const [key, entry] of this.asked) if (now - entry.at > ASKED_KEPT_MS) this.asked.delete(key);
+    if (this.asked.size < 500) this.asked.set(address.split("#")[0]!, { reason, at: now });
+  }
+
+  /** Why the browser said the navigation to an address began, if it said. Asked once the control channel has delivered everything it had sent. */
+  private async reasonOf(address: string): Promise<string | undefined> {
+    // One round trip on the channel: every word the browser sent before its answer has arrived by now.
+    await this.control?.send("Page.getNavigationHistory").catch(() => undefined);
+    const key = address.split("#")[0]!;
+    const entry = this.asked.get(key);
+    if (!entry) return undefined;
+    this.asked.delete(key);
+    return Date.now() - entry.at > ASKED_KEPT_MS ? undefined : entry.reason;
+  }
+
+  /**
+   * Brings the window back when it is on a page of another website: a chain of redirects can end on one, past the
+   * request rules, which see a chain's first address. Nothing of such a page is read, shown to the model or recorded.
+   * What is then said, or undefined when the window was on the website under test all along.
+   */
+  async home(listed = true): Promise<string | undefined> {
+    if (this.onSite() || this.session.guard?.halted()) return undefined;
+    let other = "another website";
+    try {
+      other = new URL(this.page.url()).origin;
+    } catch {
+      // Named in general.
+    }
+    for (const back of [this.lastOwn, (this.landed ?? this.start).toString()]) {
+      await this.session.guard?.pace();
+      await this.page.goto(back, { waitUntil: "domcontentloaded", timeout: 20_000 }).catch(() => undefined);
+      await this.calm();
+      if (this.onSite()) break;
+    }
+    const back = this.onSite();
+    if (!back) await this.page.goto("about:blank").catch(() => undefined);
+    await this.session.guard?.afterPage();
+    // A step whose result says so is listed as that step; anything else is listed here.
+    if (listed) this.list(DECLINED.away);
+    return `The site sent the browser to another website (${other}), which is not under test. Nothing of that page was read or recorded. ${back ? "The browser was returned to the website under test." : "The site sent it there again when it was returned, so the window now shows an empty page: say what could not be tested, and finish."} Look at the window again before you go on.`;
+  }
+
+  /** After a step that only looks, waits or moves the pointer: a page that went elsewhere by itself meanwhile is returned from, and the model told. */
+  private async kept(): Promise<void> {
+    const away = await this.home();
+    const left = away === undefined ? await this.returned() : undefined;
+    if (away) this.note(away);
+    if (left) {
+      this.note(left);
+      this.list(DECLINED.left);
+    }
   }
 
   private lastDocument = "";
@@ -326,13 +538,15 @@ export class AgentBrowser {
     const shown = this.shown(this.page.url()) || "a page that is not a web address";
     const address = kept ? keptWords(shown) : shown;
     if (!place) return `Page: ${address}`;
-    const title = this.session.vault.scrub(place.title.replace(/\s+/g, " ").trim().slice(0, 120));
+    const title = pageWords(this.session.vault.scrub(place.title), 120);
     return `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}. Showing ${place.top}–${Math.min(place.height, place.top + place.tall)} of ${place.height}px down the page.`;
   }
 
   /** Waits until what an action started has calmed: the document is there, requests have stopped, and the page reads the same twice. */
   async calm(most = 2_500): Promise<void> {
     const deadline = Date.now() + most;
+    // The action has been carried out by now: what the page sends from a moment later on is its own, not the action's.
+    settlingSince.set(this.page, Date.now());
     await this.page.waitForLoadState("domcontentloaded", { timeout: most }).catch(() => undefined);
     let last = "";
     let same = 0;
@@ -367,37 +581,62 @@ export class AgentBrowser {
   /** Where the start address led: the page under test, when the site sends the start address on to another. */
   private landed?: URL;
 
-  /** Opens the address the test starts at. */
+  /**
+   * Opens the address the test starts at, behind the gate that holds this test's limits where they take effect: at the
+   * request a navigation sends, whatever began it (a click, a key, a label, a script, a choice in a list, a page by
+   * itself). The checks made before an action (`mayLeave`, `maySend`) say no sooner and in better words; this is what
+   * holds when they did not see it coming. Held for the whole browser, not the one window: a link that opens another
+   * window asks for the other page from a window of its own, and that request is stopped too.
+   */
   async open(): Promise<Outcome> {
-    // The customer said to stay on one page: a navigation of the window to any other is stopped before it is sent,
-    // whatever began it (a script, a form, a link that did not look like one). The page stays as it is. Everything
-    // else goes on to the run's own request rules.
-    // Held for the whole browser, not the one window: a link that opens another window, or a script that opens one,
-    // asks for the other page from a window of its own, and that request is stopped too.
-    if (this.limits.stay) {
-      await this.session.context.route("**/*", async (route: Route) => {
-        const request = route.request();
-        let top: boolean;
-        let own: boolean;
-        try {
-          const frame = request.frame();
-          top = frame.parentFrame() === null;
-          own = frame === this.page.mainFrame();
-        } catch {
-          // A request that belongs to no frame yet. A navigation among them is the first request of a window the page
-          // has just opened, sent before the window has a frame: another window going to a page. Any other (a
-          // worker's) moves no window.
-          if (!request.isNavigationRequest()) return route.fallback();
-          top = true;
-          own = false;
-        }
-        if (!this.landed || !request.isNavigationRequest() || !top || (own && this.isStart(request.url()))) return route.fallback();
+    await this.listen();
+    await this.session.context.route("**/*", async (route: Route) => {
+      const request = route.request();
+      if (!this.landed || !request.isNavigationRequest()) return route.fallback();
+      let top: boolean;
+      let own: boolean;
+      try {
+        const frame = request.frame();
+        top = frame.parentFrame() === null;
+        own = frame === this.page.mainFrame();
+      } catch {
+        // A navigation that belongs to no frame yet is the first request of a window the page has just opened, sent
+        // before the window has a frame: another window going to a page.
+        top = true;
+        own = false;
+      }
+      const reason = await this.reasonOf(request.url());
+      // A form: the browser says so itself, and a navigation sent with anything but GET is one whatever it says.
+      if (this.limits.noSubmit && (request.method().toUpperCase() !== "GET" || (reason !== undefined && FORM_SENT.test(reason)))) {
+        this.stopped("A form was about to be sent. The customer's instructions are to submit no form, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.", DECLINED.form);
+        return route.abort("aborted").catch(() => undefined);
+      }
+      let to: URL | undefined;
+      try {
+        to = new URL(request.url());
+      } catch {
+        to = undefined;
+      }
+      // An address of the site that acts when it is opened is not opened, whatever would have opened it.
+      if (to !== undefined && to.origin === this.origin && actsWhenOpened(`${to.pathname}${to.search}`)) {
+        this.stopped("The page was about to open an address that acts when it is opened (it unsubscribes, or confirms a deletion). The run stopped it and nothing was opened: this run removes and cancels nothing. Do not try that again.", DECLINED.acts);
+        return route.abort("aborted").catch(() => undefined);
+      }
+      // A window does not go to another website: whatever began it, the other site's page is not asked for. (Where a
+      // page of the site itself answers with a redirect there, the browser follows it before any of this is asked:
+      // `home` then brings the window back, and nothing of the other page is read.)
+      if (to !== undefined && top && /^https?:$/.test(to.protocol) && to.origin !== this.origin) {
+        this.stopped(`The page tried to go to another website (${pageWords(to.origin, 120)})${own ? "" : " in another window"}, which is not under test. The run did not follow it and nothing was loaded. Do not try that again; that the link or the control is there can still be reported.`, DECLINED.otherSite);
+        return route.abort("aborted").catch(() => undefined);
+      }
+      // The customer said to stay on one page: a navigation of a window to any other is stopped before it is sent.
+      if (this.limits.stay && top && !(own && this.isStart(request.url()))) {
         const where = this.shown(request.url()) || "another page";
-        this.notFollowed.push(`A move to ${keptWords(where)} ${own ? "" : "in another window "}was not followed: the instructions are to stay on the page under test.`);
-        this.notes.push(`The page tried to go to ${where}${own ? "" : " in another window"}. The customer's instructions are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`);
-        await route.abort("aborted").catch(() => undefined);
-      });
-    }
+        this.stopped(`The page tried to go to ${pageWords(where, 200)}${own ? "" : " in another window"}. The customer's instructions are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`, DECLINED.otherPage);
+        return route.abort("aborted").catch(() => undefined);
+      }
+      return route.fallback();
+    });
     return this.run("navigate", { url: this.start.toString() });
   }
 
@@ -411,11 +650,16 @@ export class AgentBrowser {
       return { parts: [text(`Invalid input for ${member}: ${issue ? `${issue.path.join(".") || "input"}: ${issue.message}` : "it could not be read"}.`)], error: true, failure: "form" };
     }
     try {
+      // Nothing is read or done on a page of another website: the window is brought back first, and the model looks again.
+      const away = this.landed ? await this.home(false) : undefined;
+      if (away) return { parts: [text(`Not done. ${away}`)], error: true, failure: "refused", declined: DECLINED.away, changed: true };
       return await this.member(member, parsed.data as never);
     } catch (error) {
       if (error instanceof ActionRefused) return { parts: [text(error.message)], error: true, failure: "refused" };
       if (error instanceof SafeguardStopped) return { parts: [text(`${error.message.split("\n")[0]} The test ends here.`)], error: true, failure: "refused" };
       if (error instanceof Failed) return { parts: [text(error.message)], error: true, failure: error.failure, ...(error.declined ? { declined: error.declined } : {}) };
+      // A step a safeguard refused and the test goes on after (an answer to a dialog that would have been a write): a refused step, not a browser's failure.
+      if (/^Refused by a safeguard:/.test((error as Error).message ?? "")) return { parts: [text((error as Error).message.split("\n")[0]!.slice(0, 400))], error: true, failure: "refused", declined: DECLINED.write };
       const said = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("Call log") && !line.startsWith("- "))[0] ?? "it failed";
       // The browser's own words for a failure can hold the whole address it was asked for, query and all.
       const words = this.session.vault.scrub(said.replace(ADDRESS_IN_WORDS, (address) => this.shown(address) || "an address"));
@@ -426,6 +670,11 @@ export class AgentBrowser {
       await Promise.all(this.session.pendingErrors ?? []);
       this.session.pendingErrors = [];
       this.session.acting = undefined;
+      // What a limit stopped that no result told of (the action failed first) is told in a note, and listed.
+      for (const stop of this.stops.splice(0)) {
+        this.note(stop.words);
+        this.list(stop.declined);
+      }
     }
   }
 
@@ -452,6 +701,7 @@ export class AgentBrowser {
       case "wait": {
         const { duration } = input as z.infer<typeof inputs.wait>;
         await this.page.waitForTimeout(Math.round(duration * 1000));
+        await this.kept();
         return { parts: [text(`Waited ${duration} seconds.`)], error: false, changed: true };
       }
       case "navigate":
@@ -474,6 +724,7 @@ export class AgentBrowser {
           await over.hover({ timeout: 4_000 });
         }
         await this.calm(1_200);
+        await this.kept();
         return { parts: [text(target.type === "coordinate" ? `Pointer moved to (${target.x}, ${target.y}).` : `Pointer moved over ${target.ref}.`)], error: false, changed: true, ...(what ? { target: asTarget(what) } : {}) };
       }
       case "left_click_drag": {
@@ -500,6 +751,7 @@ export class AgentBrowser {
         await this.page.mouse.move(target.x, target.y);
         await this.page.mouse.wheel(direction === "left" ? -by : direction === "right" ? by : 0, direction === "up" ? -by : direction === "down" ? by : 0);
         await this.calm(1_500);
+        await this.kept();
         const after = await this.page.evaluate(() => [window.scrollX, window.scrollY]);
         const moved = before[0] !== after[0] || before[1] !== after[1];
         return {
@@ -517,6 +769,7 @@ export class AgentBrowser {
         const what = element ? await this.describe(element) : "";
         await to.scrollIntoViewIfNeeded({ timeout: 4_000 });
         await this.calm(1_500);
+        await this.kept();
         return { parts: [text(`Scrolled ${target.ref} into view. ${await this.where()}`)], error: false, changed: true, ...(what ? { target: asTarget(what) } : {}) };
       }
       case "type": {
@@ -540,7 +793,7 @@ export class AgentBrowser {
         await guard?.before("fill", { element, text: whole.slice(0, 20_000) });
         for (const [index, piece] of pieces.entries()) {
           // A line break is the Enter key: it goes through the same checks as a press of it (`press`).
-          if (index > 0) await this.press("Enter");
+          if (index > 0) await this.press(ENTER);
           if (piece === "") continue;
           this.session.acting = "fill";
           await this.page.keyboard.type(piece, { delay: 8 });
@@ -554,7 +807,8 @@ export class AgentBrowser {
         for (let round = 0; round < times; round++) {
           for (const press of presses) await this.press(press);
         }
-        return { ...(await this.acted("press", `Pressed ${presses.join(" ")}${times > 1 ? ` ${times} times` : ""}.`)), target: presses.join(" ").slice(0, 60) };
+        const pressed = presses.map((press) => press.whole).join(" ");
+        return { ...(await this.acted("press", `Pressed ${pressed}${times > 1 ? ` ${times} times` : ""}.`)), target: pressed.slice(0, 60) };
       }
       case "form_input": {
         const { target, value } = input as z.infer<typeof inputs.form_input>;
@@ -564,6 +818,8 @@ export class AgentBrowser {
         const kind = await element.evaluate((node) => (node instanceof HTMLSelectElement ? "select" : node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio") ? "tick" : "text"));
         if (kind === "select") {
           const option = String(value);
+          await this.mayLeave(element);
+          await this.maySend(element, false);
           await guard?.before("select", { element, option });
           this.session.acting = "select";
           await field.selectOption({ label: option }, { timeout: 3_000 }).catch(() => field.selectOption(option, { timeout: 3_000 }));
@@ -594,7 +850,7 @@ export class AgentBrowser {
       case "get_page_text": {
         await guard?.before("observe", undefined);
         const words = await this.page.evaluate(() => document.body?.innerText ?? "");
-        const shown = this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim());
+        const shown = covered(this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim()), await this.secrets());
         const head = `${await this.where()} The text the page shows:`;
         return { parts: [text(shown.length > MOST_TEXT ? `${fromPage(head, shown.slice(0, MOST_TEXT))}\n[The text was cut at ${MOST_TEXT} characters of ${shown.length}.]` : shown === "" ? `${head}\n[The page shows no text.]` : fromPage(head, shown))], error: false };
       }
@@ -607,11 +863,9 @@ export class AgentBrowser {
    * not a field. A printable character in a field is text, and text goes through `type`, where what the field would
    * hold is read whole. Anything else (an arrow, Escape, Tab, a page's own shortcut) is a key and no more.
    */
-  private async press(press: string): Promise<void> {
+  private async press(press: Chord): Promise<void> {
     const guard = this.session.guard;
-    const parts = press.split("+");
-    const base = parts[parts.length - 1]!;
-    const held = parts.slice(0, -1);
+    const { held, base } = press;
     const focus = await this.focus();
     const printable = [...base].length === 1 || base === "Space";
     if (focus.editable && printable && !held.some((key) => key === "Control" || key === "Meta" || key === "Alt")) {
@@ -626,17 +880,38 @@ export class AgentBrowser {
         await this.maySend(focus.element, enters);
       }
       if (element) await guard?.before(enters ? "press" : "click", enters ? { element, key: "Enter" } : { element });
-    } else if (element) await guard?.before("press", { element, key: press });
+    } else if (element) await guard?.before("press", { element, key: press.whole });
     this.session.acting = "press";
-    await this.page.keyboard.press(press);
+    // The held keys go down, the one key is pressed, and they come up: never a chord for the browser to take apart its own way.
+    for (const key of held) await this.page.keyboard.down(key);
+    try {
+      await this.page.keyboard.press(base);
+    } finally {
+      for (const key of [...held].reverse()) await this.page.keyboard.up(key).catch(() => undefined);
+    }
   }
 
-  /** After an action ran: what it started is let calm, the safeguards look at the result, and a page left against the customer's word is returned to. */
+  /**
+   * After an action ran: what it started is let calm, the safeguards look at the result, and the window is brought
+   * back from another website, or from another page when the customer said to stay on one. What a limit stopped while
+   * the action was under way (`stopped`) is part of its result: the step is then a refused one.
+   */
   private async acted(as: string, done: string, what?: string): Promise<Outcome> {
     await this.calm();
     const said = (await this.session.guard?.after(as, done)) ?? done;
-    const back = await this.returned();
-    return { parts: [text(`${said}${back ? ` ${back}` : ""}`)], error: back !== undefined, ...(back ? { failure: "refused" as const, declined: DECLINED.left } : {}), changed: true, ...(what ? { target: asTarget(what) } : {}) };
+    return this.resultOf(said, what ? asTarget(what) : undefined);
+  }
+
+  /** The result of an action or a navigation, with what a limit stopped or undid while it ran. */
+  private async resultOf(said: string, target: string | undefined, place = false): Promise<Outcome> {
+    const away = await this.home(false);
+    const back = away === undefined ? await this.returned() : undefined;
+    const stops = this.stops.splice(0);
+    for (const stop of stops.slice(1)) this.list(stop.declined);
+    const words = [said, ...stops.map((stop) => stop.words), away, back].filter((part): part is string => part !== undefined);
+    if (place && away === undefined && back === undefined) words.push(await this.where());
+    const declined = away !== undefined ? DECLINED.away : back !== undefined ? DECLINED.left : stops[0]?.declined;
+    return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}) };
   }
 
   /** Whether an address is the page the test starts at: a place on it (a plain fragment) aside, a route in the fragment not. */
@@ -668,9 +943,16 @@ export class AgentBrowser {
   private async mayLeave(element: ElementHandle<Element>): Promise<void> {
     const link = await element
       .evaluate((node) => {
-        // Up through the page as it is put together: out of a shadow tree to the element that holds it, where the link may be.
-        for (let at: Element | null = node; at; at = at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-          if (at.matches("a[href], area[href]")) return { href: (at as HTMLAnchorElement).href };
+        // Up through the page as it is put together: out of a slot to where it is shown, out of a shadow tree to the element that holds it.
+        for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+          if (!at.matches("a[href], area[href]") && !(at.localName === "a" && (at.hasAttribute("href") || at.hasAttribute("xlink:href")))) continue;
+          // The attribute, resolved: a link drawn in a picture gives no plain address of its own.
+          const raw = at.getAttribute("href") ?? at.getAttribute("xlink:href") ?? "";
+          try {
+            return { href: new URL(raw, at.baseURI).href };
+          } catch {
+            return null;
+          }
         }
         return null;
       })
@@ -698,14 +980,17 @@ export class AgentBrowser {
     if (!this.limits.noSubmit) return;
     const sends = await element
       .evaluate((node, enter) => {
-        for (let at: Element | null = node; at; at = at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-          if (!at.matches("button, input")) continue;
-          const control = at as HTMLButtonElement | HTMLInputElement;
-          if (!control.form) return false;
-          const type = (control.type || "").toLowerCase();
-          if (control.tagName === "BUTTON") return type === "submit";
-          if (type === "submit" || type === "image") return true;
-          return enter && !["button", "reset", "file", "hidden"].includes(type);
+        // No function is named in here: this runs in the page, which has none of the helpers a build adds around one.
+        for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+          // A label hands a click on to the control it is for: that control is asked first, then the element itself.
+          for (const one of at instanceof HTMLLabelElement && at.control ? [at.control, at] : [at]) {
+            if (!one.matches("button, input")) continue;
+            const control = one as HTMLButtonElement | HTMLInputElement;
+            const type = (control.type || "").toLowerCase();
+            const sends = !control.form ? false : control.tagName === "BUTTON" ? type === "submit" : type === "submit" || type === "image" ? true : enter && !["button", "reset", "file", "hidden"].includes(type);
+            if (sends) return true;
+            if (one === at) return false;
+          }
         }
         return false;
       }, entered)
@@ -726,7 +1011,9 @@ export class AgentBrowser {
     }
     let to: URL;
     try {
-      to = /^[a-z][a-z0-9+.-]*:/i.test(asked.trim()) ? new URL(asked.trim()) : asked.trim().startsWith("/") ? new URL(asked.trim(), this.origin) : new URL(`https://${asked.trim()}`);
+      const given = asked.trim();
+      // A scheme is an address; a name with a dot before any slash is a host; anything else is a path on the site under test.
+      to = /^[a-z][a-z0-9+.-]*:\/\//i.test(given) ? new URL(given) : /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/|$)/i.test(given) ? new URL(`https://${given}`) : new URL(given, this.onSite() && /^https?:/.test(this.page.url()) ? this.page.url() : `${this.origin}/`);
     } catch {
       throw new Failed("That is not an address.", "form");
     }
@@ -760,14 +1047,15 @@ export class AgentBrowser {
         this.landed = this.start;
       }
     }
-    const back = await this.returned();
-    return { parts: [text(`${said} ${back ?? (await this.where())}`)], error: back !== undefined, ...(back ? { failure: "refused" as const, declined: DECLINED.left } : {}), changed: true, target: keptWords(this.shown(this.page.url())) };
+    return this.resultOf(said, keptWords(this.shown(this.page.url())), true);
   }
 
   private async click(member: "left_click" | "double_click" | "triple_click", target: Target, modifiers: string | undefined): Promise<Outcome> {
     const count = member === "left_click" ? 1 : member === "double_click" ? 2 : 3;
-    const held = modifiers === undefined || modifiers.trim() === "" ? [] : modifiers.split("+").filter((part) => part !== "").map(keyName);
+    const held = heldKeys(modifiers);
     let element: ElementHandle<Element> | undefined;
+    /** What the click lands on, when that is not the element named: the checks are made of both. */
+    let struck: ElementHandle<Element> | undefined;
     if (target.type === "coordinate") {
       if (target.x < 0 || target.y < 0 || target.x >= VIEWPORT.width || target.y >= VIEWPORT.height) throw new Failed(`(${target.x}, ${target.y}) is outside the window (${VIEWPORT.width}×${VIEWPORT.height}). Scroll what you want into view first.`, "form");
       element = (await this.at(target.x, target.y))?.element;
@@ -786,12 +1074,15 @@ export class AgentBrowser {
         if (x >= 0 && y >= 0 && x < VIEWPORT.width && y < VIEWPORT.height) {
           const inside = await this.at(x, y);
           if (inside?.closed) element = inside.element;
+          else struck = inside?.element;
         }
       }
     }
     const what = await this.describe(element);
-    await this.mayLeave(element);
-    await this.maySend(element, false);
+    for (const one of struck ? [element, struck] : [element]) {
+      await this.mayLeave(one);
+      await this.maySend(one, false);
+    }
     await this.session.guard?.before("click", { element });
     this.session.acting = "click";
     for (const key of held) await this.page.keyboard.down(key);
@@ -805,9 +1096,10 @@ export class AgentBrowser {
       if (covering) throw new Failed(`${target.type === "ref" ? target.ref : "That place"} is covered by something else on the page (<${this.session.vault.scrub(covering[1]!)}>), which would take the click. Deal with what covers it first, or scroll.`, "browser");
       throw error;
     } finally {
-      for (const key of held.reverse()) await this.page.keyboard.up(key).catch(() => undefined);
+      for (const key of [...held].reverse()) await this.page.keyboard.up(key).catch(() => undefined);
     }
-    return this.acted("click", target.type === "coordinate" ? `Clicked at (${target.x}, ${target.y})${what ? `: ${what}` : ""}.` : `Clicked ${target.ref}${what ? `: ${what}` : ""}.`, what);
+    const named = what ? ` (as the page names it: ${what})` : "";
+    return this.acted("click", target.type === "coordinate" ? `Clicked at (${target.x}, ${target.y})${named}.` : `Clicked ${target.ref}${named}.`, what);
   }
 
   /**
@@ -866,14 +1158,16 @@ export class AgentBrowser {
     if (!leaf) return undefined;
     let hit: { closed: boolean; element?: ElementHandle<Element> };
     try {
-      hit = await this.hit(x, y, frames, !followed);
+      hit = await this.hit(x, y, frames, true);
     } catch (error) {
       if (process.env.RELEASEPROOF_DEBUG === "on") console.error(error);
       throw new Failed("What is at that place could not be checked just now (the page may be changing). Look again, then retry.", "browser");
     }
+    // The node the browser's own hit test found is what a click lands on, whatever the page's script answered: it
+    // follows a frame that is scaled or turned, and it cannot be told otherwise by the page.
+    if (hit.element) return { element: hit.element, closed: hit.closed };
     if (!hit.closed && followed) return { element: leaf, closed: false };
-    if (!hit.element) throw new Failed(HIDDEN_WORDS, "refused", DECLINED.hidden);
-    return { element: hit.element, closed: hit.closed };
+    throw new Failed(HIDDEN_WORDS, "refused", DECLINED.hidden);
   }
 
   /**
@@ -919,7 +1213,8 @@ export class AgentBrowser {
         if (!here.object.objectId) return { closed: facts.closed };
         await control.send("Runtime.callFunctionOn", { objectId: here.object.objectId, functionDeclaration: HAND_OVER, arguments: [{ value: name }] });
         let element: ElementHandle<Element> | undefined;
-        for (const scope of [...frames.map((entry) => entry.frame).reverse(), this.page.mainFrame()]) {
+        // Looked for in every frame of the page: the node is in the one the browser found it in, whichever the page's script was led to.
+        for (const scope of this.page.frames()) {
           const taken = await scope
             .evaluateHandle((held) => {
               const all = window as unknown as Record<string, unknown>;
@@ -992,7 +1287,7 @@ export class AgentBrowser {
         if (named.matches(secret)) return `${role} (a field that holds a secret)`;
         const field = named instanceof HTMLInputElement || named instanceof HTMLTextAreaElement || named instanceof HTMLSelectElement;
         // A field's name is its label, never what it holds; what can be typed into has no name taken from its text.
-        const name = named.getAttribute("aria-label") ?? (field ? (named.labels?.[0]?.textContent ?? named.getAttribute("placeholder") ?? (pressed ? named.getAttribute("value") : null) ?? named.getAttribute("name")) : (named as HTMLElement).isContentEditable ? "" : named.textContent) ?? "";
+        const name = named.getAttribute("aria-label") ?? (field ? (named.labels?.[0]?.textContent ?? named.getAttribute("placeholder") ?? (pressed ? named.getAttribute("value") : null) ?? named.getAttribute("name")) : (named as HTMLElement).isContentEditable || (node as HTMLElement).isContentEditable || named.querySelector('input, textarea, select, [contenteditable]:not([contenteditable="false"])') ? "" : named.textContent) ?? "";
         return `${role} "${name.replace(/\s+/g, " ").replace(/"/g, "'").trim().slice(0, 80)}"`;
       }, SECRET_FIELDS)
       .catch(() => "");
@@ -1021,7 +1316,7 @@ export class AgentBrowser {
 
   private async tree(ref?: string): Promise<Line[]> {
     const snapshot = ref === undefined ? await this.page.ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 }) : await this.locator(ref).ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 });
-    const lines = linesOf(this.session.vault.scrub(snapshot));
+    const lines = linesOf(covered(this.session.vault.scrub(snapshot), await this.secrets()));
     await this.coverSecrets(lines);
     return lines;
   }
@@ -1043,8 +1338,48 @@ export class AgentBrowser {
           .locator(`aria-ref=${line.ref}`)
           .evaluate((node, kinds) => node.matches(kinds), SECRET_FIELDS, { timeout: 1_500 })
           .catch(() => true));
-      if (secret) line.words = withoutValue(line.words);
+      if (secret) {
+        line.words = withoutValue(line.words);
+        // A list of choices that holds a secret shows it in its choices: they go with it.
+        const from = lines.indexOf(line);
+        for (let below = from + 1; below < lines.length && lines[below]!.depth > line.depth; below++) {
+          if (lines[below]!.role === "option") lines[below]!.words = "option [not shown: a choice of a field that holds a secret]";
+        }
+      }
     }
+  }
+
+  /**
+   * What the fields that hold a secret hold right now, in every frame and open component: taken out of whatever the
+   * model is given of the page, wherever the page repeats it (a name that points at such a field, a role that hides
+   * what the field is). The lines of the fields themselves are covered as well (`coverSecrets`).
+   */
+  private async secrets(): Promise<string[]> {
+    const main = this.page.mainFrame();
+    const found = await Promise.all(
+      this.page.frames().map((frame) => {
+        const read = frame.evaluate((kinds) => {
+          // No function is named in here: this runs in the page, which has none of the helpers a build adds around one.
+          const held: string[] = [];
+          const roots: (Document | ShadowRoot)[] = [document];
+          for (let index = 0; index < roots.length && index < 400; index += 1) {
+            const root = roots[index]!;
+            for (const node of root.querySelectorAll(kinds)) {
+              const values = node instanceof HTMLSelectElement ? [node.value, node.selectedOptions[0]?.textContent ?? ""] : ["value" in node ? String((node as HTMLInputElement).value ?? "") : "", (node as HTMLElement).isContentEditable ? (node.textContent ?? "") : ""];
+              for (const value of values) {
+                const one = value.trim();
+                if (one.length >= 3 && one.length <= 500) held.push(one);
+              }
+            }
+            for (const node of root.querySelectorAll("*")) if (node.shadowRoot) roots.push(node.shadowRoot);
+          }
+          return held.slice(0, 60);
+        }, SECRET_FIELDS);
+        // A frame that is going away has nothing to read. The page itself must be read: without it nothing of the page is given out.
+        return frame === main ? read : read.catch(() => [] as string[]);
+      }),
+    );
+    return [...new Set(found.flat())].sort((one, other) => other.length - one.length);
   }
 
   private written(line: Line, depth = line.depth): string {
