@@ -416,6 +416,8 @@ async function findSecretAreas(session: Session, collector: Collector): Promise<
     const box = await (await frame.frameElement()).boundingBox();
     if (box) areas.push([box.x, box.y, box.width, box.height]);
   }
+  // What the session itself knows to hold a secret (`Session.moreSecretAreas`; only the agent core sets it).
+  if (session.moreSecretAreas) areas.push(...(await session.moreSecretAreas()));
   // A place that is not four numbers is no answer to where a field is: no picture is kept.
   if (!areas.every((area) => Array.isArray(area) && area.length === 4 && area.every((side) => typeof side === "number" && Number.isFinite(side) && Math.abs(side) < 1_000_000))) throw new Error("a field's place could not be read");
   const shown = areas.filter(([, , width, height]) => width > 0 && height > 0);

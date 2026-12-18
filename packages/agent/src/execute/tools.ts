@@ -121,6 +121,13 @@ export type Session = {
    * session. A session with one does not pass.
    */
   sentAway?: string;
+  /**
+   * More places to cover in every picture of this session, as [left, top, width, height] in the window: set by a
+   * session that knows of fields holding a secret which the picture code does not find by itself (the agent core's:
+   * fields that are secret by their purpose, and fields in closed components). Failing, no picture is kept. Unset in
+   * every other session, where pictures are covered as they always were.
+   */
+  moreSecretAreas?: () => Promise<[number, number, number, number][]>;
   vault: SecretVault;
   /** Headers that let the run past the target's deployment protection: see `target-access.ts`. */
   access?: TargetAccess;
