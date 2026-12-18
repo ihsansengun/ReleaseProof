@@ -164,6 +164,69 @@ for (const settings of [
   });
 }
 
+/**
+ * Pages whose own script first replaces something the removing script could be using, then puts rules in that ask
+ * for loads at once. Each is a way that script was, or could have been, kept from working.
+ */
+const REPLACED_FIRST: Record<string, { before: string; closedTree?: boolean; apart?: boolean }> = {
+  "list-order": { before: `Array.prototype[Symbol.iterator] = function* () {};` },
+  "list-order-fails": { before: `Array.prototype[Symbol.iterator] = function () { throw new Error("no"); };`, closedTree: true },
+  "record": { before: `Object.defineProperty(MutationRecord.prototype, "addedNodes", { get() { return []; } }); Object.defineProperty(MutationRecord.prototype, "target", { get() { return document.createTextNode(""); } });` },
+  "node-list": { before: `Object.defineProperty(NodeList.prototype, "length", { get() { return 0; } }); NodeList.prototype.item = () => null; NodeList.prototype[Symbol.iterator] = function* () {};`, apart: true },
+  "set": { before: `WeakSet.prototype.has = () => true; WeakSet.prototype.add = function () { return this; };`, closedTree: true },
+  "names": { before: `window.String = () => "div"; String.prototype.toLowerCase = () => "div"; String.prototype.trim = () => "";` },
+  "calling": { before: `Reflect.apply = () => undefined; Function.prototype.call = () => undefined; Function.prototype.apply = () => undefined;` },
+  "watching": { before: `MutationObserver.prototype.observe = () => {}; window.MutationObserver = class {};`, closedTree: true },
+  "what-is-watched": { before: `for (const name of ["childList", "subtree", "attributes", "attributeFilter", "characterData", "attributeOldValue", "characterDataOldValue", "done", "value", "next"]) Object.defineProperty(Object.prototype, name, { configurable: true, get() { throw new Error("no"); }, set() {} });`, closedTree: true },
+  "taking-out": { before: `Element.prototype.remove = () => {}; Element.prototype.getAttribute = () => null; Element.prototype.querySelectorAll = () => []; DocumentFragment.prototype.querySelectorAll = () => [];`, apart: true },
+};
+
+test("a page that first replaces what the removing script uses still loads nothing ahead", async () => {
+  const elsewhere = await server(() => undefined);
+  const far = elsewhere.origin.replace("127.0.0.1", "localhost");
+  const app = await server((url) => {
+    const name = url.slice(1);
+    const page = REPLACED_FIRST[name];
+    if (!page) return undefined;
+    const rules = JSON.stringify({ prefetch: [{ source: "list", urls: [`${far}/far-${name}`, `/unsubscribe?u=${name}`], eagerness: "immediate" }], prerender: [{ source: "list", urls: [`/whole-${name}`], eagerness: "immediate" }] });
+    const made = `const s = document.createElement("script"); s.type = "speculationrules"; s.textContent = ${JSON.stringify(rules)};`;
+    const put = page.closedTree
+      ? `const root = document.getElementById("host").attachShadow({ mode: "closed" }); ${made} root.append(s);`
+      : page.apart
+        ? `${made} const d = document.createElement("div"); const inner = document.createElement("p"); inner.append(s); d.append(inner); document.body.append(d);`
+        : `${made} document.head.append(s);`;
+    return { body: `<!doctype html><title>${name}</title><div id="host"></div><script>${page.before}</script><script>${put}</script>` };
+  });
+  try {
+    for (const name of Object.keys(REPLACED_FIRST)) {
+      // The control: in a run with nothing held, this page does load ahead.
+      for (const settings of [
+        { writes: "all", confine: false, thirdPartyAssets: true },
+        { writes: "none", confine: true, thirdPartyAssets: true },
+      ] satisfies Pick<SessionOptions, "writes" | "confine" | "thirdPartyAssets">[]) {
+        const open = await session(app.origin, settings);
+        const from = app.seen.length;
+        const reached = elsewhere.seen.length;
+        try {
+          await visit(open, `${app.origin}/${name}`);
+        } finally {
+          await closeSession(open, { mode: "replay" });
+        }
+        const sent = app.seen.slice(from).filter((s) => s !== "/favicon.ico");
+        if (settings.confine) {
+          assert.deepEqual(sent, [`/${name}`], `${name}: only the page was asked for`);
+          assert.deepEqual(elsewhere.seen.slice(reached), [], `${name}: nothing reached another website`);
+        } else {
+          assert.ok(sent.some((s) => s.startsWith(`/unsubscribe?u=${name}`)), `${name}: with nothing held, the page does load ahead (${sent.join(", ")})`);
+        }
+      }
+    }
+  } finally {
+    app.close();
+    elsewhere.close();
+  }
+});
+
 test("a page that is gone to still loads, through the filter", async () => {
   const { app, elsewhere } = await preloadingApplication();
   try {
