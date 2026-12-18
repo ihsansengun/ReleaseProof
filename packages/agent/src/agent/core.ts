@@ -202,7 +202,7 @@ The run's own limits
 - The run also refuses some requests the page makes in the background. If something is missing or shows an error because this run refused a request (inspect tells you which), that is the run's doing, not a fault of the site. Do not report it as a fault; say it in the checklist note.
 - This run's browser is not quite a visitor's: ${REMOVED_FEATURES} An error that names one of these (inspect marks it) is the run's doing, not a fault of the site.
 - A dialog of the browser itself (alert, confirm, prompt) is answered by the run at once, before you see it: a notice is closed, a confirmation or a question is cancelled. You are told what it said and how it was answered. What the page shows afterwards may depend on that answer.
-- Text reaches a field through type, or as characters sent with key, which are checked the same way; a paste is refused. A field that holds a secret (a password, a card number, a code, a key) is shown to you without what it holds, and is covered in every picture.
+- Text reaches a field through type alone. A character sent with key is refused, and so is a paste: key is for keys that have a name (Enter, Escape, Tab, the arrows) and for chords such as ctrl+a. A field that holds a secret (a password, a card number, a code, a key) is shown to you without what it holds, and is covered in every picture.
 
 Finishing
 - Call finish when every item of the checklist has an answer and every problem you saw is recorded. Be thorough and economical: a one-page test usually takes 15 to 40 actions.`;
