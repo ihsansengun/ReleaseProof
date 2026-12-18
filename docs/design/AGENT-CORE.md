@@ -274,7 +274,26 @@ So each limit is now held at the point where it would take effect, in the browse
   a link), the control's whole name is judged, as in every run. When it lies in none (a container, the page's
   body), an agent session judges the words that are directly in that element and not those of everything
   inside it: a `div` that says "Delete" is still refused, and a click on empty space is not refused because
-  the page has a "Remove" somewhere. Enter or Space with nothing focused is a key and no more.
+  the page has a "Remove" somewhere. What the page draws as something to press, although its markup makes it
+  no control (an element under the hand pointer, as far up as the pointer holds, or one with a click handler
+  written on it), is judged by all its words as a control is: a press on the icon beside "Remove all" is a
+  press on "Remove all". The page's body is never taken for one. Enter or Space with nothing focused is a key
+  and no more.
+- **Loading ahead.** A page can tell the browser to load other pages before anyone asks for them (speculation
+  rules: a `script` of that type in the page, or a file of rules named in a response header). The browser
+  sends those requests itself, past every rule above: they are not shown to the request filter, to the
+  safeguards or to the record, so a page could have an address that acts when opened, or another website,
+  asked for without the run seeing it. No switch of the browser turns this off (several were tried; none
+  stopped a prefetch). So the rules are kept from the browser, in three places (`execute/preloading.ts`), in
+  every run that is held to safeguards or limits what may be sent, the default pipeline's among them:
+  - a script in the page removes every rules script the moment it enters the document, before the browser
+    reads it, however it got there (parsed, added, retyped, written, inside an open component);
+  - the header that names a rules file is taken off every document the run answers, and a request for a file
+    a document named is answered with an empty set of rules;
+  - for rules inside a closed component that the page's markup builds, which no script in the page can
+    reach, the browser's own notice of a rule set is used to take the script out.
+  In such a run the browser therefore preloads nothing, and a page that depends on a preloaded or prerendered
+  page behaves as it does in a browser without that feature.
 - **Redirects.** The request rules see the first address of a navigation. Where the site answers with a
   redirect, the browser asks for the next address by itself; the run has the browser hold every request for a
   document, each hop of a redirect among them, and refuses a hop to an address that acts when opened (in any
@@ -354,6 +373,14 @@ for this.
   stay.
 - A page that catches the error of a missing feature and writes it to its console itself shows a line that
   code does not mark as the run's doing (see "Features the run's browser lacks").
+- Loading ahead, one case left open: rules that ask for a load at once (not on hover), placed inside a closed
+  component that the page's own markup builds. The browser acts on them before its notice of them can be
+  answered, so the pages they name are asked for unseen. A page has to be written that way on purpose; rules
+  of every other kind, and these with any trigger but "at once", start no load (see "Loading ahead").
+- What the page draws as something to press is recognised by the hand pointer or by a click handler written
+  on the element. A press-able area that has neither (a handler set by script, with the ordinary pointer),
+  whose label sits in an element inside it, is judged by the words of the element the click lands on only.
+  What such a press would send is still held by the request rules.
 - A page whose tree cannot be read within the time a reading has (eight seconds; a page of about 90,000
   elements took about that long in a review) fails `read_page` and `find`. The message says that a second
   failure will not go away, and names what still works: a part of the tree, the page's text, the picture.
@@ -369,7 +396,7 @@ has tested the new core and said otherwise.
 ### What this branch changes in code every run shares
 
 The changes this core needed outside `src/agent/`, file by file. Each is an addition, or acts only in an agent
-session, except the last:
+session, except the last two:
 
 - `cli.ts`: the switch (`--core pipeline|agent`); with `agent` it runs the agent core and writes `run.json`
   and `report.md`. Without it, nothing else runs.
@@ -388,7 +415,13 @@ session, except the last:
 - `execute/safeguards.ts`, all of it acting only in a session that goes on after a refusal: a refused action
   is refused and the session is not over; the refused requests, the declined actions and the website's 403
   answers to requests for data are kept for the report; an element handle can be given where a planned
-  scenario gives a locator; an element that lies in no control is named by its own words.
+  scenario gives a locator; an element that lies in no control is named by its own words, unless the page
+  draws it as something to press.
+- `execute/preloading.ts` (new), `execute/run.ts`, `execute/request-policy.ts`, for every session that is
+  held to safeguards or limits what may be sent: a page's rules for loading ahead are kept from the browser
+  (see "Loading ahead"). This closes a way past the request rules that the default pipeline had too, so it
+  changes that pipeline: its browser no longer preloads. The header that names a rules file is taken off the
+  documents the run answers in every session.
 - `execute/safeguards.ts`, for every session: an address that acts when opened is matched also as its percent
   signs decode. This is a correction, and it changes the default pipeline too: an address such as
   `/%75nsubscribe` is now refused there as `/unsubscribe` is.

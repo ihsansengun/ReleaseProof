@@ -372,6 +372,8 @@ describe("the agent's limits, second part", () => {
         <p style="${box(260)}">You can cancel your order within 14 days.</p>
         <div id="own" onclick="fetch('/basket/emptied')" style="${box(320)};cursor:pointer">Delete</div>
         <p id="heard" style="${box(380)}">no key yet</p>
+        <div id="wrapped" onclick="fetch('/basket/cleared')" style="${box(440)};cursor:pointer"><i style="display:inline-block;width:24px;height:16px"></i><span>Remove all</span></div>
+        <div id="written" onclick="fetch('/basket/cleared')" style="${box(500)}"><i style="display:inline-block;width:24px;height:16px"></i><span>Delete all</span></div>
         <script>let clicks = 0; let keys = [];
           document.addEventListener("click", (e) => { if (e.target === document.body || e.target === document.documentElement || e.target.id === "card") document.getElementById("menu").textContent = "Menu closed by click " + (++clicks); });
           document.addEventListener("mousedown", (e) => { if (e.target === document.body || e.target === document.documentElement) document.title = "Basket, pressed"; });
@@ -1130,7 +1132,7 @@ describe("the agent's limits, second part", () => {
     assert.equal(none.outcome.brief.noFormSubmission, true);
   });
 
-  test("a click or a drag on what is no control, and Enter or Space with nothing focused, are not refused for words elsewhere on the page; an element that is itself named for a removal still is", async () => {
+  test("a click or a drag on what is no control, and Enter or Space with nothing focused, are not refused for words elsewhere on the page; an element that is itself named for a removal, or drawn as something to press and named so inside, still is", async () => {
     const from = seen.length;
     const said: string[] = [];
     const hear = (next: Block[]): Line => (turn) => { said.push(wordsOf(turn)); return next; };
@@ -1144,6 +1146,9 @@ describe("the agent's limits, second part", () => {
       // The place itself says "Delete", and the link in the card says "Remove": both are still refused.
       hear([click(60, 335)]),
       hear([click(360, 216)]),
+      // The icon beside a label, in what is drawn as something to press (the hand pointer; a click handler written on it).
+      hear([click(30, 450)]),
+      hear([click(30, 510)]),
       hear(answered()),
     ]);
     assert.match(said[0]!, /^Clicked at \(800, 600\)/);
@@ -1156,12 +1161,13 @@ describe("the agent's limits, second part", () => {
     assert.match(said[5]!, /keys heard: Enter, Space/);
     assert.match(said[5]!, /the page's own title: "Basket, pressed"/);
     assert.deepEqual(outcome.steps.slice(0, 5).map((step) => step.failure), [undefined, undefined, undefined, undefined, undefined]);
-    for (const refused of [said[6]!, said[7]!]) assert.match(refused, /Refused by a safeguard: this control deletes, removes or cancels something/);
+    for (const refused of [said[6]!, said[7]!, said[8]!, said[9]!]) assert.match(refused, /Refused by a safeguard: this control deletes, removes or cancels something/);
     assert.deepEqual(since(from, "/basket/emptied"), []);
+    assert.deepEqual(since(from, "/basket/cleared"), []);
     assert.deepEqual(since(from, "/gone"), []);
-    // The report lists the two refusals that happened and no other.
-    assert.equal(outcome.declined.length, 2, JSON.stringify(outcome.declined));
-    assert.deepEqual(outcome.declined.map((entry) => entry.step), [8, 9]);
+    // The report lists the four refusals that happened and no other.
+    assert.equal(outcome.declined.length, 4, JSON.stringify(outcome.declined));
+    assert.deepEqual(outcome.declined.map((entry) => entry.step), [8, 9, 10, 11]);
     assert.match(text, /deletes, removes or cancels something/);
   });
 

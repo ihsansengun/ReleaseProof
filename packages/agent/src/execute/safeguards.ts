@@ -865,7 +865,11 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
  * `ownWords` (an agent session's): an element that lies in no control is named by its own words only, the text that
  * is directly in it, and not by the words of everything inside it. A click at a place names whatever is there, a
- * container or the page's body among them, and those hold the words of every control on the page.
+ * container or the page's body among them, and those hold the words of every control on the page. What the page draws
+ * as something to press is still a control for this, although it is none by its markup: an element under the hand
+ * pointer, as far up as the pointer holds, or with a click handler written on it or on what holds it. It is named by
+ * all its words, so a press on the icon beside a label is a press on what the label says. The page's body never
+ * counts as one, and neither does a field.
  */
 const INSPECT_CONTROL = `
   const squash = (value) => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 300);
@@ -883,6 +887,13 @@ const INSPECT_CONTROL = `
   const formOf = (node) => (node && node.form instanceof HTMLFormElement ? node.form : node && node.closest ? node.closest("form") : null);
   const within = el.closest('button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]');
   const control = within || el;
+  let pressable = null;
+  if (ownWords && !within && !["INPUT", "SELECT", "TEXTAREA", "OPTION"].includes(el.tagName)) {
+    const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
+    for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer"; node = node.parentElement) pressable = node;
+    const written = el.closest("[onclick]");
+    if (written && !wholePage(written) && (!pressable || written.contains(pressable))) pressable = written;
+  }
   let form = formOf(control) || formOf(el);
   let submits = false;
   let method = null;
@@ -917,7 +928,9 @@ const INSPECT_CONTROL = `
   }
   return {
     name: squash(
-      ownWords && !within
+      pressable
+        ? attr(pressable, "aria-label") || pressable.innerText || attr(pressable, "title") || attr(pressable, "alt")
+        : ownWords && !within
         ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
         : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
     ),
