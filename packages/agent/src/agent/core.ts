@@ -826,8 +826,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             pictures += 1;
           } else extra.push(said(`[${await browser.where()} No picture is attached from here on: take a screenshot when you need one.]`));
         }
-        if (extra.length > 0) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
-        messages.push({ role: "user", content: results });
+        // A result marked as an error takes text only (the model API refuses a picture in one), so what the run adds to
+        // such a result follows the results as parts of the same message.
+        const after: Part[] = final.is_error ? extra : [];
+        if (extra.length > 0 && !final.is_error) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
+        messages.push({ role: "user", content: [...results, ...after] });
         added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? Math.ceil(result.content.length / 3) : sizeOf((result.content ?? []) as Part[])), 0);
         if (live && changed && sessionOpen) {
           const shown = live.frame(await liveFrame(session));

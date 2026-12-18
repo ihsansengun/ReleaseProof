@@ -136,6 +136,10 @@ const refOf = (turn: Turn, line: RegExp): string => {
 
 type Line = (turn: Turn) => Block[] | Error;
 
+/** How many results marked as errors the scripted model was sent, over the whole file: the rule above is exercised. */
+let errorResultsSeen = 0;
+process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}`));
+
 class Scripted implements Driver {
   readonly label = "scripted";
   readonly live = true;
@@ -156,6 +160,15 @@ class Scripted implements Driver {
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
     // The conversation as it stood when this turn was asked for: it grows afterwards.
     this.turns.push({ ...turn, messages: [...turn.messages] });
+    // The model API refuses a result marked as an error that holds anything but text: no request is ever of that shape.
+    for (const message of turn.messages) {
+      if (message.role !== "user" || typeof message.content === "string") continue;
+      for (const block of message.content) {
+        if (block.type !== "tool_result" || block.is_error !== true || typeof block.content === "string") continue;
+        errorResultsSeen += 1;
+        assert.deepEqual((block.content ?? []).filter((part) => part.type !== "text").map((part) => part.type), [], "an error result holds text only");
+      }
+    }
     const next = this.script.shift();
     const content = next ? next(turn) : [says("Nothing more to do.")];
     if (content instanceof Error) throw content;
