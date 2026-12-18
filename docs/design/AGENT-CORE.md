@@ -40,19 +40,36 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 `packages/agent/src/agent/`; what follows describes it as built.
 
 1. **The customer's words first.** Before the browser opens, the instructions become a checklist (what to verify,
-   what to report) and a list of constraints (stay on this page; submit nothing). Constraints are held by code:
-   told to stay on a page, a link that leaves it is not clicked, an address elsewhere is not opened, and a move
-   the page starts by itself is stopped before the request is sent, whatever the model says. Nothing is
-   discovered that the task does not call for.
+   what to report) and a list of constraints. Two constraints are held by code, whatever the model says:
+   - *Stay on this page.* A link that leaves it is not clicked, an address elsewhere is not opened, and a move
+     the page starts by itself is stopped before the request is sent: in the window, and in any window the page
+     opens. A route of the page kept in the address's fragment (`#/rooms`) is another page; a jump within the
+     page (`#foot`) is not.
+   - *Submit no form.* A form's button is not pressed and Enter is not pressed in its fields.
+
+   Any other limit the customer wrote ("do not open the menu") is given to the model as an instruction and
+   printed in the report; code does not hold it. Nothing is discovered that the task does not call for.
 2. **It sees the page.** After each action that may have changed the window, the model is given a picture of it
    and a line made by code: the page, how far it is scrolled and how long it is, and what this run refused
    meanwhile. It can ask for the accessibility tree (each thing that can be operated with a short reference
-   and where it lies), for the visible text, and for a closer picture of a region. Fields that hold secrets are
-   covered in every picture, as they are in evidence pictures today. It is never given the page's source, and
+   and where it lies), for the visible text, and for a closer picture of a region. Fields that hold secrets
+   (a password, a card number, a one-time code) are covered in every picture, as they are in evidence pictures
+   today, and what they hold is left out of every listing of the page. It is never given the page's source, and
    cannot run script in it.
 3. **It acts as a person does.** Click (by reference or at a point), type, press any key, scroll, hover, drag,
    wait, go back, open an address within scope: the actions of the model API's own browser toolset, which the
    models are trained to use. An action that fails says why, and the agent may try another way.
+
+   Every action goes through the run's safeguards as the same action of the existing engine does, on the
+   element it will really reach:
+   - A click at a point is checked on what the browser itself says is at that point, through frames within
+     frames and inside closed components, which no listing of the page shows.
+   - A key that acts is checked as the click it amounts to: Enter in a field, a line break in typed text, and
+     Space or Enter on a button. Text is typed with `type`, so that what the field would then hold can be
+     checked before a character is sent.
+   - Where the element cannot be established (a frame that cannot be read; a component that holds the keyboard
+     focus and shows nothing of what is inside it), the action is refused and the agent is told to record it as
+     not tested. Such a component can still be clicked; typing into a field inside one is not possible.
 4. **It measures what a picture cannot settle.** `inspect` runs probes written in code, not by the model: pictures
    that did not load (their natural size, their failed requests, and whether this run or the site is the
    cause), text drawn over other text, text cut off by its container, a page wider than the window, wording that
@@ -68,19 +85,33 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    closed and a clean one opens at the page under test, with no cookies and no storage, under the same limits
    and the run's one set of safeguards. What it sees there of an earlier finding is recorded on that finding as
    "seen again from a clean start" or "not seen again", with a second picture. Code refuses to record a second
-   look made in the session the finding came from, and a test may open two fresh sessions at most. A finding
+   look made in the session the finding came from, or in the turn that opened the fresh one (before anything of
+   it was seen), and a test may open two fresh sessions at most. A finding
    seen twice by the same agent is still an observation, and the report says so; one not seen again is still
    reported, with both looks.
-7. **The page is data.** Text from a page reaches the model marked as the page's, in a place of its own, and the
-   instructions say that nothing in it is an instruction. More to the point, the limits are code: the request
-   filter, the scope, the refusal of writes and the task's constraints do not depend on the model declining.
+7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
+   as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
+   limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
+   depend on the model declining. A page's words are written into the report as words: they draw no link, no
+   picture and no heading there.
 8. **Refusals do not end a run, and are not ignored.** A refused request is still refused and recorded. A ping, a
    beacon or a tracking pixel cannot change what a page shows, and the run goes on. Anything else that was refused
    (a script, a frame, a request for data) may have: the run goes on, and what it then reports about that part of
    the page is marked as possibly affected, never definite. A refused action of the agent's own is refused as that
-   action. A bot challenge or the website's own refusal still ends the run.
+   action, and listed in the report with the other limits the run met. A bot challenge or the website's own
+   refusal still ends the run.
+
+   Whose doing a finding is, is decided by code from the run's record of every request it refused (well past
+   the 200 the report lists), by how the request was sent as well as where. A finding that rests only on a
+   request the run refused is reported apart, as caused by the run, and a checklist item answered "does not
+   hold" on nothing else is changed by code to "couldn't confirm". A failure of the site's own is not the run's
+   because the run refused a different request to the same address.
 9. **What it reports.** Observations, each labelled "not independently verified", with the picture and any
-   measurement. They never read as Passed by themselves. Verdicts stay with code, and with Phase 2.
+   measurement. They never read as Passed by themselves. Verdicts stay with code, and with Phase 2. The records
+   (`run.json`, `report.md`, the live log) hold no address with its query or fragment, in the model's words as
+   in the run's own, and nothing that was typed. Pictures are kept where every scenario of a run keeps its
+   evidence (`scenarios/agent/`). The live log tells the steps in the words every run's log uses, reports no
+   comparison (the agent's answers are its own), and ends as every run's does.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 
@@ -96,6 +127,10 @@ has tested the new core and said otherwise.
 
 `releaseproof run --core agent`, or `RELEASEPROOF_CORE=agent`. The default is `pipeline`, the engine as it was.
 The agent core takes the model API driver only, and the customer's instructions from the ticket's description.
+It carries out read-only tests and no other: a manifest whose scope is not `read_only` is refused before
+anything is asked of the website. At its start it is held to what every run is: the access given must be
+taken, the website must run the commit the run is held to (unless `--allow-sha-mismatch`), and a refusal there
+ends the test before the agent takes a turn.
 Which model drives is `RELEASEPROOF_MODEL_AGENT` (and `RELEASEPROOF_EFFORT_AGENT`), checked like every other
 model setting. It writes `run.json` in the shape every run has, with a section of its own (`agent`), and
 `report.md`. Its result is never "passed" or "failed": "unverified" when the agent finished, "blocked" when the
