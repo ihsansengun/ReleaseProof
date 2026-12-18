@@ -14,6 +14,7 @@ import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver } from "../src/drivers/driver.ts";
 import { closeSession, manifestPolicy, openSession } from "../src/execute/run.ts";
 import {
+  actsWhenOpened,
   challengeOn,
   deletesUnderAnotherName,
   firewallBlock,
@@ -1045,6 +1046,50 @@ test("nothing is deleted or cancelled, under any name, since the run cannot tell
     assert.equal((await s.run("click", { element: button("Cancel") })).ok, true, "closing a dialog removes nothing");
     assert.equal((await s.run("click", { element: link("Remove filters") })).ok, true, "clearing a filter removes nothing");
     assert.equal(s.session.outcome, undefined);
+    await s.close();
+  } finally {
+    app.close();
+  }
+});
+
+test("an address that acts when it is opened is the same address written with percent signs: it is decoded before it is matched, and what does not decode is matched as it is", async () => {
+  for (const address of ["/%75nsubscribe?u=1", "/newsletter/%55NSUBSCRIBE", "/mail/opt%2Dout", "/a%2Funsubscribe", "/account/delete/%63onfirm", "/account/%64elete?%74oken=abc123", "/%75nsubscribe/100%", "/%ff/unsubscribe"]) {
+    assert.equal(actsWhenOpened(address), true, address);
+  }
+  // Decoding makes no address act that does not: a word that only begins so, a sign that stands for nothing, an address encoded twice (which a server reads as the signs themselves).
+  for (const address of ["/%75nsubscribed", "/sale/100%-cotton", "/caf%C3%A9/menu", "/%2575nsubscribe", "/pricing?discount=50%", "/account/%64elete"]) {
+    assert.equal(actsWhenOpened(address), false, address);
+  }
+  const app = await site((hit, response) => {
+    if (hit.path !== "/") return void response.writeHead(204).end();
+    page(response, `<title>Mail</title><h1>Mail</h1><a href="/%75nsubscribe?u=1">Mail settings</a>`);
+  });
+  try {
+    for (const attempt of [(s: Awaited<ReturnType<typeof open>>) => s.run("navigate", { path: "/newsletter/%75nsubscribe" }), (s: Awaited<ReturnType<typeof open>>) => s.run("click", { element: link("Mail settings") })]) {
+      const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+      await s.run("navigate", { path: "/" });
+      const refused = await attempt(s);
+      assert.equal(refused.ok, false, refused.output.slice(0, 200));
+      assert.match(refused.output, /deletes, removes or cancels|unsubscribes, or confirms that an account is deleted/);
+      await s.close();
+    }
+    assert.deepEqual(app.hits.filter((hit) => /nsubscribe/i.test(hit.path)), [], "the address was never asked for");
+  } finally {
+    app.close();
+  }
+});
+
+test("a click on an element that lies in no control is judged by all the words inside it, as it always was in a planned scenario", async () => {
+  // An agent session names such an element by its own words only (`INSPECT_CONTROL`, `ownWords`); a planned scenario's
+  // session does not, and behaves as before.
+  const app = await site((_hit, response) => page(response, `<title>Basket</title><h1>Basket</h1><div data-testid="row"><p>Blue tent</p><span>Remove</span></div><div data-testid="plain"><p>Blue tent</p></div>`));
+  try {
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+    await s.run("navigate", { path: "/" });
+    assert.equal((await s.run("click", { element: { by: "testid", value: "plain" } })).ok, true);
+    const refused = await s.run("click", { element: { by: "testid", value: "row" } });
+    assert.equal(refused.ok, false);
+    assert.match(refused.output, /this control deletes, removes or cancels something/);
     await s.close();
   } finally {
     app.close();

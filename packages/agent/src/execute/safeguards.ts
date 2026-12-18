@@ -863,6 +863,9 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
 /**
  * What the element an action names is, and what clicking it, or pressing Enter in it, would send. Run in the page.
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
+ * `ownWords` (an agent session's): an element that lies in no control is named by its own words only, the text that
+ * is directly in it, and not by the words of everything inside it. A click at a place names whatever is there, a
+ * container or the page's body among them, and those hold the words of every control on the page.
  */
 const INSPECT_CONTROL = `
   const squash = (value) => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 300);
@@ -878,7 +881,8 @@ const INSPECT_CONTROL = `
   };
   const submitter = (node) => !!node && ((node.tagName === "BUTTON" && (attr(node, "type") || "submit").toLowerCase() === "submit") || (node.tagName === "INPUT" && ["submit", "image"].includes((attr(node, "type") || "").toLowerCase())));
   const formOf = (node) => (node && node.form instanceof HTMLFormElement ? node.form : node && node.closest ? node.closest("form") : null);
-  const control = el.closest('button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]') || el;
+  const within = el.closest('button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]');
+  const control = within || el;
   let form = formOf(control) || formOf(el);
   let submits = false;
   let method = null;
@@ -912,7 +916,11 @@ const INSPECT_CONTROL = `
     }
   }
   return {
-    name: squash(attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")),
+    name: squash(
+      ownWords && !within
+        ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
+        : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
+    ),
     href: anchor ? anchor.href : null,
     submits,
     method,
@@ -1126,7 +1134,19 @@ const CONFIRMED = /confirm|[?&](token|code|key|sig|signature|hash|t)=|\/[A-Za-z0
  * Opening any other address is a read, whatever its path is called.
  */
 export function actsWhenOpened(address: string): boolean {
-  return UNSUBSCRIBES.test(address) || (ENDS_AN_ACCOUNT.test(address) && CONFIRMED.test(address));
+  // A server reads "%75nsubscribe" as "unsubscribe": the address is matched as written and as it decodes.
+  return [address, decoded(address)].some((one) => UNSUBSCRIBES.test(one) || (ENDS_AN_ACCOUNT.test(one) && CONFIRMED.test(one)));
+}
+
+/** An address with each run of percent-escapes read as the characters it stands for. A run that stands for none is left as written. */
+function decoded(address: string): string {
+  return address.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
 }
 
 /** A control that sends something to someone else. */
@@ -2375,7 +2395,9 @@ export class SessionGuard {
 
   private async checkControl(element: Parameters<typeof locate>[1], pressed: boolean): Promise<void> {
     const located = await this.find(element);
-    const facts = (await located.evaluate(new Function("el", "pressed", INSPECT_CONTROL) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
+    // Only an agent session names an element outside every control by its own words: any other session reads it as before.
+    const inspect = `const ownWords = ${this.options.continues === true};${INSPECT_CONTROL}`;
+    const facts = (await located.evaluate(new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;
     // A CAPTCHA is never clicked, and a form that holds one, or asks to prove the visitor is human, is never sent: that
