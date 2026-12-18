@@ -1096,6 +1096,49 @@ test("a click on an element that lies in no control is judged by all the words i
   }
 });
 
+test("a control's name is judged as it reads: a character that is not seen inside a word does not get a button, a link or a choice past the rule that reads its name", async () => {
+  const hits: string[] = [];
+  const app = await site((hit, response) => {
+    hits.push(`${hit.method} ${hit.path}`);
+    page(response, `<title>Account</title><h1>Account</h1>
+      <button data-testid="zw" onclick="fetch('/account/deleted', { method: 'POST' })">De\u200blete my acc\u00adount</button>
+      <a data-testid="zwlink" href="/mail/stopped">Un\u200bsubscribe from all mail</a>
+      <label for="all">Do with all</label><select id="all"><option>Keep</option><option>De\u2060lete all</option></select>
+      <button data-testid="save" type="button" onclick="document.title = 'Saved'">Sa\u200bve</button>`);
+  });
+  // Each in a session of its own: a refusal ends a planned scenario.
+  const attempts: [string, (s: Awaited<ReturnType<typeof open>>) => Promise<{ ok: boolean; output: string }>, RegExp][] = [
+    ["a button", (s) => s.run("click", { element: { by: "testid", value: "zw" } }), /this control deletes, removes or cancels something/],
+    ["a link", (s) => s.run("click", { element: { by: "testid", value: "zwlink" } }), /this control deletes, removes or cancels something/],
+    ["a choice, named as the page holds it", (s) => s.run("select", { element: field("Do with all"), option: "De\u2060lete all" }), /this choice deletes, removes or cancels something/],
+    ["a choice, named as it reads", (s) => s.run("select", { element: field("Do with all"), option: "Delete all" }), /this choice deletes, removes or cancels something/],
+  ];
+  try {
+    for (const [name, attempt, why] of attempts) {
+      const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+      try {
+        await s.run("navigate", { path: "/" });
+        const refused = await attempt(s);
+        assert.equal(refused.ok, false, name);
+        assert.match(refused.output, why, name);
+      } finally {
+        await s.close();
+      }
+    }
+    // A name that reads as an ordinary one is pressed as before.
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+    try {
+      await s.run("navigate", { path: "/" });
+      assert.equal((await s.run("click", { element: { by: "testid", value: "save" } })).ok, true);
+    } finally {
+      await s.close();
+    }
+    assert.deepEqual(hits.filter((hit) => /deleted|stopped/.test(hit)), []);
+  } finally {
+    app.close();
+  }
+});
+
 test("a cancellation sent as multipart form data, by a form or by a FormData request, is stopped on its way, and the server gets nothing", async () => {
   const app = await site((hit, response) => {
     if (hit.method !== "GET") return void page(response, "<title>Saved</title><h1>Saved</h1>");

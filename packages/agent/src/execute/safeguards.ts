@@ -863,16 +863,22 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
 /**
  * What the element an action names is, and what clicking it, or pressing Enter in it, would send. Run in the page.
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
+ * Every name is read as it is seen: the characters that draw nothing (the Unicode format class: zero-width characters,
+ * the soft hyphen, the bidirectional controls) are taken out before anything is matched, so "De<zero-width>lete" is
+ * "Delete" to every rule, in every session.
  * `ownWords` (an agent session's): an element that lies in no control is named by its own words only, the text that
  * is directly in it, and not by the words of everything inside it. A click at a place names whatever is there, a
  * container or the page's body among them, and those hold the words of every control on the page. What the page draws
  * as something to press is still a control for this, although it is none by its markup: an element under the hand
  * pointer, as far up as the pointer holds, or with a click handler written on it or on what holds it. It is named by
  * all its words, so a press on the icon beside a label is a press on what the label says. The page's body never
- * counts as one, and neither does a field.
+ * counts as one, and neither does a field. Nor does what is too much to be one thing to press: an element with many
+ * words (more than 120 characters) or one that takes up half the window or more, which is a wrapper with a handler
+ * for the whole application, or a part of the page the pointer was put on as a whole. And where the page puts the
+ * hand pointer on its body or its root, the pointer says nothing about any one element.
  */
 const INSPECT_CONTROL = `
-  const squash = (value) => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 300);
+  const squash = (value) => String(value || "").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 300);
   const attr = (node, name) => (node && node.getAttribute ? node.getAttribute(name) || "" : "");
   const methodOf = (node, form) => {
     const own = attr(node, "formmethod").toLowerCase();
@@ -890,9 +896,14 @@ const INSPECT_CONTROL = `
   let pressable = null;
   if (ownWords && !within && !["INPUT", "SELECT", "TEXTAREA", "OPTION"].includes(el.tagName)) {
     const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
-    for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer"; node = node.parentElement) pressable = node;
+    const small = (node) => {
+      const place = node.getBoundingClientRect();
+      return String(node.innerText || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
+    };
+    const everywhere = [document.documentElement, document.body].some((node) => node && getComputedStyle(node).cursor === "pointer");
+    if (!everywhere) for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer" && small(node); node = node.parentElement) pressable = node;
     const written = el.closest("[onclick]");
-    if (written && !wholePage(written) && (!pressable || written.contains(pressable))) pressable = written;
+    if (written && !wholePage(written) && small(written) && (!pressable || written.contains(pressable))) pressable = written;
   }
   let form = formOf(control) || formOf(el);
   let submits = false;
@@ -958,7 +969,7 @@ const INSPECT_FIELD = `
   const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText).join(" ") : "";
   return {
     type: (attr("type") || el.tagName).toLowerCase(),
-    text: [attr("name"), attr("id"), attr("autocomplete"), attr("placeholder"), attr("aria-label"), labels].join(" ").replace(/\\s+/g, " ").trim().slice(0, 300),
+    text: [attr("name"), attr("id"), attr("autocomplete"), attr("placeholder"), attr("aria-label"), labels].join(" ").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 300),
   };
 `;
 
@@ -2396,7 +2407,9 @@ export class SessionGuard {
    * Choosing an option: one that deletes, cancels or sends to someone else is refused as such a control would be.
    * A choice never only closes a dialog, so "Cancel" among the options is refused too.
    */
-  private async checkChoice(element: Parameters<typeof locate>[1], option: string): Promise<void> {
+  private async checkChoice(element: Parameters<typeof locate>[1], given: string): Promise<void> {
+    // The choice as it reads: a character that draws nothing does not keep a word from being matched.
+    const option = given.replace(/\p{Cf}/gu, "");
     const named = DESTRUCTIVE.test(option) && !CLEARS_A_FILTER.test(option);
     if (named) this.refuse("deletes-or-cancels", "this choice deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
     if (TO_OTHERS.test(option)) this.refuse("sends-to-others", "this choice would send something to another person. This run sends nothing to anyone.");
