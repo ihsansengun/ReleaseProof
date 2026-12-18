@@ -40,7 +40,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
 `packages/agent/src/agent/`; what follows describes it as built.
 
 1. **The customer's words first.** Before the browser opens, the instructions become a checklist (what to verify,
-   what to report) and a list of constraints. Two constraints are held by code, whatever the model says:
+   what to report) and a list of constraints. A checklist holds at most 30 items; where the instructions name
+   more, the rest are not tested, and the report says how many. Two constraints are held by code, whatever the
+   model says:
    - *Stay on this page.* A link that leaves it is not clicked, an address elsewhere is not opened, and a move
      the page starts by itself is stopped before the request is sent. A route of the page kept in the address's
      fragment (`#/rooms`) is another page; a jump within the page (`#foot`) is not. The same path with another
@@ -328,13 +330,17 @@ So each limit is now held at the point where it would take effect, in the browse
   stopped a prefetch). So the rules are kept from the browser, in three places (`execute/preloading.ts`), in
   every run that is held to safeguards or limits what may be sent, the default pipeline's among them:
   - a script in the page removes every rules script the moment it enters the document, before the browser
-    reads it, however it got there (parsed, added, retyped, written, inside an open component);
+    reads it, however it got there (parsed, added, retyped, written, inside an open component). It uses
+    nothing the page's own script can replace once it has started;
   - the header that names a rules file is taken off every document the run answers, and a request for a file
     a document named is answered with an empty set of rules;
   - for rules inside a closed component that the page's markup builds, which no script in the page can
     reach, the browser's own notice of a rule set is used to take the script out.
-  In such a run the browser therefore preloads nothing, and a page that depends on a preloaded or prerendered
-  page behaves as it does in a browser without that feature.
+  In such a run the browser therefore loads nothing ahead for a page written in the ordinary way, and no load
+  that waits on the pointer for any page (the two cases left are under "Known limits"). A page that depends
+  on a preloaded or prerendered page behaves as it does in a browser without that feature. The page can tell
+  that its rules script is gone once it has put it in: one that then replaces the script where it stood is
+  told by the browser that it is not there, and that error is reported as the website's.
 - **Redirects.** The request rules see the first address of a navigation. Where the site answers with a
   redirect, the browser asks for the next address by itself; the run has the browser hold every request for a
   document, each hop of a redirect among them, and refuses a hop to an address that acts when opened (in any
@@ -388,8 +394,12 @@ for this.
   held; no committed test does, because the test site is local and the filter refuses a local frame.
 - Page markup can take the place of what the run reads of a page: an element named `body`, `title` or
   `activeElement` is found where the document's own property was meant (`document.body` is then that
-  element). The run may then misdescribe the page: a wrong title, the focus where it is not. No limit is
-  passed by it: the limits are held at the request and by the browser's own channel, not by these readings.
+  element). The run may then misdescribe the page (a wrong title, the focus where it is not, a page one
+  pixel long), or be unable to do a thing it can do on any other page: typing is refused where the focus
+  cannot be read, and no picture is given where the page's elements cannot be listed. A page built this way
+  can so keep the agent from testing it; the report then says what could not be done, not that all is well.
+  No limit is passed by it: the limits are held at the request and by the browser's own channel, not by
+  these readings.
   The fields are read in a world of script of the run's own, which markup of this kind reaches too; where the
   reading of many fields at once could be misled by it, the functions are taken from where the page cannot
   reach. Moving the other page functions to such a world is a follow-up.
@@ -398,7 +408,9 @@ for this.
     value shown that way is in the picture;
   - a value of fewer than three characters: it is not kept (it would take every "42" with it);
   - a value written another way than its field holds it: with a space between its letters, in another case,
-    reversed, encoded otherwise than an address encodes it;
+    reversed, encoded otherwise than an address encodes it, with a character that is not seen (a zero-width
+    one, a soft hyphen) inside it, or in pieces that the layout draws in another order than the markup
+    holds them;
   - a value shorter than eight characters, except where it stands as a word of its own;
   - of a value of 32 characters or more, a cut piece shorter than 16 characters; of a shorter value, any cut
     piece;
@@ -428,10 +440,16 @@ for this.
   them, or after more words than that, are the agent's own words and stay.
 - A page that catches the error of a missing feature and writes it to its console itself shows a line that
   code does not mark as the run's doing (see "Features the run's browser lacks").
-- Loading ahead, one case left open: rules that ask for a load at once (not on hover), placed inside a closed
-  component that the page's own markup builds. The browser acts on them before its notice of them can be
-  answered, so the pages they name are asked for unseen. A page has to be written that way on purpose; rules
-  of every other kind, and these with any trigger but "at once", start no load (see "Loading ahead").
+- Loading ahead, two cases left open, both of rules that ask for a load at once (not on hover):
+  - rules placed inside a closed component that the page's own markup builds;
+  - rules of a page whose own script sets out to get round the script that removes them. That script runs
+    among the page's own. Replacing what it uses does not stop it (ten ways are tested), but a page that
+    means to can still find a way: one was seen, by way of a frame the page makes and then removes.
+  In both the browser acts on the rules before its notice of them can be answered, so the pages they name
+  are asked for unseen: an address that acts when opened, or another website, among them. A page has to be
+  written that way on purpose, and the request is one it sends as it loads, never one a step of the run sets
+  off. Rules of every other kind, and these with any trigger but "at once", start no load (see "Loading
+  ahead"). Closing the two is for a filter on the network the browser runs on.
 - What the page draws as something to press is recognised by the hand pointer or by a click handler written
   on the element, while the element is small (see "What a click names"). A press-able area with more than
   120 characters of words, or one that covers half the window, is judged by the words of the element the

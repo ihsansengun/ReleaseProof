@@ -31,7 +31,11 @@ export const BriefDraft = z.object({
 });
 export type BriefDraft = z.infer<typeof BriefDraft>;
 
-export type Brief = Omit<BriefDraft, "checks"> & { checks: { id: string; text: string; kind: "verify" | "report" }[] };
+/**
+ * `checksLeftOut`: how many more things to check the instructions named than a test takes (`MOST_CHECKS`). Those are
+ * not tested, and the report says so: absent or 0 where none were left out.
+ */
+export type Brief = Omit<BriefDraft, "checks"> & { checks: { id: string; text: string; kind: "verify" | "report" }[]; checksLeftOut?: number };
 
 const INSTRUCTIONS = `You prepare a website test. A customer wrote instructions for testing one page or site; you read them into a checklist and a list of limits for the tester. You do not test anything and you see no website.
 
@@ -237,7 +241,8 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
     input: JSON.stringify({ startsAt: startPath, customerInstructions: instructions.slice(0, 20_000) }),
     schema: BriefDraft,
   });
-  const checks = draft.checks.filter((check) => check.text.trim() !== "").slice(0, MOST_CHECKS);
+  const named = draft.checks.filter((check) => check.text.trim() !== "");
+  const checks = named.slice(0, MOST_CHECKS);
   if (checks.length === 0) throw new Error("The instructions name nothing to check.");
   // The two limits code holds are also read by code, and either reading arms them.
   const said = limitsInWords(instructions);
@@ -246,5 +251,6 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
     stayOnStartPage: draft.stayOnStartPage || said.stay,
     noFormSubmission: draft.noFormSubmission || said.noSubmit,
     checks: checks.map((check, index) => ({ id: `c${index + 1}`, text: check.text.trim().slice(0, 600), kind: check.kind })),
+    ...(named.length > checks.length ? { checksLeftOut: named.length - checks.length } : {}),
   };
 }

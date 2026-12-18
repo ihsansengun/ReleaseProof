@@ -10,10 +10,10 @@ import type { Site } from "../bench/contract.ts";
 import { configOf } from "../bench/run.ts";
 import { measure } from "../bench/measure.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
-import type { BriefDraft } from "../src/agent/brief.ts";
+import { MOST_CHECKS, type BriefDraft } from "../src/agent/brief.ts";
 import { HALTED, MEMBERS } from "../src/agent/browser.ts";
 import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/agent/core.ts";
-import { agentReport, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
+import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
 import { LiveLog } from "../src/live.ts";
@@ -453,6 +453,26 @@ describe("the agent core", () => {
     const withoutClosing = text.slice(0, text.indexOf("The agent's closing words"));
     assert.equal(/\bpass(ed|es)?\b|\bfail(ed|s)?\b|\bverified\b(?<!not independently verified)/i.test(withoutClosing.replaceAll("not independently verified", "").replace("is a pass or a fail", "")), false);
     assert.equal(report.analysis.requirements.every((requirement) => requirement.kind === "inferred"), true);
+  });
+
+  test("instructions that name more things to check than a test takes: the ones past the limit are said not to be tested", async () => {
+    const named = Array.from({ length: MOST_CHECKS + 2 }, (_, index) => ({ text: `Item number ${index + 1} is shown.`, kind: "verify" as const }));
+    const answers = Array.from({ length: MOST_CHECKS }, (_, index) => ({ id: `c${index + 1}`, status: "holds", note: "Seen." }));
+    const { outcome, report, text } = await run(briefOf({ checks: named }), [() => [use("update_checklist", { items: answers }), use("finish", { summary: "Done." })]]);
+    assert.equal(outcome.brief.checks.length, MOST_CHECKS);
+    assert.equal(outcome.brief.checksLeftOut, 2);
+    const result = report.results[0]!;
+    assert.equal(report.agent.brief.checksLeftOut, 2);
+    assert.ok(result.reason?.endsWith(leftOutWords(2)), `the run's reason says so (${String(result.reason)})`);
+    assert.ok(text.includes(leftOutWords(2)), "the written report says so under the checklist");
+    assert.match(leftOutWords(2), /named 2 more things to check than one test takes \(30\); they were not tested\./);
+    assert.match(leftOutWords(1), /named 1 more thing to check than one test takes \(30\); it was not tested\./);
+
+    // Within the limit, nothing is said.
+    const within = await run(briefOf(), [() => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "Seen." }] }), use("finish", { summary: "Done." })]]);
+    assert.equal(within.outcome.brief.checksLeftOut, undefined);
+    assert.equal(within.report.agent.brief.checksLeftOut, undefined);
+    assert.equal(within.text.includes("more things to check than one test takes"), false);
   });
 
   test("finishing with an item unanswered is refused once; then the item is reported as not checked", async () => {

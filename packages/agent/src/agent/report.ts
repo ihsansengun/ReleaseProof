@@ -9,6 +9,7 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
+import { MOST_CHECKS } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
 import { EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
@@ -17,7 +18,8 @@ import { REMOVED_FEATURES } from "./probes.ts";
 export type AgentSection = {
   instructions: string;
   /** How the instructions were read, before any browser opened. */
-  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; otherLimits: string[]; unclear: string[] };
+  /** `checksLeftOut`: things to check the instructions named past the most a test takes; not tested. Absent where none were. */
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; otherLimits: string[]; unclear: string[]; checksLeftOut?: number };
   checks: Check[];
   findings: Finding[];
   /** The agent's own closing words. Informational: nothing is decided from them. */
@@ -64,18 +66,24 @@ export type ReportContext = {
   safeguards?: RunSafeguards;
 };
 
+/** Said where the instructions named more things to check than a test takes: those were not tested. */
+export const leftOutWords = (count: number): string =>
+  `The instructions named ${count} more ${count === 1 ? "thing" : "things"} to check than one test takes (${MOST_CHECKS}); ${count === 1 ? "it was" : "they were"} not tested.`;
+
 /** The run as `run.json` holds it. */
 export function agentReport(outcome: AgentOutcome, context: ReportContext): AgentRunReport {
   const { manifest } = context;
   const stopped = outcome.stopped;
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
+  const leftOut = outcome.brief.checksLeftOut ?? 0;
+  const notRead = leftOut > 0 ? ` ${leftOutWords(leftOut)}` : "";
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
   // So does everything else the run itself did to the page: a dialog it answered, an error it caused by what its browser lacks.
   const mayBeAffected =
     outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0 || (outcome.dialogs ?? 0) > 0 || (outcome.removedFeatureErrors ?? 0) > 0;
   const reason = stopped
-    ? `Couldn't finish: ${stopped}`
-    : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.`;
+    ? `Couldn't finish: ${stopped}${notRead}`
+    : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notRead}`;
   const result: ScenarioResult = {
     scenarioId: SCENARIO_ID,
     title: outcome.brief.summary.slice(0, 200) || "Website test",
@@ -128,7 +136,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     ...(context.safeguards ? { safeguards: context.safeguards } : {}),
     agent: {
       instructions: outcome.instructions,
-      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear },
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}) },
       checks: outcome.checks,
       findings: outcome.findings,
       ...(outcome.summary ? { summary: outcome.summary } : {}),
@@ -246,6 +254,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");
+  if ((agent.brief.checksLeftOut ?? 0) > 0) lines.push(leftOutWords(agent.brief.checksLeftOut ?? 0), "");
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
