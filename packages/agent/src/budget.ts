@@ -70,7 +70,15 @@ export type UsageSummary = {
   prices: Prices;
   /** Model API failures: for the drivers, those the client's retries did not cure; for the model proposer, every failed attempt. */
   apiErrors: { stage: string; error: string }[];
+  /**
+   * Where each stage's time went, in milliseconds: waiting for the model, and carrying out what it asked for (browser
+   * actions with the waits after them). A measurement for whoever tunes the engine; no limit and no verdict reads it.
+   * A stage that timed nothing is absent.
+   */
+  timing?: Record<string, StageTiming>;
 };
+
+export type StageTiming = { modelMs: number; toolMs: number; slowestModelMs: number; slowestToolMs: number };
 
 const empty = (): StageUsage => ({
   calls: 0,
@@ -99,6 +107,7 @@ export class Budget {
   private byStage: Record<string, StageUsage> = {};
   private stage = "setup";
   private apiErrors: { stage: string; error: string }[] = [];
+  private timing: Record<string, StageTiming> = {};
   private readonly startedAt = Date.now();
 
   constructor(
@@ -159,6 +168,18 @@ export class Budget {
 
   toolCall() {
     this.current().toolCalls++;
+  }
+
+  /** Notes how long a model call, or the carrying out of a tool call, took in the current stage. */
+  timed(what: "model" | "tool", ms: number) {
+    const t = (this.timing[this.stage] ??= { modelMs: 0, toolMs: 0, slowestModelMs: 0, slowestToolMs: 0 });
+    if (what === "model") {
+      t.modelMs += ms;
+      t.slowestModelMs = Math.max(t.slowestModelMs, ms);
+    } else {
+      t.toolMs += ms;
+      t.slowestToolMs = Math.max(t.slowestToolMs, ms);
+    }
   }
 
   total(): StageUsage {
@@ -236,6 +257,7 @@ export class Budget {
       limits: this.limits,
       prices: this.prices,
       apiErrors: this.apiErrors,
+      ...(Object.keys(this.timing).length > 0 ? { timing: this.timing } : {}),
     };
   }
 }
