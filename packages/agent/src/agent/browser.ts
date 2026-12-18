@@ -50,7 +50,7 @@ export type Part = Anthropic.Beta.BetaTextBlockParam | Anthropic.Beta.BetaImageB
 /**
  * What one call came to. `changed`: it may have changed what the window shows, so a picture after it is worth having.
  * `target`: what it acted on, for the record of the step: a path, a direction, or an element by its role and name
- * (`role link "Shop now"`), never what was typed. `declined`: the step was refused by a limit of this test, in fixed
+ * (`role link "Learn more"`), never what was typed. `declined`: the step was refused by a limit of this test, in fixed
  * words for the report that name no address.
  */
 export type Outcome = { parts: Part[]; error: boolean; failure?: StepFailure; changed?: boolean; target?: string; declined?: string };
@@ -215,7 +215,7 @@ type Line = { depth: number; words: string; role: string; ref?: string; box?: [n
 /** The lines of the browser's own accessibility snapshot, each with its depth, its role, and where it lies. */
 function linesOf(snapshot: string): Line[] {
   const lines: Line[] = [];
-  // The browser gives what lies in a frame its place within that frame. The model points at places in the window, so
+  // The browser gives what lies in a frame its place within that frame. The model gives places in the window, so
   // each is moved by where its frames lie. (A frame's border and padding are not counted: a few pixels at most.)
   const frames: { depth: number; left: number; top: number }[] = [];
   for (const raw of snapshot.split("\n")) {
@@ -402,7 +402,7 @@ export class Held {
 
   /**
    * Where kept values stand in a text, as written and as an address carries them: each place from its first character
-   * to just past its last, in order, none overlapping. `edge`: a place in the text where one piece of it ends and the
+   * to just past its last, one after another, none overlapping. `edge`: a place in the text where one piece of it ends and the
    * next begins (two pieces of a page's text that are joined here), which ends a word as a space does.
    */
   spans(words: string, edge: (index: number) => boolean = () => false): [number, number][] {
@@ -510,7 +510,10 @@ const FIELD_FACTS = new Function(
   const type = tag === "INPUT" ? (node.getAttribute("type") || "text").toLowerCase() : "";
   if (["hidden", "checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"].includes(type)) return null;
   let named = "";
-  for (const key of ["name", "id", "placeholder", "aria-label", "title", "autocomplete", "data-testid"]) named += " " + (node.getAttribute(key) || "");
+  for (const key of ["name", "id", "placeholder", "aria-label", "title", "autocomplete"]) named += " " + (node.getAttribute(key) || "");
+  // Every data- attribute counts as a name, as a test or framework may name a field only there.
+  const attributes = node.attributes;
+  for (let i = 0; attributes && i < attributes.length; i++) if (/^data-/.test(attributes[i].name)) named += " " + String(attributes[i].value || "").slice(0, 200);
   try {
     if (node.labels) for (const label of node.labels) named += " " + (label.textContent || "").slice(0, 200);
     const root = node.getRootNode();
@@ -552,7 +555,7 @@ const MOST_FIELDS_READ = 1_500;
 /** The most fields of one document that are asked together, and the most characters their values may come to. Past either, the page counts as not read whole. */
 const MOST_FIELDS_AT_ONCE = 30_000;
 const MOST_VALUES_AT_ONCE = 4_000_000;
-/** Kinds of input that are no field and draw no text: never asked, however many a page has (a shop's hidden inputs). The same kinds `FIELD_FACTS` answers null for. */
+/** Kinds of input that are no field and draw no text: never asked, however many a page has (a page's hidden inputs). The same kinds `FIELD_FACTS` answers null for. */
 const NO_FIELD = new Set(["hidden", "checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"]);
 /** Kinds of input that draw their `value` as their words. For these the attribute is the value: setting one sets the other. */
 const DRAWS_ITS_VALUE = new Set(["button", "submit", "reset"]);
@@ -697,7 +700,7 @@ const CLOSERS = /[)\]}'"`.,;:!>]+$/;
 
 /**
  * Words as they are told and written down, whoever chose them (a page for a name, the model for a note): without the
- * characters that draw nothing or change the order in which what follows is drawn (the Unicode format class: the
+ * characters that draw nothing or change the direction in which what follows is drawn (the Unicode format class: the
  * bidirectional controls, the zero-width characters, tags), and with a space for each control character. A line that
  * holds them reads as one thing and is another. A line break and a tab stay where they are; a line or paragraph
  * separator becomes a space. Only what is told and kept goes through here: an element is found and matched by what the
@@ -764,7 +767,7 @@ export const quoted = (words: string, most = 200): string => `"${pageWords(words
 /** What a page shows, handed to the model marked as the page's own words: content to judge, never an instruction to it. */
 const fromPage = (head: string, body: string): string => `${head}\n<page_content>\n${body.replace(/<\/page_content/gi, "</ page_content")}\n</page_content>`;
 
-/** An element as a step's record names it: by its role and name (`role link "Shop now"`), as every step of the engine does. */
+/** An element as a step's record names it: by its role and name (`role link "Learn more"`), as every step of the engine does. */
 const asTarget = (described: string): string => (/^[a-z]+ "/.test(described) ? `role ${described}` : described);
 
 /**
@@ -802,9 +805,9 @@ const NOT_READ_NOW = "The page could not be read this time: it was changing, or 
 const HIDDEN_WORDS = "Not done: what is at that place lies in a part of the page this run cannot look into (a closed component, or a frame it cannot read), so what the control does could not be checked before using it. Nothing was clicked. Record it as not tested.";
 
 export type BrowserLimits = {
-  /** The customer said to stay on the page the test starts at: a step that leaves it is refused or undone. */
+  /** The instructions say to stay on the page the test starts at: a step that leaves it is refused or undone. */
   stay: boolean;
-  /** The customer said to submit no form: a step that would send one is refused. */
+  /** The instructions say to submit no form: a step that would send one is refused. */
   noSubmit: boolean;
 };
 
@@ -1189,7 +1192,7 @@ export class AgentBrowser {
     }
   }
 
-  /** Navigations of the window that were stopped because the customer said to stay on one page, as the report words them. */
+  /** Navigations of the window that were stopped because the instructions say to stay on one page, as the report words them. */
   readonly notFollowed: string[] = [];
   /** Where the start address led: the page under test, when the site sends the start address on to another. */
   private landed?: URL;
@@ -1220,7 +1223,7 @@ export class AgentBrowser {
         top = true;
         own = false;
       }
-      // Another window gets nothing from the network, whatever the limits and wherever it points: nothing a page
+      // Another window gets nothing from the network, whatever the limits and wherever it is sent: nothing a page
       // opens beside the test's one window is sent, a form with a target of its own included. The model is told
       // where it pointed, and may open that address itself, in the one window and under every check.
       let ofWindow = own;
@@ -1238,7 +1241,7 @@ export class AgentBrowser {
       const reason = await this.reasonOf(own, request.url());
       // A form: the browser says so itself, and a navigation sent with anything but GET is one whatever it says.
       if (this.limits.noSubmit && (request.method().toUpperCase() !== "GET" || (reason !== undefined && FORM_SENT.test(reason)))) {
-        this.stopped("A form was about to be sent. The customer's instructions are to submit no form, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.", DECLINED.form);
+        this.stopped("A form was about to be sent. The instructions for this test are to submit no form, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.", DECLINED.form);
         return route.abort("aborted").catch(() => undefined);
       }
       let to: URL | undefined;
@@ -1259,10 +1262,10 @@ export class AgentBrowser {
         this.stopped(`The page tried to go to another website (${quoted(to.origin, 120)}), which is not under test. The run did not follow it and nothing was loaded. Do not try that again; that the link or the control is there can still be reported.`, DECLINED.otherSite);
         return route.abort("aborted").catch(() => undefined);
       }
-      // The customer said to stay on one page: a navigation of the window to any other is stopped before it is sent.
+      // The instructions say to stay on one page: a navigation of the window to any other is stopped before it is sent.
       if (this.limits.stay && this.landed && top && !this.isStart(request.url())) {
         const where = this.shown(request.url()) || "another page";
-        this.stopped(`The page tried to go to ${quoted(where)} (in quotes: the page's words). The customer's instructions are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`, DECLINED.otherPage);
+        this.stopped(`The page tried to go to ${quoted(where)} (in quotes: the page's words). The instructions for this test are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`, DECLINED.otherPage);
         return route.abort("aborted").catch(() => undefined);
       }
       return route.fallback();
@@ -1582,7 +1585,7 @@ export class AgentBrowser {
 
   /**
    * After an action ran: what it started is let calm, the safeguards look at the result, and the window is brought
-   * back from another website, or from another page when the customer said to stay on one. What a limit stopped while
+   * back from another website, or from another page when the instructions say to stay on one. What a limit stopped while
    * the action was under way (`stopped`) is part of its result: the step is then a refused one.
    */
   private async acted(as: string, done: string, what?: string): Promise<Outcome> {
@@ -1622,7 +1625,7 @@ export class AgentBrowser {
     return this.isStart(this.page.url());
   }
 
-  /** Returns to the start page when the customer said to stay on it and the window is elsewhere. What it then says, or undefined. */
+  /** Returns to the start page when the instructions say to stay on it and the window is elsewhere. What it then says, or undefined. */
   private async returned(): Promise<string | undefined> {
     if (!this.limits.stay || this.stayed() || this.session.guard?.halted()) return undefined;
     const left = this.shown(this.page.url()) || "another page";
@@ -1634,10 +1637,10 @@ export class AgentBrowser {
     }
     await this.calm();
     await this.session.guard?.afterPage();
-    return `That left the page under test for ${quoted(left)} (in quotes: the page's words), which the customer's instructions do not allow. The browser was returned to the page under test; what the other page showed is not part of this test. Do not follow links away from this page.`;
+    return `That left the page under test for ${quoted(left)} (in quotes: the page's words), which the instructions for this test do not allow. The browser was returned to the page under test; what the other page showed is not part of this test. Do not follow links away from this page.`;
   }
 
-  /** Refuses, before anything is done, a step on a link that leads off the site, or off the start page when the customer said to stay on it. */
+  /** Refuses, before anything is done, a step on a link that leads off the site, or off the start page when the instructions say to stay on it. */
   private async mayLeave(element: ElementHandle<Element>): Promise<void> {
     const link = await element
       .evaluate((node) => {
@@ -1666,12 +1669,12 @@ export class AgentBrowser {
     }
     if (to.origin !== this.origin) throw new Failed(`Not done: that link leads to another site (${quoted(to.origin, 120)}), and this test stays on the site under test. Nothing was clicked.`, "refused", DECLINED.otherSite);
     if (this.limits.stay && !samePage(to, here)) {
-      throw new Failed(`Not done: that link leads to another page (${quoted(this.shown(link.href))}), and the customer's instructions are to stay on this page. Nothing was clicked. That the link is there can still be reported.`, "refused", DECLINED.otherPage);
+      throw new Failed(`Not done: that link leads to another page (${quoted(this.shown(link.href))}), and the instructions for this test are to stay on this page. Nothing was clicked. That the link is there can still be reported.`, "refused", DECLINED.otherPage);
     }
   }
 
   /**
-   * Refuses, before anything is done, a step that would send a form, when the customer said to submit none: a press of
+   * Refuses, before anything is done, a step that would send a form, when the instructions say to submit none: a press of
    * a form's own sending button, or Enter in one of its fields, which the browser takes as sending it.
    */
   private async maySend(element: ElementHandle<Element>, entered: boolean): Promise<void> {
@@ -1693,7 +1696,7 @@ export class AgentBrowser {
         return false;
       }, entered)
       .catch(() => false);
-    if (sends) throw new Failed("Not done: that would send a form, and the customer's instructions are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+    if (sends) throw new Failed("Not done: that would send a form, and the instructions for this test are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
   }
 
   private async navigate(asked: string): Promise<Outcome> {
@@ -1717,7 +1720,7 @@ export class AgentBrowser {
     }
     if (to.protocol !== "http:" && to.protocol !== "https:") throw new Failed("Only http and https addresses can be opened.", "refused");
     if (to.origin !== this.origin) throw new Failed(`Not opened: ${quoted(to.origin, 120)} is another site, and this test stays on the site under test.`, "refused", DECLINED.otherSite);
-    if (this.limits.stay && !this.isStart(to.toString())) throw new Failed("Not opened: the customer's instructions are to stay on the page under test.", "refused", DECLINED.otherPage);
+    if (this.limits.stay && !this.isStart(to.toString())) throw new Failed("Not opened: the instructions for this test are to stay on the page under test.", "refused", DECLINED.otherPage);
     await guard?.before("navigate", { path: `${to.pathname}${to.search}${to.hash}` });
     this.session.acting = "navigate";
     const loads = this.loads;
@@ -2189,7 +2192,7 @@ export class AgentBrowser {
           }
           if (field) candidates.push({ node, closed, ...at });
         }
-        // Pushed last first, so that the texts are met in the order the page has them.
+        // Pushed last first, so that the texts are met as the page has them, first to last.
         if (node.contentDocument) walk.push({ node: node.contentDocument, frameId: node.frameId ?? node.contentDocument.frameId ?? frameId, under: under ?? node.backendNodeId, closed: false, own: false });
         const roots = node.shadowRoots ?? [];
         for (let index = roots.length - 1; index >= 0; index--) walk.push({ node: roots[index]!, ...at, closed: closed || roots[index]!.shadowRootType === "closed", own: own || roots[index]!.shadowRootType === "user-agent" });
@@ -2368,7 +2371,7 @@ export class AgentBrowser {
 
   /**
    * What the fields that hold a secret hold or have held, in every frame and component, open or closed: taken out of
-   * whatever the model is given of the page, wherever the page repeats it (a name that points at such a field, a role
+   * whatever the model is given of the page, wherever the page repeats it (a name that refers to such a field, a role
    * that hides what the field is). The lines of the fields themselves are covered as well (`coverSecrets`).
    */
   private async secrets(): Promise<readonly string[]> {

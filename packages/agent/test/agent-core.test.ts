@@ -311,8 +311,8 @@ describe("the agent core", () => {
       (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Our story"/) } })],
       (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
     ]);
-    assert.match(said[0]!, /Not done: that link leads to another page \("\/k[0-9a-f]+\/about"\), and the customer's instructions are to stay on this page\. Nothing was clicked\./);
-    assert.match(said[1]!, /Not opened: the customer's instructions are to stay on the page under test/);
+    assert.match(said[0]!, /Not done: that link leads to another page \("\/k[0-9a-f]+\/about"\), and the instructions for this test are to stay on this page\. Nothing was clicked\./);
+    assert.match(said[1]!, /Not opened: the instructions for this test are to stay on the page under test/);
     assert.match(said[2]!, /The page tried to go to "\/k[0-9a-f]+\/about" .*did not follow it/s);
     // Measured by the site itself: no other page was ever asked for.
     assert.deepEqual(measured().otherPages, []);
@@ -411,7 +411,7 @@ describe("the agent core", () => {
     assert.match(said[2]!, /A fresh browser has opened the page under test \(session 2 of this test\): no cookies, no storage, nothing the earlier session did/);
     assert.equal(said[3]!.includes("Notice: this site keeps your choices"), true, "a clean start shows the notice again");
     // The same limits hold in it: told to stay on the page, it still does.
-    assert.match(said[4]!, /Not opened: the customer's instructions are to stay on the page under test/);
+    assert.match(said[4]!, /Not opened: the instructions for this test are to stay on the page under test/);
     assert.deepEqual(measured().otherPages, []);
     assert.match(said[5]!, /Recorded for finding 1: seen again from a clean start, with a picture/);
     assert.match(said[5]!, /Recorded for finding 2: not seen again from a clean start/);
@@ -559,7 +559,7 @@ describe("the agent core", () => {
       ],
       { site: yard },
     );
-    for (const words of said) assert.match(words, /Not done: that would send a form, and the customer's instructions are to submit no form\. Nothing was sent\./);
+    for (const words of said) assert.match(words, /Not done: that would send a form, and the instructions for this test are to submit no form\. Nothing was sent\./);
     assert.equal(joinPosts(mount), 0);
     assert.match(text, /A form was not sent: the instructions rule out submitting forms\./);
   });

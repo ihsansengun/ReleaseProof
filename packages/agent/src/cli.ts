@@ -268,7 +268,7 @@ Options:
                         pipeline: analyse, plan, discover, then one browser for each check.
                         agent: one AI agent reads the instructions, then tests in one browser
                         session. It reports AI observations only: it gives no verdict, and
-                        reads the ticket's description as the customer's instructions
+                        reads the ticket's description as the instructions for the test
   --questions ask|assume   run: what an open question about the requirements does (default ask).
                         ask: a scenario that depends on one is blocked until someone answers.
                         assume: for a run nobody attends. Each question gets a stated working
@@ -1145,7 +1145,7 @@ async function main(): Promise<number> {
       }
       const instructions = ticket.description.trim() || ticket.summary.trim();
       if (!instructions) {
-        console.error("--core agent needs the customer's instructions: the ticket has no description");
+        console.error("--core agent needs the instructions for the test: the ticket has no description");
         return 2;
       }
       if (manifest.scope !== "read_only") {
@@ -1169,7 +1169,7 @@ async function main(): Promise<number> {
           ...(values["allow-sha-mismatch"] ? {} : { expectedSha: pullRequest.headSha }),
         });
         const report = agentReport(outcome, { ticketKey: ticket.key, pullRequest, manifest, model: agent.model, budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
-        // The access a customer gave is written nowhere, in whatever encoding a page or a model repeated it.
+        // The access given for the test is written nowhere, in whatever encoding a page or a model repeated it.
         const withheld = withheldOf(app);
         await writeFile(path.join(outDir, "run.json"), JSON.stringify(withheld(report), null, 2));
         await writeFile(path.join(outDir, "report.md"), withheld(renderAgentReport(report)));

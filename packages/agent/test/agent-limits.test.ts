@@ -133,6 +133,8 @@ const leak: Site = {
         <p><label>Exp <select autocomplete="cc-exp-month"><option>01</option><option selected>1177</option></select></label></p>
         <p><x-open></x-open></p>
         <p><div role="textbox" aria-label="Fake box" data-x><input type="password" value="nestedsecret33" aria-label="Inner"></div></p>
+        <p><input value="qasecret44" aria-label="Field one" data-qa="account-password"></p>
+        <p><input value="tidsecret45" aria-label="Field two" data-testid="api-token"></p>
         <iframe src="inner" title="Inner" style="width:400px;height:80px;border:0"></iframe>
         <script>customElements.define("x-open", class extends HTMLElement { constructor(){ super(); this.attachShadow({mode:"open"}).innerHTML = '<label>Shadow <input type="password" value="shadowsecret99"></label>'; } });</script>`);
     }
@@ -323,7 +325,7 @@ describe("the agent's limits, held where they take effect", () => {
       (turn) => { told = wordsOf(turn); return answered(); },
     ], { site: posts });
     // Nothing about the list says it sends a form: no check made beforehand sees this. The browser says a form is being sent, and the request is stopped.
-    assert.match(told, /A form was about to be sent\. The customer's instructions are to submit no form, so the run stopped it and nothing was sent\./);
+    assert.match(told, /A form was about to be sent\. The instructions for this test are to submit no form, so the run stopped it and nothing was sent\./);
     assert.equal(asked(mount, "/search"), 0);
     assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
     assert.equal(stepOf(outcome, "form_input")?.failure, "refused");
@@ -389,7 +391,7 @@ describe("the agent's limits, held where they take effect", () => {
       () => answered(),
     ], { site: leak });
     const everything = allText(driver);
-    for (const secret of ["hunter2secret", "notesecret77", "slidesecret66", "4111111111111111", "curpass55", "909091", "1177", "shadowsecret99", "framesecret88", "nestedsecret33"]) assert.equal(everything.includes(secret), false, secret);
+    for (const secret of ["hunter2secret", "notesecret77", "slidesecret66", "4111111111111111", "curpass55", "909091", "1177", "shadowsecret99", "framesecret88", "nestedsecret33", "qasecret44", "tidsecret45"]) assert.equal(everything.includes(secret), false, secret);
     assert.equal(everything.includes("Lisbon"), true, "what is no secret is still read");
   });
 
@@ -474,7 +476,7 @@ describe("the agent's limits, held where they take effect", () => {
       () => answered(),
     ], { site: links });
     for (const words of said.slice(0, 3)) assert.match(words, /Not done: that link leads to another page \("\/k[0-9a-f]+\/about"\)/);
-    assert.match(said[3]!, /That left the page under test for "\/k[0-9a-f]+\/about" \(in quotes: the page's words\), which the customer's instructions do not allow\. The browser was returned/);
+    assert.match(said[3]!, /That left the page under test for "\/k[0-9a-f]+\/about" \(in quotes: the page's words\), which the instructions for this test do not allow\. The browser was returned/);
     assert.match(said[4]!, /Page: "\/k[0-9a-f]+\/" \(/);
     assert.equal(asked(mount, "/about"), 0);
     assert.match(outcome.findings[0]!.where, /^Page: \/k[0-9a-f]+\/ \(/);

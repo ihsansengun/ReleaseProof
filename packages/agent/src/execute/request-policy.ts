@@ -260,7 +260,8 @@ export function redirectOf(response: { status(): number; headers(): Record<strin
  * `fetch` and `Request` treat `keepalive: true` as false, so that such a request is an ordinary one, which the
  * filter sees while the page is there; the page's own script is not told that it is being left (`pagehide`,
  * `unload`, `freeze`, and `visibilitychange` to hidden, the four the remote check runner looks for, do not reach
- * its listeners), so it does not run then; and should anything run then all the same, `fetch` fails and
+ * its listeners; `unload` only where the document's permissions policy allows it, as elsewhere it never fires), so it
+ * does not run then; and should anything run then all the same, `fetch` fails and
  * `XMLHttpRequest` sends nothing. The listeners are added before the page's own script runs, so they are the
  * first to hear, and what the script uses is kept from before the page could replace it. It runs in every
  * document the page loads, frames and blank windows included, as the remote check runner's own init script does.
@@ -293,7 +294,14 @@ export const UNSEEN_SENDS_REMOVED = `(() => {
   } catch (e) {}
   let leaving = false;
   const left = (event) => { leaving = true; apply(stopNow, event, []); };
-  for (const name of ["pagehide", "unload", "freeze"]) addEventListener(name, left, { capture: true });
+  // Where the document's permissions policy refuses unload, the browser never fires it and reports each listener
+  // added for it as a violation, which the page's console then shows as an error of the page's own.
+  let unloads = true;
+  try {
+    const policy = document.featurePolicy;
+    if (policy && typeof policy.allowsFeature === "function") unloads = policy.allowsFeature("unload") !== false;
+  } catch (e) {}
+  for (const name of unloads ? ["pagehide", "unload", "freeze"] : ["pagehide", "freeze"]) addEventListener(name, left, { capture: true });
   addEventListener("visibilitychange", (event) => {
     if (apply(visibility, document, []) === "hidden") left(event);
     else leaving = false;

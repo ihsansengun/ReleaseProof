@@ -1606,9 +1606,9 @@ export class SessionGuard {
     const weight = weightOf(refused);
     const key = refusalKey(method, url.toString());
     const known = this.refusedAll.get(key);
-    const order: readonly RefusalWeight[] = ["harmless", "unlikely", "may"];
+    const ranks: readonly RefusalWeight[] = ["harmless", "unlikely", "may"];
     if (known !== undefined) {
-      if (order.indexOf(weight) > order.indexOf(known)) this.refusedAll.set(key, weight);
+      if (ranks.indexOf(weight) > ranks.indexOf(known)) this.refusedAll.set(key, weight);
     } else if (this.refusedAll.size < REFUSED_KEYS) this.refusedAll.set(key, weight);
     else this.refusedUnkeyed += 1;
     if (this.refusedKept.length >= REFUSED_KEPT) {

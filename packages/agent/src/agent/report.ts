@@ -1,5 +1,5 @@
 // What a test by the agent core leaves behind: `run.json` in the shape every run has, with the agent's own section,
-// and the report a customer reads.
+// and the report a person reads.
 //
 // Nothing here is a verdict. What the agent saw is an AI observation: it is worded as one everywhere, a check that
 // held is never "Passed", and a run whose own limits may have changed what the page showed says so before anything
@@ -115,7 +115,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     context: { docs: [], changedFiles: [], omitted: [] },
     analysis: {
       featureSummary: outcome.brief.summary,
-      // The customer's asks as the agent read them. A reading by a model, so none is "documented".
+      // The asks as the agent read them. A reading by a model, so none is "documented".
       requirements: outcome.checks.map((check) => ({ id: check.id, text: check.text, kind: "inferred" as const, quote: "" })),
       ambiguities: outcome.brief.unclear.map((question, index) => ({ id: `q${index + 1}`, question, why: "The instructions can be read more than one way.", relatedRequirementIds: [] })),
       risks: [],
@@ -221,7 +221,7 @@ function againLines(finding: Finding): string[] {
   return [`- Second look: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
 
-/** The report a customer reads. */
+/** The report a person reads. */
 export function renderAgentReport(report: AgentRunReport): string {
   const { agent } = report;
   const result = report.results[0]!;

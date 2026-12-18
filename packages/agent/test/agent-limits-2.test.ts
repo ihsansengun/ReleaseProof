@@ -1100,7 +1100,7 @@ describe("the agent's limits, second part", () => {
   });
 
   // ---- the two limits code holds, armed by code as well as by the model's reading --------------------------------
-  test("the customer's instructions are read for the two limits by code, in their ordinary variations; instructions that say the opposite arm nothing", () => {
+  test("the instructions are read for the two limits by code, in their ordinary variations; instructions that say the opposite arm nothing", () => {
     const arms: [string, boolean, boolean][] = [
       ["Stay on the homepage.", true, false],
       ["Please stay on this page and report broken images", true, false],
@@ -1183,6 +1183,9 @@ describe("the agent's limits, second part", () => {
       "Smoke test: the homepage.",
       // Said, and then the opposite asked for: code cannot hold both, and arms neither.
       "Stay on the homepage for the first check. Then go to the pricing page.",
+      // Asked to go somewhere, whatever the place is called, or through a flow of pages.
+      "Stay on the homepage for the first check. Then go to the account area.",
+      "Do not leave the page at first. Then walk through the sign-up flow.",
       "Submit the contact form. Do not submit any other forms.",
       "Do not submit the newsletter form. Submit the contact form and check the thanks page.",
       "Do not leave any field empty and submit the form",
@@ -1210,6 +1213,7 @@ describe("the agent's limits, second part", () => {
       ["Stay on the homepage (do not submit forms).", true, true],
       // A limit stands with what is asked of the same page.
       ["Stay on the homepage. Open the menu and check its items.", true, false],
+      ["Stay on this page. Go to the bottom and check the footer.", true, false],
       ["Test our website. Stay on the homepage. Test the whole page.", true, false],
       ["Do not submit forms. Check that the search field shows hints.", false, true],
     ];
@@ -1231,10 +1235,10 @@ describe("the agent's limits, second part", () => {
     const both = await run("/store", [() => [click(60, 315)], (turn) => { said = wordsOf(turn); return answered(); }], { instructions: "Smoke test the page. Stay on the homepage and do not submit any forms." });
     assert.equal(both.outcome.brief.stayOnStartPage, true);
     assert.equal(both.outcome.brief.noFormSubmission, true);
-    assert.match(said, /Not done: that link leads to another page \("\/elsewhere"\), and the customer's instructions are to stay on this page/);
+    assert.match(said, /Not done: that link leads to another page \("\/elsewhere"\), and the instructions for this test are to stay on this page/);
     assert.deepEqual(since(from, "GET /elsewhere"), []);
     assert.match(allText(both.driver), /- Stay on the page under test: yes\./);
-    assert.match(allText(both.driver), /- Submitting forms: not allowed by the customer\./);
+    assert.match(allText(both.driver), /- Submitting forms: not allowed by the instructions\./);
     assert.match(both.text, /stay on the page it started on/);
     assert.match(both.text, /submit no form/);
     const sent = seen.length;
