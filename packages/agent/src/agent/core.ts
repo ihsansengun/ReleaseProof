@@ -25,7 +25,7 @@ import type { LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, keptWords, pageWords, picturePart, VIEWPORT, type Outcome, type Part } from "./browser.ts";
+import { AgentBrowser, browserToolset, HALTED, TOOLSET_NAMES, keptWords, pageWords, picturePart, VIEWPORT, type Outcome, type Part } from "./browser.ts";
 import { inspect, refusedByRun, watch, type Watch } from "./probes.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
@@ -252,6 +252,10 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
     input_schema: { type: "object", properties: { summary: { type: "string", description: "What you tested and what you found, in a few sentences for the customer." } }, required: ["summary"], additionalProperties: false },
   },
 ];
+
+/** The names of the run's own tools. None is the name of a member of the browser toolset, offered or switched off. */
+const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
+for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
 // A model may send null where a field is optional: it is read as left out.
 const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish() })).min(1).max(40) });
@@ -796,7 +800,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           }
           budget.toolCall();
           const asked = Date.now();
-          const result = toolset ? await browser.run(call.name, call.input) : await own(call.name, call.input);
+          // A tool of the run's own is run as one even when the model's call names the browser toolset for it (a model
+          // does: "inspect" was sent that way in real tests, and was answered as not available). No name is in both
+          // lists, so the name alone says which tool is meant; the result still names the toolset the call named.
+          const result = toolset && !OWN_NAMES.has(call.name) ? await browser.run(call.name, call.input) : await own(call.name, call.input);
           budget.timed("tool", Date.now() - asked);
           await record(call.name, call.input, result, false);
           if (result.error) failed = true;

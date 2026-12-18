@@ -793,6 +793,23 @@ describe("the agent core", () => {
     assert.equal(outcome.findings.length, 1);
   });
 
+  test("a tool of the run's own is run even when the call names the browser toolset for it, and the result names the toolset the call named", async () => {
+    let inspected = "";
+    const { outcome, driver } = await run(briefOf(), [
+      () => [{ type: "tool_use", id: "tu_own", name: "inspect", input: {}, toolset_name: "browser" }],
+      (turn) => { inspected = wordsOf(turn); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }, { id: "c2", status: "holds", note: "None." }] }), use("finish", { summary: "Done." })]; },
+    ]);
+    assert.match(inspected, /^Measured by code, over the whole page/);
+    assert.doesNotMatch(inspected, /not available in this test/);
+    assert.equal(stepOf(outcome, "inspect")?.ok, true);
+    const answer = driver.turns[1]!.messages.at(-1)!.content;
+    assert.ok(Array.isArray(answer));
+    const result = answer.find((block) => block.type === "tool_result" && block.tool_use_id === "tu_own");
+    assert.ok(result && result.type === "tool_result");
+    assert.equal((result as { toolset_name?: string }).toolset_name, "browser");
+    assert.notEqual(result.is_error, true);
+  });
+
   test("a test whose instructions could not be read opens no browser, and its report does not read as if anything was looked at", async () => {
     const { outcome, report, text, mount } = await run(briefOf(), [], { briefFails: new Error("The model gave no checklist.") });
     assert.equal(outcome.sessions, 0);

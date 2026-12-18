@@ -29,6 +29,8 @@ const MEMBERS_OFF = ["right_click", "middle_click", "left_mouse_down", "left_mou
 /** The members that are offered. Script in the page, file upload and the raw console and network are off by default and stay off. */
 export const MEMBERS = ["navigate", "screenshot", "zoom", "left_click", "double_click", "triple_click", "hover", "left_click_drag", "scroll", "scroll_to", "type", "key", "wait", "read_page", "find", "get_page_text", "form_input"] as const;
 export type Member = (typeof MEMBERS)[number];
+/** Every member's name, offered or switched off. */
+export const TOOLSET_NAMES: readonly string[] = [...MEMBERS, ...MEMBERS_OFF];
 
 /** The toolset as the request declares it. */
 export const browserToolset = (): Anthropic.Beta.BetaBrowserToolset20260801 => ({
