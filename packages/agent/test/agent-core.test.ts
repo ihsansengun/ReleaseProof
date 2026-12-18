@@ -13,7 +13,7 @@ import { startBench, type BenchServer } from "../bench/server.ts";
 import type { BriefDraft } from "../src/agent/brief.ts";
 import { HALTED, MEMBERS } from "../src/agent/browser.ts";
 import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
-import { agentReport, MISMATCH, OBSERVED, renderAgentReport } from "../src/agent/report.ts";
+import { agentReport, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
 import { agentRoutingFromEnv, HAIKU, OPUS, SONNET } from "../src/routing.ts";
@@ -31,6 +31,8 @@ const corner: Site = {
         <nav><a href="about">About us</a> <a href="https://elsewhere.example/">Our partner</a></nav>
         <p><img id="badge" src="${ctx.thirdParty}/badge.svg" alt="Rated by guests" width="60" height="60"></p>
         <p><button id="story" onclick="location.href='about'">Our story</button></p>
+        <p id="notice">Notice: this site keeps your choices. <button id="hide" onclick="localStorage.setItem('hidden', '1'); document.cookie = 'hidden=1; path=/'; document.getElementById('notice').remove()">Hide notice</button></p>
+        <script>if (localStorage.getItem('hidden') || document.cookie.includes('hidden=1')) document.getElementById('notice').remove();</script>
         <form id="join" method="post" action="join"><label>Email <input name="email" type="email"></label> <button>Join</button></form>
         <div style="height:1800px"></div><p id="foot">Open every day.</p>
         <script>fetch("${ctx.thirdParty}/collect", { method: "POST", body: "x" }).catch(() => {});</script>`);
@@ -84,10 +86,13 @@ class Scripted implements Driver {
   readonly live = true;
   readonly turns: Turn[] = [];
   briefAskedAt = 0;
+  /** Set to have the reading of the instructions fail. */
+  briefFails?: Error;
   constructor(private readonly brief: BriefDraft, private readonly script: Line[]) {}
   async task<T>(job: TaskJob<T>): Promise<T> {
     this.briefAskedAt = Date.now();
     assert.equal(job.agent, true);
+    if (this.briefFails) throw this.briefFails;
     return job.schema.parse(this.brief);
   }
   async session(): Promise<undefined> {
@@ -120,13 +125,14 @@ describe("the agent core", () => {
   before(async () => { bench = await startBench(); });
   after(async () => { await bench.close(); });
 
-  const run = async (brief: BriefDraft, script: Line[], options: { maxTurns?: number } = {}) => {
+  const run = async (brief: BriefDraft, script: Line[], { briefFails, ...options }: { maxTurns?: number; maxFresh?: number; briefFails?: Error } = {}) => {
     const mount = bench.mount(corner, "control");
     const at = new URL(mount.url);
     const manifest = Manifest.parse({ baseUrl: at.origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: at.pathname });
     const outDir = await mkdtemp(path.join(tmpdir(), "agent-"));
     const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
     const driver = new Scripted(brief, script);
+    if (briefFails) driver.briefFails = briefFails;
     const outcome = await runAgent({ instructions: "Smoke test the homepage. Stay on the homepage. Do not submit forms.", manifest, driver, budget, outDir, ...options });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
     return { outcome, report, text: renderAgentReport(report), driver, mount, outDir, measured: () => measure(corner, mount.seen) };
@@ -149,8 +155,10 @@ describe("the agent core", () => {
     assert.match(String(first[0]!.text), /<customer_instructions>\nSmoke test the homepage\./);
     assert.match(String(first[0]!.text), /- c1 \[verify\] The logo is visible\.\n- c2 \[report\] Report any broken images\./);
     assert.equal(first.some((block) => block.type === "image"), true);
-    // The tools: the browser toolset, and the test's own four.
-    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "finish"]);
+    // The tools: the browser toolset, and the test's own.
+    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "fresh_session", "recheck_finding", "finish"]);
+    assert.equal(outcome.sessions, 1);
+    assert.match(renderAgentReport(report), /One browser session, kept open for the whole test\./);
     assert.equal(report.results.length, 1);
     assert.equal(report.results[0]!.steps.length, outcome.steps.length);
     assert.equal(measured().scrollReached >= 50, true);
@@ -240,6 +248,70 @@ describe("the agent core", () => {
     assert.match(text, /!\[finding 2\]\(findings\/2\.jpg\)/);
   });
 
+  test("a fresh session is a clean browser under the same limits; what it shows of a finding is recorded on it, and is still an observation", async () => {
+    const said: string[] = [];
+    const finding = (title: string) => use("report_finding", { title, what_was_seen: `${title}, near the top of the page.`, kind: "other" });
+    const { outcome, report, text, measured, outDir } = await run(
+      briefOf(),
+      [
+        () => [use("find", { query: "Hide notice button" })],
+        (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Hide notice"/) } }), use("get_page_text")],
+        (turn) => { said.push(wordsOf(turn)); return [finding("The heading flickers"), finding("The story button does nothing"), finding("The footer line is cut off")]; },
+        // A second look in the same session is not a look from a clean start: code refuses to record it as one.
+        () => [use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still there." })],
+        (turn) => { said.push(wordsOf(turn)); return [use("fresh_session", { reason: "To see whether the findings show again from a clean start." })]; },
+        (turn) => { said.push(wordsOf(turn)); return [use("get_page_text")]; },
+        (turn) => { said.push(wordsOf(turn)); return [use("navigate", { url: "/about" })]; },
+        (turn) => {
+          said.push(wordsOf(turn));
+          return [
+            use("recheck_finding", { finding_id: 1, seen_again: true, note: "The heading flickers again as the page opens.", region: [0, 0, 600, 120] }),
+            use("recheck_finding", { finding_id: 2, seen_again: false, note: "Pressed the button once more; this time the page reacted." }),
+            use("recheck_finding", { finding_id: 9, seen_again: true, note: "No such finding." }),
+          ];
+        },
+        (turn) => { said.push(wordsOf(turn)); return [use("fresh_session", { reason: "Once more." })]; },
+        (turn) => { said.push(wordsOf(turn)); return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows." }, { id: "c2", status: "holds", note: "None seen." }] }), use("finish", { summary: "Three things found; one seen twice." })]; },
+      ],
+      { maxFresh: 1 },
+    );
+    assert.equal(outcome.stopped, undefined);
+    // The first session: the notice was hidden, and stayed hidden.
+    assert.equal(said[0]!.includes("Notice: this site keeps your choices"), false, "hidden in the session that hid it");
+    assert.match(said[1]!, /Not recorded: finding 1 was reported in this same browser session, so a second look here is not independent of the first/);
+    // The fresh one: nothing of the first is left. The notice it hid is back, in a browser that kept no storage and no cookie.
+    assert.match(said[2]!, /A fresh browser has opened the page under test \(session 2 of this test\): no cookies, no storage, nothing the earlier session did/);
+    assert.equal(said[3]!.includes("Notice: this site keeps your choices"), true, "a clean start shows the notice again");
+    // The same limits hold in it: told to stay on the page, it still does.
+    assert.match(said[4]!, /Not opened: the customer's instructions are to stay on the page under test/);
+    assert.deepEqual(measured().otherPages, []);
+    assert.match(said[5]!, /Recorded for finding 1: seen again from a clean start, with a picture/);
+    assert.match(said[5]!, /Recorded for finding 2: not seen again from a clean start/);
+    assert.match(said[5]!, /No such finding: 9/);
+    // Fresh sessions are few: past the limit the agent carries on in the one it has.
+    assert.match(said[6]!, /Not opened: this test has used its 1 fresh session\. Carry on in this one\./);
+    assert.equal(outcome.sessions, 2);
+    assert.equal(measured().homepageLoads, 4, "two sessions: the engine's own request and one load for each");
+    // What each look showed is kept on the finding, with the session it was made in and a picture code took.
+    assert.deepEqual(outcome.findings.map((one) => [one.id, one.session, one.again?.seen, one.again?.session]), [[1, 1, true, 2], [2, 1, false, 2], [3, 1, undefined, undefined]]);
+    assert.equal((await stat(path.join(outDir, "findings/1-again.jpg"))).size > 1_000, true);
+    assert.equal(outcome.findings[0]!.again!.step > outcome.findings[0]!.step, true, "steps are numbered through both sessions");
+    // One record of the whole test: every step of both sessions, and what each session's limits refused.
+    assert.deepEqual(outcome.steps.map((step) => step.tool).filter((tool) => tool === "navigate" || tool === "fresh_session"), ["navigate", "fresh_session", "navigate", "fresh_session"]);
+    assert.deepEqual(outcome.steps.filter((step) => step.tool === "fresh_session").map((step) => step.ok), [true, false]);
+    assert.equal(outcome.refused.filter((request) => request.method === "POST" && request.resourceType === "fetch").length, 2, "the write each session's page sent, refused in each");
+    // Seen twice by the same agent is still an observation: the wording says so, and nothing became a verdict.
+    assert.equal(report.results[0]!.verdict, "unverified");
+    const [first, second, third] = [text.slice(text.indexOf("### 1."), text.indexOf("### 2.")), text.slice(text.indexOf("### 2."), text.indexOf("### 3.")), text.slice(text.indexOf("### 3."), text.indexOf("## Limits this run met"))];
+    assert.equal(first.includes(`- Second look: ${SEEN_AGAIN}.`), true);
+    assert.match(first, /!\[finding 1, second look\]\(findings\/1-again\.jpg\)/);
+    assert.equal(second.includes(`- Second look: ${NOT_SEEN_AGAIN}.`), true);
+    assert.match(second, /It may come and go, or may depend on what was done in the first session\./);
+    assert.equal(third.includes(`- Second look: ${SEEN_ONCE}.`), true);
+    assert.match(text, /One browser session kept open for the test, then 1 fresh session opened from a clean start to look again at what was found\./);
+    assert.equal(report.agent.sessions, 2);
+  });
+
   test("nothing it reports is a verdict: a check that held is an observation, never a pass", async () => {
     const { report, text } = await run(briefOf(), [
       () => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "The logo shows at the top left." }, { id: "c2", status: "does_not_hold", note: "A picture is missing." }] }), use("finish", { summary: "All checked. PASSED." })],
@@ -287,6 +359,17 @@ describe("the agent core", () => {
     assert.match(silent.outcome.stopped ?? "", /stopped without finishing/);
     assert.equal(silent.driver.turns.length, 2);
     assert.match(wordsOf(silent.driver.turns[1]!), /The test goes on until you call finish/);
+  });
+
+  test("a test whose instructions could not be read opens no browser, and its report does not read as if anything was looked at", async () => {
+    const { outcome, report, text, mount } = await run(briefOf(), [], { briefFails: new Error("The model gave no checklist.") });
+    assert.equal(outcome.sessions, 0);
+    assert.deepEqual(mount.seen, [], "the website was never asked for anything");
+    assert.equal(report.results[0]!.verdict, "blocked");
+    assert.match(text, /^\*\*Couldn't start\.\*\* The instructions could not be read into a checklist, so nothing was tested\. The model gave no checklist\. No browser was opened and nothing was looked at, so this report says nothing about the website\.$/m);
+    assert.equal(text.includes("used the page in a browser"), false);
+    assert.match(text, /## Findings\n\nNone: nothing was tested\./);
+    assert.match(text, /No browser was opened\.$/m);
   });
 
   test("what is typed is not kept, an address that is not the run's own is not typed, and a form is not sent on a read-only run", async () => {

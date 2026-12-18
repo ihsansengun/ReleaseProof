@@ -23,6 +23,8 @@ export type AgentSection = {
   refusedNotListed: number;
   declined: AgentOutcome["declined"];
   turns: number;
+  /** Browser sessions the test opened: the one it ran in, and each fresh one opened to look again from a clean start. */
+  sessions: number;
   /** A request this run refused may have changed what the page showed, so nothing in the run is definite. */
   evidenceMayBeAffected: boolean;
 };
@@ -33,6 +35,9 @@ export const OBSERVED = "Observed — not independently verified";
 export const MISMATCH = "Mismatch observed — not independently verified";
 export const COULD_NOT_CONFIRM = "Couldn't confirm";
 export const NOT_CHECKED = "Not checked";
+export const SEEN_AGAIN = "Seen again from a clean start — still not independently verified";
+export const NOT_SEEN_AGAIN = "Not seen again from a clean start";
+export const SEEN_ONCE = "Seen in one browser session; not looked at again from a clean start";
 
 export const wordsOf = (check: Pick<Check, "status">): string =>
   check.status === "holds" ? OBSERVED : check.status === "does not hold" ? MISMATCH : check.status === "could not tell" ? COULD_NOT_CONFIRM : NOT_CHECKED;
@@ -111,6 +116,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       refusedNotListed: outcome.refusedNotListed,
       declined: outcome.declined,
       turns: outcome.turns,
+      sessions: outcome.sessions,
       evidenceMayBeAffected: mayBeAffected,
     },
   };
@@ -131,8 +137,21 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
     ...(check ? [`- For: ${line(check.text, 300)}`] : []),
     `- Seen: ${line(finding.seen, 1200)}`,
     finding.picture ? `- Picture, as the browser showed it at step ${finding.step}: ![finding ${finding.id}](${finding.picture})` : `- Picture: not collected`,
+    ...againLines(finding),
     "",
   ];
+}
+
+/**
+ * What a fresh browser session showed of a finding. Both looks are the same agent's, so seeing it twice makes it no
+ * more than an observation, and not seeing it again takes nothing back: the first look is still reported.
+ */
+function againLines(finding: Finding): string[] {
+  const again = finding.again;
+  if (!again) return [`- Second look: ${SEEN_ONCE}.`];
+  const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.step}: ![finding ${finding.id}, second look](${again.picture})` : " Picture of the second look: not collected.";
+  if (again.seen) return [`- Second look: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
+  return [`- Second look: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
 
 /** The report a customer reads. */
@@ -144,8 +163,11 @@ export function renderAgentReport(report: AgentRunReport): string {
   const may = agent.refused.filter((request) => request.weight === "may");
   const lines: string[] = [];
   lines.push(`# Website test: ${line(agent.brief.summary, 200) || report.environment.baseUrl}`, "");
-  lines.push(`**AI observations — not independently verified.** An AI agent used the page in a browser and reports what it saw. Nothing below was checked by a second, independent method, so nothing below is a pass or a fail.`, "");
-  if (report.stopped) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
+  // A test that ended before any browser opened saw nothing, and its report must not read as if it had.
+  const began = agent.sessions > 0;
+  if (began) lines.push(`**AI observations — not independently verified.** An AI agent used the page in a browser and reports what it saw. Nothing below was checked by a second, independent method, so nothing below is a pass or a fail.`, "");
+  else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} No browser was opened and nothing was looked at, so this report says nothing about the website.`, "");
+  if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
   if (agent.evidenceMayBeAffected) {
     lines.push(`**This run's own limits may have changed what the page showed.** It refused ${many(may.length, "request")} that the page may depend on (listed under "Limits this run met"). What is reported below may differ from what a visitor sees, and is not definite.`, "");
   }
@@ -168,7 +190,8 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("");
 
   lines.push("## Findings", "");
-  if (site.length === 0) lines.push(agent.checks.some((check) => check.status === "not checked" || check.status === "could not tell") || report.stopped ? "The agent recorded no problem with the website. Not everything asked for was checked, so this is not a finding that there is none." : "The agent recorded no problem with the website.", "");
+  if (!began) lines.push("None: nothing was tested.", "");
+  else if (site.length === 0) lines.push(agent.checks.some((check) => check.status === "not checked" || check.status === "could not tell") || report.stopped ? "The agent recorded no problem with the website. Not everything asked for was checked, so this is not a finding that there is none." : "The agent recorded no problem with the website.", "");
   for (const finding of site) lines.push(...findingLines(finding, agent.checks));
 
   if (own.length > 0) {
@@ -203,7 +226,10 @@ export function renderAgentReport(report: AgentRunReport): string {
   const usd = report.usage?.estimatedUsd;
   lines.push(`- ${report.stopped ? "Stopped before the agent finished" : "The agent finished"} after ${many(agent.turns, "turn")} and ${many(result.steps.length, "action")}, in ${clock(result.durationMs)}.`);
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
-  lines.push(`- Driven by ${report.driver}. One browser, kept open for the whole test.`);
+  const fresh = Math.max(0, agent.sessions - 1);
+  lines.push(
+    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start to look again at what was found.`}`,
+  );
   if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, 1500)}`);
   return `${lines.join("\n")}\n`;
 }

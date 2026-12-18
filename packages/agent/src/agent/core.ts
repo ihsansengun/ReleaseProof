@@ -1,4 +1,4 @@
-// One agent, one browser session, one test. The agent is given the customer's instructions as a checklist
+// One agent, one continuous browser session, one test. The agent is given the customer's instructions as a checklist
 // (`agent/brief.ts`), looks at the site through pictures and the accessibility tree, acts in it as a visitor would
 // (`agent/browser.ts`), has code measure what a look can miss (`agent/probes.ts`), and records what it saw: an answer
 // for each item of the checklist, and findings, each with a picture taken by code at that moment.
@@ -7,6 +7,11 @@
 // picture, and the report says so of every one (`agent/report.ts`). The run's limits are the engine's own and are
 // held by code under every step: the isolated browser, the request filter, the safeguards and the cost limit. A step
 // they refuse is told to the agent, the test goes on, and the report says what was refused and what it may have hidden.
+//
+// The session is kept open so that what the agent did stays done: a notice is answered once. Where a second look has
+// to be independent of the first, the agent asks for a fresh session: the browser is closed and a clean one opens at
+// the page under test, under the same limits. What it sees there of an earlier finding is recorded on that finding,
+// as seen again or not seen again. That is a second observation by the same agent, not a verification.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
@@ -40,6 +45,13 @@ export type Finding = {
   picture?: string;
   /** The step it was recorded at. */
   step: number;
+  /** Which of the test's browser sessions it was recorded in, counted from 1. */
+  session: number;
+  /**
+   * What a later, fresh browser session showed of it: there again, or not. Absent when it was looked at in one session
+   * only. A second observation by the same agent, so never a verification.
+   */
+  again?: { seen: boolean; note: string; where: string; picture?: string; step: number; session: number };
   /**
    * Set by code, never by the model: the resource the finding rests on is one this run's own limits refused, so what
    * was seen is the run's doing and no fault of the site.
@@ -67,6 +79,8 @@ export type AgentOutcome = {
   /** Why the test ended before the agent finished it. Absent when it finished. */
   stopped?: string;
   turns: number;
+  /** Browser sessions the test opened: the one it ran in, and each fresh one after it. */
+  sessions: number;
   steps: Step[];
   refused: { weight: RefusalWeight; method: string; address: string; resourceType: string; why: string; step: number }[];
   refusedNotListed: number;
@@ -91,6 +105,8 @@ export type AgentOptions = {
   app?: AppAccess;
   /** The most turns of the conversation. */
   maxTurns?: number;
+  /** The most fresh browser sessions the agent may ask for. */
+  maxFresh?: number;
 };
 
 const MAX_TURNS = 60;
@@ -99,6 +115,8 @@ const TURN_MAX_TOKENS = 8_000;
 const TURN_GROWTH_TOKENS = 9_000;
 /** Pictures sent in one conversation. Past this the agent asks for the ones it needs. */
 const MOST_PICTURES = 85;
+/** Fresh browser sessions one test may open after its first. Each opens the page again, so they are few. */
+export const MOST_FRESH = 2;
 export const SCENARIO_ID = "agent";
 
 const SYSTEM = `You are ReleaseProof's testing agent. A customer asked for a website to be tested; you test it the way a careful person would, by using it in a real browser: looking, scrolling, clicking, typing, reading. You have one browser window, ${VIEWPORT.width}×${VIEWPORT.height}.
@@ -120,6 +138,11 @@ What to record
 - update_checklist as you go. "holds": you saw it hold. "does_not_hold": you saw it fail, and recorded the finding. "could_not_tell": you could not establish either; say what stopped you. Change an earlier answer when later evidence changes it.
 - Only what you observed. No guesses, nothing assumed from how such sites usually are. If you did not look, the answer is could_not_tell.
 - For a "report any…" item with nothing found after a real look over the whole page, the answer is "holds" with a note of what you looked at.
+
+Looking again from a clean start
+- You work in one browser session that stays open, so the page remembers what you did in it. That is right for testing, and it means a second look in the same session is not independent of the first.
+- When a problem you reported could be a passing fault, or could come from something done earlier in the session (something that did not load, an error message, a control that did nothing, a page stuck in a state), call fresh_session once you have been through the checklist. The browser is closed and a clean one opens at the page under test, with no cookies, no storage and nothing the first session did. Go to each such finding, look, and record what you see with recheck_finding: seen again, or not.
+- A fault that is plainly part of how the page is built (a layout that overlaps at this window size, wording in the page's own text) does not need it. Do not open a fresh session for nothing: it costs time, and notices you closed come back.
 
 The run's own limits
 - This run works under limits that code holds: it stays on the site under test, sends nothing that would change anything there, and declines sensitive actions. When a step is refused, that is final: do not try another route to the same end. Record what could not be tested and go on.
@@ -177,6 +200,26 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
     },
   },
   {
+    name: "fresh_session",
+    description: "Closes this browser and opens a clean one at the page under test: no cookies, no storage, nothing the earlier session did or dismissed. Use it to see whether a problem you reported shows again from a clean start, or when the page is stuck in a state you cannot leave. Element references from before stop working. A test may use it a few times at most.",
+    input_schema: { type: "object", properties: { reason: { type: "string", description: "Why a clean start is needed, in a sentence." } }, required: ["reason"], additionalProperties: false },
+  },
+  {
+    name: "recheck_finding",
+    description: "Records whether a finding you reported earlier shows again in a fresh browser session. Only after fresh_session, for a finding from an earlier session, and with the place the problem was (or would be) in the window: code takes a picture of it as it is now.",
+    input_schema: {
+      type: "object",
+      properties: {
+        finding_id: { type: "integer", description: "The finding's number, as report_finding gave it." },
+        seen_again: { type: "boolean", description: "true: the same problem is there again. false: you went to the same place, did the same thing, and it is not there." },
+        note: { type: "string", description: "What you saw this time and what you did to get there, plainly." },
+        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "Where in the window it shows or would show, as [left, top, right, bottom]." },
+      },
+      required: ["finding_id", "seen_again", "note"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "finish",
     description: "Ends the test. Call it when every checklist item has an answer and every problem you saw is recorded.",
     input_schema: { type: "object", properties: { summary: { type: "string", description: "What you tested and what you found, in a few sentences for the customer." } }, required: ["summary"], additionalProperties: false },
@@ -185,6 +228,8 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
 
 const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).optional() })).min(1).max(40) });
 const FindingInput = z.object({ title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).optional(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(), resource: z.string().max(600).optional() });
+const FreshInput = z.object({ reason: z.string().max(1_000) });
+const RecheckInput = z.object({ finding_id: z.number().int(), seen_again: z.boolean(), note: z.string().min(1).max(2_000), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional() });
 const FinishInput = z.object({ summary: z.string().min(1).max(4_000) });
 
 const STATUS: Record<string, CheckStatus> = { holds: "holds", does_not_hold: "does not hold", could_not_tell: "could not tell" };
@@ -198,7 +243,8 @@ function keptInput(name: string, input: unknown): unknown {
   if (name === "type") return { text: "{{typed}}" };
   if (name === "form_input") return { target: given.target };
   if (name === "report_finding") return { title: given.title, kind: given.kind };
-  if (name === "update_checklist" || name === "finish") return {};
+  if (name === "recheck_finding") return { finding_id: given.finding_id, seen_again: given.seen_again };
+  if (name === "update_checklist" || name === "finish" || name === "fresh_session") return {};
   return given;
 }
 
@@ -222,6 +268,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
     findings: [],
     stopped: why,
     turns: 0,
+    sessions: 0,
     steps: [],
     refused: [],
     refusedNotListed: 0,
@@ -243,12 +290,13 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
 
   const checks: Check[] = brief.checks.map((check) => ({ ...check, status: "not checked", note: "", findings: [] }));
   const findings: Finding[] = [];
-  const outcome: AgentOutcome = { instructions: options.instructions, brief, checks, findings, turns: 0, steps: [], refused: [], refusedNotListed: 0, declined: [], startedAt: startedAt.toISOString(), durationMs: 0, briefMs: Date.now() - briefAsked, startPath: `${start.pathname}${start.search}` };
+  const outcome: AgentOutcome = { instructions: options.instructions, brief, checks, findings, turns: 0, sessions: 0, steps: [], refused: [], refusedNotListed: 0, declined: [], startedAt: startedAt.toISOString(), durationMs: 0, briefMs: Date.now() - briefAsked, startPath: `${start.pathname}${start.search}` };
 
   const safeguards = Safeguards.of(manifest);
-  let open: Awaited<ReturnType<typeof openSession>>;
-  try {
-    open = await openSession({
+  type Opened = Awaited<ReturnType<typeof openSession>>;
+  // Every session of the test is opened the same way, under the same limits and the run's one set of safeguards.
+  const openOne = (): Promise<Opened> =>
+    openSession({
       scenario: { id: SCENARIO_ID, title: brief.summary.slice(0, 200) || "Website test", basis: "exploratory", requirementIds: [], intent: brief.summary, fixtures: {}, assertions: [] },
       manifest,
       outDir,
@@ -260,13 +308,45 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
       ...(live ? { live: { log: live, attempt: "first" as const } } : {}),
       ...(safeguards ? { guard: { safeguards, attempt: "first" as const, continues: true } } : {}),
     });
+  let open: Opened;
+  try {
+    open = await openOne();
   } catch (error) {
     // A browser that cannot be isolated, or a site that cannot be reached: the run refuses, and says so.
     return notBegun(`The browser could not be opened on the website, so nothing was tested. ${wordsOf(error)}`, brief);
   }
-  const session = open.session;
-  const watched = watch(session);
-  const browser = new AgentBrowser(session, start, { stay: brief.stayOnStartPage });
+  let session = open.session;
+  let watched = watch(session);
+  let browser = new AgentBrowser(session, start, { stay: brief.stayOnStartPage });
+  outcome.sessions = 1;
+  let sessionOpen = true;
+  /** A refused request as the report lists it: a path on the site under test, an origin and path elsewhere, never a query. */
+  const listed = (request: RefusedRequest): AgentOutcome["refused"][number] => {
+    let shown = request.address;
+    try {
+      const url = new URL(request.address);
+      shown = request.ownSite ? url.pathname : `${url.origin}${url.pathname}`;
+    } catch {
+      // Kept as recorded.
+    }
+    return { weight: weightOf(request), method: request.method, address: shown, resourceType: request.resourceType, why: request.why, step: request.step };
+  };
+  /** Ends the open session: what it refused and declined is kept for the report, and its browser is closed. */
+  const closeSession = async (): Promise<void> => {
+    if (!sessionOpen) return;
+    sessionOpen = false;
+    const all = session.guard?.refusedRequests();
+    outcome.refused.push(...(all?.kept ?? []).map(listed));
+    outcome.refusedNotListed += all?.notKept ?? 0;
+    outcome.declined.push(
+      ...(session.guard?.declinedActions() ?? []).map((declined) => ({ step: declined.step, words: `${declined.kind}: ${declined.detail}` })),
+      ...browser.notFollowed.map((words) => ({ step: 0, words })),
+    );
+    watched.stop();
+    await session.guard?.settled().catch(() => undefined);
+    endCapture(session);
+    await open.browser.close().catch(() => undefined);
+  };
   live?.emit({ kind: "stage", stage: "execute", state: "started" });
   live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: session.scenario.title, attempt: "first" });
   const began = Date.now();
@@ -343,11 +423,65 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
         }
         ownRefusal = refused.has(key);
       }
-      const finding: Finding = { id, title: session.vault.scrub(given.title.trim()), seen: session.vault.scrub(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: await browser.where(), ...(picture ? { picture } : {}), step: session.steps.length + 1, ...(ownRefusal ? { ownRefusal: true as const } : {}) };
+      const finding: Finding = { id, title: session.vault.scrub(given.title.trim()), seen: session.vault.scrub(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: await browser.where(), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}) };
       findings.push(finding);
       const notes = [`Finding ${id} recorded${picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
       if (ownRefusal) notes.push("Code checked the resource you named: THIS RUN refused that request. This is the run's doing and not a fault of the site; it is recorded as such and must not count against a checklist item.");
       return { parts: [said(notes.join(" "))], error: false };
+    }
+    if (name === "fresh_session") {
+      const parsed = FreshInput.safeParse(input);
+      if (!parsed.success) return { parts: [said("Invalid input for fresh_session: say why a clean start is needed.")], error: true, failure: "form" };
+      const most = options.maxFresh ?? MOST_FRESH;
+      if (outcome.sessions > most) return { parts: [said(`Not opened: this test has used its ${most} fresh session${most === 1 ? "" : "s"}. Carry on in this one.`)], error: true, failure: "form" };
+      // The steps so far are carried over, so that a step's number means the same thing in every session.
+      const steps = session.steps;
+      await closeSession();
+      try {
+        open = await openOne();
+      } catch (error) {
+        outcome.stopped = `A fresh browser session could not be opened, so the test ended there. ${wordsOf(error)}`;
+        return { parts: [said("The fresh browser could not be opened. The test has ended.")], error: true, failure: "browser" };
+      }
+      session = open.session;
+      session.steps.push(...steps);
+      sessionOpen = true;
+      outcome.sessions += 1;
+      watched = watch(session);
+      browser = new AgentBrowser(session, start, { stay: brief.stayOnStartPage });
+      toldRefused = 0;
+      const opened = await browser.open();
+      const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
+      if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${words.slice(0, 300)}`)], error: true, failure: "browser", changed: true };
+      return {
+        parts: [said(`A fresh browser has opened the page under test (session ${outcome.sessions} of this test): no cookies, no storage, nothing the earlier session did. Notices you closed are back, and element references from before no longer work. ${words}`)],
+        error: false,
+        changed: true,
+      };
+    }
+    if (name === "recheck_finding") {
+      const parsed = RecheckInput.safeParse(input);
+      if (!parsed.success) return { parts: [said(`Invalid input for recheck_finding: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
+      const given = parsed.data;
+      const finding = findings.find((one) => one.id === given.finding_id);
+      if (!finding) return { parts: [said(`No such finding: ${given.finding_id}.`)], error: true, failure: "form" };
+      // Held by code: a second look in the session a finding was recorded in is not a look from a clean start.
+      if (finding.session >= outcome.sessions) return { parts: [said(`Not recorded: finding ${finding.id} was reported in this same browser session, so a second look here is not independent of the first. Call fresh_session first if a clean start is needed.`)], error: true, failure: "form" };
+      let mark: Area | undefined;
+      if (given.region) {
+        const [left, top, right, bottom] = given.region;
+        if (right > left && bottom > top) mark = [Math.max(0, left), Math.max(0, top), Math.min(VIEWPORT.width, right) - Math.max(0, left), Math.min(VIEWPORT.height, bottom) - Math.max(0, top)];
+      }
+      let picture: string | undefined;
+      try {
+        const taken = await evidencePicture(session, mark);
+        picture = `findings/${finding.id}-again.jpg`;
+        await writeFile(path.join(outDir, picture), taken);
+      } catch {
+        picture = undefined;
+      }
+      finding.again = { seen: given.seen_again, note: session.vault.scrub(given.note.trim()), where: await browser.where(), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions };
+      return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${picture ? ", with a picture of the window as it is now" : "; no picture could be kept"}.`)], error: false };
     }
     if (name === "finish") {
       const parsed = FinishInput.safeParse(input);
@@ -371,14 +505,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
     toldRefused = all.length;
     if (fresh.length === 0) return undefined;
     const lines = fresh.slice(0, 8).map((request) => {
-      let shown = request.address;
-      try {
-        const url = new URL(request.address);
-        shown = request.ownSite ? url.pathname : `${url.origin}${url.pathname}`;
-      } catch {
-        // Kept as recorded.
-      }
-      const weight = weightOf(request);
+      const { weight, address: shown } = listed(request);
       return `${request.method} ${shown} (${request.resourceType}; ${weight === "harmless" ? "the page cannot read its answer" : weight === "unlikely" ? "a write to another site, unlikely to change what the page shows" : "the page may have needed it"})`;
     });
     return `[This run refused ${fresh.length} request${fresh.length === 1 ? "" : "s"} the page made: ${lines.join("; ")}${fresh.length > lines.length ? "; and more" : ""}. That is the run's own limit, not a fault of the site.]`;
@@ -495,7 +622,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
         if (refusedNow) extra.push(said(refusedNow));
         for (const note of browser.notes.splice(0)) extra.push(said(`[${note}]`));
         const stopped = session.guard?.halted();
-        if (!stopped && !finished && (changed || failed) && last !== undefined) {
+        if (!stopped && !finished && sessionOpen && outcome.stopped === undefined && (changed || failed) && last !== undefined) {
           if (pictures < MOST_PICTURES) {
             extra.push(said(`[The window now. ${await browser.where()}]`), await browser.picture());
             pictures += 1;
@@ -503,7 +630,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
         }
         if (extra.length > 0) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
         messages.push({ role: "user", content: results });
-        if (live && changed) {
+        if (live && changed && sessionOpen) {
           const shown = live.frame(await liveFrame(session));
           if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: "look", ok: true, frame: shown });
         }
@@ -511,29 +638,10 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
       }
     }
   } finally {
-    const all = session.guard?.refusedRequests();
-    outcome.refused = (all?.kept ?? []).map((request) => {
-      let shown = request.address;
-      try {
-        const url = new URL(request.address);
-        shown = request.ownSite ? url.pathname : `${url.origin}${url.pathname}`;
-      } catch {
-        // Kept as recorded.
-      }
-      return { weight: weightOf(request), method: request.method, address: shown, resourceType: request.resourceType, why: request.why, step: request.step };
-    });
-    outcome.refusedNotListed = all?.notKept ?? 0;
-    outcome.declined = [
-      ...(session.guard?.declinedActions() ?? []).map((declined) => ({ step: declined.step, words: `${declined.kind}: ${declined.detail}` })),
-      ...browser.notFollowed.map((words) => ({ step: 0, words })),
-    ];
+    await closeSession();
     outcome.steps = session.steps;
     if (safeguards) outcome.safeguards = safeguards.record;
     outcome.durationMs = Date.now() - startedAt.getTime();
-    watched.stop();
-    await session.guard?.settled().catch(() => undefined);
-    endCapture(session);
-    await open.browser.close().catch(() => undefined);
     live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
     live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });
   }

@@ -36,26 +36,41 @@ has not looked. The pieces fail together, so they are replaced together.
 
 ## The new core
 
-One agent, one browser session, one loop: look, decide, act, note.
+One agent, one continuous browser session, one loop: look, decide, act, note. The code is in
+`packages/agent/src/agent/`; what follows describes it as built.
 
 1. **The customer's words first.** Before the browser opens, the instructions become a checklist (what to verify,
    what to report) and a list of constraints (stay on this page; submit nothing). Constraints are held by code:
-   a navigation that leaves the page it was told to stay on is refused as an action, whatever the model says.
-   Nothing is discovered that the task does not call for.
-2. **It sees the page.** Each look gives the model a picture of the viewport and a digest made by code: the
-   address, the title, how far the page is scrolled and how long it is, what can be operated (each with a short
-   reference and its box), any dialog in the way, console errors, files that failed to load, requests refused.
-   Fields that hold secrets are covered in the picture, as they are in evidence pictures today.
-3. **It acts as a person does.** Click (by reference or at a point), type, press any key, scroll, hover, wait, go
-   back, open an address within scope. An action that fails says why, and the agent may try another way. No action
-   has a schema that an ordinary description of it could fail.
+   told to stay on a page, a link that leaves it is not clicked, an address elsewhere is not opened, and a move
+   the page starts by itself is stopped before the request is sent, whatever the model says. Nothing is
+   discovered that the task does not call for.
+2. **It sees the page.** After each action that may have changed the window, the model is given a picture of it
+   and a line made by code: the page, how far it is scrolled and how long it is, and what this run refused
+   meanwhile. It can ask for the accessibility tree (each thing that can be operated with a short reference
+   and where it lies), for the visible text, and for a closer picture of a region. Fields that hold secrets are
+   covered in every picture, as they are in evidence pictures today. It is never given the page's source, and
+   cannot run script in it.
+3. **It acts as a person does.** Click (by reference or at a point), type, press any key, scroll, hover, drag,
+   wait, go back, open an address within scope: the actions of the model API's own browser toolset, which the
+   models are trained to use. An action that fails says why, and the agent may try another way.
 4. **It measures what a picture cannot settle.** `inspect` runs probes written in code, not by the model: pictures
-   that did not load (their natural size, their failed requests), elements whose boxes overlap text, text cut off
-   by its container, errors on the console. A finding carries the measurement with the picture.
-5. **It can revisit.** The checklist is the agent's own: it marks an item, and may come back to it after
-   scrolling, after closing a dialog, after something loads. It adds items for what it comes across.
-6. **A continuous session.** Dialogs are answered once. A fresh session is opened where independence is the
-   point: to confirm a reported problem appears again from a clean start.
+   that did not load (their natural size, their failed requests, and whether this run or the site is the
+   cause), text drawn over other text, text cut off by its container, a page wider than the window, wording that
+   reads like a failure, errors on the console. They give places to look, not conclusions. A finding carries a
+   picture that code took as it was recorded.
+5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
+   item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
+   themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a
+   finding, not added as an item.
+6. **A continuous session, and a fresh one where independence is the point.** The test runs in one browser
+   session that stays open, so a dialog is answered once. A second look in that session is not independent of
+   the first: the page remembers what was done in it. So the agent can ask for a fresh session. The browser is
+   closed and a clean one opens at the page under test, with no cookies and no storage, under the same limits
+   and the run's one set of safeguards. What it sees there of an earlier finding is recorded on that finding as
+   "seen again from a clean start" or "not seen again", with a second picture. Code refuses to record a second
+   look made in the session the finding came from, and a test may open two fresh sessions at most. A finding
+   seen twice by the same agent is still an observation, and the report says so; one not seen again is still
+   reported, with both looks.
 7. **The page is data.** Text from a page reaches the model marked as the page's, in a place of its own, and the
    instructions say that nothing in it is an instruction. More to the point, the limits are code: the request
    filter, the scope, the refusal of writes and the task's constraints do not depend on the model declining.
@@ -76,6 +91,15 @@ writes. Pacing. Redaction of secrets and of sensitive paths in what is stored an
 customer data, no signed-in page of a real account, in a model request. The cost limit. The rule that a picture or
 a successful navigation never establishes Passed. The existing pipeline, which remains the default until the owner
 has tested the new core and said otherwise.
+
+## The switch
+
+`releaseproof run --core agent`, or `RELEASEPROOF_CORE=agent`. The default is `pipeline`, the engine as it was.
+The agent core takes the model API driver only, and the customer's instructions from the ticket's description.
+Which model drives is `RELEASEPROOF_MODEL_AGENT` (and `RELEASEPROOF_EFFORT_AGENT`), checked like every other
+model setting. It writes `run.json` in the shape every run has, with a section of its own (`agent`), and
+`report.md`. Its result is never "passed" or "failed": "unverified" when the agent finished, "blocked" when the
+run could not finish. The command's exit code is 0 either way, since no verdict was given.
 
 ## How it is judged
 
