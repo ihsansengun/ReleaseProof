@@ -95,5 +95,25 @@ export function describeRouting(routing: Routing): string {
   return `${thinking}, ${execution}${routing.escalation ? `, ${m.escalate} (escalation)` : ", no escalation"}`;
 }
 
+/** The model and effort of the agent that tests a site in one browser session (`agent/core.ts`). */
+export type AgentRouting = { model: string; effort: Effort };
+
+export const DEFAULT_AGENT_ROUTING: AgentRouting = { model: SONNET, effort: "medium" };
+
+/**
+ * The agent core's model and effort: `RELEASEPROOF_MODEL_AGENT` and `RELEASEPROOF_EFFORT_AGENT`, then the run-wide
+ * `RELEASEPROOF_MODEL` and `RELEASEPROOF_EFFORT`, then the default. Held to the same known models, and to the same
+ * switch for the dearest one, as every stage (`routingFromEnv`). It is not one of `STAGES`: those are the pipeline's.
+ */
+export function agentRoutingFromEnv(env: Record<string, string | undefined>): AgentRouting {
+  const set = (value: string | undefined) => (value === undefined || value.trim() === "" ? undefined : value.trim());
+  const model = set(env.RELEASEPROOF_MODEL_AGENT) ?? set(env.RELEASEPROOF_MODEL) ?? DEFAULT_AGENT_ROUTING.model;
+  if (!(KNOWN_MODELS as readonly string[]).includes(model)) throw new Error(`"${model.slice(0, 60)}" is not a model this system uses for the agent. Known: ${KNOWN_MODELS.join(", ")}.`);
+  if (model === OPUS && env.RELEASEPROOF_ALLOW_OPUS !== "on") throw new Error(`The agent is set to ${OPUS}, which is off unless RELEASEPROOF_ALLOW_OPUS is "on".`);
+  const effort = set(env.RELEASEPROOF_EFFORT_AGENT) ?? set(env.RELEASEPROOF_EFFORT) ?? DEFAULT_AGENT_ROUTING.effort;
+  if (!EFFORTS.includes(effort as Effort)) throw new Error(`"${effort.slice(0, 20)}" is not an effort level for the agent.`);
+  return { model, effort: effort as Effort };
+}
+
 /** Whether the API can re-run a declined request on another model for this one. */
 export const supportsFallbacks = (model: string) => model === OPUS || model === SONNET;

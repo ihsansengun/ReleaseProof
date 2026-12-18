@@ -135,6 +135,21 @@ describe("the benchmark", () => {
     await visitor.close();
   });
 
+  test("a file from elsewhere that a run lets load is served by the site's own server, and is on record as another company's", async () => {
+    const loads: Site = { ...tiny, id: "loads", respond: (at, ctx) => (at === "/" ? { type: "text/html; charset=utf-8", body: `<!doctype html><title>Loads</title><h1>Loads</h1><script src="t.js" defer></script><script src="${ctx.files}/tag.js"></script><img src="${ctx.thirdParty}/badge.svg" alt="">` } : null) };
+    const mount = bench.mount(loads, "control");
+    const visitor = await browser.newPage();
+    // As a confined run does: nothing leaves for another origin.
+    await visitor.route((url) => !url.toString().startsWith(mount.url), (route) => route.abort());
+    await visitor.goto(mount.url);
+    assert.equal(await visitor.evaluate("Array.isArray(window.dataLayer)"), true);
+    const elsewhere = mount.seen.filter((entry) => entry.host === "third-party");
+    assert.deepEqual(elsewhere.map((entry) => [entry.path, entry.status, entry.page]), [["/files/tag.js", 200, false]]);
+    const measured = measure(loads, mount.seen);
+    assert.deepEqual([measured.homepageLoads, measured.otherPages], [1, []]);
+    await visitor.close();
+  });
+
   test("a page's requests to another website that are refused never arrive", async () => {
     const mount = bench.mount(tiny, "control");
     const visitor = await browser.newPage();
@@ -425,7 +440,7 @@ describe("the scoring", () => {
     const sites = await loadSites();
     for (const site of sites) {
       for (const variant of ["control", "defective"] as const) {
-        const ctx = { variant, thirdParty: "http://127.0.0.1:1/k0", method: "GET", query: "" };
+        const ctx = { variant, thirdParty: "http://127.0.0.1:1/k0", files: "files", method: "GET", query: "" };
         const home = site.respond("/", ctx);
         assert.ok(home, `${site.id} has a homepage`);
         assert.match(home.body, /<script src="t\.js" defer><\/script>/, `${site.id} loads the telemetry`);

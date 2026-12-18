@@ -16,6 +16,7 @@ import { endCapture, startCapture, startCovering } from "./capture.ts";
 import { typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import type { EvidenceRoute } from "./kept.ts";
 import { replaySteps } from "./replay.ts";
+import { withoutPreloading } from "./preloading.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
 import { ALL_TOOLS, forgetShown, noteResponse, SEQUENCE_OBSERVED, suppliedOf, testDataOf, watchRequests, type Session } from "./tools.ts";
 import { computeVerdict } from "./verdict.ts";
@@ -96,7 +97,7 @@ export type SessionOptions = {
    * The run's safeguards, shared by all its scenarios, and which attempt this is (`safeguards.ts`). Absent for a run
    * whose manifest means none, which keeps the behaviour it had.
    */
-  guard?: { safeguards: Safeguards; attempt: LiveAttempt };
+  guard?: { safeguards: Safeguards; attempt: LiveAttempt; /** One agent's whole test: a refusal does not end it (`SessionGuard`). */ continues?: boolean };
 };
 
 export type OpenSession = {
@@ -156,7 +157,8 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // sent where the request filter below does not see them, and so is anything a page sends as it is being left.
   // Where the run limits what may be sent, the page is not given them, and is not told that it is being left: see
   // `UNSEEN_SENDS_REMOVED`. So in every run held to safeguards too, whose every write is refused or counted.
-  if ((options.writes ?? "all") !== "all" || options.confine || options.guard) await context.addInitScript(UNSEEN_SENDS_REMOVED);
+  const held = (options.writes ?? "all") !== "all" || options.confine === true || options.guard !== undefined;
+  if (held) await context.addInitScript(UNSEEN_SENDS_REMOVED);
   // A browser trace holds pictures and copies of every page, with nothing covered. A run that collects what may
   // leave the machine does not record one, so that there is none to upload or expose by mistake. Nor does a run with
   // access headers: a trace records the headers of what is sent, and so would hold their secret.
@@ -244,6 +246,10 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     ),
   );
 
+  // Nor does the filter see what the browser loads ahead on a page's say-so (its preloading rules): in the same
+  // runs, the page's rules are kept from the browser (`withoutPreloading`).
+  if (held) await withoutPreloading(context);
+
   // A WebSocket is not a request: the filter above sees neither it nor what is sent through it. One is opened only
   // where every write may go: with writes "all", to the application's own host when the page is confined, and
   // anywhere when it is not (as before). With any other write policy none is opened, to the application or
@@ -259,12 +265,14 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
       same = false;
     }
     if (session.writes === "all" && (same || !options.confine)) return void socket.connectToServer();
+    // Kept with what the run refused, where a session goes on after a refusal: the page may have waited on it.
+    session.guard?.socketClosed(socket.url());
     void socket.close({ code: 1008, reason: session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
   });
 
   // The run's safeguards see each request before the filter above does, and every answer.
   if (options.guard) {
-    session.guard = new SessionGuard(options.guard.safeguards, session, options.guard.attempt);
+    session.guard = new SessionGuard(options.guard.safeguards, session, options.guard.attempt, options.guard.continues ? { continues: true } : {});
     await session.guard.watch(policy);
   }
 

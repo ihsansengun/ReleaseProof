@@ -9,13 +9,15 @@ import { inspect, parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { BridgeDriver } from "./drivers/bridge.ts";
 import { ApiDriver, type Driver } from "./drivers/driver.ts";
-import { routingFromEnv } from "./routing.ts";
+import { agentRoutingFromEnv, routingFromEnv } from "./routing.ts";
+import { runAgent } from "./agent/core.ts";
+import { agentReport, renderAgentReport } from "./agent/report.ts";
 import { loadManifest } from "./env.ts";
 import { manifestPolicy, runScenario } from "./execute/run.ts";
 import { Safeguards } from "./execute/safeguards.ts";
 import { loadPullRequest, loadPullRequestComments, loadPullRequestCommits, loadPullRequestFile } from "./ingest/github.ts";
 import { loadTicketWithProvenance, type LoadedTicket } from "./ingest/jira.ts";
-import { retestRun, runPipeline } from "./pipeline.ts";
+import { retestRun, runPipeline, withheldOf } from "./pipeline.ts";
 import { LiveLog } from "./live.ts";
 import { ACCESS_FILE_MOST_BYTES, ACCESS_HEADER_NAMES, accessSecrets, loadTargetAccess, TargetAccessRefused, type TargetAccess } from "./target-access.ts";
 import { withheldScrubber } from "./secrets.ts";
@@ -262,6 +264,11 @@ Options:
   --trust-local-docs    run: development mode. Treat the local ticket file and documents as
                         approved. The report says so; this never establishes trusted
                         requirements and is not available in CI
+  --core pipeline|agent    run: what carries out the test (default pipeline, or RELEASEPROOF_CORE).
+                        pipeline: analyse, plan, discover, then one browser for each check.
+                        agent: one AI agent reads the instructions, then tests in one browser
+                        session. It reports AI observations only: it gives no verdict, and
+                        reads the ticket's description as the instructions for the test
   --questions ask|assume   run: what an open question about the requirements does (default ask).
                         ask: a scenario that depends on one is blocked until someone answers.
                         assume: for a run nobody attends. Each question gets a stated working
@@ -406,6 +413,7 @@ async function main(): Promise<number> {
       "base-ref": { type: "string" },
       "trust-local-docs": { type: "boolean", default: false },
       questions: { type: "string", default: "ask" },
+      core: { type: "string" },
       live: { type: "string" },
       approvals: { type: "string" },
       "authority-keys": { type: "string" },
@@ -1119,11 +1127,62 @@ async function main(): Promise<number> {
         return 2;
       }
     }
+    // An empty setting is no setting: the default.
+    const core = values.core || process.env.RELEASEPROOF_CORE || "pipeline";
+    if (core !== "pipeline" && core !== "agent") {
+      console.error(`--core must be "pipeline" or "agent", not "${core}"`);
+      return 2;
+    }
     const loaded = await loadTicketWithProvenance(values.ticket);
     const ticket = loaded.ticket;
     const pullRequest = values["pr-file"]
       ? await loadPullRequestFile(values["pr-file"])
       : await loadPullRequest(values.repo!, Number(values.pr));
+    if (core === "agent") {
+      if (values.driver !== undefined && values.driver !== "api") {
+        console.error("--core agent holds a conversation with the model API: it takes no other --driver");
+        return 2;
+      }
+      const instructions = ticket.description.trim() || ticket.summary.trim();
+      if (!instructions) {
+        console.error("--core agent needs the instructions for the test: the ticket has no description");
+        return 2;
+      }
+      if (manifest.scope !== "read_only") {
+        console.error('--core agent carries out read-only tests: the manifest must say scope: "read_only"');
+        return 2;
+      }
+      const agent = agentRoutingFromEnv(process.env);
+      const driver = new ApiDriver({ routing: routingFromEnv(process.env), budget, agent });
+      try {
+        await mkdir(outDir, { recursive: true });
+        const app = access ? { access } : undefined;
+        const outcome = await runAgent({
+          instructions,
+          manifest,
+          driver,
+          budget,
+          outDir,
+          ...(values.live ? { live: new LiveLog(values.live) } : {}),
+          ...(app ? { app } : {}),
+          // As every run is held to the pull request's commit unless it is told not to be.
+          ...(values["allow-sha-mismatch"] ? {} : { expectedSha: pullRequest.headSha }),
+        });
+        const report = agentReport(outcome, { ticketKey: ticket.key, pullRequest, manifest, model: agent.model, budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
+        // The access given for the test is written nowhere, in whatever encoding a page or a model repeated it.
+        const withheld = withheldOf(app);
+        await writeFile(path.join(outDir, "run.json"), JSON.stringify(withheld(report), null, 2));
+        await writeFile(path.join(outDir, "report.md"), withheld(renderAgentReport(report)));
+        const count = (status: string) => outcome.checks.filter((check) => check.status === status).length;
+        console.log(`\n${outcome.stopped ? `Couldn't finish: ${outcome.stopped}` : "The agent finished."}`);
+        console.log(`AI observations, not independently verified: ${count("holds")} observed, ${count("does not hold")} mismatches observed, ${count("could not tell")} couldn't confirm, ${count("not checked")} not checked; ${outcome.findings.length} findings.`);
+        console.log(`report: ${path.join(outDir, "report.md")}`);
+        // No verdict was given, so none is signalled: the exit code says only that the run produced its report.
+        return 0;
+      } finally {
+        await driver.close();
+      }
+    }
     const authority = await establishAuthority(loaded, values.manifest, {
       baseRef: values["base-ref"],
       trustLocalDocs: values["trust-local-docs"],

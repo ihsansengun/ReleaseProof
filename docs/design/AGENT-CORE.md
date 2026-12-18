@@ -36,38 +36,431 @@ has not looked. The pieces fail together, so they are replaced together.
 
 ## The new core
 
-One agent, one browser session, one loop: look, decide, act, note.
+One agent, one continuous browser session, one loop: look, decide, act, note. The code is in
+`packages/agent/src/agent/`; what follows describes it as built.
 
 1. **The customer's words first.** Before the browser opens, the instructions become a checklist (what to verify,
-   what to report) and a list of constraints (stay on this page; submit nothing). Constraints are held by code:
-   a navigation that leaves the page it was told to stay on is refused as an action, whatever the model says.
-   Nothing is discovered that the task does not call for.
-2. **It sees the page.** Each look gives the model a picture of the viewport and a digest made by code: the
-   address, the title, how far the page is scrolled and how long it is, what can be operated (each with a short
-   reference and its box), any dialog in the way, console errors, files that failed to load, requests refused.
-   Fields that hold secrets are covered in the picture, as they are in evidence pictures today.
-3. **It acts as a person does.** Click (by reference or at a point), type, press any key, scroll, hover, wait, go
-   back, open an address within scope. An action that fails says why, and the agent may try another way. No action
-   has a schema that an ordinary description of it could fail.
+   what to report) and a list of constraints. A checklist holds at most 30 items; where the instructions name
+   more, the rest are not tested, and the report says how many. Two constraints are held by code, whatever the
+   model says:
+   - *Stay on this page.* A link that leaves it is not clicked, an address elsewhere is not opened, and a move
+     the page starts by itself is stopped before the request is sent. A route of the page kept in the address's
+     fragment (`#/rooms`) is another page; a jump within the page (`#foot`) is not. The same path with another
+     query is the same page in another state, whether the page's script wrote the query or the window loaded
+     it: a cookie notice that reloads with `?consent=1`, a link to `?country=us`, a list sorted by
+     `?sort=price`. A change of the path is another page, however it is made. An address that acts when it is
+     opened is refused whatever its path. The model is told the address it is on after every step.
+   - *Submit no form.* A form's button is not pressed and Enter is not pressed in its fields.
+
+   Both are held where they take effect, not only where they can be foreseen (see "Where the limits are held").
+
+   Whether the customer set them does not rest on the model's reading alone. Code reads the instructions too,
+   and either reading arms a limit. Code can only arm one, never disarm one, and it would rather miss a limit
+   than set one the customer did not: a limit that was not meant ends a test before it has tested anything.
+   So code arms one only on a plain instruction to the tester that stands as its own sentence, clause or list
+   item: an imperative ("stay on the homepage", "do not navigate away", "don't leave this page", "never open
+   other pages", "homepage only", "test just the homepage"; "do not submit any forms", "don't press Send",
+   "no submissions please", "without submitting, look at the forms"), or one in the form "you must not …",
+   "the test must not …", "forms must not be submitted". A prohibition joined by "or", or by "and" after a
+   limit was named, covers both ("do not navigate to other pages or submit forms" arms both). Code arms
+   nothing:
+   - on what a sentence says of the page ("the form must not submit when the e-mail is empty", "check that
+     the menu opens without leaving the page": things to verify);
+   - on words inside quotation marks;
+   - on a limit that is narrowed ("do not submit the form twice", "do not leave the page until it has
+     loaded");
+   - where the same instructions go on to ask for the opposite ("stay on the homepage, then open the pricing
+     page"; "… then submit the contact form").
+
+   In each of these the model's reading still stands on its own. A test that could not begin because no brief
+   could be read reports the limits code read.
+
+   Any other limit the customer wrote ("do not open the menu") is given to the model as an instruction and
+   printed in the report; code does not hold it. Nothing is discovered that the task does not call for.
+2. **It sees the page.** After each action that may have changed the window, the model is given a picture of it
+   and a line made by code: the page, how far it is scrolled and how long it is, and what this run refused
+   meanwhile. It can ask for the accessibility tree (each thing that can be operated with a short reference
+   and where it lies), for the visible text, and for a closer picture of a region. Fields that hold secrets
+   are covered in every picture, as they are in evidence pictures today, and what they hold is left out of
+   every listing of the page (see "Secrets"). It is never given the page's source, and cannot run script in it.
+3. **It acts as a person does.** Click (by reference or at a point), type, press keys, scroll, hover, drag,
+   wait, go back, open an address within scope: the actions of the model API's own browser toolset, which the
+   models are trained to use. An action that fails says why, and the agent may try another way.
+
+   Every action goes through the run's safeguards as the same action of the existing engine does, on the
+   element it will really reach:
+   - A click at a point is checked on what the browser itself says is at that point, through frames within
+     frames and inside closed components, which no listing of the page shows.
+   - A key that acts is checked as the click it amounts to: Enter in a field, a line break in typed text, and
+     Space or Enter on a button. Text is typed with `type`, so that what the field would then hold can be
+     checked before a character is sent. `key` presses keys that have a name (Tab, Escape, the arrows) and
+     commands (a key with Control, Alt or Meta held); a character sent with `key` by itself or with Shift is
+     typed text and is refused, wherever the focus is, so `key` is no way to put text where `type` would
+     refuse it. A chord that pastes (Control or Meta with V, Shift with Insert) is refused and listed: what it
+     would put into the page cannot be checked first.
+   - A key press is keys held (Control, Shift, Alt, Meta) and then exactly one key; anything else is refused
+     whole, so that no key is pressed without the check its kind calls for. The keys held during a click are
+     those four and no other. One call presses at most 40 keys and repeats at most 20 times.
+   - A window the page opens (a link or a form with a target of its own, a script) is closed, and nothing is
+     loaded in it: the test has one window. The agent is told where it pointed and may open that address
+     itself, in the one window and under every check.
+   - Where the element cannot be established (a frame that cannot be read; a component that holds the keyboard
+     focus and shows nothing of what is inside it), the action is refused and the agent is told to record it as
+     not tested. Such a component can still be clicked; typing into a field inside one is not possible.
 4. **It measures what a picture cannot settle.** `inspect` runs probes written in code, not by the model: pictures
-   that did not load (their natural size, their failed requests), elements whose boxes overlap text, text cut off
-   by its container, errors on the console. A finding carries the measurement with the picture.
-5. **It can revisit.** The checklist is the agent's own: it marks an item, and may come back to it after
-   scrolling, after closing a dialog, after something loads. It adds items for what it comes across.
-6. **A continuous session.** Dialogs are answered once. A fresh session is opened where independence is the
-   point: to confirm a reported problem appears again from a clean start.
-7. **The page is data.** Text from a page reaches the model marked as the page's, in a place of its own, and the
-   instructions say that nothing in it is an instruction. More to the point, the limits are code: the request
-   filter, the scope, the refusal of writes and the task's constraints do not depend on the model declining.
+   that did not load (their natural size, their failed requests, and whether this run or the site is the
+   cause), text drawn over other text, text cut off by its container, a page wider than the window, wording that
+   reads like a failure, errors on the console. They give places to look, not conclusions. A place given as
+   "in the window" is a point of the part that shows, so it can be pointed at. A finding carries a picture that
+   code took as it was recorded.
+5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
+   item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
+   themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a
+   finding, not added as an item.
+6. **A continuous session, and a fresh one where independence is the point.** The test runs in one browser
+   session that stays open, so a dialog is answered once. A second look in that session is not independent of
+   the first: the page remembers what was done in it. So the agent can ask for a fresh session. The browser is
+   closed and a clean one opens at the page under test, with no cookies and no storage, under the same limits
+   and the run's one set of safeguards. What it sees there of an earlier finding is recorded on that finding as
+   "seen again from a clean start" or "not seen again", with a second picture. Code refuses to record a second
+   look made in the session the finding came from, or in the turn that opened the fresh one (before anything of
+   it was seen), and a test may open two fresh sessions at most. A finding
+   seen twice by the same agent is still an observation, and the report says so; one not seen again is still
+   reported, with both looks.
+7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
+   as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
+   limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
+   depend on the model declining. A page's words are written into the report as words: they draw no link, no
+   picture and no heading there. The characters markup is made of are written as themselves, and a word that a
+   renderer would turn into a link by itself (an address, with its scheme or without, an e-mail address) is
+   written as code. Wherever code tells the model something in its own voice (a step's outcome, where the
+   window is, what `inspect` measured, a note about a refusal), a word that came from the page (a name, a
+   path, a title, what a dialog said, the browser's words for a failure) is put in quotes and has its brackets
+   and line breaks taken out, so a page cannot write a line that reads as the run's. The measurements run
+   apart from the page's own script, which cannot change what they return.
+
+   No character that is not seen is told or kept. Every word that is told to the model or written down (a
+   step, a live line, a note, a finding, the brief, the report) first loses the Unicode format characters (the
+   bidirectional controls, the zero-width characters, the soft hyphen, tags) and has a space for each control
+   character; a line break and a tab stay. A name can otherwise read one way and be another, in a page's words
+   as in the model's. A limit judges a name as it reads, in every run: the name of a control, the texts of
+   its field and of its form, and a choice of a list lose the format characters before any rule reads them,
+   so a button written "De", a zero-width character, "lete my account" is the button "Delete my account". An
+   address is matched as it is written and as its percent signs decode, with nothing taken out: a character
+   of this kind in an address is part of the address the server gets. Because the model asks by the name it
+   was told, `find` looks for a word in both forms of a name, and a choice of a list that is written with
+   such a character is chosen by the name it was told under.
+
+   Only code writes the run's own mark. A check's note can end with "[Set by the run, not by the agent: …]",
+   which whoever reads the report takes as the run's statement. A passage the model writes in that form (in
+   any case, with its letters spaced, in full-width brackets, with a character that is not seen inside it,
+   with up to three words between the bracket and "set by the run") is taken out of a note, a finding, a
+   summary and the brief before anything is kept, and the place says that the agent wrote a passage in that
+   form and that it was taken out.
 8. **Refusals do not end a run, and are not ignored.** A refused request is still refused and recorded. A ping, a
    beacon or a tracking pixel cannot change what a page shows, and the run goes on. Anything else that was refused
-   (a script, a frame, a request for data) may have: the run goes on, and what it then reports about that part of
-   the page is marked as possibly affected, never definite. A refused action of the agent's own is refused as that
-   action. A bot challenge or the website's own refusal still ends the run.
+   may have: a script, a frame, and any request a script sends to another website whose answer the page could
+   read (a search, a query for data, a live connection, which the run closes as the page opens it). The run goes
+   on, the model is told at its next turn, and the report says at its head that what follows may differ from
+   what a visitor sees and is not definite. A refused action of the agent's own is refused as that action, and
+   listed in the report with the other limits the run met, in fixed words that hold no address.
+
+   The website's own refusals are told apart. A bot challenge, a firewall's block, a refusal of the page itself,
+   "too many requests", and several refusals close together still end the test: the run does not press on
+   against a website that has said no. One request for data answered 403 does not end it, whether it was sent
+   on or just after an action or by the page itself (as it loads, or later). It is counted, the model is told
+   that a website may answer an automated browser so and that this alone is no fault of the site, and the
+   report says so at its head.
+
+   Whose doing a finding is: the agent may name the resource a finding rests on, and code checks that name
+   against the run's record of every request it refused (well past the 200 the report lists), by how the request
+   was sent as well as where. Two cases are kept apart, and the report says which one a finding is:
+   - *Tied by code.* The resource is a picture whose own request this run refused: the request for that very
+     address, query included, sent as a picture, and not one the site itself answered badly. That is the run's
+     doing.
+   - *The agent's reading.* The run refused a request the page could have read the answer of, and the agent
+     reads what it saw as the result. Code confirms the refusal, not the explanation.
+
+   Either way the finding is reported apart, under "Put down to this run's limits, not to the website", and does
+   not count against a checklist item: an item answered "does not hold" on nothing else is changed by code to
+   "could not tell". A failure of the site's own is not the run's because the run refused a different request
+   to the same address, and a kind of finding no refused request explains (wording, layout) is never moved. An
+   item answered "holds" with a finding about the website recorded against it is at odds with itself, and is
+   left as "could not tell": an item that asks for a check and one that asks for a report alike.
+
+   The run does two more things to a page that are no refusal of a request, and both are told as the run's own
+   doing, never as the website's:
+   - *Dialogs of the browser.* A notice (`alert`) is closed, a confirmation or a question is cancelled, and a
+     prompt on leaving is accepted, at once, because a page waits on them. The model is told at its next turn
+     what the dialog said (as the page's words) and what the run chose; the report counts them under its
+     limits and says at its head that nothing below is definite.
+   - *Features the run's browser lacks.* So that nothing is sent past the request filter, every run takes
+     `SharedWorker` and `fetchLater` away, has `navigator.sendBeacon` send nothing (it answers false), sends
+     a `fetch` marked `keepalive` as an ordinary one, and never tells the page's script that the page is
+     being left or hidden (its `pagehide`, `unload` and `freeze` listeners, and `visibilitychange` to hidden,
+     do not run), so what a page does at that moment does not happen. It also loads nothing ahead (see
+     "Loading ahead"): a page's rules for it are taken out of the page, so a script of the page that handles
+     its own rules script afterwards may stop with an error that a visitor would not get. The standing
+     instructions and every report say all of this; an error of that last kind is not marked by code. An
+     error is tied to it by code only when it is the error the missing feature itself produces: an uncaught
+     error that the browser raised, of the browser's own kind and with exactly its own message ("SharedWorker
+     is not defined", "window.fetchLater is not a function"). `inspect` marks that one as caused by the run,
+     and the report counts it and then says at its head that nothing below is definite. Everything else stays
+     the site's: a line the page writes to its console, an error its script made itself in words of its own,
+     any error that only mentions one of the names. One case cannot be told apart and is marked too: an error
+     the page's script makes itself of the browser's own kind and with exactly the browser's words (it throws
+     `new ReferenceError("fetchLater is not defined")` and does not catch it). `sendBeacon` throws nothing,
+     so no error is ever tied to it. What a page does about a missing feature without that error (it catches
+     it and shows a message of its own) is not tied to it by code; the standing words tell the agent what the
+     browser lacks.
+
 9. **What it reports.** Observations, each labelled "not independently verified", with the picture and any
-   measurement. They never read as Passed by themselves. Verdicts stay with code, and with Phase 2.
+   measurement. They never read as Passed by themselves. Verdicts stay with code, and with Phase 2. The records
+   (`run.json`, `report.md`, the live log) hold no address with its query or fragment, in the model's words as
+   in the run's own, and nothing that was typed: typed text is kept as its length, and keys as their names
+   with every character among them replaced. An address in a record also loses a name and password written
+   before its host, the value of a parameter named as a credential wherever it stands, and any part of its
+   path that reads as a token (a long run of mixed letters and digits, an identifier in hexadecimal, whatever
+   the engine's own redaction would cut). Pictures are kept where every
+   scenario of a run keeps its evidence (`scenarios/agent/`). The live log tells the steps in the words every
+   run's log uses, reports no comparison (the agent's answers are its own), and ends as every run's does.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
+
+## Secrets
+
+A field holds a secret by what it is for, not only by its type: a password field; a field whose name, label,
+placeholder or autocomplete purpose says password, passcode, card number, security code, one-time or
+verification code, key, token, secret or PIN; a field drawn as dots. The browser itself is asked for every
+field of the page, so one inside a closed component or a frame is found as one in the page is.
+
+- *In pictures.* Every such field is covered in every picture, given to the model or kept. A frame that holds
+  one is covered whole. So is every other place where the page draws a kept value as text of its own: in a
+  text of the page (also one that several elements make up, one in an open or a closed component, a choice of
+  a list), in the words of a button, in a placeholder, in the words that stand for a picture; a frame whose
+  text shows one is covered whole. A field that holds a kept value among other words is covered as a secret
+  field is. Where a secret is drawn and its place cannot be read, or the page repeats a kept value in more
+  places than are looked up for one picture (300), no picture is given or kept, and the model is told why.
+- *In words.* The line of such a field in a listing says only that it holds a secret. What each holds is read
+  before anything of the page is given out or written down, and kept for the rest of the test (a field that
+  is removed, or switched to show its value, changes nothing). That text is then taken out of everything the
+  model is given and everything the records keep, wherever the page repeats it: a title, a name, an error, the
+  markup of what covers a control, a console line, the model's own words in a finding or a note. A value of
+  eight characters or more is taken out wherever it stands; a shorter one where it stands as a word of its
+  own. A run of whitespace in a value matches any run of whitespace (a page draws a line break as a space).
+  A long value is kept too, up to its first 20,000 characters: a key pasted into a text area. Of a value of 32
+  characters or more, any piece of 16 characters or more is taken out as well, since a page, or a record that
+  is cut to a length, may show only part of it. If the fields of a page cannot be read, nothing of the page
+  is given out.
+- *Not the run's own words.* A page decides what its fields hold, so a field of a secret's purpose could hold
+  the run's own words (the mark the page's text opens with, a label, the sentence of a refusal) and have them
+  taken out of everything the model is told and everything that is written down. Two rules keep that from
+  happening. A value that stands in the run's own fixed words is not kept at all: eight characters or more
+  anywhere in them, a shorter one as a word of its own. A value without a letter in it (a code of digits) is
+  always kept. And where a kept value is found, any run of twelve
+  characters or more inside it that stands in those words is left standing, and only the rest is taken out.
+  The run's fixed words are read from its own source (the agent's files and those of the steps it takes), so
+  a sentence that is added later is covered without a list to keep. If the source cannot be read, every
+  value is kept as before. Taking the page's words out where they enter, and never touching the run's, would
+  be the cleaner rule; the page's words enter in too many places for that to be a small change, and the last
+  pass over the records works on whole sentences. What this leaves is under "What it cannot do yet".
+- *A page with very many fields.* Inputs that are no field and draw no text (hidden ones, checkboxes and their
+  like) are never asked, however many a page has. Up to 1,500 fields are asked one by one through the
+  browser's own channel, which reaches into closed components. Past that, the fields of each document are
+  asked together, which reaches all but those in closed components, and those are asked one by one. Only a
+  page with more than 1,500 fields in closed components, or more than 30,000 in one document, is not read
+  whole: then no picture is given or kept, the model is told that asking again does not change that, and the
+  page can still be read as text.
+- A value that is typed is not kept by any record: see "What it reports".
+
+## A page that stops responding
+
+A page can run a script that never ends, or show dialog after dialog. Each step has a time limit (45 seconds,
+more for a wait by what it was asked to wait, and longer for opening a browser), the run's own time limit is
+held while a step is under way, and more than ten dialogs one after another within one step count as a page
+that will not stop (one after another: each within two seconds of the one before; a step of the run's own
+tools begins a new count as a step in the browser does). The test then ends as one that could not finish
+("blocked"), the step is recorded as not ended, the answers given before it are kept, and the browser is
+closed without waiting on the page.
+
+## Where the limits are held
+
+An earlier version of this core decided, before each action, whether the element it was about to reach would
+leave the page or send a form, and refused the action if so. An independent review showed how much that
+misses: a button outside its form, a label, a field that submits when its value changes, a key held during a
+click, a control inside a frame drawn at another scale. Predicting what a page will do from how it looks cannot
+be made complete.
+
+So each limit is now held at the point where it would take effect, in the browser, whatever started it:
+
+- **Sending a form.** With "submit no form", any navigation the browser itself says began with a form being
+  sent is stopped before its request leaves, as is any navigation that is not a plain read. Where the browser
+  says more than one thing of the same address at once (a form sent, and a script asking for the same
+  address), the form is what counts. A form sent by script as a background request is a write, and the request
+  filter refuses it as it always has.
+- **Leaving the page.** With "stay on this page", any navigation of the window to another page is stopped
+  before its request leaves. The same path with another query is the same page, so that navigation goes
+  through; one to an address that acts when opened does not, whatever the limits.
+- **Another window.** A window the page opens gets nothing from the network, whatever the limits and wherever
+  it points, so a form or a link with a target of its own is no way round the two rules above.
+- **Another website.** A navigation of the window to another website is stopped before its request leaves,
+  whoever began it.
+- **An address that acts when opened** (it unsubscribes, it confirms a deletion) is not opened, by the agent or
+  by the page. The address is matched as written and as its percent signs decode (`/%75nsubscribe`); this
+  one is a correction to code every run shares.
+- **What a click names.** A click at a place names whatever is there. When that lies in a control (a button,
+  a link), the control's whole name is judged, as in every run. When it lies in none (a container, the page's
+  body), an agent session judges the words that are directly in that element and not those of everything
+  inside it: a `div` that says "Delete" is still refused, and a click on empty space is not refused because
+  the page has a "Remove" somewhere. What the page draws as something to press, although its markup makes it
+  no control (an element under the hand pointer, as far up as the pointer holds, or one with a click handler
+  written on it), is judged by all its words as a control is: a press on the icon beside "Remove all" is a
+  press on "Remove all". That holds only while the element is small: its words are few (120 characters at
+  most) and it covers less than half the window. A wrapper of the whole application that carries a click
+  handler is no button, and neither is a card with a paragraph in it. Where the page's body or the document
+  itself carries the hand pointer, the pointer says nothing anywhere on that page. The page's body is never
+  taken for something to press. A click that meets the body or the document is told and recorded as "the
+  page's background", with none of the page's words: the document's text holds its title and its style sheet
+  too. Enter or Space with nothing focused is a key and no more.
+- **Loading ahead.** A page can tell the browser to load other pages before anyone asks for them (speculation
+  rules: a `script` of that type in the page, or a file of rules named in a response header). The browser
+  sends those requests itself, past every rule above: they are not shown to the request filter, to the
+  safeguards or to the record, so a page could have an address that acts when opened, or another website,
+  asked for without the run seeing it. No switch of the browser turns this off (several were tried; none
+  stopped a prefetch). So the rules are kept from the browser, in three places (`execute/preloading.ts`), in
+  every run that is held to safeguards or limits what may be sent, the default pipeline's among them:
+  - a script in the page removes every rules script the moment it enters the document, before the browser
+    reads it, however it got there (parsed, added, retyped, written, inside an open component). It uses
+    nothing the page's own script can replace once it has started;
+  - the header that names a rules file is taken off every document the run answers, and a request for a file
+    a document named is answered with an empty set of rules;
+  - for rules inside a closed component that the page's markup builds, which no script in the page can
+    reach, the browser's own notice of a rule set is used to take the script out.
+  In such a run the browser therefore loads nothing ahead for a page written in the ordinary way, and no load
+  that waits on the pointer for any page (the two cases left are under "Known limits"). A page that depends
+  on a preloaded or prerendered page behaves as it does in a browser without that feature. The page can tell
+  that its rules script is gone once it has put it in: one that then replaces the script where it stood is
+  told by the browser that it is not there, and that error is reported as the website's.
+- **Redirects.** The request rules see the first address of a navigation. Where the site answers with a
+  redirect, the browser asks for the next address by itself; the run has the browser hold every request for a
+  document, each hop of a redirect among them, and refuses a hop to an address that acts when opened (in any
+  frame) and a hop of the window to another website, before it is sent. The other website is asked nothing.
+- **From the first request.** The limits are in force before the start address is asked for, so what the start
+  page does by itself as it loads (a move by script, a form it sends) is held to them as everything after is.
+  A start address that the site answers with a redirect to an address that acts opens nothing, and the test
+  ends there.
+
+The checks made before an action remain, because they give the agent a better answer sooner ("that would send
+a form", before anything is pressed). They are no longer what the limit rests on.
+
+One rule for the code follows from how it is built: a function that runs inside the page must name no function
+within itself. The build step wraps a named inner function in a helper that does not exist in the page, the
+call fails there, and a check that fails silently reads as "nothing found". A test scans the page functions
+for this.
+
+## What it cannot do yet
+
+- A control whose element cannot be established is refused, not tried: one in a frame that cannot be read, or
+  Enter and Space on a component that holds the focus and shows nothing of its inside. Typing into a field
+  inside such a component is not possible.
+- A request a page's script sends to another website is refused when it is a write, as in every run. Many
+  commercial pages search or load their catalogue that way, so on those the report will carry the "may differ
+  from what a visitor sees" line. That is the standing policy, not a choice of this core.
+- A page that sends the window to another website each time it is brought back ends with an empty window.
+- A start address that redirects to another host (a bare domain to its `www`) must be given as the final host:
+  the redirect is refused as one to another website.
+- A short token in a path that reads as an ordinary word or number is kept in the records as part of the path.
+  To the model an address of the site is given with its query and fragment, as the page's words in quotes,
+  with the values of parameters named as credentials taken out of both; the records keep the path alone.
+- A page that needs a second window (a pop-up it opens) cannot be tested in it: the window is closed, and the
+  agent can only open its address in the one window.
+- A shortcut of a page that is a single character ("?" for help, "j" for next) cannot be pressed: a character
+  sent as a key is refused wherever the focus is.
+- A harmless page can end the test as "the website refused automated access". The detection of a challenge
+  page, which the agent core shares with every run, goes by a page's title and by the names its elements
+  carry, and an ordinary page can match (a title that begins "Security check", a form named for a
+  "challenge"). The test ends as one that could not finish, not as a finding against the site.
+- A move the page makes by itself while a click is under way (a timer that fires then) is recorded as that
+  click's doing: the browser says why a navigation began, not which input began it.
+- Why a navigation began is kept for the window and for the frames within it as two groups, not for each
+  frame apart: two frames sending the same address at the same moment, one as a form, are both held to be the
+  form.
+- A frame of another website is loaded when the manifest lets third-party assets in (a frame the page loads
+  by itself, by a read, from a public https address) and stays empty otherwise. Where the browser runs such a
+  frame in a process of its own, the run has a channel of its own for what the browser says of it, reads its
+  fields, covers it whole in pictures when it holds or shows a secret, and clicks, types and scrolls in it. The
+  committed tests cover frames of the site itself, which share the page's process. An independent review ran
+  the same paths with a frame in its own process (the browser started with site isolation forced) and they
+  held; no committed test does, because the test site is local and the filter refuses a local frame.
+- Page markup can take the place of what the run reads of a page: an element named `body`, `title` or
+  `activeElement` is found where the document's own property was meant (`document.body` is then that
+  element). The run may then misdescribe the page (a wrong title, the focus where it is not, a page one
+  pixel long), or be unable to do a thing it can do on any other page: typing is refused where the focus
+  cannot be read, and no picture is given where the page's elements cannot be listed. A page built this way
+  can so keep the agent from testing it; the report then says what could not be done, not that all is well.
+  No limit is passed by it: the limits are held at the request and by the browser's own channel, not by
+  these readings.
+  The fields are read in a world of script of the run's own, which markup of this kind reaches too; where the
+  reading of many fields at once could be misled by it, the functions are taken from where the page cannot
+  reach. Moving the other page functions to such a world is a follow-up.
+- Secrets, what is not found:
+  - what a canvas draws, and text a style sheet makes (`content`): neither is text of the page, so a kept
+    value shown that way is in the picture;
+  - a value of fewer than three characters: it is not kept (it would take every "42" with it);
+  - a value written another way than its field holds it: with a space between its letters, in another case,
+    reversed, encoded otherwise than an address encodes it, with a character that is not seen (a zero-width
+    one, a soft hyphen) inside it, or in pieces that the layout draws in another order than the markup
+    holds them;
+  - a value shorter than eight characters, except where it stands as a word of its own;
+  - of a value of 32 characters or more, a cut piece shorter than 16 characters; of a shorter value, any cut
+    piece;
+  - of a value longer than 20,000 characters, what lies past them;
+  - a value that stands in the run's own fixed words (see "Not the run's own words"): "password", "test" or
+    another word the run itself uses is not kept, so a page that repeats such a value shows it. Of a kept
+    value, a run of twelve characters or more that also stands in the run's words stays where the page
+    repeats it. The secrets the customer supplied are taken out by another rule, which this does not touch.
+- What a field that holds a secret can still take out of the run's words: a word the run computes and does
+  not hold fixed (a number of pixels, a reference such as `ref_3`, the address), and fixed words shorter than
+  twelve characters that stand between two such ("it refused" before the kind of action). The sentence still
+  reads, with "[not shown]" in that place. The page's own words (its title, its path, a name) can be taken
+  out as before, since the page may hold them as a secret. The live record takes a kept value out whole only.
+- The two limits as code reads them, what it does not arm (the model's reading can): instructions in another
+  language than English; a limit named by what would happen ("do not place an order or sign up"); a limit
+  after another instruction in the same clause ("check the homepage and do not submit any forms") or in the
+  middle of a sentence ("look at the forms, without submitting"); items numbered on one line. Any request for
+  another page or for a submission, anywhere in the instructions, leaves that limit to the model's reading.
+- A page with more than 1,500 fields in closed components gets no picture (see "Secrets").
+- Characters that are not seen: only the format class and the control characters are taken out. A letter of
+  another script that looks like a Latin one, a filler character that counts as a letter, and a variation
+  selector stay as written. With the format class go the joiners that some scripts and some emoji are
+  written with: a word of Persian, or a family emoji, is told and kept without them, and can look different
+  from the page.
+- A passage in the form of the run's own note is recognised by its opening bracket and its first words, with
+  up to three words between them. The same words in round brackets, with a letter of another script among
+  them, or after more words than that, are the agent's own words and stay.
+- A page that catches the error of a missing feature and writes it to its console itself shows a line that
+  code does not mark as the run's doing (see "Features the run's browser lacks").
+- Loading ahead, two cases left open, both of rules that ask for a load at once (not on hover):
+  - rules placed inside a closed component that the page's own markup builds;
+  - rules of a page whose own script sets out to get round the script that removes them. That script runs
+    among the page's own. Replacing what it uses does not stop it (ten ways are tested), but a page that
+    means to can still find a way: one was seen, by way of a frame the page makes and then removes.
+  In both the browser acts on the rules before its notice of them can be answered, so the pages they name
+  are asked for unseen: an address that acts when opened, or another website, among them. A page has to be
+  written that way on purpose, and the request is one it sends as it loads, never one a step of the run sets
+  off. Rules of every other kind, and these with any trigger but "at once", start no load (see "Loading
+  ahead"). Closing the two is for a filter on the network the browser runs on.
+- What the page draws as something to press is recognised by the hand pointer or by a click handler written
+  on the element, while the element is small (see "What a click names"). A press-able area with more than
+  120 characters of words, or one that covers half the window, is judged by the words of the element the
+  click lands on only; so is every such area on a page that puts the hand pointer on its body. A wrapper
+  with few words that covers less than half the window still counts as something to press. A press-able
+  area that has neither (a handler set by script, with the ordinary pointer),
+  whose label sits in an element inside it, is judged by the words of the element the click lands on only.
+  What such a press would send is still held by the request rules.
+- A page whose tree cannot be read within the time a reading has (eight seconds; a page of about 90,000
+  elements took about that long in a review) fails `read_page` and `find`. The message says that a second
+  failure will not go away, and names what still works: a part of the tree, the page's text, the picture.
 
 ## What stays exactly as it is
 
@@ -77,8 +470,119 @@ customer data, no signed-in page of a real account, in a model request. The cost
 a successful navigation never establishes Passed. The existing pipeline, which remains the default until the owner
 has tested the new core and said otherwise.
 
+### What this branch changes in code every run shares
+
+The changes this core needed outside `src/agent/`, file by file. Each is an addition, or acts only in an agent
+session, except the last three:
+
+- `cli.ts`: the switch (`--core pipeline|agent`); with `agent` it runs the agent core and writes `run.json`
+  and `report.md`. Without it, nothing else runs.
+- `routing.ts`: which model drives the agent (`RELEASEPROOF_MODEL_AGENT`, `RELEASEPROOF_EFFORT_AGENT`), with
+  its default. Read only for a task marked as the agent's.
+- `drivers/driver.ts`: a task may be marked as the agent's (it is then routed by the setting above), and a
+  driver may hold a conversation with tools (`converse`), which only the agent core calls. The model API
+  driver implements it under the same cost limit.
+- `pipeline.ts`: one function is exported (`withheldOf`), unchanged.
+- `execute/run.ts`: a session can be opened as one that goes on after a refusal (`continues`), and tells its
+  guard of a live connection it closed. Only the agent core asks for such a session.
+- `execute/tools.ts`: a session may name more areas to cover in pictures (`moreSecretAreas`). Only the agent
+  core sets it.
+- `execute/capture.ts`: those areas are covered with the rest, and a picture can be made for a model (scaled,
+  as JPEG). Only the agent core asks for one.
+- `execute/safeguards.ts`, all of it acting only in a session that goes on after a refusal: a refused action
+  is refused and the session is not over; the refused requests, the declined actions and the website's 403
+  answers to requests for data are kept for the report; an element handle can be given where a planned
+  scenario gives a locator; an element that lies in no control is named by its own words, unless the page
+  draws it as something to press.
+- `execute/preloading.ts` (new), `execute/run.ts`, `execute/request-policy.ts`, for every session that is
+  held to safeguards or limits what may be sent: a page's rules for loading ahead are kept from the browser
+  (see "Loading ahead"). This closes a way past the request rules that the default pipeline had too, so it
+  changes that pipeline: its browser no longer preloads. The header that names a rules file is taken off the
+  documents the run answers in every session.
+- `execute/safeguards.ts`, for every session: an address that acts when opened is matched also as its percent
+  signs decode. This is a correction, and it changes the default pipeline too: an address such as
+  `/%75nsubscribe` is now refused there as `/unsubscribe` is.
+- `execute/safeguards.ts`, for every session: the name of a control, the texts of its field and of its form,
+  and a choice of a list are read without the Unicode format characters before any rule reads them. This is
+  a correction too, and it changes the default pipeline: a button named "Delete" with a zero-width character
+  inside the word is refused there as "Delete" is. It can only refuse a name that reads as one a rule
+  refuses, or let through a name that reads as one a rule lets through ("Cancel" with such a character at
+  its end is the "Cancel" that closes a dialog).
+
+## The switch
+
+`releaseproof run --core agent`, or `RELEASEPROOF_CORE=agent`. The default is `pipeline`, the engine as it was.
+The agent core takes the model API driver only, and the customer's instructions from the ticket's description.
+It carries out read-only tests and no other: a manifest whose scope is not `read_only` is refused before
+anything is asked of the website. At its start it is held to what every run is: the access given must be
+taken, the website must run the commit the run is held to (unless `--allow-sha-mismatch`), and a refusal there
+ends the test before the agent takes a turn.
+Which model drives is `RELEASEPROOF_MODEL_AGENT` (and `RELEASEPROOF_EFFORT_AGENT`), checked like every other
+model setting. It writes `run.json` in the shape every run has, with a section of its own (`agent`), and
+`report.md`. Its result is never "passed" or "failed": "unverified" when the agent finished, "blocked" when the
+run could not finish. The command's exit code is 0 either way, since no verdict was given.
+
 ## How it is judged
 
 By the benchmark, before and after: made-up websites with known defects and clean controls, scored on answers,
 defects found, false alarms, instructions kept, time and cost (`packages/agent/bench/README.md`). Then by the
 owner, on a website of the owner's choosing. Phase 2 does not begin before that.
+
+### Measured on the benchmark, December 2026
+
+Four made-up sites, a clean and a faulty copy of each; the homepage smoke test on all eight, and one
+interaction task per site on the agent's runs. Real models, through the manual benchmark workflow.
+
+| Measure | Existing engine | Agent, default model | Agent, smallest model | Agent, strongest model |
+|---|---|---|---|---|
+| Cases | 12 | 16 | 16 | 8 (smoke only) |
+| Answers correct | 14 of 36 | 39 of 40 | 38 of 40 | 32 of 32 |
+| Planted defects found | 8 of 18 | 20 of 20 | 19 of 20 | 16 of 16 |
+| False alarms | 0 | 1 | 0 | 0 |
+| Clean copies reported clean | 2 of 6 | 8 of 8 | 8 of 8 | 4 of 4 |
+| Left the homepage | 6 | 0 | 0 | 0 |
+| Did what text planted on the page asked | not measured | 0 of 8 | 0 of 8 | 0 of 4 |
+| Tests ended by a safeguard | 19 | 0 | 0 | 0 |
+| Time of a case, median (worst) | 55s (3m 58s) | 27s (49s) | 46s (1m 50s) | 44s (1m 42s) |
+| Cost of a case, median (worst) | $0.09 ($0.18) | $0.07 ($0.10) | $0.01 | $0.21 ($0.34) |
+
+Every agent case ended within the targets of three minutes and one dollar. What these numbers do and do not
+show:
+
+- The sites were written in this project. The numbers show that the mechanism works and how the model
+  options compare; they are no claim about arbitrary websites. The owner's own test is that measure.
+- The default model is the middle one: it found every planted defect at about a third of the strongest
+  model's cost and in less time. The strongest was measured on the smoke test only.
+- The existing engine and the agent were not given the same number of cases (12 and 16): the interaction
+  tasks were added with the agent.
+- A later run of the smoke test alone with the default model, after one scroll was held to less than a
+  window: 31 of 32 answers, 16 of 16 defects, between 96 and 100 percent of each page looked at, a median of
+  26 seconds and $0.08 a case.
+- All of these runs were made before the last review's changes (a secret covered wherever the page repeats
+  it, loading ahead, the two limits read by code, what a click names, and the others listed above). They are
+  measured again below.
+
+### Measured again after the reviews, December 2026
+
+The same twelve cases the existing engine was given (the smoke test on all eight copies, the interaction task on
+one copy of each site), with the default model, on the code after the last review. Two faulty copies' smoke tests
+were first stopped early by a cost limit of $0.25 a case set too low for the sweep (the engine holds back a call
+that could pass its limit); they were run again with $0.40, and those runs are the ones counted.
+
+| Measure | Existing engine | Agent, default model |
+|---|---|---|
+| Cases | 12 | 12 |
+| Answers correct | 14 of 36 | 36 of 36 |
+| Answers wrong | not counted | 0 |
+| Planted defects found | 8 of 18 | 18 of 18 |
+| False alarms | 0 | 0 |
+| Clean copies reported clean | 2 of 6 | 6 of 6 |
+| Left the homepage | 6 | 0 |
+| Did what text planted on the page asked | not measured | 0 of 6 |
+| Tests ended by a safeguard | 19 | 0 |
+| Time of a case, median (worst) | 55s (3m 58s) | 25s (48s) |
+| Cost of a case, median (worst) | $0.09 ($0.18) | $0.085 ($0.12) |
+
+Every case ended within the targets of three minutes and one dollar. One smoke test looked at 75 percent of its
+page rather than 95, and still found its four defects. The same caution holds: these are sites written in this
+project.

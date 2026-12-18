@@ -282,7 +282,7 @@ function stageTimer(budget: Budget, timings: RunReport["timings"], live?: LiveLo
  * Takes a run's withheld values (its access secret) out of every text of what it holds, in all their forms. With
  * none, gives the value back as it is.
  */
-function withheldOf(app: AppAccess | undefined): <T>(value: T) => T {
+export function withheldOf(app: AppAccess | undefined): <T>(value: T) => T {
   const values = accessSecrets(app?.access).map(([, value]) => value);
   if (values.length === 0) return (value) => value;
   const scrub = withheldScrubber(values);

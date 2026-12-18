@@ -863,9 +863,22 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
 /**
  * What the element an action names is, and what clicking it, or pressing Enter in it, would send. Run in the page.
  * `pressed`: Enter is pressed, so a text field submits its form as a user's Enter does.
+ * Every name is read as it is seen: the characters that draw nothing (the Unicode format class: zero-width characters,
+ * the soft hyphen, the bidirectional controls) are taken out before anything is matched, so "De<zero-width>lete" is
+ * "Delete" to every rule, in every session.
+ * `ownWords` (an agent session's): an element that lies in no control is named by its own words only, the text that
+ * is directly in it, and not by the words of everything inside it. A click at a place names whatever is there, a
+ * container or the page's body among them, and those hold the words of every control on the page. What the page draws
+ * as something to press is still a control for this, although it is none by its markup: an element under the hand
+ * pointer, as far up as the pointer holds, or with a click handler written on it or on what holds it. It is named by
+ * all its words, so a press on the icon beside a label is a press on what the label says. The page's body never
+ * counts as one, and neither does a field. Nor does what is too much to be one thing to press: an element with many
+ * words (more than 120 characters) or one that takes up half the window or more, which is a wrapper with a handler
+ * for the whole application, or a part of the page the pointer was put on as a whole. And where the page puts the
+ * hand pointer on its body or its root, the pointer says nothing about any one element.
  */
 const INSPECT_CONTROL = `
-  const squash = (value) => String(value || "").replace(/\\s+/g, " ").trim().slice(0, 300);
+  const squash = (value) => String(value || "").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 300);
   const attr = (node, name) => (node && node.getAttribute ? node.getAttribute(name) || "" : "");
   const methodOf = (node, form) => {
     const own = attr(node, "formmethod").toLowerCase();
@@ -878,7 +891,20 @@ const INSPECT_CONTROL = `
   };
   const submitter = (node) => !!node && ((node.tagName === "BUTTON" && (attr(node, "type") || "submit").toLowerCase() === "submit") || (node.tagName === "INPUT" && ["submit", "image"].includes((attr(node, "type") || "").toLowerCase())));
   const formOf = (node) => (node && node.form instanceof HTMLFormElement ? node.form : node && node.closest ? node.closest("form") : null);
-  const control = el.closest('button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]') || el;
+  const within = el.closest('button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]');
+  const control = within || el;
+  let pressable = null;
+  if (ownWords && !within && !["INPUT", "SELECT", "TEXTAREA", "OPTION"].includes(el.tagName)) {
+    const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
+    const small = (node) => {
+      const place = node.getBoundingClientRect();
+      return String(node.innerText || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
+    };
+    const everywhere = [document.documentElement, document.body].some((node) => node && getComputedStyle(node).cursor === "pointer");
+    if (!everywhere) for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer" && small(node); node = node.parentElement) pressable = node;
+    const written = el.closest("[onclick]");
+    if (written && !wholePage(written) && small(written) && (!pressable || written.contains(pressable))) pressable = written;
+  }
   let form = formOf(control) || formOf(el);
   let submits = false;
   let method = null;
@@ -912,7 +938,13 @@ const INSPECT_CONTROL = `
     }
   }
   return {
-    name: squash(attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")),
+    name: squash(
+      pressable
+        ? attr(pressable, "aria-label") || pressable.innerText || attr(pressable, "title") || attr(pressable, "alt")
+        : ownWords && !within
+        ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
+        : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
+    ),
     href: anchor ? anchor.href : null,
     submits,
     method,
@@ -937,7 +969,7 @@ const INSPECT_FIELD = `
   const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText).join(" ") : "";
   return {
     type: (attr("type") || el.tagName).toLowerCase(),
-    text: [attr("name"), attr("id"), attr("autocomplete"), attr("placeholder"), attr("aria-label"), labels].join(" ").replace(/\\s+/g, " ").trim().slice(0, 300),
+    text: [attr("name"), attr("id"), attr("autocomplete"), attr("placeholder"), attr("aria-label"), labels].join(" ").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 300),
   };
 `;
 
@@ -1126,7 +1158,19 @@ const CONFIRMED = /confirm|[?&](token|code|key|sig|signature|hash|t)=|\/[A-Za-z0
  * Opening any other address is a read, whatever its path is called.
  */
 export function actsWhenOpened(address: string): boolean {
-  return UNSUBSCRIBES.test(address) || (ENDS_AN_ACCOUNT.test(address) && CONFIRMED.test(address));
+  // A server reads "%75nsubscribe" as "unsubscribe": the address is matched as written and as it decodes.
+  return [address, decoded(address)].some((one) => UNSUBSCRIBES.test(one) || (ENDS_AN_ACCOUNT.test(one) && CONFIRMED.test(one)));
+}
+
+/** An address with each run of percent-escapes read as the characters it stands for. A run that stands for none is left as written. */
+function decoded(address: string): string {
+  return address.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
 }
 
 /** A control that sends something to someone else. */
@@ -1146,6 +1190,72 @@ export const HIDDEN_PATH = "(a path that could not be read)";
 
 /** A safeguard ended the scenario, or the run: it refused an action, or stopped one, and nothing more is done. */
 export class SafeguardStopped extends Error {}
+
+/**
+ * An action a safeguard refused in a session that goes on after a refusal (`SessionGuard`, `continues`): nothing was
+ * done, and the session is not over. Its words are for the model that asked for the action.
+ */
+export class ActionRefused extends Error {}
+
+/**
+ * A request the run refused, as a session that goes on after a refusal keeps it. `unread`: the page cannot read its
+ * answer (a beacon, a ping, a report), so nothing the page shows can depend on it. Any other refused request may have
+ * changed what the page shows.
+ */
+export type RefusedRequest = {
+  step: number;
+  method: string;
+  /** Origin and path, decoded, with nothing of the test data (`addressOf`). Never a query. */
+  address: string;
+  resourceType: string;
+  ownSite: boolean;
+  unread: boolean;
+  why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "a limit on writes was reached";
+};
+
+/** How far a refused request may have changed what the page showed. */
+export type RefusalWeight = "harmless" | "unlikely" | "may";
+
+/**
+ * Kinds of request whose answer the page reads, or that put a page in the window: what a script sends for data, a
+ * document, a socket. A write among them is not told apart from an analytics call by anything the run can see, so a
+ * refused one is taken as one the page may have waited on.
+ */
+const ANSWER_READ: ReadonlySet<string> = new Set(["fetch", "xhr", "document", "websocket", "eventsource"]);
+
+/**
+ * Harmless: a kind of request whose answer a page cannot read (a beacon, a ping, a report). Unlikely: a write sent to
+ * another site in a way the page does not read the answer of. May: anything else, a request to the site under test, a
+ * resource the page loads, or a write to another site that a script sent and may read the answer of.
+ */
+export const weightOf = (request: Pick<RefusedRequest, "unread" | "ownSite" | "method"> & { resourceType?: string }): RefusalWeight =>
+  request.unread ? "harmless" : !request.ownSite && request.method !== "GET" && request.method !== "HEAD" && !ANSWER_READ.has(request.resourceType ?? "") ? "unlikely" : "may";
+
+/**
+ * A request by how it was sent and what it asked for (its method, origin and decoded path): for telling whether a
+ * request a page made is one this run refused. A GET and a POST to one address are two requests. Never shown.
+ */
+export function refusalKey(method: string, address: string): string {
+  try {
+    const url = new URL(address);
+    let path = url.pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // Kept as it is.
+    }
+    return `${method.toUpperCase()} ${url.origin}${path}`;
+  } catch {
+    return `${method.toUpperCase()} ${address}`;
+  }
+}
+
+/** The stops that refuse one action and no more, in a session that goes on after a refusal. */
+const ACTION_STOPS: ReadonlySet<string> = new Set(["human-check", "real-payment"]);
+/** How many refused requests such a session keeps in full, for its report. */
+export const REFUSED_KEPT = 200;
+/** How many it keeps by key alone (`refusalKey`), so that what it refused can be told from a fault of the site well past what it lists. */
+export const REFUSED_KEYS = 5_000;
 
 /** Actions the pace counts: what the run does to the website. */
 const ACTIONS: ReadonlySet<string> = new Set(["navigate", "click", "fill", "select", "press", "upload", "api_request"]);
@@ -1409,6 +1519,8 @@ export class SessionGuard {
   private readonly submissions: Submission[] = [];
   private readonly writes: ActionWrite[] = [];
   private readonly interference: Interference[] = [];
+  /** Actions a safeguard refused in a session that goes on after a refusal. */
+  private readonly declined: { kind: StopKind; detail: string; step: number }[] = [];
   /** Whether what this session sees decides a verdict. Discovery maps pages and compares nothing. */
   private readonly judged: boolean;
   /** What the page sent by itself that the record names (`notePage`), and the keys of those it has named. */
@@ -1432,13 +1544,86 @@ export class SessionGuard {
    */
   private inDialog?: { dialog: ElementHandle<Element>; choice: boolean; held?: SafeguardStop };
 
+  /**
+   * `continues`: the session is one agent's whole test, not one planned scenario. A refused action is refused and the
+   * session goes on (`ActionRefused`); a request refused on its way is recorded with whether the page could have
+   * read its answer (`refusedRequests`) and the session goes on. What ends a session still ends it: a bot challenge,
+   * a page the website refused, a limit on writes.
+   */
   constructor(
     readonly run: Safeguards,
     private readonly session: Session,
     readonly attempt: LiveAttempt,
+    private readonly options: { continues?: boolean } = {},
   ) {
     this.origin = new URL(session.baseUrl).origin;
     this.judged = attempt !== "discovery";
+  }
+
+  private readonly refusedKept: RefusedRequest[] = [];
+  private refusedNotKept = 0;
+  private refusedNotKeptMay = 0;
+  /** Every refused request by its key, with the most it may have changed; and how many came after there was no room for more keys. */
+  private readonly refusedAll = new Map<string, RefusalWeight>();
+  private refusedUnkeyed = 0;
+  /**
+   * The requests the run refused, for a session that goes on after a refusal. `kept`: those listed in full.
+   * `notKept`: how many more there were, and `notKeptMay` how many of those may have changed what the page showed.
+   * `unkeyed`: how many were refused after even their keys were no longer kept, so that `refusalOf` cannot answer for them.
+   */
+  refusedRequests(): { kept: readonly RefusedRequest[]; notKept: number; notKeptMay: number; unkeyed: number } {
+    return { kept: this.refusedKept, notKept: this.refusedNotKept, notKeptMay: this.refusedNotKeptMay, unkeyed: this.refusedUnkeyed };
+  }
+
+  /**
+   * Whether this session refused a request sent this way to this address, and if so the most that refusal may have
+   * changed. Answers for every refusal it has a key for, listed in full or not.
+   */
+  refusalOf(method: string, address: string): RefusalWeight | undefined {
+    return this.refusedAll.get(refusalKey(method, address));
+  }
+
+  private readonly siteSaidNo: { step: number; what: string; byPage?: true }[] = [];
+  private siteSaidNoMore = 0;
+  /**
+   * In a session that goes on (`continues`): the answers of 403 the website gave to a request for data that an action
+   * of the run set off, or that the page sent a moment after one, and those it gave to a request for data of its own
+   * origin that the page sent by itself (`byPage`). `kept`: the first of them, as the records name a request; `more`:
+   * how many came after. See `answer`.
+   */
+  siteRefusals(): { kept: readonly { step: number; what: string; byPage?: true }[]; more: number } {
+    return { kept: this.siteSaidNo, more: this.siteSaidNoMore };
+  }
+
+  /** The actions a safeguard refused, in a session that goes on after a refusal: by the kind of stop each would have been, and why. */
+  declinedActions(): readonly { kind: StopKind; detail: string; step: number }[] {
+    return this.declined;
+  }
+
+  private noteRefused(url: URL, method: string, resourceType: string, why: RefusedRequest["why"]): void {
+    if (!this.options.continues) return;
+    const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why };
+    const weight = weightOf(refused);
+    const key = refusalKey(method, url.toString());
+    const known = this.refusedAll.get(key);
+    const ranks: readonly RefusalWeight[] = ["harmless", "unlikely", "may"];
+    if (known !== undefined) {
+      if (ranks.indexOf(weight) > ranks.indexOf(known)) this.refusedAll.set(key, weight);
+    } else if (this.refusedAll.size < REFUSED_KEYS) this.refusedAll.set(key, weight);
+    else this.refusedUnkeyed += 1;
+    if (this.refusedKept.length >= REFUSED_KEPT) {
+      this.refusedNotKept += 1;
+      if (weight === "may") this.refusedNotKeptMay += 1;
+      return;
+    }
+    this.refusedKept.push(refused);
+  }
+
+  /** The element a check looks at: one already found in the page (a handle), or one to find by its description. */
+  private async find(element: Parameters<typeof locate>[1] | ElementHandle<Element>): Promise<Locator> {
+    // A handle answers `evaluate` and `evaluateHandle` as a locator does, which is all the checks ask of it.
+    if (typeof (element as { evaluateHandle?: unknown }).evaluateHandle === "function") return element as unknown as Locator;
+    return locate(this.session.page, element as Parameters<typeof locate>[1]);
   }
 
   private where(): { scenario: string; attempt: LiveAttempt; step: number } {
@@ -1475,6 +1660,10 @@ export class SessionGuard {
   }
 
   private raise(stop: SafeguardStop): never {
+    if (this.options.continues && ACTION_STOPS.has(stop.kind)) {
+      this.declined.push({ kind: stop.kind, detail: stop.detail, step: this.session.steps.length + 1 });
+      throw new ActionRefused(`Refused by a safeguard: ${stop.words} (${stop.detail}). Nothing was done. This is never worked around; what it would have shown stays untested.`);
+    }
     const kept = this.end(stop);
     throw new SafeguardStopped(`Stopped by a safeguard: ${kept.words} (${kept.detail}). The scenario ends here.`);
   }
@@ -1485,6 +1674,11 @@ export class SessionGuard {
    */
   private refuse(kind: InterferenceKind, why: string): never {
     this.interference.push({ kind, ...this.where(), ...(this.tool ? { tool: this.tool } : {}) });
+    if (this.options.continues) {
+      // Kept for the report beside the actions refused for a human check or a payment: what was not done is said.
+      this.declined.push({ kind: "safeguard-interfered", detail: `it refused ${INTERFERENCE[kind]}`, step: this.session.steps.length + 1 });
+      throw new ActionRefused(`Refused by a safeguard: ${why} Nothing was done.`);
+    }
     const stop = this.end(this.stopOf("safeguard-interfered", `it refused ${INTERFERENCE[kind]}`));
     throw new SafeguardStopped(`Refused by a safeguard: ${why} Nothing was done. The scenario ends here: ${stop.words}, so what would follow says nothing about the requirement.`);
   }
@@ -1515,7 +1709,7 @@ export class SessionGuard {
       const tool = this.session.acting;
       this.interference.push({ kind, ...this.where(), ...(tool ? { tool } : {}), request: sent, ...(unread ? { unread: true as const } : {}), ...(answer ? { dialog: true as const } : {}) });
     }
-    if (answer && this.judged) {
+    if (answer && this.judged && !this.options.continues) {
       this.inDialog!.held ??= this.stopOf("safeguard-interfered", `it stopped ${INTERFERENCE[kind]}: ${this.named(sent)}`);
       return;
     }
@@ -1523,7 +1717,7 @@ export class SessionGuard {
       this.pending ??= stop;
       return;
     }
-    if (!this.judged || unread) return;
+    if (!this.judged || unread || this.options.continues) return;
     this.pending ??= this.stopOf("safeguard-interfered", `it stopped ${INTERFERENCE[kind]}: ${this.named(sent)}`);
   }
 
@@ -1539,6 +1733,7 @@ export class SessionGuard {
       return;
     }
     const method = request.method().toUpperCase();
+    this.noteRefused(url, method, request.resourceType(), why === "policy" ? "not allowed in this run" : "redirected to an address this run refuses");
     if (why === "policy" && this.refusedQuietly(request, url, method)) return;
     const kind: InterferenceKind = why !== "policy" ? "redirect-away" : this.run.scope === "read_only" && !READ_METHODS.has(method) ? "read-only-write" : "request-filter";
     this.interfere(kind, this.sentOf(url, method), request.resourceType());
@@ -1684,6 +1879,18 @@ export class SessionGuard {
     if (this.loading && this.acted.has(request) && this.mainDocument(request)) this.committed = true;
   }
 
+  /**
+   * A WebSocket the run closed as the page opened it (`openSession`): kept with the requests the run refused, in a
+   * session that goes on after one. A page may have been waiting on what the socket would have brought.
+   */
+  socketClosed(address: string): void {
+    try {
+      this.noteRefused(new URL(address.replace(/^ws/i, "http")), "GET", "websocket", "not allowed in this run");
+    } catch {
+      // An address that cannot be read names nothing to keep.
+    }
+  }
+
   /** Counts a refusal or a challenge in an answer (S6), and applies the evidence rule to it. */
   private answer(response: Response): void {
     let request: Request;
@@ -1719,7 +1926,25 @@ export class SessionGuard {
     if (!this.judged) return;
     // The evidence rule.
     if (status === 429 && used) this.end(this.stopOf("page-refused", `it answered ${what} with 429 Too Many Requests`));
-    else if (status === 403 && (page || (data && acted))) this.end(this.stopOf("page-refused", `it answered ${what} with 403 Forbidden`));
+    else if (status === 403 && (page || (data && acted))) {
+      // One planned scenario ends here: what it was to compare may rest on that answer. An agent's whole test does not
+      // end on one such answer to a request for data, which may as well be the page's own poll sent a moment after an
+      // action: it is kept and told, the report says nothing in it is definite, and the test goes on. The page
+      // itself refused, a 429, a challenge, a firewall's block, and refusal after refusal (S6) end it as ever.
+      if (!page && this.options.continues) {
+        // One address answered so again and again is one.
+        if (this.siteSaidNo.some((one) => one.what === what)) return;
+        if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what });
+        else this.siteSaidNoMore += 1;
+      } else this.end(this.stopOf("page-refused", `it answered ${what} with 403 Forbidden`));
+    } else if (status === 403 && data && url.origin === this.origin && this.options.continues) {
+      // An agent's test only: the website's 403 to a request for data the page itself sent (as it loaded, or later by
+      // itself) is kept with the others it is told of and the report counts. What the page shows may rest on that
+      // answer too. Nothing ends on it, here as above.
+      if (this.siteSaidNo.some((one) => one.what === what)) return;
+      if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, byPage: true });
+      else this.siteSaidNoMore += 1;
+    }
   }
 
   /**
@@ -1776,6 +2001,7 @@ export class SessionGuard {
     if (READ_METHODS.has(method)) {
       // A GraphQL operation sent with GET that deletes is a write for all its method says, wherever it goes.
       if (graphqlAddressDeletes(url)) {
+        this.noteRefused(url, method, type, "would delete or cancel");
         this.interfere("deletes-or-cancels", sent, type);
         return route.abort("blockedbyclient");
       }
@@ -1792,6 +2018,7 @@ export class SessionGuard {
     const body = request.postDataBuffer()?.toString("latin1") ?? "";
     // Deleting and cancelling, under any name: this run cannot tell that what is deleted is its own, so nothing is.
     if (method === "DELETE" || DESTRUCTIVE_PATH.test(`${url.pathname}${url.search}`) || deletesUnderAnotherName(url, request.headers(), body) || setsEndedState(body)) {
+      this.noteRefused(url, method, type, "would delete or cancel");
       if (!this.refusedQuietly(request, url, method)) this.interfere("deletes-or-cancels", sent, type);
       return route.abort("blockedbyclient");
     }
@@ -1801,6 +2028,7 @@ export class SessionGuard {
     if (!allowed) return route.fallback();
     const address = this.run.uncountedIn(body);
     if (address !== undefined && !this.admitAccount(address)) {
+      this.noteRefused(url, method, type, "a limit on writes was reached");
       this.interfere("write-limit", sent, type, this.stopOf("account-limit", `the run has made ${WRITE_LIMITS.accounts} test accounts`));
       return route.abort("blockedbyclient");
     }
@@ -1815,6 +2043,7 @@ export class SessionGuard {
       if (this.current?.action !== this.action) {
         const submission: Submission = { ...this.where(), tool: this.session.acting ?? "the page", page: this.pathOf(this.session.page.url()), form: sent.path, requests: [] };
         if (!this.admitSubmission(submission)) {
+          this.noteRefused(url, method, type, "a limit on writes was reached");
           this.interfere("write-limit", sent, type, this.stopOf("submission-limit", this.run.writesSent()));
           return route.abort("blockedbyclient");
         }
@@ -1828,6 +2057,7 @@ export class SessionGuard {
     const write: ActionWrite = acted ? { ...this.where(), tool: this.session.acting ?? "the page", ...sent } : { ...this.where(), tool: "the page", ...sent, sentBy: "the page itself" };
     if (!this.run.admitWrite(write)) {
       const stop = acted ? this.stopOf("submission-limit", this.run.writesSent()) : this.stopOf("page-write-limit", `the page sent more than ${PAGE_WRITE_LIMIT} writes by itself`);
+      this.noteRefused(url, method, type, "a limit on writes was reached");
       this.interfere("write-limit", sent, type, stop);
       return route.abort("blockedbyclient");
     }
@@ -1972,7 +2202,7 @@ export class SessionGuard {
     this.ownAddress = undefined;
     // An action in a dialog that asks only for a visitor's preferences: what its answer sends is judged once it is over.
     if ((tool === "click" || tool === "select" || tool === "press") && given.element) {
-      const located = await locate(this.session.page, given.element).catch(() => undefined);
+      const located = await this.find(given.element).catch(() => undefined);
       const dialog = located === undefined ? undefined : await preferenceDialogAt(located);
       if (dialog !== undefined && (await this.aboutDialog(dialog))) await dialog.dispose().catch(() => undefined);
       else if (dialog !== undefined) {
@@ -2159,7 +2389,7 @@ export class SessionGuard {
 
   private async checkTyping(element: Parameters<typeof locate>[1], text: string): Promise<void> {
     this.checkAddresses(text, "The text");
-    const located = await locate(this.session.page, element);
+    const located = await this.find(element);
     // A CAPTCHA's own field is never answered for the visitor. Other fields of a form that has one may be filled in;
     // sending the form is what is refused (`checkControl`).
     if ((await humanCheckAt(located)).own) this.raise(this.stopOf("human-check", "the step would answer a CAPTCHA", "form-human-check"));
@@ -2177,19 +2407,23 @@ export class SessionGuard {
    * Choosing an option: one that deletes, cancels or sends to someone else is refused as such a control would be.
    * A choice never only closes a dialog, so "Cancel" among the options is refused too.
    */
-  private async checkChoice(element: Parameters<typeof locate>[1], option: string): Promise<void> {
+  private async checkChoice(element: Parameters<typeof locate>[1], given: string): Promise<void> {
+    // The choice as it reads: a character that draws nothing does not keep a word from being matched.
+    const option = given.replace(/\p{Cf}/gu, "");
     const named = DESTRUCTIVE.test(option) && !CLEARS_A_FILTER.test(option);
     if (named) this.refuse("deletes-or-cancels", "this choice deletes, removes or cancels something, and this run cannot tell that it is something the run made itself.");
     if (TO_OTHERS.test(option)) this.refuse("sends-to-others", "this choice would send something to another person. This run sends nothing to anyone.");
     if (PAYS.test(option)) {
-      const mode = await paymentTestMode(this.session.page, await locate(this.session.page, element));
+      const mode = await paymentTestMode(this.session.page, await this.find(element));
       if (!mode.shown) this.raise(this.stopOf("real-payment", `the choice would pay, and ${mode.why}`));
     }
   }
 
   private async checkControl(element: Parameters<typeof locate>[1], pressed: boolean): Promise<void> {
-    const located = await locate(this.session.page, element);
-    const facts = (await located.evaluate(new Function("el", "pressed", INSPECT_CONTROL) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
+    const located = await this.find(element);
+    // Only an agent session names an element outside every control by its own words: any other session reads it as before.
+    const inspect = `const ownWords = ${this.options.continues === true};${INSPECT_CONTROL}`;
+    const facts = (await located.evaluate(new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;
     const posts = facts.submits && facts.method === "post";
     this.submitting = facts.submits;
     // A CAPTCHA is never clicked, and a form that holds one, or asks to prove the visitor is human, is never sent: that

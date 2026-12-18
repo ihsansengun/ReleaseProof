@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
 import { Budget, BudgetExceeded, pricesFor } from "../budget.ts";
-import { describeRouting, supportsFallbacks, type Routing, type Stage } from "../routing.ts";
+import { DEFAULT_AGENT_ROUTING, describeRouting, supportsFallbacks, type AgentRouting, type Routing, type Stage } from "../routing.ts";
 import { runAgentLoop, type SessionJob } from "../execute/loop.ts";
 import type { Session } from "../execute/tools.ts";
 import type { Usage } from "../schema.ts";
@@ -13,6 +13,21 @@ export type TaskJob<T> = {
   instructions: string;
   input: string;
   schema: z.ZodType<T>;
+  /** Asked of the agent core's model, at its effort, instead of a pipeline stage's (`ApiDriver.task`). */
+  agent?: boolean;
+};
+
+/**
+ * One turn of a conversation in which the model drives a browser through tools the caller runs (`agent/core.ts`).
+ * The whole history is sent each time, unchanged but for what was added at its end.
+ */
+export type Turn = {
+  system: string;
+  tools: Anthropic.Beta.BetaToolUnion[];
+  messages: Anthropic.Beta.BetaMessageParam[];
+  /** The size of this prompt in tokens, estimated generously: what the last answer measured, with what was added since. */
+  promptTokens: number;
+  maxTokens: number;
 };
 
 /**
@@ -27,6 +42,11 @@ export interface Driver {
   task<T>(job: TaskJob<T>): Promise<T>;
   /** Runs until the session has an outcome. */
   session(session: Session, job: SessionJob & { name: string }): Promise<Usage | undefined>;
+  /**
+   * One turn of the agent core's conversation, charged to the run's budget. Throws a `BudgetExceeded` before asking
+   * when the dearest possible answer could take the run past a limit. Absent in drivers that cannot hold one.
+   */
+  converse?(turn: Turn): Promise<Anthropic.Beta.BetaMessage>;
   close(): Promise<void>;
 }
 
@@ -50,6 +70,8 @@ export type ApiDriverOptions = {
   apiKey?: string;
   /** For tests: point the client somewhere else. Credentials otherwise come from the environment. */
   client?: { baseURL: string; apiKey: string };
+  /** The agent core's model and effort. The default when absent. */
+  agent?: AgentRouting;
 };
 
 /** How long one API request may take, and how often the client retries it. */
@@ -82,7 +104,8 @@ export class ApiDriver implements Driver {
 
   async task<T>(job: TaskJob<T>): Promise<T> {
     const stage: Stage = job.name === "analyse" ? "analyse" : "plan";
-    const model = this.options.routing.models[stage];
+    const agent = job.agent ? (this.options.agent ?? DEFAULT_AGENT_ROUTING) : undefined;
+    const model = agent?.model ?? this.options.routing.models[stage];
     const { budget } = this.options;
     // The prompt's size is estimated generously (three characters a token),
     // and the output allowance is cut to what the remaining budget can pay
@@ -100,7 +123,7 @@ export class ApiDriver implements Driver {
         max_tokens: maxTokens,
         system: job.instructions,
         messages: [{ role: "user", content: job.input }],
-        output_config: { effort: this.options.routing.efforts[stage], format: zodOutputFormat(job.schema) },
+        output_config: { effort: agent?.effort ?? this.options.routing.efforts[stage], format: zodOutputFormat(job.schema) },
       },
       { timeout: TASK_TIMEOUT_MS },
     );
@@ -122,6 +145,35 @@ export class ApiDriver implements Driver {
       throw new Error(`The ${job.name} task did not return JSON.`);
     }
     return job.schema.parse(parsed);
+  }
+
+  async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
+    const { model, effort } = this.options.agent ?? DEFAULT_AGENT_ROUTING;
+    const { budget } = this.options;
+    // Asked before every call: could the dearest possible answer take the run past a limit?
+    const over = budget.refuses(Budget.worstCase(model, turn.promptTokens, turn.maxTokens));
+    if (over) throw new BudgetExceeded(over);
+    const asked = Date.now();
+    const response = await this.client.beta.messages
+      .create({
+        model,
+        max_tokens: turn.maxTokens,
+        system: turn.system,
+        tools: turn.tools,
+        messages: turn.messages,
+        cache_control: { type: "ephemeral" },
+        output_config: { effort },
+        ...((this.options.fallbacks ?? true) && supportsFallbacks(model) ? { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const } : {}),
+      })
+      .catch((error: unknown) => {
+        // The wait for a call that failed is still time the run spent on the model.
+        budget.timed("model", Date.now() - asked);
+        budget.noteError(describeApiError(error));
+        throw error;
+      });
+    budget.timed("model", Date.now() - asked);
+    budget.record(response.usage, response.model);
+    return response;
   }
 
   session(session: Session, job: SessionJob & { name: string }): Promise<Usage> {
