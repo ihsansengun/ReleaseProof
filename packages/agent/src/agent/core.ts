@@ -163,6 +163,7 @@ How to test
 What to record
 - report_finding for each separate problem you have seen, while it is in the window: code takes the picture at that moment. Say plainly what you saw and where. One finding per problem, not one per symptom.
 - update_checklist as you go. "holds": you saw it hold. "does_not_hold": you saw it fail, and recorded the finding. "could_not_tell": you could not establish either; say what stopped you. Change an earlier answer when later evidence changes it.
+- "holds" means all of what the item asks is so. When part of it is not (a part the item names is missing, a section it covers stays empty or never loads), the answer is "does_not_hold", with the finding, even when the rest is fine.
 - Only what you observed. No guesses, nothing assumed from how such sites usually are. If you did not look, the answer is could_not_tell.
 - For a "report any…" item with nothing found after a real look over the whole page, the answer is "holds" with a note of what you looked at.
 
