@@ -23,7 +23,8 @@ import type { BrowserContext, CDPSession, Page, Response } from "playwright";
  *
  * What changes for the application: a rules script is gone from the page once the page has put it in. A page that
  * goes on to handle that script can tell (one that then replaces it where it stood is told by the browser that it is
- * not there, and the run reports that error as the website's: `REMOVED_FEATURES` does not cover it). Preloading itself
+ * not there; `REMOVED_FEATURES` says the run's browser takes such scripts out, but the run reports that error as the
+ * website's, since code cannot tell it apart). Preloading itself
  * is a matter of speed; a page that is gone to is loaded then, through the filter, like any other.
  *
  * Not covered: a load asked for at once, not on a link's approach, by rules the first of the three does not reach.
@@ -32,7 +33,8 @@ import type { BrowserContext, CDPSession, Page, Response } from "playwright";
  * page that means to can still get round it: seen with a closed tree made by another frame's functions, once the
  * frame is gone.
  * The browser may have sent such a request before the engine, which is the third, can take the rules out. The engine
- * does take them out, so a load that waits on the pointer is still not sent. A request sent this way is one the page
+ * does take them out, through the browser and not through the page's own functions, so a load that waits on the
+ * pointer is still not sent. A request sent this way is one the page
  * chose to send as it loaded, never one an action of the run set off; like the other reads the filter cannot check, it
  * is for a filter on the network the browser runs on.
  */
@@ -179,9 +181,12 @@ async function takeOutWhatIsRead(page: Page): Promise<void> {
     const { backendNodeId } = ruleSet;
     // Rules from a file have no script to take out: the file was answered with none (`withoutPreloading`).
     if (backendNodeId === undefined) return;
+    // Taken out by the browser itself, not by a function of the page's own script world, which the page can replace.
     void (async () => {
-      const { object } = await client.send("DOM.resolveNode", { backendNodeId });
-      if (object.objectId !== undefined) await client.send("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function () { this.remove(); }" });
+      await client.send("DOM.getDocument", { depth: 0 });
+      const { nodeIds } = await client.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [backendNodeId] });
+      const nodeId = nodeIds[0];
+      if (nodeId !== undefined && nodeId !== 0) await client.send("DOM.removeNode", { nodeId });
     })().catch(() => {
       // Gone already: the script in the page took it out first.
     });

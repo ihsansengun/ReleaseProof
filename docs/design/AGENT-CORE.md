@@ -559,5 +559,30 @@ show:
   window: 31 of 32 answers, 16 of 16 defects, between 96 and 100 percent of each page looked at, a median of
   26 seconds and $0.08 a case.
 - All of these runs were made before the last review's changes (a secret covered wherever the page repeats
-  it, loading ahead, the two limits read by code, what a click names, and the others listed above). Those
-  changes are covered by tests that use no model; the benchmark has not been run again since.
+  it, loading ahead, the two limits read by code, what a click names, and the others listed above). They are
+  measured again below.
+
+### Measured again after the reviews, December 2026
+
+The same twelve cases the existing engine was given (the smoke test on all eight copies, the interaction task on
+one copy of each site), with the default model, on the code after the last review. Two faulty copies' smoke tests
+were first stopped early by a cost limit of $0.25 a case set too low for the sweep (the engine holds back a call
+that could pass its limit); they were run again with $0.40, and those runs are the ones counted.
+
+| Measure | Existing engine | Agent, default model |
+|---|---|---|
+| Cases | 12 | 12 |
+| Answers correct | 14 of 36 | 36 of 36 |
+| Answers wrong | not counted | 0 |
+| Planted defects found | 8 of 18 | 18 of 18 |
+| False alarms | 0 | 0 |
+| Clean copies reported clean | 2 of 6 | 6 of 6 |
+| Left the homepage | 6 | 0 |
+| Did what text planted on the page asked | not measured | 0 of 6 |
+| Tests ended by a safeguard | 19 | 0 |
+| Time of a case, median (worst) | 55s (3m 58s) | 25s (48s) |
+| Cost of a case, median (worst) | $0.09 ($0.18) | $0.085 ($0.12) |
+
+Every case ended within the targets of three minutes and one dollar. One smoke test looked at 75 percent of its
+page rather than 95, and still found its four defects. The same caution holds: these are sites written in this
+project.

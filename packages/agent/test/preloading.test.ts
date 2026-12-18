@@ -70,6 +70,12 @@ async function preloadingApplication() {
     // A closed tree the parser builds is out of a page script's reach: the engine takes the rules out itself, in
     // time for a load that waits on the pointer. (One asked for at once from such a tree is not covered.)
     "/parsed-closed-tree": page("parsed-closed-tree", `<div><template shadowrootmode="closed"><script type="speculationrules">${onApproach}</script></template></div>`),
+    // The same, from a page whose own script first replaces what takes an element out of its document: the engine
+    // does not use the page's own functions for that.
+    "/parsed-closed-tree-kept": page(
+      "parsed-closed-tree-kept",
+      `<script>Element.prototype.remove = function () {}; Object.defineProperty(HTMLScriptElement.prototype, "remove", { value() {} }); Node.prototype.removeChild = function (child) { return child; };</script><div><template shadowrootmode="closed"><script type="speculationrules">${onApproach}</script></template></div>`,
+    ),
     "/framed": page("framed", `<iframe src="/written" width="400" height="200"></iframe>`),
     "/headed": { ...page("headed", ""), headers: { "speculation-rules": `"/rules-headed.json"` } },
     "/moved": { status: 302, headers: { location: "/headed-after" } },
