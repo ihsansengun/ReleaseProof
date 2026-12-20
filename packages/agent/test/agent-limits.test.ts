@@ -320,6 +320,22 @@ const filters: Site = {
   truth,
 };
 
+/** A search whose button is a picture inside a component's own shadow tree: the picture's x and y are names of its own form's too. */
+const shadowPicture: Site = {
+  id: "shadow-picture",
+  name: "Shadow picture",
+  respond(at) {
+    if (at === "/") {
+      return titled("Shadow picture", `<h1 style="margin:0;height:40px">Shadow picture</h1>
+        <x-find style="position:absolute;left:20px;top:60px;display:block;width:400px;height:30px"></x-find>
+        <script>customElements.define("x-find", class extends HTMLElement { constructor(){ super(); this.attachShadow({mode:"open"}).innerHTML = '<form method="get" action="find" style="margin:0"><label>Look for <input type="search" name="q" value="mug"></label><input type="image" name="go" alt="Seek" width="40" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="position:absolute;left:300px;top:0"></form>'; } });</script>`);
+    }
+    if (at === "/find") return titled("Next", "<h1>Next</h1>");
+    return null;
+  },
+  truth,
+};
+
 /** A menu whose links move the page as a single-page site does: by its own script, with no page asked of the server. */
 const single: Site = {
   id: "single",
@@ -556,6 +572,18 @@ describe("the agent's limits, held where they take effect", () => {
     ], { site: menus, instructions });
     assert.equal(asked(free.mount, "/search"), 1);
     assert.equal("noLookups" in free.outcome.brief, false);
+  });
+
+  test("told to submit no form, a search sent by a picture that is its button, inside a component's shadow tree, is carried out and counted", async () => {
+    let told = "";
+    const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("left_click", { target: { type: "coordinate", x: 340, y: 70 } })],
+      (turn) => { told = wordsOf(turn); return answered(); },
+    ], { site: shadowPicture });
+    assert.doesNotMatch(told, /Not done|was about to be sent/, told);
+    assert.equal(asked(mount, "/find"), 1, told);
+    assert.equal(outcome.lookups, 1);
+    assert.deepEqual(outcome.declined, []);
   });
 
   test("told to submit no form, a search sent by a picture that is its button is carried out and counted", async () => {
