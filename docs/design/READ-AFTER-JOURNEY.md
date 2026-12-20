@@ -228,7 +228,8 @@ these hold, asked in this order:
 3. **The journey's own final readings settled, whatever their value.** Of the journey's scheduled final readings
    (step 4 of `carryOutCheck`: the first `settling.readings` entries of its `finalReadings`, the last not before the
    approved settling time after its last write), the last two both found a value, and the same value; and the
-   journey's record does not say `not-drawn-in-time`, as its reason or at any of its final readings. If either of
+   journey's record does not say `not-drawn-in-time` or `sampled-too-seldom`, as its reason or at any of its final
+   readings. If either of
    the last two found none, it is not settled, even with two equal values before it: the element may have gone. The
    hold after the scheduled readings (at least three, `settling.readings`) is taken only on the way to a verdict
    (`carryOutCheck`, after the scheduled readings), and so only for some expected values; where it was taken, each of
@@ -265,7 +266,7 @@ journey. The approver's text says this in its own words.
 | `browser-not-had` | `browser-not-had`: nothing was asked of the application |
 | Fewer steps done than it has, whatever the reason (`condition-not-met`, `write-not-as-expected`, `setup-failed`, a journey given up part way, and every other reason that stops a step) | `journey-not-completed` |
 | Every step done, and 2 does not hold: given up; `time-ran-out`; `engine-error`; `page-not-at-rest`, `uncounted-write`, `request-failed`, `error-answer`, `page-error`, `redirect-to-other-host`, `leave-script-suppressed`, `request-open-at-close`; any reason with something still open, in flight or wrong; or the closing checks out of time | `journey-state-unknown` |
-| Every step done, at rest, but 3 does not hold: either of the last two scheduled readings found no value, the two differ, or `not-drawn-in-time` | `journey-state-unknown` |
+| Every step done, at rest, but 3 does not hold: either of the last two scheduled readings found no value, the two differ, or `not-drawn-in-time` or `sampled-too-seldom` | `journey-state-unknown` |
 | Every step done, at rest, settled, but the counts did not rest or `notAccounted` finds something | `journey-state-unknown` |
 | All of 1 to 4 hold, 5 does not | `typed-value-is-expected`, or `journey-state-unknown` where the values could not all be held |
 | All of 1 to 5 hold, whatever the journey came to: verified, failed, or unverified for anything else (its element missing at an earlier reading, `final-readings-disagree`, `read-given-up`, `other-host-blocked`, and the rest) | Carried out, under the evidence rules carried over (d) |

@@ -182,6 +182,7 @@ const REASON: Record<ApprovedCheckReason, string> = {
   "element-not-a-value": "the element is not a place a value is shown",
   "reading-not-a-number": "what was read was not a number",
   "not-drawn-in-time": "the page did not show one number that stayed, within the time given",
+  "sampled-too-seldom": "every read found the approved number, but the engine could not read it often enough to say it stayed",
   "secret-field-literal": "a secret field was to be given a fixed text",
   "write-not-as-expected": "a write was not the one the check expects",
   "write-not-attributed": "a write could not be said to come from the page the engine opened",

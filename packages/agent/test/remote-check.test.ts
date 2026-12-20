@@ -2041,6 +2041,12 @@ test("a journey's final readings settled: the last two scheduled both found a va
   assert.equal(readingsSettled(journeyRecord("not-drawn-in-time", [at(1, "0"), at(2, "100"), at(3, "100")]), 3, false), false);
   assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "not-drawn-in-time"), at(3, "100"), at(4, "100")]), 4, false), false);
   assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "100"), at(2, "100"), at(3, "100"), at(4, "100"), wrong(5, "not-drawn-in-time")]), 3, true), false);
+  // Sampled too seldom, the same: as the record's reason, at an earlier reading behind two equal values, or at the hold.
+  assert.equal(readingsSettled(journeyRecord("sampled-too-seldom", [at(1, "0"), at(2, "100"), at(3, "100")]), 3, false), false);
+  assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "sampled-too-seldom"), at(3, "100"), at(4, "100")]), 4, false), false);
+  assert.equal(readingsSettled(journeyRecord("final-readings-disagree", [at(1, "100"), at(2, "100"), at(3, "100"), at(4, "100"), wrong(5, "sampled-too-seldom")]), 3, true), false);
+  // (And with another reason that says nothing of the drawing time in its place, the same readings are settled.)
+  assert.equal(readingsSettled(journeyRecord("element-missing", [wrong(1, "element-missing"), wrong(2, "element-missing"), at(3, "100"), at(4, "100")]), 4, false), true);
 });
 
 test("no check leaves a browser context open", () => {
@@ -2057,8 +2063,9 @@ test("the runner is called by one part of the engine and by no run directly, and
   // (How a journey's values are compared for the inventory after it is not the runner's to hand out: it is
   // journey-values.ts, which the runner takes its test from. The values are never handed out.)
   // (`readingsSettled` and `recordLeftAtRest` are pure: each reads a record the runner made and nothing else, and
-  // starts nothing. They are handed out for their tests, which hold each by itself.)
-  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "readingsSettled", "recordLeftAtRest", "staticPathProblems", "stayedNumber"]);
+  // starts nothing. They are handed out for their tests, which hold each by itself. So is `sampledTooSeldom`, as
+  // `stayedNumber` is: it reads the samples it is handed.)
+  assert.deepEqual(exported, ["CHECK_LIMITS", "CheckOptions", "CheckRecord", "DrawnSample", "FinalReading", "PageLooked", "UNSEEN_IN_TEXT", "UNVERIFIED_REASONS", "UnverifiedReason", "carryOutCheck", "checkProblems", "criteriaProblems", "defaultLimitMs", "expectedInUnit", "fixtureKey", "lookAtPage", "lookedAway", "readStrictNumber", "readingsSettled", "recordLeftAtRest", "sampledTooSeldom", "staticPathProblems", "stayedNumber"]);
   assert.doesNotMatch(await readFile(runner, "utf8"), /^export \{|^export \*|^export default/m, "the runner hands nothing out under another name");
   const refers = new RegExp(`/check(\\.[cm]?[jt]s)?["'\`]|\\b(?:${exported.join("|")})\\b`);
   // Every place code lives, not only the engine's own source: nothing anywhere calls the runner but its tests.

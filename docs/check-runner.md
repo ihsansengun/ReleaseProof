@@ -27,7 +27,18 @@ sampled, and a reading is clean only if one number stayed to the end of that
 time. Sampling shows what was read at particular moments; it does not show
 that the number was displayed without interruption between them. A reading
 that is not clean is `not-drawn-in-time`, or, where its last sample found no
-number, what that sample found.
+number, what that sample found; or `sampled-too-seldom`, where every sample
+found the element displayed and the expected number, no look found it not
+displayed, and only the engine's reads were too far apart or too late (a
+busy machine, or a page that keeps the browser busy). On a page that is
+sampled, the element is scrolled to at the first sample, not at every one
+(approved by the owner on 11 December 2026), and each sample is still one
+look: a look that finds the element displayed is the sample, and one that
+does not is followed by the scroll every sample once began with. If that
+scroll does not move the view, the look is the sample, not displayed; if it
+does (the page scrolled or moved the element out of view, say), the sample
+is the one look taken after it, as every sample was taken before. Every
+look still asks everything below that says the element is displayed.
 
 A binding of version 2 with `after` (a "read": a check carried out only
 after an approved journey, in the browser that journey ran in) is carried
@@ -345,7 +356,7 @@ journey expected or whether it saw it.
 3. The journey's own scheduled final readings settled, whatever their value:
    the last two both found a value, the same one, the hold reading taken
    after them (step 5 above) found it again, and the record does not say
-   `not-drawn-in-time`. A hold that was started and stopped before it read
+   `not-drawn-in-time` or `sampled-too-seldom`. A hold that was started and stopped before it read
    twice is not settled either: it records only its reason. [0, 100, 100]
    and [0, 50, 50] are both settled; [100, 100, none] is not, nor is
    [0, 100, 100] held as 50, nor a hold that found no value.
