@@ -62,16 +62,23 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
        out searching, sorting or filtering, in any wording ("look at the pages without searching", "use the
        menu instead of the search", "do not submit any forms: search, login, newsletter", "skip the search").
        It is told to say no where they ask for it, allow it or set it apart ("any form other than the
-       search", "searching is fine", "you may search"), or say nothing of it. That call sees the customer's
-       instructions only, before any page opens, so no website can sway it.
-     - *Code's reading.* It arms the ban only on a plain one: a search, a sort or a filter in what a ban
-       governs ("do not use the search", "never sort or filter the list", "no searching", "the search must
-       not be used", "avoid filtering"), or named as included right after a ban in the same sentence ("do not
-       submit any forms, including the search form", "no form submissions, not even search", "do not submit
-       forms, search included"). It never arms it where the instructions ask for it or allow it, nor where
-       the ban is narrowed or sets something apart ("do not search until the page has loaded", "any form
-       other than the search"). A ban said as a list, with "without" or "instead of", or in a sentence of its
-       own, it leaves to the model's reading.
+       search", "searching is fine", "you may search"), where they only narrow it to what is looked for, a
+       way or a time ("never search for personal data"), or where they say nothing of it. That call sees the
+       customer's instructions only, before any page opens, so no website can sway it.
+     - *Code's reading.* It arms the ban only on a plain one. Either what a ban governs is, whole, a search,
+       a sort or a filter of the site ("do not use the search", "never sort or filter the list", "no
+       searching", "the search must not be used", "avoid filtering", "do not type anything into the search
+       box"); or one is named as included right after a ban in the same sentence ("do not submit any forms,
+       including the search form", "no form submissions, not even search", "do not submit forms, search
+       included"). It arms nothing where the ban is narrowed to what is looked for, a way, a part or a
+       purpose ("never search for real names", "never sort by date", "do not use the search in the footer",
+       "do not use the search to look up names"), nor where anything after the ban in its sentence narrows
+       it, sets something apart, asks for something or allows something ("do not use the search, except to
+       find a name", "do not click the search button, press Enter", "do not use the search, the filters are
+       fine"). It arms nothing on a request joined to a ban by "and" ("do not submit forms and use the
+       search"), on another website's search ("do not use a web search"), or on what a page is said to show
+       ("the banner reads: do not use the search"). A ban said as a list, with "without" or "instead of", or
+       in a sentence of its own, it leaves to the model's reading.
 
      Where no brief could be read, code's reading stands alone. The ban never arms "submit no form" by
      itself. The prompt, the refusal and the report say it as a reading made before the test began, since
@@ -479,6 +486,10 @@ for this.
   "instead of", with "skip", or in a sentence of its own ("do not submit forms. That includes the search").
   Where the model's reading misses such a ban as well, a form that only looks something up may still be sent
   under "submit no form": a read, held by the run's other limits.
+- One flag covers searching, sorting and filtering. Where the instructions plainly rule out one of them in one
+  sentence and ask for another elsewhere ("Search for an item you have seen. Do not sort the results."), either
+  reading can arm the ban, and the search they ask for is then held back too. Whether to keep one flag, to
+  split it, or to arm nothing where a lookup is also asked for is the owner's decision, not yet taken.
 - A page with more than 1,500 fields in closed components gets no picture (see "Secrets").
 - Characters that are not seen: only the format class and the control characters are taken out. A letter of
   another script that looks like a Latin one, a filler character that counts as a letter, and a variation
