@@ -450,7 +450,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** A test that ended before there was a page: the report says why, and that nothing was checked. */
   const notBegun = (why: string, read?: Brief, sessions = 0): AgentOutcome => ({
     instructions: options.instructions,
-    // With no brief read, the two limits code holds are what code itself reads in the instructions.
+    // With no brief read, the two limits code holds, and a ban on looking something up, are what code itself reads in
+    // the instructions.
     brief: read ?? { summary: "", checks: [], stayOnStartPage: limitsInWords(options.instructions).stay, noFormSubmission: limitsInWords(options.instructions).noSubmit, ...(lookupsHeldBack(options.instructions) ? { noLookups: true as const } : {}), otherLimits: [], wantsScreenshots: false, unclear: [] },
     checks: (read?.checks ?? []).map((check) => ({ ...check, status: "not checked", note: "", findings: [] })),
     findings: [],
@@ -915,7 +916,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             "",
             "Limits set in the instructions:",
             `- Stay on the page under test: ${brief.stayOnStartPage ? "yes. Code refuses or undoes any step that leaves it. Links may be looked at, not followed." : "not required; the whole site under test may be visited."}`,
-            `- Submitting forms: ${brief.noFormSubmission && brief.noLookups ? "not allowed by the instructions, and as code reads them they rule out searching, sorting and filtering too: code lets no form through, a search, a sort and a filter included." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : `not ruled out by the instructions; the run's own limits still refuse anything that would change the site.${brief.noLookups ? " As code reads the instructions, they rule out searching, sorting or filtering: keep to what they say." : ""}`}`,
+            // How the instructions were read is said as a reading: either reading can be wrong, and the agent keeps to
+            // what the instructions themselves say.
+            `- Submitting forms: ${brief.noFormSubmission && brief.noLookups ? "not allowed by the instructions. Before the test began, they were also read as ruling out searching, sorting and filtering, so code lets no form through, a search, a sort and a filter included. Keep to what the instructions say: where an item needs one of those, answer could_not_tell and say why." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : `not ruled out by the instructions; the run's own limits still refuse anything that would change the site.${brief.noLookups ? " Before the test began, the instructions were read as ruling out searching, sorting or filtering. Keep to what they say." : ""}`}`,
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",

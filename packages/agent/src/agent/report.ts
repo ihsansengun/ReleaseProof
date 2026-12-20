@@ -258,7 +258,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("");
   const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? "submit no form" : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
   if (limits.length > 0) lines.push(`Limits read from the instructions: ${limits.join("; ")}.`, "");
-  if (agent.brief.noFormSubmission && agent.brief.noLookups) lines.push("Forms that only look something up were held back too: as code read the instructions, they rule out searching, sorting or filtering.", "");
+  if (agent.brief.noFormSubmission && agent.brief.noLookups) lines.push("Forms that only look something up were held back too: before the test began, the instructions were read as ruling out searching, sorting or filtering.", "");
   if (agent.brief.noFormSubmission && (agent.lookups ?? 0) > 0) lines.push(`Forms that only look something up (a search, a sort, a filter) were let through under that limit: ${agent.lookups === 1 ? "1 was" : `${agent.lookups} were`} sent.`, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 

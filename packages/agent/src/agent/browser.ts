@@ -922,8 +922,9 @@ export type BrowserLimits = {
    */
   noSubmit: boolean;
   /**
-   * As code reads the instructions, they rule out searching, sorting or filtering (`lookupsHeldBack`): under
-   * `noSubmit`, no form is let through as one that only looks something up; and none is listed for a look over the site.
+   * The instructions, as read before the test began, rule out searching, sorting or filtering (`Brief.noLookups`: the
+   * model's reading or code's): under `noSubmit`, no form is let through as one that only looks something up; and none
+   * is listed for a look over the site.
    */
   noLookups?: boolean;
 };
@@ -1877,7 +1878,7 @@ export class AgentBrowser {
       )
       .catch(() => ({ sends: false, lookup: null }));
     if (found.lookup !== null && this.limits.noLookups) {
-      if (found.sends) throw new Failed("Not done: that form looks something up, and as code reads the instructions for this test, they rule that out too. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+      if (found.sends) throw new Failed("Not done: that form looks something up, and before this test began its instructions were read as ruling that out too. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
       return;
     }
     if (found.lookup !== null) {

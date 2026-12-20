@@ -11,7 +11,7 @@ import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Site } from "../bench/contract.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
-import type { BriefDraft } from "../src/agent/brief.ts";
+import { lookupsHeldBack, type BriefDraft } from "../src/agent/brief.ts";
 import { keptWords, MEMBERS } from "../src/agent/browser.ts";
 import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
@@ -81,6 +81,7 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "Report any broken images.", kind: "report" }],
   stayOnStartPage: false,
   noFormSubmission: true,
+  noLookups: false,
   otherLimits: [],
   wantsScreenshots: true,
   unclear: [],
@@ -502,24 +503,59 @@ describe("the agent's limits, held where they take effect", () => {
       (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
     ], { site: menus, instructions: "Report any broken images. Do not submit any forms, including the search form." });
     assert.equal(asked(mount, "/search"), 0, "the search did not reach the site");
-    assert.match(refused, /Not done: that form looks something up, and as code reads the instructions for this test, they rule that out too/);
+    assert.match(refused, /Not done: that form looks something up, and before this test began its instructions were read as ruling that out too/);
     assert.equal(outcome.lookups ?? 0, 0);
     assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
     assert.match(held, /\/alpha"/);
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
-    assert.match(allText(driver), /- Submitting forms: not allowed by the instructions, and as code reads them they rule out searching, sorting and filtering too: code lets no form through/);
-    assert.match(text, /Forms that only look something up were held back too: as code read the instructions, they rule out searching, sorting or filtering/);
+    assert.match(allText(driver), /- Submitting forms: not allowed by the instructions\. Before the test began, they were also read as ruling out searching, sorting and filtering, so code lets no form through, a search, a sort and a filter included\. Keep to what the instructions say/);
+    assert.match(text, /Forms that only look something up were held back too: before the test began, the instructions were read as ruling out searching, sorting or filtering\./);
+    assert.doesNotMatch(`${allText(driver)}${text}`, /as code reads|as code read/);
   });
 
   test("told not to search, with forms not ruled out, finish does not ask for a form that only looks something up, and no limit is added", async () => {
     let held = "";
-    const { outcome } = await run(briefOf({ noFormSubmission: false }), [
+    const { outcome, driver } = await run(briefOf({ noFormSubmission: false }), [
       () => answered(),
       (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
     ], { site: menus, instructions: "Report any broken images. Do not use the search." });
     assert.match(held, /\/alpha"/);
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
     assert.equal(outcome.brief.noFormSubmission, false);
+    // The prompt says how the instructions were read, and to keep to them: it does not claim of its own that they forbid anything.
+    assert.match(allText(driver), /- Submitting forms: not ruled out by the instructions; the run's own limits still refuse anything that would change the site\. Before the test began, the instructions were read as ruling out searching, sorting or filtering\. Keep to what they say\./);
+    assert.doesNotMatch(allText(driver), /as code reads/);
+  });
+
+  test("told to submit no form, a form that only looks something up is held back where the model's reading alone rules out looking something up, and code reads no such ban", async () => {
+    const instructions = "Report any broken images. Look over the site without searching.";
+    assert.equal(lookupsHeldBack(instructions), false, "code reads no ban here: the model's reading alone arms it");
+    let refused = "";
+    let held = "";
+    const { mount, outcome, driver, text } = await run(briefOf({ noLookups: true }), [
+      () => [use("find", { query: "Find field" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Find"/) } }), use("key", { text: "Enter" })],
+      (turn) => { refused = wordsOf(turn); return answered(); },
+      (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
+    ], { site: menus, instructions });
+    assert.equal(asked(mount, "/search"), 0, "the search did not reach the site");
+    assert.equal(outcome.brief.noLookups, true);
+    assert.equal(outcome.brief.noFormSubmission, true);
+    assert.match(refused, /Not done: that form looks something up, and before this test began its instructions were read as ruling that out too/);
+    assert.equal(outcome.lookups ?? 0, 0);
+    assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
+    assert.match(held, /\/alpha"/);
+    assert.doesNotMatch(held, /sends to|Forms that only look something up/);
+    assert.match(allText(driver), /Before the test began, they were also read as ruling out searching, sorting and filtering/);
+    assert.match(text, /Forms that only look something up were held back too/);
+    // The model's reading that nothing is ruled out lets the same search through.
+    const free = await run(briefOf(), [
+      () => [use("find", { query: "Find field" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Find"/) } }), use("key", { text: "Enter" })],
+      () => answered(),
+    ], { site: menus, instructions });
+    assert.equal(asked(free.mount, "/search"), 1);
+    assert.equal("noLookups" in free.outcome.brief, false);
   });
 
   test("told to submit no form, a search sent by a picture that is its button is carried out and counted", async () => {
