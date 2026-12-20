@@ -50,7 +50,14 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      it: a cookie notice that reloads with `?consent=1`, a link to `?country=us`, a list sorted by
      `?sort=price`. A change of the path is another page, however it is made. An address that acts when it is
      opened is refused whatever its path. The model is told the address it is on after every step.
-   - *Submit no form.* A form's button is not pressed and Enter is not pressed in its fields.
+   - *Submit no form.* A form's button is not pressed and Enter is not pressed in its fields. One kind of form
+     is let through: a form that only looks something up on the site (a search, a sort, a filter). It is sent
+     with GET to an address of the site itself, it has a field a visitor fills in or chooses, and none of its
+     fields asks, by its kind, its purpose or its name, for something a person would be. It goes through only
+     while a step of the run is acting on one of its own controls, only to its own address, and only with
+     names in its query that are its own fields'. Each one sent is counted in the report. Where the
+     instructions also rule out searching, sorting or filtering ("do not use the search"), code reads that too
+     and no form is let through at all.
 
    Both are held where they take effect, not only where they can be foreseen (see "Where the limits are held").
 
@@ -273,6 +280,23 @@ field of the page, so one inside a closed component or a frame is found as one i
   page can still be read as text.
 - A value that is typed is not kept by any record: see "What it reports".
 
+## A look over what is within reach
+
+Where the instructions ask for problems to be looked for (an item of kind "report") and do not keep the test to
+its start page, finish waits once for a look over the rest of the site within reach. Code notes, in a world of
+script of the run's own, the pages the site's menu links to (from the first page that shows a menu) and the
+forms that only look something up, and which of them the window has opened or sent. A page the window shows
+counts as opened however it came there, so a single-page site that moves by its own script is counted too.
+An address that acts when it is opened, or that ends a visit (signing out), is not listed. Where the
+instructions rule out searching, sorting or filtering, no form is listed.
+
+When the agent first calls finish with anything of that left, it is told what, in quotes as the page's words,
+and asked to look where an item covers it. This happens only while at least 20 turns are left and no more than
+half of the run's money and time is spent. The agent is told how many turns are left, and again when five are
+left. Where a limit of the run then ends the test, every item having had an answer when finish was first
+called, the test ends as finished, with the summary given then, and the report says that the look was cut
+short and by what.
+
 ## A page that stops responding
 
 A page can run a script that never ends, or show dialog after dialog. Each step has a time limit (45 seconds,
@@ -294,7 +318,8 @@ be made complete.
 So each limit is now held at the point where it would take effect, in the browser, whatever started it:
 
 - **Sending a form.** With "submit no form", any navigation the browser itself says began with a form being
-  sent is stopped before its request leaves, as is any navigation that is not a plain read. Where the browser
+  sent is stopped before its request leaves, as is any navigation that is not a plain read. The one exception
+  is a form that only looks something up (above), while a step acts on one of its controls. Where the browser
   says more than one thing of the same address at once (a form sent, and a script asking for the same
   address), the form is what counts. A form sent by script as a background request is a write, and the request
   filter refuses it as it always has.

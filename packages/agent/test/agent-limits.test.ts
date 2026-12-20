@@ -86,13 +86,19 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   unclear: [],
   ...overrides,
 });
+/** Two items to verify and nothing to look for, so finish is held for nothing but unanswered items. */
+const VERIFY_ONLY: Partial<BriefDraft> = { checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The heading is visible.", kind: "verify" }] };
 const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
 /** Everything the model was given as text in the whole conversation. */
 const allText = (driver: Scripted): string => JSON.stringify(driver.turns[driver.turns.length - 1]!.messages.map((message) => (Array.isArray(message.content) ? message.content.filter((block) => (block as unknown as Block).type !== "image") : message.content)));
 
 // ---- sites -----------------------------------------------------------------------------------------------------
 
-/** A search form sent with GET (a read by its method), and several native ways of sending it. */
+/**
+ * A form sent with GET that also asks for an e-mail address: a read by its method, but not one that only looks
+ * something up, so the rule to submit no form holds it. Several native ways of sending it, and a list that sends one
+ * of the same kind when it is changed.
+ */
 const forms: Site = {
   id: "forms",
   name: "Forms",
@@ -102,14 +108,16 @@ const forms: Site = {
         <form id="s" method="get" action="search" style="position:absolute;left:20px;top:60px;margin:0">
           <label>Query <input id="q" name="q" value="x"></label>
           <select id="sel" name="kind"><option>a</option><option>b</option></select>
+          <input type="email" name="e" value="a@example.com" hidden>
           <button id="go" accesskey="g">Search</button>
         </form>
         <label for="go" id="lab" style="position:absolute;left:20px;top:140px;display:block;width:200px;height:30px;margin:0">Start searching</label>
         <x-btn style="position:absolute;left:20px;top:200px;display:block;width:200px;height:30px"><span style="display:block;width:150px;height:24px">Slotted go</span></x-btn>
+        <form method="get" action="search" style="position:absolute;left:700px;top:60px;margin:0"><input type="email" name="e" value="a@example.com" hidden><label>Letters <select name="often" onchange="this.form.submit()"><option>weekly</option><option>daily</option></select></label></form>
         <iframe src="scaled" title="Scaled" style="position:absolute;left:100px;top:300px;width:400px;height:200px;border:0;transform:scale(0.5);transform-origin:0 0"></iframe>
-        <script>customElements.define("x-btn", class extends HTMLElement { constructor(){ super(); this.attachShadow({mode:"open"}).innerHTML = '<form method="get" action="search" style="margin:0"><input type="hidden" name="q" value="slot"><button style="padding:0;border:0;margin:0"><slot></slot></button></form>'; } });</script>`);
+        <script>customElements.define("x-btn", class extends HTMLElement { constructor(){ super(); this.attachShadow({mode:"open"}).innerHTML = '<form method="get" action="search" style="margin:0"><input type="hidden" name="q" value="slot"><input type="email" name="e" value="a@example.com" hidden><button style="padding:0;border:0;margin:0"><slot></slot></button></form>'; } });</script>`);
     }
-    if (at === "/scaled") return titled("Scaled", `<div style="position:absolute;left:0;top:0;width:150px;height:70px;background:#eee">Nothing here</div><form method="get" action="search" style="margin:0"><input type="hidden" name="q" value="scaled"><button style="position:absolute;left:200px;top:100px;width:160px;height:40px">Go</button></form>`);
+    if (at === "/scaled") return titled("Scaled", `<div style="position:absolute;left:0;top:0;width:150px;height:70px;background:#eee">Nothing here</div><form method="get" action="search" style="margin:0"><input type="hidden" name="q" value="scaled"><input type="email" name="e" value="a@example.com" hidden><button style="position:absolute;left:200px;top:100px;width:160px;height:40px">Go</button></form>`);
     if (at === "/search") return titled("Results", "<h1>Results</h1>");
     return null;
   },
@@ -258,6 +266,72 @@ const posts: Site = {
   truth,
 };
 
+/** Forms that only look something up, a form that would look something up on another website, and a button that would send the search with POST. */
+const lookups: Site = {
+  id: "lookups",
+  name: "Lookups",
+  respond(at, ctx) {
+    if (at === "/") {
+      return titled("Lookups", `<h1 style="margin:0;height:40px">Lookups</h1>
+        <form method="get" action="search" role="search" style="position:absolute;left:20px;top:60px;margin:0"><label>Find <input name="q" value="mug"></label> <button>Search</button> <button formmethod="post">Save this search</button></form>
+        <form method="get" action="${ctx.thirdParty}/search" style="position:absolute;left:20px;top:120px;margin:0"><input type="hidden" name="q" value="mug"><button>Search elsewhere</button></form>`);
+    }
+    if (at === "/search") return titled("Results", "<h1>Results</h1>");
+    return null;
+  },
+  truth,
+};
+
+/** A site with a menu: pages it links to, a link that acts when it is opened, one to another website, one to a place on the same page, and a search. */
+const menus: Site = {
+  id: "menus",
+  name: "Menus",
+  respond(at, ctx) {
+    const menu = `<header><nav><a href="./">Home</a> <a href="alpha">Alpha</a> <a href="beta?x=1">Beta</a> <a href="unsubscribe?u=1">Leave the list</a> <a href="${ctx.thirdParty}/away">Away</a> <a href="#top">Top</a></nav></header>`;
+    if (at === "/") return titled("Menus", `${menu}<main><h1 id="top">Menus</h1><form method="get" action="search"><label>Find <input name="q"></label> <button>Search</button></form></main>`);
+    if (at === "/alpha" || at === "/beta" || at === "/search") return titled(at.slice(1), `${menu}<main><h1>${at.slice(1)}</h1></main>`);
+    return null;
+  },
+  truth,
+};
+
+/**
+ * Forms sent with GET to the site itself that are told apart: a filter that sends itself when it is ticked; a list
+ * whose change makes the page send a different form to the same address; a form of a hidden field and a button only;
+ * and a form whose one field is named for an e-mail address although it is drawn as plain text.
+ */
+const filters: Site = {
+  id: "filters",
+  name: "Filters",
+  respond(at) {
+    if (at === "/") {
+      return titled("Filters", `<h1 style="margin:0;height:40px">Filters</h1>
+        <form method="get" action="search" style="position:absolute;left:20px;top:60px;margin:0"><label>In stock <input type="checkbox" name="stock" value="1" onchange="this.form.submit()"></label></form>
+        <form method="get" style="position:absolute;left:20px;top:120px;margin:0"><label>Order <select name="order" onchange="document.getElementById('other').submit()"><option>a</option><option>b</option></select></label></form>
+        <form id="other" method="get" style="position:absolute;left:20px;top:180px;margin:0"><input type="hidden" name="mail" value="x"></form>
+        <form method="get" action="leave" style="position:absolute;left:20px;top:240px;margin:0"><input type="hidden" name="t" value="1"><button>Leave now</button></form>
+        <form method="get" action="news" style="position:absolute;left:20px;top:300px;margin:0"><label>News by <input type="text" name="userEmail" value="a"></label> <button>Join news</button></form>`);
+    }
+    if (at === "/search" || at === "/leave" || at === "/news") return titled("Next", "<h1>Next</h1>");
+    return null;
+  },
+  truth,
+};
+
+/** A menu whose links move the page as a single-page site does: by its own script, with no page asked of the server. */
+const single: Site = {
+  id: "single",
+  name: "Single",
+  respond(at) {
+    if (at === "/") {
+      return titled("Single", `<header><nav><a href="one">One</a> <a href="two">Two</a></nav></header><main><h1>Home</h1></main>
+        <script>for (const link of document.querySelectorAll("nav a")) link.addEventListener("click", (event) => { event.preventDefault(); history.pushState({}, "", link.href); document.querySelector("h1").textContent = link.textContent; });</script>`);
+    }
+    return null;
+  },
+  truth,
+};
+
 /** A page of the second, hand-made website. */
 const html = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title><style>body{margin:0}</style></head><body>${body}</body></html>`;
 const stepOf = (outcome: AgentOutcome, tool: string, nth = 0) => outcome.steps.filter((step) => step.tool === tool)[nth];
@@ -274,7 +348,7 @@ describe("the agent's limits, held where they take effect", () => {
   before(async () => { bench = await startBench(); });
   after(async () => { await bench.close(); });
 
-  const run = async (brief: BriefDraft, script: Line[], { site, confine = true, live = false }: { site: Site; confine?: boolean; live?: boolean }) => {
+  const run = async (brief: BriefDraft, script: Line[], { site, confine = true, live = false, instructions = "Smoke test the homepage.", maxTurns }: { site: Site; confine?: boolean; live?: boolean; instructions?: string; maxTurns?: number }) => {
     const mount = bench.mount(site, "control");
     const at = new URL(mount.url);
     const manifest = Manifest.parse({ baseUrl: at.origin, writes: "none", confine, thirdPartyAssets: true, scope: "read_only", startPath: at.pathname });
@@ -282,7 +356,7 @@ describe("the agent's limits, held where they take effect", () => {
     const liveDir = path.join(outDir, "live");
     const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
     const driver = new Scripted(brief, script);
-    const outcome = await runAgent({ instructions: "Smoke test the homepage.", manifest, driver, budget, outDir, ...(live ? { live: new LiveLog(liveDir) } : {}) });
+    const outcome = await runAgent({ instructions, manifest, driver, budget, outDir, ...(live ? { live: new LiveLog(liveDir) } : {}), ...(maxTurns ? { maxTurns } : {}) });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
     const liveText = () => readFile(path.join(liveDir, "events.jsonl"), "utf8");
     return { outcome, report, text: renderAgentReport(report), driver, mount, liveText };
@@ -308,7 +382,7 @@ describe("the agent's limits, held where they take effect", () => {
     { name: "Enter hidden in a chord on the button", script: [...focusQuery, (turn) => [inQuery(turn), use("key", { text: "Tab Tab" }), use("key", { text: "Enter+a" })]], told: /"Enter\+a" is not one key press/, listed: false },
   ];
   for (const way of ways) {
-    test(`told to submit no form, a search form is not sent by ${way.name}`, async () => {
+    test(`told to submit no form, a form that asks for an e-mail address is not sent by ${way.name}`, async () => {
       let told = "";
       const { mount, outcome } = await run(briefOf(), [...way.script, (turn) => { told = wordsOf(turn); return answered(); }], { site: forms });
       assert.equal(asked(mount, "/search"), 0, "the form never reached the site");
@@ -320,15 +394,194 @@ describe("the agent's limits, held where they take effect", () => {
   test("told to submit no form, a form the page sends itself when a list is changed is stopped as the browser sends it", async () => {
     let told = "";
     const { mount, outcome } = await run(briefOf(), [
-      () => [use("find", { query: "Sort dropdown" })],
-      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /combobox "Sort"/) }, value: "old" })],
+      () => [use("find", { query: "Letters dropdown" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /combobox "Letters"/) }, value: "daily" })],
       (turn) => { told = wordsOf(turn); return answered(); },
-    ], { site: posts });
+    ], { site: forms });
     // Nothing about the list says it sends a form: no check made beforehand sees this. The browser says a form is being sent, and the request is stopped.
     assert.match(told, /A form was about to be sent\. The instructions for this test are to submit no form, so the run stopped it and nothing was sent\./);
     assert.equal(asked(mount, "/search"), 0);
     assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
     assert.equal(stepOf(outcome, "form_input")?.failure, "refused");
+  });
+
+  // ---- forms that only look something up: a search, a sort, a filter. Sent under "submit no form", and counted ----
+  test("told to submit no form, a form that only looks something up is sent by Enter in its field, counted, and said so", async () => {
+    let told = "";
+    const { mount, outcome, text, driver } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("find", { query: "Find field" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Find"/) } }), use("key", { text: "Enter" })],
+      (turn) => { told = wordsOf(turn); return answered(); },
+    ], { site: lookups });
+    assert.equal(asked(mount, "/search"), 1, "the search reached the site");
+    assert.doesNotMatch(told, /Not done: that would send a form|A form was about to be sent/);
+    assert.equal(outcome.lookups, 1);
+    assert.deepEqual(outcome.declined, []);
+    assert.match(allText(driver), /except a form that only looks something up on this site \(a search, a sort, a filter\)/);
+    assert.match(text, /Forms that only look something up \(a search, a sort, a filter\) were let through under that limit: 1 was sent\./);
+  });
+
+  test("told to submit no form, a choice in a list that sends a form that only looks something up is carried out and counted", async () => {
+    const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("find", { query: "Sort dropdown" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /combobox "Sort"/) }, value: "old" })],
+      () => answered(),
+    ], { site: posts });
+    assert.equal(asked(mount, "/search"), 1);
+    assert.equal(outcome.lookups, 1);
+    assert.deepEqual(outcome.declined, []);
+  });
+
+  test("told to submit no form, a form that only looks something up is not sent with POST by a button of its own", async () => {
+    const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("find", { query: "Save this search button" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Save this search"/) } })],
+      () => answered(),
+    ], { site: lookups });
+    assert.deepEqual(mount.seen.filter((entry) => entry.method !== "GET").map((entry) => entry.path), []);
+    assert.equal(asked(mount, "/search"), 0);
+    assert.equal(outcome.lookups ?? 0, 0);
+    assert.equal(outcome.declined.some((entry) => entry.words === FORM_NOT_SENT || entry.words === WRITE_NOT_SENT), true, JSON.stringify(outcome.declined));
+  });
+
+  test("told to submit no form, a form that would look something up on another website is not sent", async () => {
+    let told = "";
+    const { outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("find", { query: "Search elsewhere button" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Search elsewhere"/) } })],
+      (turn) => { told = wordsOf(turn); return answered(); },
+    ], { site: lookups });
+    assert.match(told, /Not done: that would send a form/);
+    assert.equal(outcome.lookups ?? 0, 0);
+    assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
+  });
+
+  // ---- what the agent looks over when the instructions ask for problems to be looked for ----
+  test("finish waits once for the pages the site's menu links to and the forms that only look something up, and not for a link that acts, another website or the page itself", async () => {
+    let told = "";
+    const { outcome } = await run(briefOf(), [
+      () => answered(),
+      (turn) => { told = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
+    ], { site: menus });
+    assert.match(told, /Not finished: the instructions ask for problems to be looked for/);
+    assert.match(told, /\/alpha"/);
+    assert.match(told, /\/beta\?x=1"/);
+    assert.match(told, /a form on "[^"]*\/" that sends to "[^"]*\/search"/);
+    assert.doesNotMatch(told, /unsubscribe|away|#top/);
+    assert.equal(outcome.summary, "Done again.");
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("finish is not held once every page in the menu was opened and the form that only looks something up was used", async () => {
+    const { outcome } = await run(briefOf(), [
+      () => [use("navigate", { url: "alpha" })],
+      () => [use("navigate", { url: "beta?x=1" })],
+      () => [use("navigate", { url: "search?q=a" })],
+      () => answered(),
+    ], { site: menus });
+    assert.equal(outcome.summary, "Done.");
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("finish is not held for the menu when the instructions keep the test on its start page, or ask for nothing to be looked for", async () => {
+    for (const brief of [briefOf({ stayOnStartPage: true }), briefOf(VERIFY_ONLY)]) {
+      const { outcome } = await run(brief, [() => answered()], { site: menus });
+      assert.equal(outcome.summary, "Done.", JSON.stringify(brief));
+      assert.equal(outcome.stopped, undefined);
+    }
+  });
+
+  test("told not to search, a form that only looks something up is not sent, and finish is not held for one", async () => {
+    let refused = "";
+    let held = "";
+    const { mount, outcome, driver } = await run(briefOf({ noFormSubmission: false }), [
+      () => [use("find", { query: "Find field" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Find"/) } }), use("key", { text: "Enter" })],
+      (turn) => { refused = wordsOf(turn); return answered(); },
+      (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
+    ], { site: menus, instructions: "Report any broken images. Do not use the search." });
+    assert.equal(asked(mount, "/search"), 0, "the search did not reach the site");
+    assert.match(refused, /Not done: that form looks something up, and the instructions for this test rule out searching, sorting and filtering/);
+    assert.equal(outcome.lookups ?? 0, 0);
+    assert.equal(outcome.brief.noFormSubmission, true, "code holds the run to submitting no form");
+    assert.match(held, /\/alpha"/);
+    assert.doesNotMatch(held, /sends to|Forms that only look something up/);
+    assert.match(allText(driver), /- Submitting forms: not allowed by the instructions, which also rule out searching, sorting and filtering/);
+  });
+
+  test("told to submit no form, a filter that sends itself when ticked through form_input is carried out and counted", async () => {
+    const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("find", { query: "In stock checkbox" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /checkbox "In stock"/) }, value: true })],
+      () => answered(),
+    ], { site: filters });
+    assert.equal(asked(mount, "/search"), 1);
+    assert.equal(outcome.lookups, 1);
+    assert.deepEqual(outcome.declined, []);
+  });
+
+  test("told to submit no form, a list's change lets through only its own form: another the page sends to the same address is stopped", async () => {
+    const { outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("find", { query: "Order dropdown" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /combobox "Order"/) }, value: "b" })],
+      () => [use("wait", { duration: 1 })],
+      () => answered(),
+    ], { site: filters });
+    assert.equal(outcome.lookups ?? 0, 0);
+    assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
+  });
+
+  test("told to submit no form, a form of hidden fields and a button, or one with a field named for an e-mail address, is not one that only looks something up", async () => {
+    for (const button of ["Leave now", "Join news"]) {
+      const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [
+        () => [use("find", { query: `${button} button` })],
+        (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, new RegExp(`button "${button}"`)) } })],
+        () => answered(),
+      ], { site: filters });
+      assert.equal(asked(mount, "/leave") + asked(mount, "/news"), 0, button);
+      assert.equal(outcome.lookups ?? 0, 0, button);
+      assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT], button);
+    }
+    // Nor does finish wait for one of them to be used.
+    let held = "";
+    await run(briefOf(), [() => answered(), (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; }], { site: filters });
+    assert.match(held, /sends to "[^"]*\/search"/);
+    assert.doesNotMatch(held, /leave"|news"/);
+  });
+
+  test("a page of the menu opened by the page's own script, as a single-page site moves, counts as opened", async () => {
+    let told = "";
+    const { outcome } = await run(briefOf(), [
+      () => [use("find", { query: "One link" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "One"/) } })],
+      () => [use("find", { query: "Two link" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "Two"/) } })],
+      (turn) => { told = wordsOf(turn); return answered(); },
+      () => [use("finish", { summary: "Held." })],
+    ], { site: single });
+    assert.doesNotMatch(told, /Not finished/);
+    assert.equal(outcome.summary, "Done.");
+  });
+
+  test("finish is not held for the menu when too little of the run's turns is left for a look over it", async () => {
+    const { outcome } = await run(briefOf(), [() => answered(), () => [use("finish", { summary: "Held." })]], { site: menus, maxTurns: 15 });
+    assert.equal(outcome.summary, "Done.");
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("where the run's limit ends the look over the menu that finish waited for, the test ends as finished, with the summary it gave and that said", async () => {
+    let warned = "";
+    const looks: Line[] = Array.from({ length: 30 }, () => (turn: Turn) => {
+      const words = wordsOf(turn);
+      if (/turns are left/.test(words)) warned = words;
+      return [use("find", { query: "Heading" })];
+    });
+    const { outcome, text } = await run(briefOf(), [() => answered(), ...looks], { site: menus, maxTurns: 22 });
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(outcome.summary, "Done.");
+    assert.match(outcome.reachCutShort ?? "", /limit of 22 turns/);
+    assert.match(warned, /5 turns are left in this test/);
+    assert.match(text, /The agent had answered every item when it first called finish/);
   });
 
   test("a click's modifiers type nothing: text reaches a field through type alone, where what it would hold is checked", async () => {

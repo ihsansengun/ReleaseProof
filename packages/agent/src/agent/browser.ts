@@ -200,6 +200,27 @@ const ASKED_KEPT_MS = 15_000;
 /** The most notes held for the model, and the most limits listed for the report, from one session. */
 const MOST_NOTES = 20;
 const MOST_LISTED = 30;
+/** The most addresses the site's menu links to, and the most forms that only look something up, that a test keeps to look over (`Reach`). */
+const MOST_MENU = 12;
+const MOST_LOOKUP_FORMS = 6;
+/** How long reading the page for `Reach` may take. */
+const SURVEY_MS = 4_000;
+/**
+ * What a field asks for that a person would be, by the purpose a page gives it (`autocomplete`): a form with such a
+ * field does more than look something up. Read in the page, by `maySend` and by `surveyed`, as the same words.
+ */
+const PERSONAL_PURPOSE = String.raw`^(?:email|username|name|given-name|additional-name|family-name|nickname|honorific-prefix|honorific-suffix|one-time-code|street-address|postal-code|organization|sex|bday.*|tel.*|cc-.*|.*password|address-.*|impp|photo|url)$`;
+/** Kinds of field that ask for something a person would be, or for more than a word to look for. */
+const PERSONAL_KINDS = ["email", "tel", "password", "file", "url"];
+/**
+ * What a field's name or id says it holds that a person would be, read as words ("userEmail" as "user email"): a
+ * form with such a field does more than look something up, whatever kind of field it is drawn as.
+ */
+const PERSONAL_NAME = String.raw`(?:^|[^a-z])(?:e-?mail|mail|phone|tel|mobile|name|first-?name|last-?name|full-?name|user-?name|surname|address|street|post-?code|zip|message|comment|password|passwd|card)(?:$|[^a-z])`;
+/** Kinds of field a visitor fills in or chooses: a form that looks something up has one, and is more than hidden fields and a button. */
+const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio"];
+/** An address of the menu that ends a visit rather than showing a page: not one to open on a look over the menu. */
+const ENDS_VISIT = /(?:^|[/_.-])(?:log-?out|sign-?out|log-?off|sign-?off)(?:$|[/_.?-])/i;
 
 const INTERACTIVE = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "slider", "spinbutton", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "listbox", "treeitem"]);
 
@@ -485,6 +506,92 @@ export class Held {
     return kept + words.slice(from);
   }
 }
+
+/**
+ * What of the site within reach a test has looked at, kept for all of its sessions: the addresses the site's menu
+ * links to, as the page under test shows them; where each form that only looks something up is sent, and the page it
+ * was on; the addresses the window opened; and how many such forms were sent while the instructions rule out forms.
+ * Addresses only, as path and query, of the website under test: nothing of the page's words.
+ */
+export class Reach {
+  menu?: string[];
+  /** Where each form that only looks something up is sent, against the page it was first seen on. */
+  readonly lookupForms = new Map<string, string>();
+  readonly opened = new Set<string>();
+  /** The paths forms were sent to with GET from this site: a form that sends to one of them was used, with or without a query. */
+  readonly formsSent = new Set<string>();
+  /** Forms that only look something up, sent while the instructions rule out forms: let through, and counted for the report. */
+  lookups = 0;
+
+  /**
+   * What is within reach and was not looked at: pages the menu links to that the window never opened, and forms that
+   * only look something up that were never sent and whose address was never opened with a query. A page counts as
+   * opened at its path with any query, unless the menu's own link to it has a query: then with that one. A path is
+   * the same with or without a slash at its end.
+   */
+  left(): { pages: string[]; forms: { on: string; to: string }[] } {
+    const split = (address: string): [string, string] => {
+      const at = address.indexOf("?");
+      const path = at < 0 ? address : address.slice(0, at);
+      return [path.length > 1 ? path.replace(/\/+$/, "") : path, at < 0 ? "" : address.slice(at)];
+    };
+    const opened = [...this.opened].map(split);
+    const pages = (this.menu ?? []).filter((address) => {
+      const [path, query] = split(address);
+      return !opened.some(([was, asked]) => was === path && (query === "" || asked === query));
+    });
+    const sent = new Set([...this.formsSent].map((path) => split(path)[0]));
+    const forms = [...this.lookupForms]
+      .filter(([to]) => {
+        const [path] = split(to);
+        return !sent.has(path) && !opened.some(([was, asked]) => was === path && asked.length > 1);
+      })
+      .map(([to, on]) => ({ on, to }));
+    return { pages, forms };
+  }
+}
+
+/**
+ * Read in the page, in a world of script of the run's own (`AgentBrowser.survey`): the addresses of the site its menus
+ * link to, and where each form on it that only looks something up is sent. A form only looks something up when it is
+ * sent with GET to an address of this site and none of its fields asks for something a person would be; `maySend`
+ * reads a form the same way. It runs in the page and may use nothing from outside itself.
+ */
+function surveyed(origin: string, purpose: string, kinds: string[], naming: string, fills: string[]): { menu: string[]; lookups: string[] } {
+  const personal = new RegExp(purpose);
+  const personalName = new RegExp(naming);
+  const menu: string[] = [];
+  for (const link of Array.from(document.querySelectorAll("nav a[href], header a[href], [role=navigation] a[href], [role=banner] a[href], [role=menubar] a[href]"))) {
+    try {
+      const to = new URL(link.getAttribute("href") ?? "", document.baseURI);
+      if (to.origin === origin && !link.hasAttribute("download") && menu.length < 500) menu.push(`${to.pathname}${to.search}`);
+    } catch {
+      // An address that cannot be read is no page to open.
+    }
+  }
+  const lookups: string[] = [];
+  for (const form of Array.from(document.forms)) {
+    if (form.method !== "get" || lookups.length >= 100) continue;
+    let action: URL;
+    try {
+      action = new URL(form.action, document.baseURI);
+    } catch {
+      continue;
+    }
+    if (action.origin !== origin) continue;
+    const fields = Array.from(form.elements);
+    const asks = fields.some((field) => field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && kinds.includes(field.type.toLowerCase())) || (field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).some((mark) => personal.test(mark)) || personalName.test(`${field.getAttribute("name") ?? ""} ${field.id}`.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()));
+    const filled = fields.some((field) => field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && fills.includes(field.type.toLowerCase())));
+    // Where every button that sends the form sends it another way than GET, it does not look anything up.
+    const senders = fields.filter((field) => (field instanceof HTMLButtonElement && field.type === "submit") || (field instanceof HTMLInputElement && (field.type === "submit" || field.type === "image")));
+    const posts = senders.length > 0 && senders.every((field) => field.hasAttribute("formmethod") && (field as HTMLButtonElement).formMethod !== "get");
+    if (!asks && filled && !posts) lookups.push(action.pathname);
+  }
+  return { menu, lookups };
+}
+
+/** What `surveyed` may give back: addresses, as text, and no more of them than a page could sensibly hold. */
+const SURVEYED = z.object({ menu: z.array(z.string().max(2_000)).max(2_000), lookups: z.array(z.string().max(2_000)).max(500) });
 
 /** A field as the run reads it: whether it holds a secret by its purpose, what it holds, and where it is drawn in its own document. */
 type FieldFacts = { secret: boolean; values: string[]; box: [number, number, number, number] };
@@ -807,8 +914,13 @@ const HIDDEN_WORDS = "Not done: what is at that place lies in a part of the page
 export type BrowserLimits = {
   /** The instructions say to stay on the page the test starts at: a step that leaves it is refused or undone. */
   stay: boolean;
-  /** The instructions say to submit no form: a step that would send one is refused. */
+  /**
+   * The instructions say to submit no form: a step that would send one is refused, except a form that only looks
+   * something up (a search, a sort, a filter: `maySend`), unless `noLookups`.
+   */
   noSubmit: boolean;
+  /** The instructions rule out searching, sorting and filtering: no form is let through as one that only looks something up. Read with `noSubmit`, which it comes with. */
+  noLookups?: boolean;
 };
 
 /** The route part of a fragment ("#/about", "#!/about"), as single-page sites that route by fragment use it. "" for none, and for the root. */
@@ -860,7 +972,14 @@ export class AgentBrowser {
    */
   beginStep(): void {
     this.dialogsInStep = 0;
+    this.lookingAt = undefined;
   }
+  /**
+   * While a step acts on a control of a form that only looks something up (`maySend`): the path that form is sent to,
+   * and the names of its fields. Under the rule to submit no form, that form, and no other, may then be sent, with
+   * GET, by the step: to that path, with no name in its query that is not one of the form's.
+   */
+  private lookingAt?: { path: string; names: string[] };
   private giveUp: (why: string) => void = () => undefined;
   /** Settles, with the reason, when the page has stopped responding in a way the run can tell by itself (dialog after dialog). */
   readonly stuck = new Promise<string>((resolve) => {
@@ -871,7 +990,7 @@ export class AgentBrowser {
   /** Why no picture is given or kept of the window as it is: a secret is drawn where the run cannot cover it, or the page's fields could not all be read (`picture`). */
   private withheld?: string;
 
-  constructor(private readonly session: Session, readonly start: URL, private readonly limits: BrowserLimits, readonly held: Held = new Held()) {
+  constructor(private readonly session: Session, readonly start: URL, private readonly limits: BrowserLimits, readonly held: Held = new Held(), readonly reach: Reach = new Reach()) {
     this.page = session.page;
     this.origin = new URL(session.baseUrl).origin;
     this.lastOwn = start.toString();
@@ -1239,10 +1358,17 @@ export class AgentBrowser {
         return route.abort("aborted").catch(() => undefined);
       }
       const reason = await this.reasonOf(own, request.url());
-      // A form: the browser says so itself, and a navigation sent with anything but GET is one whatever it says.
-      if (this.limits.noSubmit && (request.method().toUpperCase() !== "GET" || (reason !== undefined && FORM_SENT.test(reason)))) {
-        this.stopped("A form was about to be sent. The instructions for this test are to submit no form, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.", DECLINED.form);
-        return route.abort("aborted").catch(() => undefined);
+      const sentWithGet = request.method().toUpperCase() === "GET";
+      const formSent = reason !== undefined && FORM_SENT.test(reason);
+      // A form: the browser says so itself, and a navigation sent with anything but GET is one whatever it says. A form
+      // that only looks something up goes on, when a step of the run acted on one of its controls (`maySend`).
+      let lookup = false;
+      if (this.limits.noSubmit && (!sentWithGet || formSent)) {
+        if (sentWithGet && formSent && this.mayLookUp(request.url())) lookup = true;
+        else {
+          this.stopped("A form was about to be sent. The instructions for this test are to submit no form, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.", DECLINED.form);
+          return route.abort("aborted").catch(() => undefined);
+        }
       }
       let to: URL | undefined;
       try {
@@ -1268,6 +1394,10 @@ export class AgentBrowser {
         this.stopped(`The page tried to go to ${quoted(where)} (in quotes: the page's words). The instructions for this test are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`, DECLINED.otherPage);
         return route.abort("aborted").catch(() => undefined);
       }
+      if (own && to !== undefined && to.origin === this.origin) this.reach.opened.add(`${to.pathname}${to.search}`);
+      if (to !== undefined && to.origin === this.origin && sentWithGet && formSent) this.reach.formsSent.add(to.pathname);
+      // Counted once nothing else stopped it.
+      if (lookup) this.reach.lookups += 1;
       return route.fallback();
     });
     return this.run("navigate", { url: this.start.toString() });
@@ -1477,11 +1607,13 @@ export class AgentBrowser {
         }
         if (kind === "tick") {
           await this.mayLeave(element);
+          await this.maySend(element, false);
           await guard?.before("click", { element });
           this.session.acting = "click";
           await field.setChecked(value === true || value === "true" || value === 1, { timeout: 4_000 });
           return this.acted("click", `Set ${target.ref}.`, await this.describe(element));
         }
+        await this.maySend(element, false);
         await guard?.before("fill", { element, text: String(value) });
         this.session.acting = "fill";
         await field.fill(String(value), { timeout: 4_000 });
@@ -1675,28 +1807,140 @@ export class AgentBrowser {
 
   /**
    * Refuses, before anything is done, a step that would send a form, when the instructions say to submit none: a press of
-   * a form's own sending button, or Enter in one of its fields, which the browser takes as sending it.
+   * a form's own sending button, or Enter in one of its fields, which the browser takes as sending it. A form that only
+   * looks something up (a search, a sort, a filter) is let through, unless the instructions rule that out too: it is
+   * sent with GET to an address of this site, has a field a visitor fills in or chooses, and none of its fields asks,
+   * by its kind, its purpose or its name, for something a person would be (`surveyed` reads a form the same way). For
+   * the rest of the step that form, and no other, may be sent, with GET, to that address (`mayLookUp`): by its button,
+   * by Enter, or by the page's own script when one of its lists or boxes is changed.
    */
   private async maySend(element: ElementHandle<Element>, entered: boolean): Promise<void> {
     if (!this.limits.noSubmit) return;
-    const sends = await element
-      .evaluate((node, enter) => {
-        // No function is named in here: this runs in the page, which has none of the helpers a build adds around one.
-        for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-          // A label hands a click on to the control it is for: that control is asked first, then the element itself.
-          for (const one of at instanceof HTMLLabelElement && at.control ? [at.control, at] : [at]) {
-            if (!one.matches("button, input")) continue;
-            const control = one as HTMLButtonElement | HTMLInputElement;
-            const type = (control.type || "").toLowerCase();
-            const sends = !control.form ? false : control.tagName === "BUTTON" ? type === "submit" : type === "submit" || type === "image" ? true : enter && !["button", "reset", "file", "hidden"].includes(type);
-            if (sends) return true;
-            if (one === at) return false;
+    const found = await element
+      .evaluate(
+        (node, [enter, origin, purpose, kinds, naming, fills]) => {
+          // No function is named in here: this runs in the page, which has none of the helpers a build adds around one.
+          let sends = false;
+          let sender: HTMLButtonElement | HTMLInputElement | undefined;
+          let form: HTMLFormElement | null = null;
+          for (let at: Element | null = node; at && !form; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+            if (at instanceof HTMLFormElement) form = at;
+            else if (at instanceof HTMLLabelElement && at.control) form = (at.control as HTMLInputElement).form;
+            else if ("form" in at && (at as HTMLInputElement).form instanceof HTMLFormElement) form = (at as HTMLInputElement).form;
           }
-        }
-        return false;
-      }, entered)
-      .catch(() => false);
-    if (sends) throw new Failed("Not done: that would send a form, and the instructions for this test are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+          seek: for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
+            // A label hands a click on to the control it is for: that control is asked first, then the element itself.
+            for (const one of at instanceof HTMLLabelElement && at.control ? [at.control, at] : [at]) {
+              if (!one.matches("button, input")) continue;
+              const control = one as HTMLButtonElement | HTMLInputElement;
+              const type = (control.type || "").toLowerCase();
+              sends = !control.form ? false : control.tagName === "BUTTON" ? type === "submit" : type === "submit" || type === "image" ? true : enter && !["button", "reset", "file", "hidden"].includes(type);
+              if (sends) {
+                sender = control;
+                form = control.form;
+              }
+              if (sends || one === at) break seek;
+            }
+          }
+          if (!form) return { sends, lookup: null };
+          // The button that sends a form can send it another way, or to another address, than the form says.
+          const method = sender && sender.hasAttribute("formmethod") ? sender.formMethod : form.method;
+          let action: URL;
+          try {
+            action = new URL(sender && sender.hasAttribute("formaction") ? sender.formAction : form.action, document.baseURI);
+          } catch {
+            return { sends, lookup: null };
+          }
+          const personal = new RegExp(purpose);
+          const personalName = new RegExp(naming);
+          const fields = Array.from(form.elements);
+          const asks = fields.some((field) => field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && kinds.includes(field.type.toLowerCase())) || (field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).some((mark) => personal.test(mark)) || personalName.test(`${field.getAttribute("name") ?? ""} ${field.id}`.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()));
+          const filled = fields.some((field) => field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && fills.includes(field.type.toLowerCase())));
+          const names = fields.map((field) => field.getAttribute("name") ?? "").filter((name) => name !== "");
+          return { sends, lookup: method === "get" && action.origin === origin && filled && !asks ? { path: action.pathname, names } : null };
+        },
+        [entered, this.origin, PERSONAL_PURPOSE, PERSONAL_KINDS, PERSONAL_NAME, FILL_KINDS] as const,
+      )
+      .catch(() => ({ sends: false, lookup: null }));
+    if (found.lookup !== null && this.limits.noLookups) {
+      if (found.sends) throw new Failed("Not done: that form looks something up, and the instructions for this test rule out searching, sorting and filtering. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+      return;
+    }
+    if (found.lookup !== null) {
+      this.lookingAt = found.lookup;
+      return;
+    }
+    if (found.sends) throw new Failed("Not done: that would send a form, and the instructions for this test are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+  }
+
+  /**
+   * Whether a form the browser is sending is the one a step of the run is acting on, and only looks something up
+   * (`maySend`): sent to its address on this site, with no name in its query that is not one of its fields'.
+   */
+  private mayLookUp(address: string): boolean {
+    const looking = this.lookingAt;
+    if (this.session.acting === undefined || looking === undefined) return false;
+    try {
+      const to = new URL(address);
+      return to.origin === this.origin && to.pathname === looking.path && [...to.searchParams.keys()].every((name) => looking.names.includes(name));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Notes, for `Reach`, what the page in the window offers within the site: on the first page noted (the page under
+   * test), the addresses its menus link to; on every page, where each form that only looks something up is sent. Read
+   * in a world of script of the run's own, so that the page's script is not in the way, and read again here: only
+   * addresses of this site, and none that acts when it is opened.
+   */
+  async survey(): Promise<void> {
+    // A page that does not answer holds nothing up: what is not read in time is not noted.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.surveyNow().catch(() => undefined), new Promise<void>((resolve) => (timer = setTimeout(resolve, SURVEY_MS)))]);
+    clearTimeout(timer);
+  }
+
+  private async surveyNow(): Promise<void> {
+    if (!this.onSite()) return;
+    let here: URL;
+    try {
+      here = new URL(this.page.url());
+    } catch {
+      return;
+    }
+    const page = `${here.pathname}${here.search}`;
+    // The page in the window was opened, however it came there: a single-page site moves by its own script, and asks
+    // the server for no page.
+    this.reach.opened.add(page);
+    let found: { menu: string[]; lookups: string[] } | undefined;
+    const control = await this.session.context.newCDPSession(this.page).catch(() => undefined);
+    if (!control) return;
+    try {
+      const tree = await control.send("Page.getFrameTree");
+      const world = await control.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "releaseproof-survey" });
+      // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
+      const answer = await control.send("Runtime.evaluate", { expression: `(() => { const __name = (made) => made; return (${surveyed.toString()})(${[this.origin, PERSONAL_PURPOSE, PERSONAL_KINDS, PERSONAL_NAME, FILL_KINDS].map((one) => JSON.stringify(one)).join(", ")}); })()`, contextId: world.executionContextId, returnByValue: true });
+      found = answer.exceptionDetails ? undefined : SURVEYED.safeParse(answer.result.value).data;
+    } catch {
+      found = undefined;
+    } finally {
+      await control.detach().catch(() => undefined);
+    }
+    if (!found) return;
+    const kept = (address: string) => address.startsWith("/") && address.length <= 300 && !actsWhenOpened(address);
+    // The menu of the first page that shows one: a menu drawn late is read on a later turn.
+    if (!this.reach.menu?.length) this.reach.menu = [...new Set(found.menu)].filter((address) => kept(address) && !ENDS_VISIT.test(address) && address !== page).slice(0, MOST_MENU);
+    if (this.limits.noLookups) return;
+    for (const to of found.lookups) {
+      if (kept(to) && !this.reach.lookupForms.has(to) && this.reach.lookupForms.size < MOST_LOOKUP_FORMS) this.reach.lookupForms.set(to, here.pathname);
+    }
+  }
+
+  /** What is within reach and was not looked at (`Reach.left`), each address as the model is shown one. */
+  left(): { pages: string[]; forms: { on: string; to: string }[] } {
+    const { pages, forms } = this.reach.left();
+    return { pages: pages.map((address) => this.shown(`${this.origin}${address}`)), forms: forms.map((form) => ({ on: this.shown(`${this.origin}${form.on}`), to: this.shown(`${this.origin}${form.to}`) })) };
   }
 
   private async navigate(asked: string): Promise<Outcome> {

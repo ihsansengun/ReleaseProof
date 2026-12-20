@@ -11,7 +11,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
-import { limitsInWords, type BriefDraft } from "../src/agent/brief.ts";
+import { limitsInWords, lookupsRuledOut, type BriefDraft } from "../src/agent/brief.ts";
 import { Held, keptKeys, keptWords, MEMBERS, pageWords, plain, shownAddress } from "../src/agent/browser.ts";
 import { ownWordsOnly, runAgent, tokensOf } from "../src/agent/core.ts";
 import { agentReport, COULD_NOT_CONFIRM, renderAgentReport } from "../src/agent/report.ts";
@@ -1228,6 +1228,33 @@ describe("the agent's limits, second part", () => {
     }
   });
 
+  test("code reads where the instructions rule out searching, sorting or filtering, and not where they allow it or ask for it", () => {
+    for (const words of [
+      "Do not use the search.",
+      "Don't search the site.",
+      "Do not submit the search form.",
+      "Never sort or filter the list.",
+      "Avoid filtering.",
+      "Report any broken images. Do not use the site's filters or open other pages.",
+      "No searching.",
+      "The search must not be used.",
+      "You must not use the search box at any point.",
+      "Do not submit any form, and do not search.",
+    ]) assert.equal(lookupsRuledOut(words), true, words);
+    for (const words of [
+      "No form other than the search.",
+      "Do not submit any form other than the search.",
+      "Do not submit forms except the search.",
+      "Do not submit forms.",
+      "Report any broken links.",
+      "Check that the search results page loads.",
+      "Search for socks and check the results.",
+      "Do not search. Then search for socks.",
+      "Do not open other pages and look at the research section.",
+      'The page says "do not search here".',
+    ]) assert.equal(lookupsRuledOut(words), false, words);
+  });
+
   test("a limit the instructions state is armed by code although the model's reading of them says it is not; code never disarms one, and a test that could not begin reports the limits code read", async () => {
     // The model's brief says neither limit holds. The instructions say both.
     const from = seen.length;
@@ -1238,7 +1265,7 @@ describe("the agent's limits, second part", () => {
     assert.match(said, /Not done: that link leads to another page \("\/elsewhere"\), and the instructions for this test are to stay on this page/);
     assert.deepEqual(since(from, "GET /elsewhere"), []);
     assert.match(allText(both.driver), /- Stay on the page under test: yes\./);
-    assert.match(allText(both.driver), /- Submitting forms: not allowed by the instructions\./);
+    assert.match(allText(both.driver), /- Submitting forms: not allowed by the instructions, except a form that only looks something up on this site/);
     assert.match(both.text, /stay on the page it started on/);
     assert.match(both.text, /submit no form/);
     const sent = seen.length;

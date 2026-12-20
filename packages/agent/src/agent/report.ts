@@ -19,7 +19,7 @@ export type AgentSection = {
   instructions: string;
   /** How the instructions were read, before any browser opened. */
   /** `checksLeftOut`: things to check the instructions named past the most a test takes; not tested. Absent where none were. */
-  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; otherLimits: string[]; unclear: string[]; checksLeftOut?: number };
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number };
   checks: Check[];
   findings: Finding[];
   /** The agent's own closing words. Informational: nothing is decided from them. */
@@ -38,6 +38,10 @@ export type AgentSection = {
   siteRefused?: number;
   /** How many dialogs of the browser the run answered itself. Absent when none. */
   dialogs?: number;
+  /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms. Absent when none. */
+  lookups?: number;
+  /** What ended a look over the rest of the site within reach that finish waited for, every item having an answer (`AgentOutcome.reachCutShort`). Absent otherwise. */
+  reachCutShort?: string;
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
   removedFeatureErrors?: number;
 };
@@ -136,10 +140,12 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     ...(context.safeguards ? { safeguards: context.safeguards } : {}),
     agent: {
       instructions: outcome.instructions,
-      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}) },
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}) },
       checks: outcome.checks,
       findings: outcome.findings,
       ...(outcome.summary ? { summary: outcome.summary } : {}),
+      ...(outcome.lookups ? { lookups: outcome.lookups } : {}),
+      ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,
       refusedNotListedMay: outcome.refusedNotListedMay,
@@ -236,6 +242,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (began) lines.push(`**AI observations — not independently verified.** An AI agent used the page in a browser and reports what it saw. Nothing below was checked by a second, independent method, so nothing below is a pass or a fail.`, "");
   else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
+  if (agent.reachCutShort) lines.push(`The agent had answered every item when it first called finish. It was then asked to look over the rest of the site within reach, and a limit of the run ended that look before it was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
   const saidNo = agent.siteRefused ?? 0;
   if (agent.evidenceMayBeAffected) {
     const count = may.length + agent.refusedNotListedMay;
@@ -249,8 +256,9 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("## What was asked", "");
   for (const text of agent.instructions.trim().split("\n")) lines.push(`> ${text.replace(/</g, "&lt;")}`);
   lines.push("");
-  const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? "submit no form" : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
+  const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? (agent.brief.noLookups ? "submit no form, a search, a sort and a filter included" : "submit no form") : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
   if (limits.length > 0) lines.push(`Limits read from the instructions: ${limits.join("; ")}.`, "");
+  if (agent.brief.noFormSubmission && (agent.lookups ?? 0) > 0) lines.push(`Forms that only look something up (a search, a sort, a filter) were let through under that limit: ${agent.lookups === 1 ? "1 was" : `${agent.lookups} were`} sent.`, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");

@@ -35,7 +35,15 @@ export type BriefDraft = z.infer<typeof BriefDraft>;
  * `checksLeftOut`: how many more things to check the instructions named than a test takes (`MOST_CHECKS`). Those are
  * not tested, and the report says so: absent or 0 where none were left out.
  */
-export type Brief = Omit<BriefDraft, "checks"> & { checks: { id: string; text: string; kind: "verify" | "report" }[]; checksLeftOut?: number };
+export type Brief = Omit<BriefDraft, "checks"> & {
+  checks: { id: string; text: string; kind: "verify" | "report" }[];
+  checksLeftOut?: number;
+  /**
+   * The instructions rule out searching, sorting or filtering, as code reads them (`lookupsRuledOut`): no form is let
+   * through as one that only looks something up, and the test is held to submitting no form at all.
+   */
+  noLookups?: true;
+};
 
 const INSTRUCTIONS = `You prepare a website test. A person wrote instructions for testing one page or site; you read them into a checklist and a list of limits for the tester. You do not test anything and you see no website.
 
@@ -129,6 +137,27 @@ const ASKS_SUBMIT = [
   String.raw`(?:submit|send(?: off)?) (?:it|them|(?:(?:the|a|an|this|that|these|those|its|their|your|each|every|all|both) )?(?:[a-z-]+ ){0,2}forms?)\b`,
   String.raw`(?:click|press|hit|tap)(?: on)? (?:the |a )?(?:submit|send)(?: button)?(?=$| )`,
 ].map((pattern) => new RegExp(`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now )?${pattern}`));
+
+/** Looking something up on the site, named: a search, a sort, a filter. */
+const LOOKUP = String.raw`(?:search(?:es|ing)?|sort(?:s|ing)?|filter(?:s|ing)?|look(?:ing)? (?:anything |something |things )?up|look-?ups?)`;
+/**
+ * What is ruled out, after "do not": looking something up, or using what does ("use the search", "submit the search
+ * form", "search the site", "sort or filter the list"). Not a form set apart from one ("any form other than the search").
+ */
+const RULED_OUT_LOOKUP = new RegExp(
+  String.raw`^(?:(?:use|using|submit|submitting|send|sending|try|trying|run|running|perform|performing|do|doing|apply|applying|change|changing|touch|touching|press|pressing|click|clicking|enter|entering|type|typing)(?: on| with| in| into)? )?(?:(?:the|any|a|an|its|their|your|this|that|these|those)(?: site's| website's| page's)? )?(?:(?!(?:other|except|than|but|besides|apart|from|beyond|outside|instead)\b)[a-z'-]+ ){0,2}?${LOOKUP}\b`,
+);
+/** Looking something up ruled out without "do not": "no searching", "the search must not be used". */
+const SAYS_NO_LOOKUP = [
+  String.raw`no (?:searching|sorting|filtering|look-?ups)\b`,
+  String.raw`no (?:search(?:es)?|sorts?|filters?)${END}`,
+  String.raw`(?:the |any )?(?:site's |website's |page's )?${LOOKUP}(?: (?:box|bar|form|field|page|options?|controls?|lists?))? (?:(?:is|are) (?:not allowed|forbidden|off[- ]limits|out of scope|ruled out)|(?:must|should|may|can|is to|are to)(?: not|n't| never) (?:be )?(?:used|submitted|touched|changed|sent))`,
+].map((pattern) => new RegExp(`^${pattern}`));
+/** The instructions ask for something to be looked up: "search for socks", "use the filters". */
+const ASKS_LOOKUP = [
+  String.raw`(?:search|sort|filter|look up)\b(?! (?:results?|box|bar|page|field|form)\b)`,
+  String.raw`(?:use|try|run|perform|apply|submit) (?:the |a |an |any |each |every |all )?(?:[a-z'-]+ ){0,2}?${LOOKUP}\b`,
+].map((pattern) => new RegExp(`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now |please )?${pattern}`));
 
 const STARTS = new RegExp(LEAD);
 const RULES_OUT = new RegExp(`^${NOT}${FILL} (?!${TURNS})`);
@@ -230,6 +259,44 @@ export function limitsInWords(instructions: string): { stay: boolean; noSubmit: 
   return { stay: said.stay && !asked.anotherPage, noSubmit: said.noSubmit && !asked.submit };
 }
 
+/**
+ * Whether the instructions rule out looking something up on the site, as code reads them: "do not use the search",
+ * "don't sort or filter the list", "do not submit the search form", "no searching". It stands beside the model's
+ * reading as `limitsInWords` does, and can only hold the test back: where it reads one, no form is let through as one
+ * that only looks something up. A clause rules it out as it rules out a limit there; "and" carries a "do not" on only
+ * once the clause has named looking something up. Where the instructions also ask for a search, a sort or a filter,
+ * code reads nothing and the model's reading decides.
+ */
+export function lookupsRuledOut(instructions: string): boolean {
+  let ruled = false;
+  let asked = false;
+  for (const clause of clausesOf(instructions)) {
+    const parts = clause.words.split(/ (and|or|nor) /);
+    let ruledOut = false;
+    let named = false;
+    for (let index = 0; index < parts.length; index += 2) {
+      const joined = index === 0 ? undefined : parts[index - 1];
+      const part = parts[index]!.replace(STARTS, "");
+      let rest: string | undefined;
+      const own = RULES_OUT.exec(part);
+      if (own) rest = part.slice(own[0].length);
+      else if (index === 0 && clause.opens && WITHOUT.test(part)) rest = part.replace(WITHOUT, "");
+      else if (index > 0 && ruledOut && (joined !== "and" || named)) rest = part.replace(/^to /, "");
+      if (index === 0 && rest !== undefined) ruledOut = true;
+      if (rest !== undefined) {
+        if (RULED_OUT_LOOKUP.test(rest)) ruled = named = true;
+        continue;
+      }
+      if (SAYS_NO_LOOKUP.some((pattern) => pattern.test(part))) {
+        ruled = named = true;
+        continue;
+      }
+      if (!ruledOut && !NEGATED.test(part) && ASKS_LOOKUP.some((pattern) => pattern.test(part))) asked = true;
+    }
+  }
+  return ruled && !asked;
+}
+
 /** The most checks a brief holds. More than this in one instruction is not read as a checklist. */
 export const MOST_CHECKS = 30;
 
@@ -245,12 +312,15 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
   const named = draft.checks.filter((check) => check.text.trim() !== "");
   const checks = named.slice(0, MOST_CHECKS);
   if (checks.length === 0) throw new Error("The instructions name nothing to check.");
-  // The two limits code holds are also read by code, and either reading arms them.
+  // The two limits code holds are also read by code, and either reading arms them. Where the instructions rule out
+  // looking something up, code holds the test to submitting no form at all: a search, a sort and a filter included.
   const said = limitsInWords(instructions);
+  const noLookups = lookupsRuledOut(instructions);
   return {
     ...draft,
     stayOnStartPage: draft.stayOnStartPage || said.stay,
-    noFormSubmission: draft.noFormSubmission || said.noSubmit,
+    noFormSubmission: draft.noFormSubmission || said.noSubmit || noLookups,
+    ...(noLookups ? { noLookups: true as const } : {}),
     checks: checks.map((check, index) => ({ id: `c${index + 1}`, text: check.text.trim().slice(0, 600), kind: check.kind })),
     ...(named.length > checks.length ? { checksLeftOut: named.length - checks.length } : {}),
   };

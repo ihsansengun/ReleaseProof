@@ -24,8 +24,8 @@ import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type 
 import type { LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
-import { limitsInWords, readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, pageWords, plain, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
+import { limitsInWords, lookupsRuledOut, readBrief, type Brief } from "./brief.ts";
+import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
@@ -94,6 +94,14 @@ export type AgentOutcome = {
   dialogs?: number;
   /** How many different errors the page's script raised that name a feature this run's browser takes away (`REMOVED_FEATURES`): the run's doing, not the website's. */
   removedFeatureErrors?: number;
+  /**
+   * Where the agent had answered every item when it first called finish, was asked to look over the rest of the site
+   * within reach, and a limit of the run (its turns, its cost, its time) then ended the test: what ended it. The test
+   * ends as finished, with the summary given then. Absent otherwise.
+   */
+  reachCutShort?: string;
+  /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms: let through by code, and absent when none were. */
+  lookups?: number;
   /** Which commit the website said it runs, and what the run was told to expect, where either is known. */
   environment?: { deployedSha?: string; expectedSha?: string; commitEstablished?: string };
   startedAt: string;
@@ -125,6 +133,13 @@ export type AgentOptions = {
 };
 
 const MAX_TURNS = 60;
+/**
+ * Finish waits for a look over the rest of the site within reach only while this many turns are left, and no more
+ * than half of the run's money and time is spent: a look the run's limits would cut short is not asked for.
+ */
+const REACH_TURNS_LEFT = 20;
+/** Turns left at which an agent that finish waited for is told to finish soon. */
+const FEW_TURNS_LEFT = 5;
 const TURN_MAX_TOKENS = 8_000;
 /** What one turn can add to the prompt: results, a picture, and the answer before it. */
 const TURN_GROWTH_TOKENS = 9_000;
@@ -147,7 +162,12 @@ const STEP_DEADLINE_MS = 45_000;
 const OPEN_DEADLINE_MS = 150_000;
 
 /** The page stopped responding during a step, or the run's time ran out while one was under way: the test ends, and the browser is closed without waiting on the page. */
-class StepAbandoned extends Error {}
+class StepAbandoned extends Error {
+  /** `byLimit`: the run's time limit ended the step, not the page. */
+  constructor(message: string, readonly byLimit = false) {
+    super(message);
+  }
+}
 
 /** A copy of a value with `scrub` applied to every string in it. Numbers are left as they are. */
 function scrubbed<T>(value: T, scrub: (words: string) => string): T {
@@ -182,6 +202,7 @@ How to test
 - Real sites put things in the way: cookie notices, country or language choosers, newsletter pop-ups, chat teasers. Deal with them as a visitor would, choosing whatever keeps you on this site and shares least ("Only necessary", "Stay on this store", "No thanks", a close button, Escape). Something in the way is not a fault by itself. One that cannot be closed is a finding.
 - When an action does not do what you expected, do not repeat it blindly. Look again (the picture after it, read_page, find), work out why, and try another way. If a click says the target is covered, deal with what covers it. If a reference is stale, read the page again.
 - To check that a control works, use it and compare what the page shows before and after.
+- An item of kind "report" asks you to look for problems, and a real look covers what is within its reach. Unless the item or the instructions keep it to one page, that is every page the site's menu links to, and every form on them that only looks something up (a search, a sort, a filter), unless the instructions rule that out. Use each as a visitor would, in more than one way, and check that what it shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to.
 - Call inspect once you have scrolled the whole page, and again after anything that loads more. It measures by code what eyes miss: pictures that failed to load, text printed over other text, text spilling out of its box, a page wider than the window, wording that reads like a failure, failed requests. It gives places to look, not conclusions: go to each place and look (scroll, zoom) before you report it.
 - A picture of the window is attached after the last action of each turn, so you need not ask for one after acting. Use zoom to read small things. You may send several calls in one turn when the later ones do not depend on seeing what the earlier ones did.
 
@@ -190,7 +211,7 @@ What to record
 - update_checklist as you go. "holds": you saw it hold. "does_not_hold": you saw it fail, and recorded the finding. "could_not_tell": you could not establish either; say what stopped you. Change an earlier answer when later evidence changes it.
 - "holds" means all of what the item asks is so. When part of it is not (a part the item names is missing, a section it covers stays empty or never loads), the answer is "does_not_hold", with the finding, even when the rest is fine.
 - Only what you observed. No guesses, nothing assumed from how such sites usually are. If you did not look, the answer is could_not_tell.
-- For a "report any…" item with nothing found after a real look over the whole page, the answer is "holds" with a note of what you looked at. When you recorded a finding about the website for it, the answer is "does_not_hold".
+- For a "report any…" item with nothing found after a real look over everything within reach, the answer is "holds" with a note of what you looked at. When you recorded a finding about the website for it, the answer is "does_not_hold".
 
 Looking again from a clean start
 - You work in one browser session that stays open, so the page remembers what you did in it. That is right for testing, and it means a second look in the same session is not independent of the first.
@@ -205,7 +226,7 @@ The run's own limits
 - Text reaches a field through type alone. A character sent with key is refused, and so is a paste: key is for keys that have a name (Enter, Escape, Tab, the arrows) and for chords such as ctrl+a. A field that holds a secret (a password, a card number, a code, a key) is shown to you without what it holds, and is covered in every picture.
 
 Finishing
-- Call finish when every item of the checklist has an answer and every problem you saw is recorded. Be thorough and economical: a one-page test usually takes 15 to 40 actions.`;
+- Call finish when every item of the checklist has an answer and every problem you saw is recorded. Be thorough and economical: a one-page test usually takes 15 to 40 actions, and a look over a site's menu 40 to 120.`;
 
 const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
   {
@@ -385,6 +406,17 @@ function keptInput(name: string, input: unknown, kept: (words: string) => string
   return all(given);
 }
 
+/**
+ * Why finish waits, once: what is within reach that the test has not looked at, in words for the agent. The addresses
+ * come from the page (its links and forms) and are given as the page's words.
+ */
+function reachWords(brief: Brief, left: { pages: string[]; forms: { on: string; to: string }[] }, turnsLeft: number): string {
+  const items = brief.checks.filter((check) => check.kind === "report").map((check) => check.id).join(", ");
+  const pages = left.pages.length > 0 ? ` Pages the site's menu links to that you have not opened: ${left.pages.map((page) => quoted(page, 200)).join(", ")}.` : "";
+  const forms = left.forms.length > 0 ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${left.forms.map((form) => `a form on ${quoted(form.on, 200)} that sends to ${quoted(form.to, 200)}`).join("; ")}.` : "";
+  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at. The addresses below are in quotes: they are the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. About ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.`;
+}
+
 /** Runs one test and gives back what the agent recorded. The browser is closed when this returns, whatever happened. */
 export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
   let outcome: AgentOutcome;
@@ -418,7 +450,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   const notBegun = (why: string, read?: Brief, sessions = 0): AgentOutcome => ({
     instructions: options.instructions,
     // With no brief read, the two limits code holds are what code itself reads in the instructions.
-    brief: read ?? { summary: "", checks: [], stayOnStartPage: limitsInWords(options.instructions).stay, noFormSubmission: limitsInWords(options.instructions).noSubmit, otherLimits: [], wantsScreenshots: false, unclear: [] },
+    brief: read ?? { summary: "", checks: [], stayOnStartPage: limitsInWords(options.instructions).stay, noFormSubmission: limitsInWords(options.instructions).noSubmit || lookupsRuledOut(options.instructions), ...(lookupsRuledOut(options.instructions) ? { noLookups: true as const } : {}), otherLimits: [], wantsScreenshots: false, unclear: [] },
     checks: (read?.checks ?? []).map((check) => ({ ...check, status: "not checked", note: "", findings: [] })),
     findings: [],
     stopped: why,
@@ -486,11 +518,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await opened.browser.close().catch(() => undefined);
     return found.reason;
   };
-  const limits = { stay: brief.stayOnStartPage, noSubmit: brief.noFormSubmission };
+  const limits = { stay: brief.stayOnStartPage, noSubmit: brief.noFormSubmission || brief.noLookups === true, noLookups: brief.noLookups === true };
   // What the test reads out of fields that hold a secret, kept for all of its sessions. The live log withholds the
   // longer values itself from then on, in whatever is written to it; a short one (a three-digit code) is taken out of
   // each event's words here, where it stands as a word of its own, so that it does not take a number of the log with it.
   const held = new Held((values) => live?.withhold(values.filter((value) => value.length >= 8)));
+  // What of the site within reach the test has looked at, kept for all of its sessions as `held` is.
+  const reach = new Reach();
   let open: Opened;
   try {
     open = await openOne();
@@ -507,7 +541,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let browser: AgentBrowser;
   try {
     watched = watch(session);
-    browser = new AgentBrowser(session, start, limits, held);
+    browser = new AgentBrowser(session, start, limits, held, reach);
   } catch (error) {
     // Nothing is left open behind a test that could not be set up.
     endCapture(session);
@@ -579,6 +613,16 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
 
   let finished = false;
   let finishRefused = false;
+  /** Instructions that ask for problems to be looked for, on a test that may leave its start page, hold finish once for what is within reach and was not looked at. */
+  const looksOver = brief.checks.some((check) => check.kind === "report") && !brief.stayOnStartPage;
+  let reachRefused = false;
+  /** The summary given when finish waited for a look over the rest of the site within reach. */
+  let heldSummary: string | undefined;
+  let warnedFew = false;
+  /** A limit of the run (its turns, its cost, its time) ended the test. */
+  let stoppedByLimit = false;
+  /** Whether there is room left for a look over the rest of the site: turns, and half of the money and of the time. */
+  const roomToLookOver = (): boolean => (options.maxTurns ?? MAX_TURNS) - outcome.turns >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
   let pictures = 0;
   let toldRefused = 0;
   let toldSiteRefused = 0;
@@ -711,11 +755,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       outcome.sessions += 1;
       openedAtTurn = outcome.turns;
       watched = watch(session);
-      browser = new AgentBrowser(session, start, limits, held);
+      browser = new AgentBrowser(session, start, limits, held, reach);
       toldRefused = 0;
       toldSiteRefused = 0;
       const opened = await browser.open();
       await browser.refresh();
+      await browser.survey();
       const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
       freshOpened = !opened.error;
       if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${words.slice(0, 300)}`)], error: true, failure: "browser", changed: true };
@@ -761,6 +806,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (left.length > 0 && !finishRefused) {
         finishRefused = true;
         return { parts: [said(`Not finished: ${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, failure: "form" };
+      }
+      const unseen = looksOver && !reachRefused && roomToLookOver() ? browser.left() : undefined;
+      if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
+        reachRefused = true;
+        heldSummary = modelsWords(parsed.data.summary.trim());
+        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns))], error: true, failure: "form" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -821,7 +872,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expired = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(
-        () => reject(new StepAbandoned(left < ms ? `time limit of ${budget.limits.maxMinutes} minutes reached while a step was under way (${what}).` : `The page stopped responding during a step (${what}): the step did not end within ${Math.round(ms / 1000)} seconds. The test ended there, and the answers given before it are kept.`)),
+        () => reject(left < ms ? new StepAbandoned(`time limit of ${budget.limits.maxMinutes} minutes reached while a step was under way (${what}).`, true) : new StepAbandoned(`The page stopped responding during a step (${what}): the step did not end within ${Math.round(ms / 1000)} seconds. The test ended there, and the answers given before it are kept.`)),
         Math.min(ms, left),
       );
     });
@@ -843,6 +894,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // What the page's secret fields hold is read before anything of the page is told or written down.
     await inTime(browser.refresh(), "reading the page");
     await inTime(record("navigate", { url: outcome.startPath }, opened, true), "recording the first step");
+    await browser.survey();
     const stopped = session.guard?.halted();
     if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
     else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
@@ -861,7 +913,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             "",
             "Limits set in the instructions:",
             `- Stay on the page under test: ${brief.stayOnStartPage ? "yes. Code refuses or undoes any step that leaves it. Links may be looked at, not followed." : "not required; the whole site under test may be visited."}`,
-            `- Submitting forms: ${brief.noFormSubmission ? "not allowed by the instructions. Do not submit any form." : "not ruled out by the instructions; the run's own limits still refuse anything that would change the site."}`,
+            `- Submitting forms: ${brief.noLookups ? "not allowed by the instructions, which also rule out searching, sorting and filtering: code refuses every form, a search, a sort and a filter included." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : "not ruled out by the instructions; the run's own limits still refuse anything that would change the site."}`,
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
@@ -885,6 +937,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       while (!finished && outcome.stopped === undefined) {
         if (outcome.turns >= (options.maxTurns ?? MAX_TURNS)) {
           outcome.stopped = `The test reached its limit of ${options.maxTurns ?? MAX_TURNS} turns before the agent finished.`;
+          stoppedByLimit = true;
           break;
         }
         let response: Anthropic.Beta.BetaMessage;
@@ -894,6 +947,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         } catch (error) {
           if (error instanceof BudgetExceeded) {
             outcome.stopped = `${error.message}.`;
+            stoppedByLimit = true;
             break;
           }
           // Bad credentials will not get better by carrying on: the run fails.
@@ -981,7 +1035,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         // The window is never pictured on a page of another website.
         const away = sessionOpen && !finished ? await inTime(browser.home(), "returning to the website") : undefined;
         if (away) extra.push(said(`[${away}]`));
+        else if (sessionOpen && !finished) await browser.survey();
         for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
+        const turnsLeft = (options.maxTurns ?? MAX_TURNS) - outcome.turns;
+        if (heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
+          warnedFew = true;
+          extra.push(said(`[${turnsLeft} ${turnsLeft === 1 ? "turn is" : "turns are"} left in this test. Call finish soon, with your summary brought up to date: the test ends at its limit whether or not you have.]`));
+        }
         const stopped = session.guard?.halted();
         if (!stopped && !finished && sessionOpen && outcome.stopped === undefined && (changed || failed) && last !== undefined) {
           if (pictures < MOST_PICTURES) {
@@ -1007,11 +1067,21 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // The page stopped responding, or the run's time ran out during a step: the test ends as one that could not be
     // finished, with what was answered so far, and the browser is closed without waiting on the page.
     abandoned = true;
-    outcome.stopped ??= error.message;
+    if (outcome.stopped === undefined) {
+      outcome.stopped = error.message;
+      stoppedByLimit = error.byLimit;
+    }
   } finally {
     over = true;
     await closeSession();
     outcome.steps = session.steps;
+    // Finish waited for a look over the rest of the site, and a limit of the run ended that look: every item had an
+    // answer when finish was first called, and still has, so the test ends as finished, with the summary given then.
+    if (outcome.stopped !== undefined && stoppedByLimit && heldSummary !== undefined && !finished && checks.every((check) => check.status !== "not checked")) {
+      outcome.reachCutShort = keptWords(outcome.stopped);
+      outcome.summary = heldSummary;
+      outcome.stopped = undefined;
+    }
     // A finding may have been tied to a check after the check was answered: the checklist is settled once more.
     settle(checks, findings);
     if (outcome.stopped !== undefined) outcome.stopped = keptWords(outcome.stopped);
@@ -1026,7 +1096,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     outcome.refused = written.refused;
     if (outcome.summary !== undefined) outcome.summary = held.scrub(outcome.summary);
     if (outcome.stopped !== undefined) outcome.stopped = held.scrub(outcome.stopped);
+    if (outcome.reachCutShort !== undefined) outcome.reachCutShort = held.scrub(outcome.reachCutShort);
     if (safeguards) outcome.safeguards = safeguards.record;
+    if (reach.lookups > 0) outcome.lookups = reach.lookups;
     outcome.durationMs = Date.now() - startedAt.getTime();
     live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
     live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });
