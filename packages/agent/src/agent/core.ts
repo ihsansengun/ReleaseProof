@@ -24,7 +24,7 @@ import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type 
 import type { LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
-import { limitsInWords, lookupsRuledOut, readBrief, type Brief } from "./brief.ts";
+import { limitsInWords, lookupsHeldBack, readBrief, type Brief } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 
@@ -95,9 +95,10 @@ export type AgentOutcome = {
   /** How many different errors the page's script raised that name a feature this run's browser takes away (`REMOVED_FEATURES`): the run's doing, not the website's. */
   removedFeatureErrors?: number;
   /**
-   * Where the agent had answered every item when it first called finish, was asked to look over the rest of the site
-   * within reach, and a limit of the run (its turns, its cost, its time) then ended the test: what ended it. The test
-   * ends as finished, with the summary given then. Absent otherwise.
+   * Where finish was held, every item having an answer, so that the agent would look over the rest of the site
+   * within reach, and the run itself then ended the test (a limit of its turns, cost or time, or the agent's stopping
+   * without a call, or a reply cut off): what ended it. The test ends as finished, with the summary given then.
+   * Absent otherwise.
    */
   reachCutShort?: string;
   /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms: let through by code, and absent when none were. */
@@ -450,7 +451,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   const notBegun = (why: string, read?: Brief, sessions = 0): AgentOutcome => ({
     instructions: options.instructions,
     // With no brief read, the two limits code holds are what code itself reads in the instructions.
-    brief: read ?? { summary: "", checks: [], stayOnStartPage: limitsInWords(options.instructions).stay, noFormSubmission: limitsInWords(options.instructions).noSubmit || lookupsRuledOut(options.instructions), ...(lookupsRuledOut(options.instructions) ? { noLookups: true as const } : {}), otherLimits: [], wantsScreenshots: false, unclear: [] },
+    brief: read ?? { summary: "", checks: [], stayOnStartPage: limitsInWords(options.instructions).stay, noFormSubmission: limitsInWords(options.instructions).noSubmit, ...(lookupsHeldBack(options.instructions) ? { noLookups: true as const } : {}), otherLimits: [], wantsScreenshots: false, unclear: [] },
     checks: (read?.checks ?? []).map((check) => ({ ...check, status: "not checked", note: "", findings: [] })),
     findings: [],
     stopped: why,
@@ -518,7 +519,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await opened.browser.close().catch(() => undefined);
     return found.reason;
   };
-  const limits = { stay: brief.stayOnStartPage, noSubmit: brief.noFormSubmission || brief.noLookups === true, noLookups: brief.noLookups === true };
+  const limits = { stay: brief.stayOnStartPage, noSubmit: brief.noFormSubmission, noLookups: brief.noLookups === true };
   // What the test reads out of fields that hold a secret, kept for all of its sessions. The live log withholds the
   // longer values itself from then on, in whatever is written to it; a short one (a three-digit code) is taken out of
   // each event's words here, where it stands as a word of its own, so that it does not take a number of the log with it.
@@ -619,8 +620,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
   let warnedFew = false;
-  /** A limit of the run (its turns, its cost, its time) ended the test. */
-  let stoppedByLimit = false;
+  /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), or the agent's stopping without a call, or a reply cut off. */
+  let stoppedByRun = false;
   /** Whether there is room left for a look over the rest of the site: turns, and half of the money and of the time. */
   const roomToLookOver = (): boolean => (options.maxTurns ?? MAX_TURNS) - outcome.turns >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
   let pictures = 0;
@@ -807,7 +808,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         finishRefused = true;
         return { parts: [said(`Not finished: ${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, failure: "form" };
       }
-      const unseen = looksOver && !reachRefused && roomToLookOver() ? browser.left() : undefined;
+      // Only once every item has an answer: a finish let through with items left is the end, as it always was.
+      const unseen = looksOver && !reachRefused && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
         reachRefused = true;
         heldSummary = modelsWords(parsed.data.summary.trim());
@@ -913,7 +915,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             "",
             "Limits set in the instructions:",
             `- Stay on the page under test: ${brief.stayOnStartPage ? "yes. Code refuses or undoes any step that leaves it. Links may be looked at, not followed." : "not required; the whole site under test may be visited."}`,
-            `- Submitting forms: ${brief.noLookups ? "not allowed by the instructions, which also rule out searching, sorting and filtering: code refuses every form, a search, a sort and a filter included." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : "not ruled out by the instructions; the run's own limits still refuse anything that would change the site."}`,
+            `- Submitting forms: ${brief.noFormSubmission && brief.noLookups ? "not allowed by the instructions, and as code reads them they rule out searching, sorting and filtering too: code lets no form through, a search, a sort and a filter included." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : `not ruled out by the instructions; the run's own limits still refuse anything that would change the site.${brief.noLookups ? " As code reads the instructions, they rule out searching, sorting or filtering: keep to what they say." : ""}`}`,
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
@@ -937,7 +939,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       while (!finished && outcome.stopped === undefined) {
         if (outcome.turns >= (options.maxTurns ?? MAX_TURNS)) {
           outcome.stopped = `The test reached its limit of ${options.maxTurns ?? MAX_TURNS} turns before the agent finished.`;
-          stoppedByLimit = true;
+          stoppedByRun = true;
           break;
         }
         let response: Anthropic.Beta.BetaMessage;
@@ -947,7 +949,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         } catch (error) {
           if (error instanceof BudgetExceeded) {
             outcome.stopped = `${error.message}.`;
-            stoppedByLimit = true;
+            stoppedByRun = true;
             break;
           }
           // Bad credentials will not get better by carrying on: the run fails.
@@ -963,6 +965,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         }
         if (response.stop_reason === "max_tokens") {
           outcome.stopped = "A model response was cut off at the output limit.";
+          stoppedByRun = true;
           break;
         }
         messages.push({ role: "assistant", content: response.content });
@@ -973,6 +976,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           quiet += 1;
           if (quiet > 1) {
             outcome.stopped = "The agent stopped without finishing the test.";
+            stoppedByRun = true;
             break;
           }
           tell([said("[The test goes on until you call finish. Carry on with the checklist, or call finish if every item has an answer.]")]);
@@ -1069,15 +1073,16 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     abandoned = true;
     if (outcome.stopped === undefined) {
       outcome.stopped = error.message;
-      stoppedByLimit = error.byLimit;
+      stoppedByRun = error.byLimit;
     }
   } finally {
     over = true;
     await closeSession();
     outcome.steps = session.steps;
-    // Finish waited for a look over the rest of the site, and a limit of the run ended that look: every item had an
-    // answer when finish was first called, and still has, so the test ends as finished, with the summary given then.
-    if (outcome.stopped !== undefined && stoppedByLimit && heldSummary !== undefined && !finished && checks.every((check) => check.status !== "not checked")) {
+    // Finish waited for a look over the rest of the site, every item having an answer, and the run itself then ended
+    // the test (a limit, or the agent's stopping): it ends as finished, with the summary given then. Never where the
+    // page ended it, or a safeguard did.
+    if (outcome.stopped !== undefined && stoppedByRun && heldSummary !== undefined && !finished && checks.every((check) => check.status !== "not checked")) {
       outcome.reachCutShort = keptWords(outcome.stopped);
       outcome.summary = heldSummary;
       outcome.stopped = undefined;

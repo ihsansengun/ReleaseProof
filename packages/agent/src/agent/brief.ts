@@ -39,8 +39,9 @@ export type Brief = Omit<BriefDraft, "checks"> & {
   checks: { id: string; text: string; kind: "verify" | "report" }[];
   checksLeftOut?: number;
   /**
-   * The instructions rule out searching, sorting or filtering, as code reads them (`lookupsRuledOut`): no form is let
-   * through as one that only looks something up, and the test is held to submitting no form at all.
+   * As code reads the instructions, they rule out searching, sorting or filtering (`lookupsHeldBack`): under the rule
+   * to submit no form, no form is let through as one that only looks something up, and finish waits for no such form
+   * to be used.
    */
   noLookups?: true;
 };
@@ -139,25 +140,15 @@ const ASKS_SUBMIT = [
 ].map((pattern) => new RegExp(`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now )?${pattern}`));
 
 /** Looking something up on the site, named: a search, a sort, a filter. */
-const LOOKUP = String.raw`(?:search(?:es|ing)?|sort(?:s|ing)?|filter(?:s|ing)?|look(?:ing)? (?:anything |something |things )?up|look-?ups?)`;
-/**
- * What is ruled out, after "do not": looking something up, or using what does ("use the search", "submit the search
- * form", "search the site", "sort or filter the list"). Not a form set apart from one ("any form other than the search").
- */
-const RULED_OUT_LOOKUP = new RegExp(
-  String.raw`^(?:(?:use|using|submit|submitting|send|sending|try|trying|run|running|perform|performing|do|doing|apply|applying|change|changing|touch|touching|press|pressing|click|clicking|enter|entering|type|typing)(?: on| with| in| into)? )?(?:(?:the|any|a|an|its|their|your|this|that|these|those)(?: site's| website's| page's)? )?(?:(?!(?:other|except|than|but|besides|apart|from|beyond|outside|instead)\b)[a-z'-]+ ){0,2}?${LOOKUP}\b`,
+const LOOKUP = /\b(?:search(?:es|ing|ed)?|sort(?:s|ing|ed)?|filter(?:s|ing|ed)?|look(?:s|ing)? (?:anything |something |things )?up|look-?ups?)\b/g;
+/** Words that set what follows apart from what is ruled out: "any form other than the search". */
+const SETS_APART = /\b(?:other than|except|apart from|aside from|besides|but|save for|instead of)\b/;
+/** A part of a clause that asks for something to be done: "search for socks", "check that sorting works", "use the filters". */
+const ASKS_FOR = new RegExp(
+  String.raw`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now |do |then )?(?:(?:search(?:es)?|sort|filter) (?:for|by|the|a|an|this|that|these|those|each|every|all|some|any|it|them|through|on|in|within|with|using|again|across|our|your|its|their|results|items?|lists?|pages?)\b|(?:use|try|test|check|verify|confirm|ensure|make sure|see|look at|look for|find|open|click|type|enter|browse|visit|explore|exercise|report|record|note|run)\b)`,
 );
-/** Looking something up ruled out without "do not": "no searching", "the search must not be used". */
-const SAYS_NO_LOOKUP = [
-  String.raw`no (?:searching|sorting|filtering|look-?ups)\b`,
-  String.raw`no (?:search(?:es)?|sorts?|filters?)${END}`,
-  String.raw`(?:the |any )?(?:site's |website's |page's )?${LOOKUP}(?: (?:box|bar|form|field|page|options?|controls?|lists?))? (?:(?:is|are) (?:not allowed|forbidden|off[- ]limits|out of scope|ruled out)|(?:must|should|may|can|is to|are to)(?: not|n't| never) (?:be )?(?:used|submitted|touched|changed|sent))`,
-].map((pattern) => new RegExp(`^${pattern}`));
-/** The instructions ask for something to be looked up: "search for socks", "use the filters". */
-const ASKS_LOOKUP = [
-  String.raw`(?:search|sort|filter|look up)\b(?! (?:results?|box|bar|page|field|form)\b)`,
-  String.raw`(?:use|try|run|perform|apply|submit) (?:the |a |an |any |each |every |all )?(?:[a-z'-]+ ){0,2}?${LOOKUP}\b`,
-].map((pattern) => new RegExp(`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now |please )?${pattern}`));
+/** A clause that rules something out without "do not": "no searching", "the search must not be used". */
+const RULES_OUT_INSIDE = /^no\b|\b(?:must|should|may|can|shall|is to|are to)(?: not|n't| never)\b|\b(?:cannot|can't|is not allowed|are not allowed|not permitted|forbidden|off[- ]limits|out of scope|ruled out)\b/;
 
 const STARTS = new RegExp(LEAD);
 const RULES_OUT = new RegExp(`^${NOT}${FILL} (?!${TURNS})`);
@@ -260,41 +251,55 @@ export function limitsInWords(instructions: string): { stay: boolean; noSubmit: 
 }
 
 /**
- * Whether the instructions rule out looking something up on the site, as code reads them: "do not use the search",
- * "don't sort or filter the list", "do not submit the search form", "no searching". It stands beside the model's
- * reading as `limitsInWords` does, and can only hold the test back: where it reads one, no form is let through as one
- * that only looks something up. A clause rules it out as it rules out a limit there; "and" carries a "do not" on only
- * once the clause has named looking something up. Where the instructions also ask for a search, a sort or a filter,
- * code reads nothing and the model's reading decides.
+ * Whether the instructions, as code reads them, rule out looking something up on the site (a search, a sort, a
+ * filter): "do not use the search", "do not submit any forms, including the search form", "do not submit any forms:
+ * search, login, newsletter", "no searching". Under the rule to submit no form, code then lets no form through as one
+ * that only looks something up; and finish waits for no such form to be used.
+ *
+ * It holds back where in doubt. Looking something up counts as ruled out where it is named in what a clause rules out,
+ * and wherever it is named after anything has been ruled out, unless it is plainly set apart from that ("any form
+ * other than the search") or plainly asked for ("check that sorting works", "use the search to find socks"). What it
+ * holds back is what a test held to submitting no form always held back, and it arms no limit of its own: so it may
+ * read more into the instructions than their writer meant ("never search for real names" counts).
  */
-export function lookupsRuledOut(instructions: string): boolean {
-  let ruled = false;
-  let asked = false;
+export function lookupsHeldBack(instructions: string): boolean {
+  let ruledSoFar = false;
   for (const clause of clausesOf(instructions)) {
     const parts = clause.words.split(/ (and|or|nor) /);
-    let ruledOut = false;
-    let named = false;
+    // `apart`: from "except", "other than" and the like to the clause's end, what is named is set apart from what is
+    // ruled out, unless a part of its own rules something out again.
+    let apart = false;
+    let firstRules = false;
+    let firstAsks = false;
     for (let index = 0; index < parts.length; index += 2) {
       const joined = index === 0 ? undefined : parts[index - 1];
       const part = parts[index]!.replace(STARTS, "");
-      let rest: string | undefined;
-      const own = RULES_OUT.exec(part);
-      if (own) rest = part.slice(own[0].length);
-      else if (index === 0 && clause.opens && WITHOUT.test(part)) rest = part.replace(WITHOUT, "");
-      else if (index > 0 && ruledOut && (joined !== "and" || named)) rest = part.replace(/^to /, "");
-      if (index === 0 && rest !== undefined) ruledOut = true;
-      if (rest !== undefined) {
-        if (RULED_OUT_LOOKUP.test(rest)) ruled = named = true;
-        continue;
+      const says =
+        RULES_OUT.test(part) ||
+        (index === 0 && clause.opens && WITHOUT.test(part)) ||
+        RULES_OUT_INSIDE.test(part) ||
+        SAYS_STAY.some((pattern) => pattern.test(part)) ||
+        SAYS_NO_SUBMIT.some((pattern) => pattern.test(part));
+      // A part joined to one that asks for something asks for it too: "try the search and the sort options".
+      const asks: boolean = ASKS_FOR.test(part) || (index > 0 && firstAsks && !says);
+      // "Do not submit forms or search": joined by "or" or "nor", a part is ruled out with the one before it; joined by
+      // "and", unless it asks for something of its own ("do not submit forms and check that the search works").
+      const carried = index > 0 && firstRules && (joined !== "and" || !asks);
+      if (index === 0) {
+        firstRules = says;
+        firstAsks = asks && !says;
       }
-      if (SAYS_NO_LOOKUP.some((pattern) => pattern.test(part))) {
-        ruled = named = true;
-        continue;
+      for (const found of part.matchAll(LOOKUP)) {
+        if (SETS_APART.test(part.slice(0, found.index))) continue;
+        if (apart && !says) continue;
+        if (says || carried) return true;
+        if (ruledSoFar && !asks) return true;
       }
-      if (!ruledOut && !NEGATED.test(part) && ASKS_LOOKUP.some((pattern) => pattern.test(part))) asked = true;
+      if (SETS_APART.test(part)) apart = true;
+      if (says || carried) ruledSoFar = true;
     }
   }
-  return ruled && !asked;
+  return false;
 }
 
 /** The most checks a brief holds. More than this in one instruction is not read as a checklist. */
@@ -312,15 +317,14 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
   const named = draft.checks.filter((check) => check.text.trim() !== "");
   const checks = named.slice(0, MOST_CHECKS);
   if (checks.length === 0) throw new Error("The instructions name nothing to check.");
-  // The two limits code holds are also read by code, and either reading arms them. Where the instructions rule out
-  // looking something up, code holds the test to submitting no form at all: a search, a sort and a filter included.
+  // The two limits code holds are also read by code, and either reading arms them. Where the instructions name
+  // looking something up as ruled out, code lets no form through as one that only looks something up.
   const said = limitsInWords(instructions);
-  const noLookups = lookupsRuledOut(instructions);
   return {
     ...draft,
     stayOnStartPage: draft.stayOnStartPage || said.stay,
-    noFormSubmission: draft.noFormSubmission || said.noSubmit || noLookups,
-    ...(noLookups ? { noLookups: true as const } : {}),
+    noFormSubmission: draft.noFormSubmission || said.noSubmit,
+    ...(lookupsHeldBack(instructions) ? { noLookups: true as const } : {}),
     checks: checks.map((check, index) => ({ id: `c${index + 1}`, text: check.text.trim().slice(0, 600), kind: check.kind })),
     ...(named.length > checks.length ? { checksLeftOut: named.length - checks.length } : {}),
   };

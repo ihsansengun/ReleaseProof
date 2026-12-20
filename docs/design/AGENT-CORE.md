@@ -55,9 +55,14 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      with GET to an address of the site itself, it has a field a visitor fills in or chooses, and none of its
      fields asks, by its kind, its purpose or its name, for something a person would be. It goes through only
      while a step of the run is acting on one of its own controls, only to its own address, and only with
-     names in its query that are its own fields'. Each one sent is counted in the report. Where the
-     instructions also rule out searching, sorting or filtering ("do not use the search"), code reads that too
-     and no form is let through at all.
+     names in its query that are its own fields'. Each one sent is counted in the report. Where code reads
+     the instructions as ruling out searching, sorting or filtering ("do not use the search", "do not submit
+     any forms, including the search form", "do not submit any forms: search, login, newsletter"), it lets no
+     form through at all. Once anything is ruled out, a later mention of searching, sorting or filtering counts
+     too, unless it is plainly set apart ("any form other than the search") or plainly asked for ("check that
+     sorting works"). That reading holds back where in doubt ("never search for real names" counts), since
+     what it holds back is what this limit always held back; it arms no limit of its own, and the report says
+     it is code's reading.
 
    Both are held where they take effect, not only where they can be foreseen (see "Where the limits are held").
 
@@ -287,15 +292,16 @@ its start page, finish waits once for a look over the rest of the site within re
 script of the run's own, the pages the site's menu links to (from the first page that shows a menu) and the
 forms that only look something up, and which of them the window has opened or sent. A page the window shows
 counts as opened however it came there, so a single-page site that moves by its own script is counted too.
-An address that acts when it is opened, or that ends a visit (signing out), is not listed. Where the
-instructions rule out searching, sorting or filtering, no form is listed.
+An address that acts when it is opened, or that ends a visit (signing out), is not listed. Where code reads the
+instructions as ruling out searching, sorting or filtering, no form is listed.
 
-When the agent first calls finish with anything of that left, it is told what, in quotes as the page's words,
-and asked to look where an item covers it. This happens only while at least 20 turns are left and no more than
-half of the run's money and time is spent. The agent is told how many turns are left, and again when five are
-left. Where a limit of the run then ends the test, every item having had an answer when finish was first
-called, the test ends as finished, with the summary given then, and the report says that the look was cut
-short and by what.
+When the agent first calls finish with every item answered and anything of that left, it is told what, in
+quotes as the page's words, and asked to look where an item covers it. This happens only while at least 20
+turns are left and no more than half of the run's money and time is spent. The agent is told how many turns are
+left, and again when five are left. Where the run itself then ends the test (a limit of its turns, cost or
+time, or the agent stopping without a call), the test ends as finished, with the summary given then, and the
+report says that the look was cut short and by what. Where the page or a safeguard ends it, it ends as it
+always did.
 
 ## A page that stops responding
 

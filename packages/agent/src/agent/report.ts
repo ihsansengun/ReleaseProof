@@ -242,7 +242,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (began) lines.push(`**AI observations — not independently verified.** An AI agent used the page in a browser and reports what it saw. Nothing below was checked by a second, independent method, so nothing below is a pass or a fail.`, "");
   else lines.push(`**Couldn't start.** ${line(report.stopped ?? "The test did not begin.")} ${agent.sessions === 0 ? "No browser was opened and nothing" : "Nothing"} was looked at, so this report says nothing about the website.`, "");
   if (report.stopped && began) lines.push(`**Couldn't finish.** ${line(report.stopped)} What was seen before that is below; a check that was not reached says nothing about the website.`, "");
-  if (agent.reachCutShort) lines.push(`The agent had answered every item when it first called finish. It was then asked to look over the rest of the site within reach, and a limit of the run ended that look before it was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
+  if (agent.reachCutShort) lines.push(`The agent had answered every item when finish was held for that look. It was then asked to look over the rest of the site within reach, and the test ended before that look was done: ${line(agent.reachCutShort, 300)} Its closing words are the ones it gave then; what it recorded after them is below as well.`, "");
   const saidNo = agent.siteRefused ?? 0;
   if (agent.evidenceMayBeAffected) {
     const count = may.length + agent.refusedNotListedMay;
@@ -256,8 +256,9 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("## What was asked", "");
   for (const text of agent.instructions.trim().split("\n")) lines.push(`> ${text.replace(/</g, "&lt;")}`);
   lines.push("");
-  const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? (agent.brief.noLookups ? "submit no form, a search, a sort and a filter included" : "submit no form") : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
+  const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? "submit no form" : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
   if (limits.length > 0) lines.push(`Limits read from the instructions: ${limits.join("; ")}.`, "");
+  if (agent.brief.noFormSubmission && agent.brief.noLookups) lines.push("Forms that only look something up were held back too: as code read the instructions, they rule out searching, sorting or filtering.", "");
   if (agent.brief.noFormSubmission && (agent.lookups ?? 0) > 0) lines.push(`Forms that only look something up (a search, a sort, a filter) were let through under that limit: ${agent.lookups === 1 ? "1 was" : `${agent.lookups} were`} sent.`, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 

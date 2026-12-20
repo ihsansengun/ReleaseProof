@@ -287,7 +287,7 @@ const menus: Site = {
   id: "menus",
   name: "Menus",
   respond(at, ctx) {
-    const menu = `<header><nav><a href="./">Home</a> <a href="alpha">Alpha</a> <a href="beta?x=1">Beta</a> <a href="unsubscribe?u=1">Leave the list</a> <a href="${ctx.thirdParty}/away">Away</a> <a href="#top">Top</a></nav></header>`;
+    const menu = `<header><nav><a href="./">Home</a> <a href="alpha">Alpha</a> <a href="beta?x=1">Beta</a> <a href="unsubscribe?u=1">Leave the list</a> <a href="${ctx.thirdParty}/away">Away</a> <a href="#top">Top</a> <a href="users/sign_out">Sign out</a> <a href="wp-login.php?action=logout">Log out</a></nav></header>`;
     if (at === "/") return titled("Menus", `${menu}<main><h1 id="top">Menus</h1><form method="get" action="search"><label>Find <input name="q"></label> <button>Search</button></form></main>`);
     if (at === "/alpha" || at === "/beta" || at === "/search") return titled(at.slice(1), `${menu}<main><h1>${at.slice(1)}</h1></main>`);
     return null;
@@ -310,9 +310,10 @@ const filters: Site = {
         <form method="get" style="position:absolute;left:20px;top:120px;margin:0"><label>Order <select name="order" onchange="document.getElementById('other').submit()"><option>a</option><option>b</option></select></label></form>
         <form id="other" method="get" style="position:absolute;left:20px;top:180px;margin:0"><input type="hidden" name="mail" value="x"></form>
         <form method="get" action="leave" style="position:absolute;left:20px;top:240px;margin:0"><input type="hidden" name="t" value="1"><button>Leave now</button></form>
-        <form method="get" action="news" style="position:absolute;left:20px;top:300px;margin:0"><label>News by <input type="text" name="userEmail" value="a"></label> <button>Join news</button></form>`);
+        <form method="get" action="news" style="position:absolute;left:20px;top:300px;margin:0"><label>News by <input type="text" name="userEmail" value="a"></label> <button>Join news</button></form>
+        <form method="get" action="find" style="position:absolute;left:20px;top:360px;margin:0"><label>Look for <input type="search" name="q" value="mug"></label> <input type="image" name="go" alt="Go" width="40" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></form>`);
     }
-    if (at === "/search" || at === "/leave" || at === "/news") return titled("Next", "<h1>Next</h1>");
+    if (at === "/search" || at === "/leave" || at === "/news" || at === "/find") return titled("Next", "<h1>Next</h1>");
     return null;
   },
   truth,
@@ -467,7 +468,7 @@ describe("the agent's limits, held where they take effect", () => {
     assert.match(told, /\/alpha"/);
     assert.match(told, /\/beta\?x=1"/);
     assert.match(told, /a form on "[^"]*\/" that sends to "[^"]*\/search"/);
-    assert.doesNotMatch(told, /unsubscribe|away|#top/);
+    assert.doesNotMatch(told, /unsubscribe|away|#top|sign_out|logout/);
     assert.equal(outcome.summary, "Done again.");
     assert.equal(outcome.stopped, undefined);
   });
@@ -491,22 +492,47 @@ describe("the agent's limits, held where they take effect", () => {
     }
   });
 
-  test("told not to search, a form that only looks something up is not sent, and finish is not held for one", async () => {
+  test("told to submit no form, the search included, a form that only looks something up is not sent, and finish is not held for one", async () => {
     let refused = "";
     let held = "";
-    const { mount, outcome, driver } = await run(briefOf({ noFormSubmission: false }), [
+    const { mount, outcome, driver, text } = await run(briefOf(), [
       () => [use("find", { query: "Find field" })],
       (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Find"/) } }), use("key", { text: "Enter" })],
       (turn) => { refused = wordsOf(turn); return answered(); },
       (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
-    ], { site: menus, instructions: "Report any broken images. Do not use the search." });
+    ], { site: menus, instructions: "Report any broken images. Do not submit any forms, including the search form." });
     assert.equal(asked(mount, "/search"), 0, "the search did not reach the site");
-    assert.match(refused, /Not done: that form looks something up, and the instructions for this test rule out searching, sorting and filtering/);
+    assert.match(refused, /Not done: that form looks something up, and as code reads the instructions for this test, they rule that out too/);
     assert.equal(outcome.lookups ?? 0, 0);
-    assert.equal(outcome.brief.noFormSubmission, true, "code holds the run to submitting no form");
+    assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
     assert.match(held, /\/alpha"/);
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
-    assert.match(allText(driver), /- Submitting forms: not allowed by the instructions, which also rule out searching, sorting and filtering/);
+    assert.match(allText(driver), /- Submitting forms: not allowed by the instructions, and as code reads them they rule out searching, sorting and filtering too: code lets no form through/);
+    assert.match(text, /Forms that only look something up were held back too: as code read the instructions, they rule out searching, sorting or filtering/);
+  });
+
+  test("told not to search, with forms not ruled out, finish does not ask for a form that only looks something up, and no limit is added", async () => {
+    let held = "";
+    const { outcome } = await run(briefOf({ noFormSubmission: false }), [
+      () => answered(),
+      (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
+    ], { site: menus, instructions: "Report any broken images. Do not use the search." });
+    assert.match(held, /\/alpha"/);
+    assert.doesNotMatch(held, /sends to|Forms that only look something up/);
+    assert.equal(outcome.brief.noFormSubmission, false);
+  });
+
+  test("told to submit no form, a search sent by a picture that is its button is carried out and counted", async () => {
+    let told = "";
+    const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("find", { query: "Go button" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Go"/) } })],
+      (turn) => { told = wordsOf(turn); return answered(); },
+    ], { site: filters });
+    assert.doesNotMatch(told, /Not done|was about to be sent/, told);
+    assert.equal(asked(mount, "/find"), 1, told);
+    assert.equal(outcome.lookups, 1);
+    assert.deepEqual(outcome.declined, []);
   });
 
   test("told to submit no form, a filter that sends itself when ticked through form_input is carried out and counted", async () => {
@@ -556,8 +582,8 @@ describe("the agent's limits, held where they take effect", () => {
       (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "One"/) } })],
       () => [use("find", { query: "Two link" })],
       (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "Two"/) } })],
-      (turn) => { told = wordsOf(turn); return answered(); },
-      () => [use("finish", { summary: "Held." })],
+      () => answered(),
+      (turn) => { told = wordsOf(turn); return [use("finish", { summary: "Held." })]; },
     ], { site: single });
     assert.doesNotMatch(told, /Not finished/);
     assert.equal(outcome.summary, "Done.");
@@ -581,7 +607,26 @@ describe("the agent's limits, held where they take effect", () => {
     assert.equal(outcome.summary, "Done.");
     assert.match(outcome.reachCutShort ?? "", /limit of 22 turns/);
     assert.match(warned, /5 turns are left in this test/);
-    assert.match(text, /The agent had answered every item when it first called finish/);
+    assert.match(text, /The agent had answered every item when finish was held for that look/);
+  });
+
+  test("finish is not held for the menu while an item has no answer: the second finish is the end, as before", async () => {
+    let held = "";
+    const { outcome } = await run(briefOf(), [
+      () => [use("finish", { summary: "First." })],
+      () => [use("finish", { summary: "Second." })],
+      (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Third." })]; },
+    ], { site: menus });
+    assert.equal(held, "");
+    assert.equal(outcome.summary, "Second.");
+  });
+
+  test("where the agent stops without a call after finish waited for the menu, the test ends as finished, with the summary it gave and that said", async () => {
+    const { outcome, text } = await run(briefOf(), [() => answered(), () => [says("I have looked enough.")], () => [says("Still enough.")]], { site: menus });
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(outcome.summary, "Done.");
+    assert.match(outcome.reachCutShort ?? "", /stopped without finishing/);
+    assert.match(text, /The agent had answered every item when finish was held for that look/);
   });
 
   test("a click's modifiers type nothing: text reaches a field through type alone, where what it would hold is checked", async () => {

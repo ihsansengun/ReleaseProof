@@ -220,7 +220,9 @@ const PERSONAL_NAME = String.raw`(?:^|[^a-z])(?:e-?mail|mail|phone|tel|mobile|na
 /** Kinds of field a visitor fills in or chooses: a form that looks something up has one, and is more than hidden fields and a button. */
 const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio"];
 /** An address of the menu that ends a visit rather than showing a page: not one to open on a look over the menu. */
-const ENDS_VISIT = /(?:^|[/_.-])(?:log-?out|sign-?out|log-?off|sign-?off)(?:$|[/_.?-])/i;
+const ENDS_VISIT = /(?:^|[^a-z])(?:log[-_]?out|sign[-_]?out|log[-_]?off|sign[-_]?off)(?:$|[^a-z])/i;
+/** Kinds of field that make a form one to list for a look over the site: a search box, a list, a box to tick. */
+const LIST_KINDS = ["text", "search", "checkbox", "radio"];
 
 const INTERACTIVE = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "slider", "spinbutton", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "listbox", "treeitem"]);
 
@@ -919,7 +921,10 @@ export type BrowserLimits = {
    * something up (a search, a sort, a filter: `maySend`), unless `noLookups`.
    */
   noSubmit: boolean;
-  /** The instructions rule out searching, sorting and filtering: no form is let through as one that only looks something up. Read with `noSubmit`, which it comes with. */
+  /**
+   * As code reads the instructions, they rule out searching, sorting or filtering (`lookupsHeldBack`): under
+   * `noSubmit`, no form is let through as one that only looks something up; and none is listed for a look over the site.
+   */
   noLookups?: boolean;
 };
 
@@ -1856,14 +1861,23 @@ export class AgentBrowser {
           const fields = Array.from(form.elements);
           const asks = fields.some((field) => field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && kinds.includes(field.type.toLowerCase())) || (field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).some((mark) => personal.test(mark)) || personalName.test(`${field.getAttribute("name") ?? ""} ${field.id}`.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()));
           const filled = fields.some((field) => field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && fills.includes(field.type.toLowerCase())));
-          const names = fields.map((field) => field.getAttribute("name") ?? "").filter((name) => name !== "");
+          // A picture that sends the form adds where it was pressed: x and y, under its name where it has one. The
+          // browser leaves such a picture out of the form's own list of fields, so it is looked for on its own.
+          const pictures = Array.from((form.getRootNode() as Document | ShadowRoot).querySelectorAll("input")).filter((field) => field.type.toLowerCase() === "image" && field.form === form);
+          const names = [
+            ...fields.map((field) => field.getAttribute("name") ?? "").filter((name) => name !== ""),
+            ...pictures.flatMap((field) => {
+              const name = field.getAttribute("name") ?? "";
+              return name === "" ? ["x", "y"] : [`${name}.x`, `${name}.y`];
+            }),
+          ];
           return { sends, lookup: method === "get" && action.origin === origin && filled && !asks ? { path: action.pathname, names } : null };
         },
         [entered, this.origin, PERSONAL_PURPOSE, PERSONAL_KINDS, PERSONAL_NAME, FILL_KINDS] as const,
       )
       .catch(() => ({ sends: false, lookup: null }));
     if (found.lookup !== null && this.limits.noLookups) {
-      if (found.sends) throw new Failed("Not done: that form looks something up, and the instructions for this test rule out searching, sorting and filtering. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+      if (found.sends) throw new Failed("Not done: that form looks something up, and as code reads the instructions for this test, they rule that out too. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
       return;
     }
     if (found.lookup !== null) {
@@ -1920,7 +1934,7 @@ export class AgentBrowser {
       const tree = await control.send("Page.getFrameTree");
       const world = await control.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "releaseproof-survey" });
       // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
-      const answer = await control.send("Runtime.evaluate", { expression: `(() => { const __name = (made) => made; return (${surveyed.toString()})(${[this.origin, PERSONAL_PURPOSE, PERSONAL_KINDS, PERSONAL_NAME, FILL_KINDS].map((one) => JSON.stringify(one)).join(", ")}); })()`, contextId: world.executionContextId, returnByValue: true });
+      const answer = await control.send("Runtime.evaluate", { expression: `(() => { const __name = (made) => made; return (${surveyed.toString()})(${[this.origin, PERSONAL_PURPOSE, PERSONAL_KINDS, PERSONAL_NAME, LIST_KINDS].map((one) => JSON.stringify(one)).join(", ")}); })()`, contextId: world.executionContextId, returnByValue: true });
       found = answer.exceptionDetails ? undefined : SURVEYED.safeParse(answer.result.value).data;
     } catch {
       found = undefined;
