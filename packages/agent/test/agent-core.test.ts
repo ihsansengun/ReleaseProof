@@ -1,7 +1,7 @@
 // The agent core with a scripted model: what code holds whatever a model says. One real browser, one made-up site
 // served by the benchmark's server, and a driver that answers from a script.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -220,13 +220,16 @@ const folded: Site = {
 
 /** How long the next picture of the window waits once "Slow" was clicked (`pictureHook`). */
 const SLOW_PICTURE_MS = 4_500;
+/** How long the next picture of the window waits once "Linger" was clicked: less than the step's time in the test that clicks it, and less by under a second. */
+const LINGER_PICTURE_MS = 2_200;
 /** A place set by hand, in CSS pixels from the top left of the page: where an element lies is then known exactly. */
 const placedAt = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
 /**
  * Controls at places set by hand, for where the element a step acted on lies in its picture: one that stays, one at
  * a place to click, one that goes when clicked, a field, one under a cover, and one far below the first window. Four
  * act only when the next picture of the window is taken, where a test hooks it (`pictureHook`): one moves, one goes,
- * one has the picture wait, and one says the window should be taken to have left the website.
+ * one has the picture wait, and one says the window should be taken to have left the website. One has the picture
+ * wait, and once it is taken asks that the next measuring of an element be slow.
  */
 const placed: Site = {
   id: "placed",
@@ -243,6 +246,7 @@ const placed: Site = {
         <button style="${placedAt(580, 300, 120, 36)}" onclick="window.onPicture = () => { this.remove(); window.onPicture = undefined; }">Drop</button>
         <button style="${placedAt(200, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return ${SLOW_PICTURE_MS}; }">Slow</button>
         <button style="${placedAt(260, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return 'leave'; }">Leave</button>
+        <button style="${placedAt(380, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return ${LINGER_PICTURE_MS}; }; window.afterPicture = () => { window.afterPicture = undefined; return 'measure slowly'; }">Linger</button>
         <div style="height:4000px"></div>`);
     }
     return null;
@@ -257,7 +261,7 @@ class NoPictures extends LiveLog {
   }
 }
 
-type HandleKind = { isVisible: (...given: unknown[]) => Promise<boolean>; dispose: (...given: unknown[]) => Promise<void> };
+type HandleKind = { isVisible: (...given: unknown[]) => Promise<boolean>; dispose: (...given: unknown[]) => Promise<void>; boundingBox: (...given: unknown[]) => Promise<unknown> };
 type PageKind = { screenshot: (...given: unknown[]) => Promise<Buffer> };
 /** The browser's own classes of a page and of an element handle, from a browser of the test's: the run's are of the same classes. */
 async function browserKinds(): Promise<{ page: PageKind; element: HandleKind }> {
@@ -273,8 +277,9 @@ async function browserKinds(): Promise<{ page: PageKind; element: HandleKind }> 
 /**
  * Has every picture of the window first call the page's `onPicture`, where the page has one: what the page does then
  * happens after the run measured the element a step acted on and before the picture is taken. A number it gives back
- * is how long the picture then waits, in milliseconds; anything else is given to `heard`. Gives back what undoes it,
- * and what waits until every picture begun so far has ended.
+ * is how long the picture then waits, in milliseconds; anything else is given to `heard`. Once the picture is taken,
+ * the page's `afterPicture` is called, and what it gives back is given to `heard`. Gives back what undoes it, and what
+ * waits until every picture begun so far has ended.
  */
 function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo: () => void; settled: () => Promise<void> } {
   const screenshot = kind.screenshot;
@@ -284,7 +289,10 @@ function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo:
       const answer = await this.evaluate(() => (window as unknown as { onPicture?: () => unknown }).onPicture?.()).catch(() => undefined);
       if (typeof answer === "number") await new Promise((resolve) => setTimeout(resolve, answer));
       else if (answer !== undefined) heard?.(answer);
-      return screenshot.apply(this, given);
+      const taken = await screenshot.apply(this, given);
+      const after = await this.evaluate(() => (window as unknown as { afterPicture?: () => unknown }).afterPicture?.()).catch(() => undefined);
+      if (after !== undefined) heard?.(after);
+      return taken;
     })();
     taking.add(picture);
     void picture.catch(() => undefined).finally(() => taking.delete(picture));
@@ -1092,6 +1100,49 @@ describe("the agent core", () => {
       assert.equal(all.some((event) => event.kind === "step" && event.tool === "click"), false);
     } finally {
       hook.undo();
+    }
+  });
+
+  test("a picture is kept only once its step is sure to be told: none is left behind by a step abandoned while its element was measured again", async () => {
+    const kinds = await browserKinds();
+    // Once the picture is taken, the next measuring of an element waits longer than measuring may.
+    let slowly = false;
+    const { boundingBox } = kinds.element;
+    const ownBox = Object.hasOwn(kinds.element, "boundingBox");
+    kinds.element.boundingBox = async function (this: object, ...given: unknown[]) {
+      if (slowly) {
+        slowly = false;
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+      }
+      return boundingBox.apply(this, given);
+    };
+    const hook = pictureHook(kinds.page, (answer) => {
+      if (answer === "measure slowly") slowly = true;
+    });
+    try {
+      const { outcome, events, outDir } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Linger button" })],
+          // The picture ends within the step's time; measuring the element again does not.
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Linger"/) } })],
+          () => answered(),
+        ],
+        { site: placed, live: true, stepDeadlineMs: 3_000 },
+      );
+      assert.match(outcome.stopped ?? "", /recording the step/);
+      await hook.settled();
+      await new Promise((resolve) => setTimeout(resolve, 1_700));
+      const all = await events();
+      assert.equal(all.some((event) => event.kind === "step" && event.tool === "click"), false);
+      // Every picture kept is one a step that was told names: none counts toward the run's limit on pictures unseen.
+      const named = all.filter((event) => typeof event.frame === "string").map((event) => String(event.frame).replace(/^frames\//, "")).sort();
+      const kept = (await readdir(path.join(outDir, "live", "frames"))).sort();
+      assert.deepEqual(kept, named);
+    } finally {
+      hook.undo();
+      if (ownBox) kinds.element.boundingBox = boundingBox;
+      else delete (kinds.element as Partial<HandleKind>).boundingBox;
     }
   });
 
