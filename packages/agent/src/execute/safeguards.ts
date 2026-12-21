@@ -977,7 +977,7 @@ const INSPECT_FIELD = `
 const words = (text: string) => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.[\]]+/g, " ");
 
 /** Words of a control that deletes, removes or cancels something. */
-const DESTRUCTIVE = /\b(delete|remove|destroy|erase|discard|purge|trash|deactivate|terminate|revoke|unsubscribe|cancel|unlink|disconnect|close\s+(my\s+|your\s+|the\s+)?account)\b/i;
+export const DESTRUCTIVE = /\b(delete|remove|destroy|erase|discard|purge|trash|deactivate|terminate|revoke|unsubscribe|cancel|unlink|disconnect|close\s+(my\s+|your\s+|the\s+)?account)\b/i;
 /** A control that only closes what is open, or clears a filter: no write. Allowed when it submits no form with POST. */
 const DISMISS = /^\s*(cancel|close|dismiss|no|no,?\s+thanks|not\s+now|back|go\s+back|never\s*mind|keep(\s+it)?)\s*$/i;
 /**
@@ -1144,7 +1144,7 @@ function topLevelFields(selection: string): string[] {
  * applied to an address that is only opened (a navigation, a link): opening an address is a read, unless it acts
  * when opened (`actsWhenOpened`).
  */
-const DESTRUCTIVE_PATH = /(^|[/_.\-?&=])(delete|remove|destroy|erase|purge|deactivate|terminate|revoke|unsubscribe|cancel|cancellation|unlink|disconnect|close-account)(?=$|[/_.\-?&=#])/i;
+export const DESTRUCTIVE_PATH = /(^|[/_.\-?&=])(delete|remove|destroy|erase|purge|deactivate|terminate|revoke|unsubscribe|cancel|cancellation|unlink|disconnect|close-account)(?=$|[/_.\-?&=#])/i;
 /** An address that unsubscribes when it is opened. */
 const UNSUBSCRIBES = /(^|[/_.\-?&=])(unsubscribe|opt-?out)(?=$|[/_.\-?&=#])/i;
 /** An address about deleting or closing an account, a profile or a membership. */
@@ -1174,12 +1174,14 @@ function decoded(address: string): string {
 }
 
 /** A control that sends something to someone else. */
-const TO_OTHERS = /\b(invite|invitations?|refer(\s+a)?\s+friends?|tell\s+a\s+friend|share\s+(by|via|with|through)\b|send\s+(to\s+(a\s+)?friend|invitations?|invites?)|e-?mail\s+(this|to\s+a\s+friend)|(contact|message|e-?mail|write\s+to)\s+(the\s+)?(seller|vendor|host|owner|landlord|agent|author|member|user|advertiser|poster|recruiter|employer|candidate)s?)\b/i;
+export const TO_OTHERS = /\b(invite|invitations?|refer(\s+a)?\s+friends?|tell\s+a\s+friend|share\s+(by|via|with|through)\b|send\s+(to\s+(a\s+)?friend|invitations?|invites?)|e-?mail\s+(this|to\s+a\s+friend)|(contact|message|e-?mail|write\s+to)\s+(the\s+)?(seller|vendor|host|owner|landlord|agent|author|member|user|advertiser|poster|recruiter|employer|candidate)s?)\b/i;
 /** A field for someone else's address. */
 const OTHERS_ADDRESS = /\b(friends?|recipients?|invitees?|colleagues?|referr?als?|share\s+with|send\s+to|to\s+e-?mail|their\s+e-?mail|guests?)\b/i;
 const ADDRESS_FIELD = /\be-?mail\b/i;
 /** A control that pays. */
 const PAYS = /^\s*(pay(\s+now)?|pay\s+\S+|place\s+(your\s+|my\s+)?order|complete\s+(your\s+|my\s+)?(order|purchase|payment)|confirm\s+(and|&)\s+pay|confirm\s+(order|payment|purchase)|submit\s+(order|payment)|make\s+(a\s+)?payment|buy\s+now|purchase)\b/i;
+/** The same words, for a reading elsewhere (the agent core's reading of a form) by the same words. */
+export const PAYS_WORDS = PAYS;
 /** A field for card details. */
 const PAYMENT_FIELD = /\bcc[-\s]?(number|csc|exp|exp[-\s]month|exp[-\s]year)\b|\bcard\s*(number|no|num)\b|\bcardnumber\b|\b(credit|debit)\s*card\b|\b(cvc|cvv|cvv2|cvn)\b|\bcard\s*(security|verification)\b|\bcard\s*expir/i;
 /** An e-mail address in text. */

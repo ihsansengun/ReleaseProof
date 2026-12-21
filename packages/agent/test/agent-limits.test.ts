@@ -336,6 +336,71 @@ const shadowPicture: Site = {
   truth,
 };
 
+/**
+ * Forms sent with GET to the site itself that act, or ask for what a person would be. The first eight show nothing
+ * that says they only look something up. The last three do (a list sent to the page itself, a button named for a
+ * search, a search role and field), yet name a deletion or ask for an e-mail address. Each is drawn as a row whose
+ * button comes first. `to`: where it is sent, the page itself where empty.
+ */
+const ACTING_FORMS: { button: string; to: string; fields: string; form?: string }[] = [
+  { button: "Put in basket", to: "basket-add", fields: `<label>Quantity <input type="number" name="qty" value="1"></label><input type="hidden" name="item" value="5">` },
+  { button: "Join now", to: "join", fields: `<input name="handle" value="h"> <input name="pwd" value="w">` },
+  { button: "Send note", to: "note", fields: `<input name="note" value="hello">` },
+  { button: "Apply", to: "items", fields: `<input type="hidden" name="do" value="delete"><select name="id"><option value="1">One</option></select>` },
+  { button: "Alta", to: "alta", fields: `<input name="correo" value="x">` },
+  { button: "Sign me up", to: "letters", fields: `<label>Your e-mail address <input name="s" value="x"></label>` },
+  { button: "Vote", to: "vote", fields: `<label><input type="radio" name="choice" value="a" checked> A</label> <label><input type="radio" name="choice" value="b"> B</label>` },
+  { button: "Enter", to: "session", fields: `<input name="login" value="u"> <input name="pass" value="p">` },
+  { button: "Apply", to: "", fields: `<input type="hidden" name="do" value="delete"><select name="id"><option value="1">One</option></select>` },
+  { button: "Search", to: "letters", fields: `<label>Your e-mail address <input name="s" value="x"></label>` },
+  { button: "Delete", to: "search", form: ` role="search"`, fields: `<input type="search" name="q" value="mug">` },
+  // What is cut short when the form is read could say what it does: a value too long to read whole, an address too long to read.
+  { button: "Search", to: "find", fields: `<input name="q" value="mug"><input type="hidden" name="then" value="${"x ".repeat(2_100)}delete">` },
+  { button: "Search", to: `find/${"x".repeat(4_100)}`, fields: `<input name="q" value="mug">` },
+];
+/** Where the button of each row of `ACTING_FORMS` is drawn, the row after them holding a search that only looks something up. */
+const rowAt = (index: number) => ({ type: "coordinate", x: 90, y: 75 + index * 45 });
+const acting: Site = {
+  id: "acting",
+  name: "Acting",
+  respond(at) {
+    if (at === "/") {
+      const row = (index: number) => `position:absolute;left:20px;top:${60 + index * 45}px;margin:0`;
+      const button = `style="width:140px;height:30px"`;
+      return titled("Acting", `<header style="height:24px"><nav><a href="alpha">Alpha</a> <a href="basket/clear">Clear</a> <a href="session/destroy">End</a> <a href="account/delete">Close</a> <a href="basket?remove_item=1&amp;_n=2">Remove</a> <a href="abmelden">Abmelden</a></nav></header>
+        ${ACTING_FORMS.map((one, index) => `<form method="get"${one.to === "" ? "" : ` action="${one.to}"`}${one.form ?? ""} style="${row(index)}"><button ${button}>${one.button}</button> ${one.fields}</form>`).join("\n")}
+        <form method="get" action="search" role="search" style="${row(ACTING_FORMS.length)}"><button ${button}>Search</button> <label>Find <input name="q" value="mug"></label></form>`);
+    }
+    if (at === "/alpha" || at === "/search" || ACTING_FORMS.some((one) => one.to !== "" && at === `/${one.to}`)) return titled("Next", "<h1>Next</h1>");
+    return null;
+  },
+  truth,
+};
+
+/**
+ * Forms that only look something up, in common shapes, each with one sign that says so: a placeholder, a search role
+ * around it, a button named for a search, a label, and a box to tick that sends the page to itself. Sent to addresses
+ * that say nothing of a search.
+ */
+const shapes: Site = {
+  id: "shapes",
+  name: "Shapes",
+  respond(at) {
+    if (at === "/") {
+      const button = `style="width:140px;height:30px"`;
+      return titled("Shapes", `<h1 style="margin:0;height:40px">Shapes</h1>
+        <form method="get" action="a1" style="position:absolute;left:20px;top:60px;margin:0"><button ${button}>Go</button> <input name="query" placeholder="Search the site" value="mug"></form>
+        <div role="search" style="position:absolute;left:20px;top:105px"><form method="get" action="a2" style="margin:0"><button ${button}>Go</button> <input name="term" value="mug"></form></div>
+        <form method="get" action="a3" style="position:absolute;left:20px;top:150px;margin:0"><button aria-label="Search" ${button}>&#10148;</button> <input name="k" value="mug"></form>
+        <form method="get" style="position:absolute;left:20px;top:195px;margin:0"><label>Sort by <select name="sort" onchange="this.form.submit()"><option value="new">Newest</option><option value="price">Price</option></select></label></form>
+        <form method="get" style="position:absolute;left:20px;top:240px;margin:0"><label><input type="checkbox" name="colour" value="red" onchange="this.form.submit()"> Red</label></form>`);
+    }
+    if (at === "/a1" || at === "/a2" || at === "/a3") return titled("Next", "<h1>Next</h1>");
+    return null;
+  },
+  truth,
+};
+
 /** A menu whose links move the page as a single-page site does: by its own script, with no page asked of the server. */
 const single: Site = {
   id: "single",
@@ -658,6 +723,56 @@ describe("the agent's limits, held where they take effect", () => {
     await run(briefOf(), [() => answered(), (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; }], { site: filters });
     assert.match(held, /sends to "[^"]*\/search"/);
     assert.doesNotMatch(held, /leave"|news"/);
+  });
+
+  test("told to submit no form, a form sent with GET is let through only with a sign that it looks something up, and never where its button, its address or a field names an action or asks for what a person would be", async () => {
+    for (const [index, one] of ACTING_FORMS.entries()) {
+      const what = `${one.button} -> /${one.to}`;
+      let told = "";
+      const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [() => [use("left_click", { target: rowAt(index) })], (turn) => { told = wordsOf(turn); return answered(); }], { site: acting });
+      assert.match(told, /Not done: that would send a form/, what);
+      if (one.to !== "") assert.equal(asked(mount, `/${one.to}`), 0, `${what}: nothing reached the site`);
+      assert.equal(outcome.lookups ?? 0, 0, what);
+      assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT], what);
+    }
+    // The search beside them is still sent, and counted.
+    const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [() => [use("left_click", { target: rowAt(ACTING_FORMS.length) })], () => answered()], { site: acting });
+    assert.equal(asked(mount, "/search"), 1);
+    assert.equal(outcome.lookups, 1);
+  });
+
+  test("told to submit no form, forms that only look something up are sent in their common shapes: by a placeholder, a search role, a button's name, a label, and a box that sends the page to itself", async () => {
+    const button = (y: number): Line[] => [() => [use("left_click", { target: { type: "coordinate", x: 90, y } })], () => answered()];
+    for (const [script, to] of [[button(75), "/a1"], [button(120), "/a2"], [button(165), "/a3"]] as const) {
+      const { mount, outcome } = await run(briefOf(VERIFY_ONLY), script, { site: shapes });
+      assert.equal(asked(mount, to), 1, to);
+      assert.equal(outcome.lookups, 1, to);
+      assert.deepEqual(outcome.declined, [], to);
+    }
+    for (const [query, ref, value, sent] of [["Sort by dropdown", /combobox "Sort by"/, "price", /\?sort=price"/], ["Red checkbox", /checkbox "Red"/, true, /\?colour=red"/]] as const) {
+      let told = "";
+      const { outcome } = await run(briefOf(VERIFY_ONLY), [
+        () => [use("find", { query })],
+        (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, ref) }, value })],
+        (turn) => { told = wordsOf(turn); return answered(); },
+      ], { site: shapes });
+      // The form sends the page to itself: the window is on it, with the choice in its query.
+      assert.doesNotMatch(told, /Not done|was about to be sent/, query);
+      assert.match(told, sent, query);
+      assert.equal(outcome.lookups, 1, query);
+      assert.deepEqual(outcome.declined, [], query);
+    }
+  });
+
+  test("a look over the site lists no form that acts or asks for what a person would be, and no page of the menu that acts or ends a visit, whether or not forms are ruled out", async () => {
+    for (const noFormSubmission of [true, false]) {
+      let held = "";
+      await run(briefOf({ noFormSubmission }), [() => answered(), (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; }], { site: acting });
+      assert.match(held, /sends to "[^"]*\/search"/, `${noFormSubmission}`);
+      for (const one of ACTING_FORMS) if (one.to !== "search") assert.doesNotMatch(held, new RegExp(`sends to "[^"]*/${one.to}"`), `${noFormSubmission}: ${one.button} -> /${one.to}`);
+      assert.match(held, /\/alpha"/, `${noFormSubmission}`);
+      assert.doesNotMatch(held, /basket|session|account|abmelden/, `${noFormSubmission}`);
+    }
   });
 
   test("a page of the menu opened by the page's own script, as a single-page site moves, counts as opened", async () => {
