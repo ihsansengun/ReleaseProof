@@ -268,11 +268,13 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    at the window act on no element, and have none. A step names its page as the pipeline's steps do
    (`livePath`): by its path alone, with no query or fragment, never on another website, and clipped to 200
    characters followed by an ellipsis when it is longer. Before it is clipped, the path is judged whole, as
-   the address writes it, escapes and all. First the run's secrets (the access given for the run) are
-   replaced by a placeholder (`{{secret:...}}`), a "/" in them or not. A secret is found as written, as
-   `encodeURIComponent` writes it, and with every character in it other than a letter or a digit escaped the
-   same way (each as `%2F`, or each as `%2f`). A value read from a field that holds a secret is found as
-   written and as `encodeURIComponent` writes it, and reads `[not_shown]`: every space in the path is
+   the address writes it, escapes and all. First the run's secrets are replaced by a placeholder
+   (`{{secret:...}}`), a "/" in them or not: the access given for the run, and the value of each cookie of 16
+   characters or more that the target sets in answer to a page load sent with that access
+   (`{{secret:access.cookie}}`), which lets its holder past the protection too. A secret is found as
+   written, as `encodeURIComponent` writes it, and with every character in it other than a letter or a digit
+   escaped the same way (each as `%2F`, or each as `%2f`). A value read from a field that holds a secret is
+   found as written and as `encodeURIComponent` writes it, and reads `[not_shown]`: every space in the path is
    joined with "_" before the rules below are applied, so that what follows such a value in the same part is
    still judged with it. Then the rules every record keeps (`keptWords`) take out a parameter written after
    ";" or "&" (`;sid=abc`), and each part of the path, the last one included, reads "…" when it holds a
@@ -311,9 +313,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    is not kept. The test's title in the live log is the model's reading of the instructions, through the
    same rules (`keptWords`, once the run's secrets are taken out), whole, and then cut to 200 characters;
    the live log clips it again, to 160 characters followed by an ellipsis. Of a reading longer than 1,000
-   characters, only the first 1,000 are filtered, which bounds the work, and the last word in them is left
-   out whole, since the cut may split it: once the filter has shortened what comes before, what was left of
-   a token cut short would no longer read as one, and could be shown.
+   characters, only the first 1,000 are filtered, which bounds the work. When the 1,000th is not blank
+   space, the last word they hold is left out whole, even one that ends exactly at the cut, since the cut may
+   have split it: once the filter has shortened what comes before, what was left of a token cut short would
+   no longer read as one, and could be shown. A title that is empty or only blank space reads "Website test".
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 

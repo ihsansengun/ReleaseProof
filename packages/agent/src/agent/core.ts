@@ -664,10 +664,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   live?.emit({ kind: "stage", stage: "execute", state: "started" });
   // The test is named by the model's reading of the instructions, held to what every word of the model's told is held to: it may repeat an address.
   // Filtered whole and then cut, as the scenario's own title is cut: a token across the cut would no longer read as one.
-  // At most its first 1,000 characters are filtered, which bounds the work. The word this cut splits is left out whole,
-  // for the same reason: once the filter shortens what comes before it, the rest of that word could reach the 200.
+  // At most its first 1,000 characters are filtered, which bounds the work. When the 1,000th is not blank space, the
+  // last word they hold is left out whole, even one that ends exactly at the cut: the cut may have split it, and once
+  // the filter shortens what comes before, the rest of a token cut short could reach the 200 without reading as one.
+  // A title that is empty or only blank space reads as the default.
   const summaryHead = brief.summary.length > 1_000 ? brief.summary.slice(0, 1_000).replace(/\S+$/, "") : brief.summary;
-  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: keptWords(clean(summaryHead)).slice(0, 200) || "Website test", attempt: "first" });
+  const liveTitle = keptWords(clean(summaryHead)).slice(0, 200);
+  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: liveTitle.trim() === "" ? "Website test" : liveTitle, attempt: "first" });
   const began = Date.now();
 
   let finished = false;

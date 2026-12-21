@@ -1664,6 +1664,15 @@ describe("the agent core", () => {
     assert.equal(String(started?.title).includes("Overflowing"), false, String(started?.title));
   });
 
+  test("a title that is only blank space once its first 1,000 characters are cut reads as the default", async () => {
+    for (const summary of [`   ${"x".repeat(1_500)}`, `\n${"y".repeat(1_500)}`]) {
+      const { outcome, events } = await run(briefOf({ summary }), [() => answered()], { live: true });
+      assert.equal(outcome.stopped, undefined);
+      const started = (await events()).find((event) => event.kind === "scenario" && event.state === "started");
+      assert.equal(started?.title, "Website test", JSON.stringify(summary.slice(0, 4)));
+    }
+  });
+
   test("a step is neither pictured nor measured when the window is on another website as the step is told", async () => {
     // As the click is told, the window is taken to be on another website the first time the run asks.
     const kinds = await browserKinds();
