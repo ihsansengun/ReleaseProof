@@ -512,6 +512,11 @@ for this.
   shows none of the signs (a box named "term" with a button "Go", sent to "/items") is not held back where
   forms are not ruled out, when a step sends it by its button or by Enter. Where forms are ruled out it is not
   sent either way.
+- With the ban on and forms allowed, the ban also holds back some ordinary forms. A form sent with GET that the
+  run cannot tie to the form a step acts on, read whole, cannot be told from a search: a form sent by a step's
+  control outside it, and a form whose page adds a field as it is sent, are held back so, and listed as forms the
+  run could not tell of. A form with words of a search is held back as one: a list labelled "Spam filter", sent
+  with GET.
 - Whether a form only looks something up is read from what it shows, so a page can still make a form that acts
   look like a search: one with a sign of a search (a search role, "Search" on its button) whose words for what
   it does are not among the run's (another language, or a word such as "add"), or a list or boxes to tick that
