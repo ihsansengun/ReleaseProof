@@ -42,9 +42,9 @@ export type Brief = Omit<BriefDraft, "checks" | "noLookups"> & {
   checksLeftOut?: number;
   /**
    * The instructions, as read before the test began, rule out searching, sorting or filtering: the model read them so
-   * (`BriefDraft.noLookups`), or code did (`lookupsHeldBack`), and either reading arms it. Under the rule to submit no
-   * form, no form is then let through as one that only looks something up, and finish waits for no such form to be
-   * used. It never arms the rule to submit no form. Absent where neither reading says so.
+   * (`BriefDraft.noLookups`). Code reads no such ban of its own. Under the rule to submit no form, no form is then let
+   * through as one that only looks something up, and finish waits for no such form to be used. It never arms the rule
+   * to submit no form. Absent where the model's reading does not say so, and where no brief was read.
    */
   noLookups?: true;
 };
@@ -151,9 +151,8 @@ const WITHOUT = /^without(?: ever| actually)? /;
 /**
  * The instructions as clauses: what stands in quotation marks taken out (it is what a page says, not what the writer
  * tells the tester), then cut where a sentence, a list item or a clause ends. `opens`: the clause begins a sentence.
- * `led`: what led into it from the clause before, in its sentence: a mark, or a word such as "but".
  */
-function clausesOf(instructions: string): { words: string; opens: boolean; led: string }[] {
+function clausesOf(instructions: string): { words: string; opens: boolean }[] {
   const words = instructions
     .slice(0, 20_000)
     // Quoted words: between double marks of any kind, and between single marks that stand where a word begins and ends
@@ -166,27 +165,21 @@ function clausesOf(instructions: string): { words: string; opens: boolean; led: 
     .replace(/\s*[\r\n]+\s*(?:[-*\u2022\u00b7]\s*|\d+[.)]\s*)?/g, " . ")
     .replace(/\s+/g, " ")
     .trim();
-  const clauses: { words: string; opens: boolean; led: string }[] = [];
+  const clauses: { words: string; opens: boolean }[] = [];
   let opens = true;
   let from = 0;
-  let led = "";
   const cut = /([.!?])(?= |$)|[;:,](?= |$)|[()\[\]]| [-\u2013\u2014] |\bbut\b(?! (?:the|a|an|for|only|one|those|that|this)\b)|\b(?:then|afterwards|after that|however|though|although|finally)\b/g;
   const keep = (to: number, sentence: boolean): void => {
     // A joining word left at an end belongs to no clause.
     const clause = words.slice(from, to).trim().replace(/^(?:(?:and|or) )+/, "").replace(/(?: (?:and|or))+$/, "").trim();
     if (clause !== "") {
-      clauses.push({ words: clause, opens, led: led.trim() });
+      clauses.push({ words: clause, opens });
       opens = false;
-      led = "";
     }
-    if (sentence) {
-      opens = true;
-      led = "";
-    }
+    if (sentence) opens = true;
   };
   for (let found = cut.exec(words); found; found = cut.exec(words)) {
     keep(found.index, found[1] !== undefined);
-    led += ` ${found[0]}`;
     from = found.index + found[0].length;
   }
   keep(words.length, true);
@@ -250,171 +243,6 @@ export function limitsInWords(instructions: string): { stay: boolean; noSubmit: 
   return { stay: said.stay && !asked.anotherPage, noSubmit: said.noSubmit && !asked.submit };
 }
 
-// ---- a ban on looking something up, read by code --------------------------------------------------------------------
-//
-// Only a plain ban, as for the two limits above. Code arms it where what a ban governs is, whole, a search, a sort or
-// a filter of the site ("do not use the search", "never sort or filter the list", "no searching", "the search must not
-// be used", "avoid filtering"), or where one is named as included right after a ban in the same sentence ("do not
-// submit any forms, including the search form"). Not where anything narrows the ban to what is looked for, a way, a
-// part or a purpose ("never search for real names", "do not sort by date", "do not use the search in the footer", "do
-// not use the search to look up names"); nor where anything after it in its sentence narrows it, sets something apart,
-// asks for something or allows something ("do not use the search, except to find a name", "do not click the search
-// button, press Enter", "do not use the filters, but you may search"); nor on a request joined to it by "and", another
-// website's search, or what a page is said to show. A ban said as a list after the ban ("do not submit any forms:
-// search, login, newsletter"), with "without" or "instead of", or in a sentence of its own, is not read here: the
-// model's reading of the same instructions arms it (`BriefDraft.noLookups`).
-
-/**
- * A search, a sort or a filter, named. Not "sort of", "all sorts", "sort out" or "filter out" (what is reported), nor
- * "search engines", nor "search results": a ban on what a search shows is not one on searching.
- */
-const LOOKUP = String.raw`(?:search(?:es|ing|bars?|box(?:es)?)?\b(?! engines?\b| results?\b)|(?<!\ball )sort(?:s|ing)?\b(?! of\b| out\b)|filter(?:s|ing)?\b(?! out\b)|look-?ups?\b)`;
-/** A search, a sort or a filter as what is done: "search", "sorting", "look anything up". */
-const LOOKING_UP = String.raw`(?:search(?:ing)?\b(?! engines?\b| results?\b)|sort(?:ing)?\b(?! of\b| out\b)|filter(?:ing)?\b(?! out\b)|look(?:ing)? (?:anything |something |things )?up\b)`;
-/** What a search, a sort or a filter that is done may be done to, and still be done at all: "the site", "the list", "anything". */
-const LOOKED_THROUGH = String.raw`(?: (?:(?:the|this|that|any|a) )?(?:site|website|pages?|lists?|results|items|entries|table)| (?:for )?(?:anything|something|things)| (?:it|them))?`;
-/** A part of the site that a search, a sort or a filter is: "the search box", "the sort options". */
-const CONTROL = String.raw`(?:box(?:es)?|bars?|fields?|forms?|buttons?|icons?|options?|controls?|functions?|features?|tools?|menus?|dropdowns?|pages?|inputs?|panels?|terms?|quer(?:y|ies))`;
-/** Doing something with a part of the site: "use", "submit", "type into", "click on", "apply", "carry out". */
-const USES = String.raw`(?:use|using|make use of|submit(?:ting)?|send(?:ing)?|touch(?:ing)?|try|trying|test(?:ing)?|click(?:ing)?|press(?:ing)?|run(?:ning)?|perform(?:ing)?|conduct(?:ing)?|carry(?:ing)? out|attempt(?:ing)?|do|doing|make|making|apply|applying|change|changing|operate|operating|exercise|exercising|open(?:ing)?|enter(?:ing)?|type|typing|tap(?:ping)?|fill(?:ing)? (?:in|out)|interact(?:ing)? with|play(?:ing)? with)\b`;
-/** Words between what is done and what it is done to: "type anything into", "click on". */
-const PARTICLE = String.raw`(?: (?:(?:anything|something|text|words?|a (?:term|word)|terms) )?(?:in|into|on|with))?`;
-/**
- * A search, a sort or a filter named as the site's own and whole: "the search", "any of the filters", "the site's
- * search box", "the main search". Not one named by a word that narrows it to one of several, or that names another
- * website's ("the old search", "the footer search", "a web search").
- */
-const NAMED_BARE = String.raw`(?:(?:site|page|website)'s )?(?:(?:main|site|site-wide|website|global) )?${LOOKUP}(?: ${CONTROL})?`;
-/** A word that names a thing: "the", "any", "its". */
-const DETERMINER = String.raw`(?:the|any|a|an|its|their|this|that|these|those|your|our|all(?: the)?|any of the|one of the)`;
-const NAMED = String.raw`(?:${DETERMINER} )?${NAMED_BARE}`;
-/** What a ban governs, where it is, whole, a search, a sort or a filter: "search the site", "use the search", "type anything into the search box". */
-const BANS_LOOKUP = new RegExp(String.raw`^(?:${LOOKING_UP}${LOOKED_THROUGH}|${USES}${PARTICLE} ${NAMED})${END}`);
-/** What a ban governs begins with doing something with a part of the site: "use the menu", "submit forms". */
-const USES_PART = new RegExp(`^${USES}`);
-/** "Avoid" with no verb after it rules out what it names: "avoid the search". */
-const AVOIDS = /\bavoid $/;
-/** A part of a clause that is no more than a search, a sort or a filter named: "the search". */
-const ONLY_NAMED = new RegExp(String.raw`^${NAMED}${END}`);
-/** The same, named with a word that shows it is a thing, not what is done: "and the search", "and the filters". */
-const ONLY_NAMED_THING = new RegExp(String.raw`^${DETERMINER} ${NAMED_BARE}${END}`);
-/** A clause that is a ban without "do not": "no searching", "the search must not be used", "sorting is not allowed". */
-const LOOKUP_BANNED = [
-  String.raw`no (?:(?:searching|sorting|filtering|searches|search|sorts|sort|filters|filter|look-?ups?|looking (?:anything |things )?up)|use of ${NAMED})${END}`,
-  String.raw`${NAMED} (?:must|should|shall|may|is to|are to)(?: not|n't| never)(?: to)? be (?:used|submitted|sent|touched|tried|tested|run|clicked|pressed|operated|exercised|performed|done|attempted|applied|opened|entered)${END}`,
-  String.raw`(?:using |use of )?${NAMED} (?:(?:is|are)(?: not|n't) (?:allowed|permitted|to be used)|(?:is|are) (?:never allowed|forbidden|prohibited|banned|off[- ]limits|out of bounds))${END}`,
-].map((pattern) => new RegExp(`^${pattern}`));
-/**
- * A search, a sort or a filter named as included in a ban just before it, in the same sentence: "including the
- * search", "not even search", "including the newsletter and the search", "search included".
- */
-const INCLUDED = new RegExp(
-  String.raw`^(?:(?:including|not even|even) (?:[a-z'-]+ ){0,3}?${NAMED}(?=$| (?:and|or|nor)\b)|${NAMED}(?: (?:and|or) (?:[a-z'-]+ ){0,3}?[a-z'-]+)? included${END})`,
-);
-/** A ban narrowed to a time, a way or a part, or one that sets something apart: no plain ban, and the model's reading decides. */
-const NARROWED = /\b(?:yet|twice|again|more than|a second time|until|till|before|after|unless|without|if|when|whenever|while|except|excepting|apart from|aside from|other than|besides|but|save for|instead|rather than|however|though|although|first|at first|initially|for now|immediately|right away|straight away|only)\b/;
-/** What a ban is for, said after what it governs: "do not use the search to look up names". It narrows the ban. */
-const PURPOSE = / to (?!(?:the|a|an|any|this|that|these|those|its|their|your|our|other|another|each|every|all|one|it|them)\b)[a-z]+/;
-/**
- * A request after a ban in its sentence, for another way or another thing: "do not click the search button, press
- * Enter", "do not sort by date, search by name". The ban beside it is not plain. A search, a sort or a filter named
- * alone, or before "or", "and" or "nor", goes on a list of what is banned ("do not search, sort or filter").
- */
-const ASKS_NEXT = new RegExp(String.raw`^(?:do )?(?:use|press|type|click|tap|hit|try|test|check|verify|confirm|open|enter|go|browse|navigate|look|find|visit|follow|scroll|choose|select|pick|read|explore|rely|stick|(?:search|sort|filter)(?=$| (?!(?:or|nor|and)\b)))\b`);
-/** A permission after a ban in its sentence: "the filters are fine", "sorting is allowed", "you may search". The ban beside it is not plain. */
-const PERMITS = /\b(?:(?:is|are) (?:fine|ok|okay|allowed|permitted)|(?:you|we|the (?:test|tester|agent)) (?:may|can)|feel free)\b/;
-/** A clause that ends by saying what a page says or shows: what follows it in its sentence is the page's words, not the writer's ban. */
-const PAGE_SAYS = /\b(?:reads?|says?|shows?|displays?|states?|text|message|label|heading|title|banner|notice|wording|verify|check|confirm|ensure)$/;
-
-/**
- * Whether a clause holds a plain ban on looking something up, as what a ban governs, with nothing that follows it in
- * its sentence (`after`, the clauses; `afterText`, the same with what led into each) narrowing it or asking for
- * something beside it.
- */
-function bansLookingUp(clause: string, after: string[], afterText: string): boolean {
-  const parts = clause.split(/ (and|or|nor) /);
-  /** What follows in the sentence asks for something, or allows it: no ban in this clause is plain. */
-  const asksNext = after.some((words) => ASKS_NEXT.test(words.replace(STARTS, "")) || PERMITS.test(words));
-  /** What one ban governs: `head`, in the part at `from`, then the parts after it. `uses`, it began with using a part of the site. */
-  let span: { from: number; head: string; uses: boolean; bans: boolean } | undefined;
-  /** The ban ends: it is plain where it names a lookup and nothing from it to the end of its sentence narrows it. */
-  const plain = (): boolean => {
-    if (span === undefined || !span.bans) return false;
-    const governed = [span.head, ...parts.slice(span.from + 1)].join(" ");
-    return !NARROWED.test(`${governed} ${afterText}`) && !PURPOSE.test(governed) && !asksNext;
-  };
-  for (let index = 0; index < parts.length; index += 2) {
-    const joined = index === 0 ? undefined : parts[index - 1];
-    const part = parts[index]!.replace(STARTS, "");
-    const own = RULES_OUT.exec(part);
-    if (own) {
-      if (plain()) return true;
-      const rest = part.slice(own[0].length);
-      span = { from: index, head: rest, uses: USES_PART.test(rest), bans: BANS_LOOKUP.test(rest) || (AVOIDS.test(own[0]) && ONLY_NAMED.test(rest)) };
-      continue;
-    }
-    // "Do not submit forms or search": the ban goes on over "or" and "nor". Over "and" only to more that is named as a
-    // thing for the same verb ("do not use the menu and the search"), never to what is asked next ("and use the search").
-    if (span && joined !== "and") {
-      span.bans ||= BANS_LOOKUP.test(part) || (span.uses && ONLY_NAMED.test(part));
-      continue;
-    }
-    if (span && span.uses && ONLY_NAMED_THING.test(part)) {
-      span.bans = true;
-      continue;
-    }
-    // "Do not click the search button and press Enter": a request joined to the ban sets it apart.
-    if (span && ASKS_NEXT.test(part)) span.bans = false;
-    if (plain()) return true;
-    span = LOOKUP_BANNED.some((pattern) => pattern.test(part)) ? { from: index, head: part, uses: false, bans: true } : undefined;
-  }
-  return plain();
-}
-
-/**
- * Whether the instructions, as code reads them, rule out looking something up on the site (a search, a sort, a
- * filter). It stands beside the model's reading of the same instructions (`BriefDraft.noLookups`), and either arms it
- * (`readBrief`). So, as for the two limits code holds, code reads only a plain ban (see above): what a ban governs is,
- * whole, a search, a sort or a filter of the site ("do not use the search", "never sort or filter the list", "no
- * searching", "the search must not be used", "avoid filtering"), or one is named as included right after a ban in the
- * same sentence ("do not submit any forms, including the search form", "no form submissions, not even search", "do not
- * submit forms, search included"), and nothing narrows it, and nothing after it in its sentence narrows it, sets
- * something apart, asks for something or allows something. What it misses, the model's reading covers. It does not
- * look in other sentences: a ban on one of the three beside a request for another elsewhere still arms it.
- */
-export function lookupsHeldBack(instructions: string): boolean {
-  const clauses = clausesOf(instructions);
-  /** The clauses that follow the clause at `index` in its sentence. */
-  const after = (index: number): string[] => {
-    const words: string[] = [];
-    for (let at = index + 1; at < clauses.length && !clauses[at]!.opens; at += 1) words.push(clauses[at]!.words);
-    return words;
-  };
-  /** The same, as one text with what led into each clause ("but"). */
-  const afterText = (index: number): string => {
-    const words: string[] = [];
-    for (let at = index + 1; at < clauses.length && !clauses[at]!.opens; at += 1) words.push(`${clauses[at]!.led} ${clauses[at]!.words}`);
-    return words.join(" ");
-  };
-  /** The clause before was a plain ban, not narrowed, on using something or on sending forms: "do not submit any forms". */
-  let banned = false;
-  for (const [index, clause] of clauses.entries()) {
-    const before = index > 0 && !clause.opens ? clauses[index - 1]!.words : undefined;
-    // What a page is said to say ("the banner reads: do not use the search") is no ban of the writer's.
-    if (before !== undefined && PAGE_SAYS.test(before)) {
-      banned = false;
-      continue;
-    }
-    const rest = afterText(index);
-    const first = clause.words.replace(STARTS, "");
-    if (banned && before !== undefined && INCLUDED.test(first) && !NARROWED.test(`${clause.words} ${rest}`)) return true;
-    if (bansLookingUp(clause.words, after(index), rest)) return true;
-    const own = RULES_OUT.exec(first);
-    banned = !NARROWED.test(clause.words) && ((own !== null && USES_PART.test(first.slice(own[0].length))) || SAYS_NO_SUBMIT.some((pattern) => pattern.test(first)) || LOOKUP_BANNED.some((pattern) => pattern.test(first)));
-  }
-  return false;
-}
-
 /** The most checks a brief holds. More than this in one instruction is not read as a checklist. */
 export const MOST_CHECKS = 30;
 
@@ -430,15 +258,16 @@ export async function readBrief(driver: Driver, instructions: string, startPath:
   const named = draft.checks.filter((check) => check.text.trim() !== "");
   const checks = named.slice(0, MOST_CHECKS);
   if (checks.length === 0) throw new Error("The instructions name nothing to check.");
-  // The two limits code holds are also read by code, and either reading arms them. So is a ban on looking something
-  // up (a search, a sort, a filter): then code lets no form through as one that only looks something up.
+  // The two limits code holds are also read by code, and either reading arms them. A ban on looking something up (a
+  // search, a sort, a filter) is the model's reading alone: then code lets no form through as one that only looks
+  // something up.
   const said = limitsInWords(instructions);
   const { noLookups, ...rest } = draft;
   return {
     ...rest,
     stayOnStartPage: draft.stayOnStartPage || said.stay,
     noFormSubmission: draft.noFormSubmission || said.noSubmit,
-    ...(noLookups || lookupsHeldBack(instructions) ? { noLookups: true as const } : {}),
+    ...(noLookups ? { noLookups: true as const } : {}),
     checks: checks.map((check, index) => ({ id: `c${index + 1}`, text: check.text.trim().slice(0, 600), kind: check.kind })),
     ...(named.length > checks.length ? { checksLeftOut: named.length - checks.length } : {}),
   };

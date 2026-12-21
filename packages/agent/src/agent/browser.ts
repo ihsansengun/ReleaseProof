@@ -923,8 +923,8 @@ export type BrowserLimits = {
   noSubmit: boolean;
   /**
    * The instructions, as read before the test began, rule out searching, sorting or filtering (`Brief.noLookups`: the
-   * model's reading or code's): under `noSubmit`, no form is let through as one that only looks something up; and none
-   * is listed for a look over the site.
+   * model's reading): under `noSubmit`, no form is let through as one that only looks something up; and none is listed
+   * for a look over the site.
    */
   noLookups?: boolean;
 };

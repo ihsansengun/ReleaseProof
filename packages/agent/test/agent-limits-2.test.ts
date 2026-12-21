@@ -11,7 +11,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
-import { limitsInWords, lookupsHeldBack, readBrief, type BriefDraft } from "../src/agent/brief.ts";
+import { limitsInWords, readBrief, type BriefDraft } from "../src/agent/brief.ts";
 import { Held, keptKeys, keptWords, MEMBERS, pageWords, plain, shownAddress } from "../src/agent/browser.ts";
 import { ownWordsOnly, runAgent, tokensOf } from "../src/agent/core.ts";
 import { agentReport, COULD_NOT_CONFIRM, renderAgentReport } from "../src/agent/report.ts";
@@ -1229,158 +1229,15 @@ describe("the agent's limits, second part", () => {
     }
   });
 
-  test("code reads a ban on looking something up only where it is plain: a search, a sort or a filter in what a ban governs, or named as included right after one; never where the instructions ask for it or allow it", () => {
-    for (const words of [
-      "Do not use the search.",
-      "Don't search the site.",
-      "Do not submit the search form.",
-      "Never sort or filter the list.",
-      "Avoid filtering.",
-      "No searching.",
-      "The search must not be used.",
-      "You must not use the search box at any point.",
-      "Do not submit any form, and do not search.",
-      "Do not submit any forms, including the search form.",
-      "Do not submit any forms (including search).",
-      "No form submissions, not even search.",
-      "Do not submit forms, search included.",
-      "Do not submit any form, not even the search.",
-      "Do not search, sort or filter.",
-      "Don't use search, sort or filter controls.",
-      "Report any broken images. Do not use the site's filters or open other pages.",
-      "Do not submit forms or search.",
-      "Do not open other pages or use the search.",
-      "Please don't type anything into the search box.",
-      "The tester must not apply any filters.",
-      "Searching is not allowed.",
-      "Sorting and filtering are not allowed.",
-      "Searching isn't allowed.",
-      "The search mustn't be used.",
-      "Please avoid the search.",
-      "Do not touch anything, including the filters.",
-      "Don't use the searchbar.",
-      "Do not conduct searches.",
-      "Do not carry out any searches.",
-      "Do not make use of the search.",
-      "Do not attempt any searches.",
-      "Do not search for anything.",
-      "Do not use the main search.",
-      "Stay on the homepage and do not use the search.",
-      "Report broken images but do not use the search.",
-      "Under no circumstances should you use the search.",
-      "Do not submit search queries.",
-      "Do not enter search terms.",
-      "Do not click on the search icon.",
-      "Using the search is not allowed.",
-      "No use of the search.",
-      "Do not use the search, the sort or the filters.",
-      "You are not allowed to search.",
-      "Do not try to search.",
-      "Do not use the search, to keep the test short.",
-    ]) assert.equal(lookupsHeldBack(words), true, words);
-    for (const words of [
-      "Do not submit any form other than the search.",
-      "Do not submit forms except the search and the filters.",
-      "Do not submit forms other than search, sorting, or filtering.",
-      "Do not submit forms; searching is fine.",
-      "Do not submit forms, but you may search.",
-      "Do not submit forms. Searching is allowed.",
-      "Do not submit any forms. Check that sorting works too.",
-      "Do not submit any forms. Test search, sort and filters.",
-      "Never submit forms. Use the search, sort and filters.",
-      "Sort products by price and check the order.",
-      "The search should work for product names.",
-      "Is the search working?",
-      "When you search for socks, check the results.",
-      "Check every feature, including the search.",
-      "It is sort of slow.",
-      "Report any broken links.",
-      // Set apart, or narrowed to a time, a way or a part: the model's reading decides.
-      "No form other than the search.",
-      "Do not submit forms except the search.",
-      "Do not submit forms except to search.",
-      "Do not submit forms but the search is fine.",
-      "Do not submit forms unless you are searching.",
-      "Do not use anything but the search.",
-      "Do not search until the page has loaded.",
-      "Do not use the search more than once.",
-      "Do not use the search or the filters before the page has loaded.",
-      "Do not submit forms other than the search, including the filters.",
-      // ... after a comma, in the same sentence.
-      "Do not use the search, except to find the item named above.",
-      "Do not search, unless the menu fails.",
-      "Do not sort the list, other than by price.",
-      "Do not use the filters, other than the category filter.",
-      "Do not submit any forms, including the search form, until the homepage has been checked.",
-      "Don't change anything, including the filters, until the page has loaded.",
-      "Do not use the search, but do check the filters work.",
-      "Do not use the filters, but do use the search.",
-      "Do not click the search button; press Enter instead.",
-      "Do not click the search button, press Enter.",
-      "Do not click the search button and press Enter.",
-      "Do not click the search icon; type in the box and press Enter.",
-      "Do not sort by date, search by name.",
-      "Do not use the search, the filters are fine.",
-      "Do not use the search; sorting is allowed.",
-      "Do not use the filters, but you may search.",
-      // ... to what is looked for, a way, or a part.
-      "Never search for real customer names.",
-      "Do not use the search to look up customer data.",
-      "Do not use the search or the filters to place orders.",
-      "Do not test the search with real names.",
-      "Do not search with an empty query.",
-      "Do not use the search in the footer.",
-      "Do not use the old search page; use the new search.",
-      "Never sort by date.",
-      "Do not search for products that are out of stock.",
-      "Do not enter search terms that contain personal data.",
-      "No use of the search for personal data.",
-      // Asked for, or not ruled out.
-      "Do not submit any forms and check that the search works.",
-      "Do not submit forms and use the search.",
-      "Do not submit any forms and check the search.",
-      "Do not submit any forms and use the search bar.",
-      "Do not submit forms and check the filters.",
-      "Don't submit forms and test the search box.",
-      "Do not open other pages and test the search.",
-      "Do not change any settings and try the search.",
-      "Do not click the logo and search.",
-      "Do not submit any forms, including newsletter and search for socks.",
-      "Do not forget to search.",
-      "Don't hesitate to use the filters.",
-      "Do not skip the search.",
-      "You don't need to sort anything.",
-      "Do not just look at the filters: use them.",
-      "Searching is not required.",
-      "Use the filters, not the search.",
-      "Don't place orders. Use the search to find socks.",
-      "Do not submit forms.",
-      "Check that the search results page loads.",
-      "Search for socks and check the results.",
-      // A ban on something else that names a search, a sort or a filter.
-      "Do not report sorting issues.",
-      "Do not report broken links or search results.",
-      "Do not filter out minor problems.",
-      "Do not sort out duplicates: report them all.",
-      "Do not click anything in the search results.",
-      "Do not report anything, including sorting issues.",
-      "Do not report all sorts of minor issues.",
-      "Do not open other pages and look at the research section.",
-      "No search results should show an error.",
-      "Do not use Google search.",
-      "Do not search the web for answers.",
-      "Don't use a web search to find the page; open the address directly.",
-      // What a page says, after a colon.
-      "The banner reads: Do not use the search.",
-      "Verify: sorting is not allowed.",
-      "The search must not show errors.",
-      "Search engines must not be blocked.",
-      'The page says "do not search here".',
-    ]) assert.equal(lookupsHeldBack(words), false, words);
-  });
-
-  /** Bans on looking something up that code does not read (a list, "without", "instead of", "skip"): the model's reading arms them. */
+  /**
+   * Instructions that name a search, a sort or a filter, as a ban in any wording or as part of a ban on something
+   * else: the model's reading of them alone decides whether looking something up is ruled out. Code reads none of them.
+   */
   const MODEL_READS = [
+    "Do not use the search.",
+    "Never sort or filter the list.",
+    "No searching.",
+    "Report any broken images. Do not enter real personal data anywhere, including the search box.",
     "Look at the pages without searching.",
     "Use the menu instead of the search.",
     "Do not submit any forms: search, login, newsletter.",
@@ -1393,7 +1250,7 @@ describe("the agent's limits, second part", () => {
     "Do not use the search, please use the menu.",
   ];
 
-  test("the model's reading of the instructions arms the ban on looking something up where code reads none, code's reading arms it alone, and neither arms the rule to submit no form", async () => {
+  test("the model's reading of the instructions alone arms the ban on looking something up, however a ban is worded, and never the rule to submit no form", async () => {
     const asked: string[] = [];
     const reader = (noLookups: boolean | undefined): Driver => ({
       label: "reader",
@@ -1407,7 +1264,6 @@ describe("the agent's limits, second part", () => {
       async close() {},
     });
     for (const words of MODEL_READS) {
-      assert.equal(lookupsHeldBack(words), false, `code reads no ban in: ${words}`);
       const armed = await readBrief(reader(true), words, "/");
       assert.equal(armed.noLookups, true, words);
       const unarmed = await readBrief(reader(false), words, "/");
@@ -1416,9 +1272,7 @@ describe("the agent's limits, second part", () => {
     // The model's reading alone never arms the rule to submit no form.
     const alone = await readBrief(reader(true), "Look at the pages without searching.", "/");
     assert.equal(alone.noFormSubmission, false);
-    // Code's reading arms it although the model's says it is not ruled out.
-    assert.equal((await readBrief(reader(false), "Report any broken images. Do not use the search.", "/")).noLookups, true);
-    // Neither reading: nothing is armed.
+    // Where the model reads nothing ruled out, nothing is armed.
     assert.equal("noLookups" in (await readBrief(reader(false), "Do not submit any form other than the search.", "/")), false);
     // The model is told what the field means, both ways, and must give it.
     assert.match(asked[0]!, /noLookups is true when/);
@@ -1450,8 +1304,8 @@ describe("the agent's limits, second part", () => {
     assert.equal(free.outcome.brief.noFormSubmission, false);
     assert.match(said, /Page: "\/elsewhere"/);
     // What the model's reading armed stays armed, whatever code reads.
-    // Searching named among what is ruled out does not, by itself, arm "submit no form".
-    const searchOnly = await run("/store", [() => answered()], { instructions: "Smoke test the page. Never use the search." });
+    // A ban on looking something up, read by the model, does not by itself arm "submit no form".
+    const searchOnly = await run("/store", [() => answered()], { instructions: "Smoke test the page. Never use the search.", brief: { noLookups: true } });
     assert.equal(searchOnly.outcome.brief.noFormSubmission, false);
     assert.equal(searchOnly.outcome.brief.noLookups, true);
     const kept = await run("/store", [() => answered()], { instructions: "Submit the contact form.", brief: { stayOnStartPage: true, noFormSubmission: true } });
@@ -1462,7 +1316,9 @@ describe("the agent's limits, second part", () => {
     assert.match(none.outcome.stopped ?? "", /The instructions could not be read into a checklist/);
     assert.equal(none.outcome.brief.stayOnStartPage, true);
     assert.equal(none.outcome.brief.noFormSubmission, true);
-    assert.equal(none.outcome.brief.noLookups, true);
+    // Code reads no ban on looking something up: with no brief read, none is armed, and the report names none.
+    assert.equal("noLookups" in none.outcome.brief, false);
+    assert.doesNotMatch(none.text, /Forms that only look something up were held back/);
   });
 
   test("a click or a drag on what is no control, and Enter or Space with nothing focused, are not refused for words elsewhere on the page; an element that is itself named for a removal, or drawn as something to press and named so inside, still is", async () => {

@@ -11,7 +11,7 @@ import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Site } from "../bench/contract.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
-import { lookupsHeldBack, type BriefDraft } from "../src/agent/brief.ts";
+import type { BriefDraft } from "../src/agent/brief.ts";
 import { keptWords, MEMBERS } from "../src/agent/browser.ts";
 import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
@@ -509,10 +509,10 @@ describe("the agent's limits, held where they take effect", () => {
     }
   });
 
-  test("told to submit no form, the search included, a form that only looks something up is not sent, and finish is not held for one", async () => {
+  test("told to submit no form, the search included, and read so by the model, a form that only looks something up is not sent, and finish is not held for one", async () => {
     let refused = "";
     let held = "";
-    const { mount, outcome, driver, text } = await run(briefOf(), [
+    const { mount, outcome, driver, text } = await run(briefOf({ noLookups: true }), [
       () => [use("find", { query: "Find field" })],
       (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Find"/) } }), use("key", { text: "Enter" })],
       (turn) => { refused = wordsOf(turn); return answered(); },
@@ -529,9 +529,9 @@ describe("the agent's limits, held where they take effect", () => {
     assert.doesNotMatch(`${allText(driver)}${text}`, /as code reads|as code read/);
   });
 
-  test("told not to search, with forms not ruled out, finish does not ask for a form that only looks something up, and no limit is added", async () => {
+  test("told not to search, and read so by the model, with forms not ruled out, finish does not ask for a form that only looks something up, and no limit is added", async () => {
     let held = "";
-    const { outcome, driver } = await run(briefOf({ noFormSubmission: false }), [
+    const { outcome, driver } = await run(briefOf({ noFormSubmission: false, noLookups: true }), [
       () => answered(),
       (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
     ], { site: menus, instructions: "Report any broken images. Do not use the search." });
@@ -543,9 +543,8 @@ describe("the agent's limits, held where they take effect", () => {
     assert.doesNotMatch(allText(driver), /as code reads/);
   });
 
-  test("told to submit no form, a form that only looks something up is held back where the model's reading alone rules out looking something up, and code reads no such ban", async () => {
+  test("told to submit no form, a form that only looks something up is held back where the model's reading rules out looking something up, however it is worded", async () => {
     const instructions = "Report any broken images. Look over the site without searching.";
-    assert.equal(lookupsHeldBack(instructions), false, "code reads no ban here: the model's reading alone arms it");
     let refused = "";
     let held = "";
     const { mount, outcome, driver, text } = await run(briefOf({ noLookups: true }), [
@@ -572,6 +571,28 @@ describe("the agent's limits, held where they take effect", () => {
     ], { site: menus, instructions });
     assert.equal(asked(free.mount, "/search"), 1);
     assert.equal("noLookups" in free.outcome.brief, false);
+  });
+
+  test("code reads no ban on looking something up of its own: where the model's reading says nothing is ruled out, the search is sent, whatever the instructions name; where it says so, it is held back", async () => {
+    const search = (): Line[] => [
+      () => [use("find", { query: "Find field" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /textbox "Find"/) } }), use("key", { text: "Enter" })],
+      () => answered(),
+    ];
+    for (const instructions of [
+      // A ban on something else that names the search.
+      "Report any broken images. Do not enter real personal data anywhere, including the search box.",
+      // A plain ban, read by the model as none: the model's reading alone decides.
+      "Report any broken images. Do not use the search.",
+    ]) {
+      const free = await run(briefOf(), search(), { site: menus, instructions });
+      assert.equal(asked(free.mount, "/search"), 1, `the search reached the site: ${instructions}`);
+      assert.equal("noLookups" in free.outcome.brief, false, instructions);
+      assert.equal(free.outcome.lookups, 1, instructions);
+      const held = await run(briefOf({ noLookups: true }), search(), { site: menus, instructions });
+      assert.equal(asked(held.mount, "/search"), 0, `the search did not reach the site: ${instructions}`);
+      assert.equal(held.outcome.brief.noLookups, true, instructions);
+    }
   });
 
   test("told to submit no form, a search sent by a picture that is its button, inside a component's shadow tree, is carried out and counted", async () => {
