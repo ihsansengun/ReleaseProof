@@ -393,6 +393,20 @@ const SENDING_FORMS: FormRow[] = [
   { button: "Update", to: "", fields: `<label><input type="checkbox" name="rm" value="5" checked> Remove</label>` },
 ];
 const sending = formsOf("sending", SENDING_FORMS);
+/**
+ * Forms sent with GET with a search role, each naming an action by one of the run's words other than a deletion: a
+ * value the page set (an account, the end of a visit, paying), a field's name (a message to someone else), or the
+ * address (paying, a message to someone else).
+ */
+const WORDED_FORMS: FormRow[] = [
+  { button: "Search", to: "search", form: ` role="search"`, fields: `<input name="q" value="mug"><input type="hidden" name="action" value="register">` },
+  { button: "Search", to: "search", form: ` role="search"`, fields: `<input name="q" value="mug"><input type="hidden" name="do" value="logout">` },
+  { button: "Search", to: "search", form: ` role="search"`, fields: `<input name="q" value="mug"><input type="hidden" name="then" value="1 pay_now">` },
+  { button: "Search", to: "search", form: ` role="search"`, fields: `<input name="q" value="mug"><input type="hidden" name="tell_a_friend" value="1">` },
+  { button: "Search", to: "pay", form: ` role="search"`, fields: `<input name="q" value="5">` },
+  { button: "Search", to: "invite", form: ` role="search"`, fields: `<input name="q" value="5">` },
+];
+const worded = formsOf("worded", WORDED_FORMS);
 
 /**
  * Forms that only look something up, in common shapes, each with one sign that says so: a placeholder, a search role
@@ -788,6 +802,23 @@ describe("the agent's limits, held where they take effect", () => {
       assert.match(held, /sends to "[^"]*\/search"/, `${noFormSubmission}`);
       assert.doesNotMatch(held, /sends to "[^"]*(\/|\/items)"/, `${noFormSubmission}`);
     }
+  });
+
+  test("told to submit no form, a form that shows a sign of a search is not let through where a field's name, a value the page set or its address names an account, the end of a visit, paying or a message to someone else", async () => {
+    for (const [index, one] of WORDED_FORMS.entries()) {
+      const what = `${one.button} -> /${one.to}: ${one.fields}`;
+      let told = "";
+      const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [() => [use("left_click", { target: rowAt(index) })], (turn) => { told = wordsOf(turn); return answered(); }], { site: worded });
+      assert.match(told, /Not done: that would send a form/, what);
+      assert.equal(asked(mount, `/${one.to}`), 0, `${what}: nothing reached the site`);
+      assert.equal(outcome.lookups ?? 0, 0, what);
+      assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT], what);
+    }
+    // A look over the site lists none of them sent elsewhere than the search beside them.
+    let held = "";
+    await run(briefOf(), [() => answered(), (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; }], { site: worded });
+    assert.match(held, /sends to "[^"]*\/search"/);
+    assert.doesNotMatch(held, /sends to "[^"]*\/(pay|invite)"/);
   });
 
   test("told to submit no form, forms that only look something up are sent in their common shapes: by a placeholder, a search role, a button's name, a label, and a box that sends the page to itself", async () => {

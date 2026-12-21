@@ -292,7 +292,12 @@ const FormOf = z.object({ form: FormFacts });
 
 /** Words that name a deletion, paying, a message to someone else, an account or the end of a visit, read as written and as words ("deleteItem" as "delete item"). */
 const namesAnAction = (words: string): boolean => [words, spaced(words)].some((text) => DESTRUCTIVE.test(text) || PAYS_WORDS.test(text) || TO_OTHERS.test(text) || ACCOUNT_AREA.test(text) || ENDS_VISIT.test(text));
-/** An address whose path names a deletion, a clearing, an account or the end of a visit. */
+/**
+ * The same, of a name, a value or an address: read whole, and each part of it apart (parts split by spaces and by
+ * "/"), since the run's words for paying name it only as the first word ("then pay_now", "/shop/pay").
+ */
+const namesActionIn = (text: string): boolean => namesAnAction(text) || text.split(/[\s/]+/).some((part) => part !== "" && namesAnAction(part));
+/** An address whose path names a deletion, a clearing, paying, a message to someone else, an account or the end of a visit. */
 const addressActs = (address: string): boolean => {
   let path: string;
   try {
@@ -300,7 +305,7 @@ const addressActs = (address: string): boolean => {
   } catch {
     return true;
   }
-  return DESTRUCTIVE_PATH.test(path) || CLEARS.test(path) || ACCOUNT_AREA.test(spaced(decoded(path))) || ENDS_VISIT.test(decoded(path));
+  return DESTRUCTIVE_PATH.test(path) || CLEARS.test(path) || namesActionIn(decoded(path));
 };
 
 /**
@@ -336,11 +341,11 @@ export function looksUpOnly(form: FormFacts, origin: string, sending: { method: 
   );
   if (personal) return false;
   if (namesAnAction(form.words) || addressActs(sending.action) || buttons.some((button) => namesAnAction(button.words) || addressActs(button.action))) return false;
-  if (fields.some((field) => DESTRUCTIVE.test(spaced(field.name)) || DESTRUCTIVE.test(spaced(field.values)))) return false;
-  // What is sent can name the action where the words on the button do not: the button's own name and value, a list's
-  // option a visitor reads, the label of a round button or a box to tick.
-  if (buttons.some((button) => namesAnAction(button.name) || namesAnAction(button.value))) return false;
-  if (fields.some((field) => namesAnAction(field.options) || ((field.kind === "radio" || field.kind === "checkbox") && namesAnAction(field.words)))) return false;
+  // What is sent can name the action where the words on the button do not: a field's name, a value the page set, the
+  // button's own name and value, a list's option a visitor reads, the label of a round button or a box to tick.
+  if (fields.some((field) => namesActionIn(field.name) || namesActionIn(field.values))) return false;
+  if (buttons.some((button) => namesActionIn(button.name) || namesActionIn(button.value))) return false;
+  if (fields.some((field) => namesActionIn(field.options) || ((field.kind === "radio" || field.kind === "checkbox") && namesActionIn(field.words)))) return false;
   return showsLookup(form, sending, buttons);
 }
 
