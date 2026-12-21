@@ -238,7 +238,8 @@ const placedAt = (top: number, left: number, width: number, height: number) => `
  * itself as soon as the picture is taken, as a page does when an answer it waited for comes in; three more change it
  * then in ways that keep its length and counts: a total's figure, a line faded in, a field filled in. A field changes a
  * line beside it once the next picture after something is typed in it is taken. Two change the window's address without
- * leaving the page: to a very long one, and to one with a part that reads as a token.
+ * leaving the page: to a very long one, and to one with a part that reads as a token. One moves itself below the first
+ * window when clicked. The space that makes the page long takes no click: one where no control is lands on the body.
  */
 const placed: Site = {
   id: "placed",
@@ -263,7 +264,8 @@ const placed: Site = {
         <label style="${placedAt(440, 900, 60, 20)}" for="note">Note</label><input id="note" type="text" style="${placedAt(440, 1000, 200, 30)}" oninput="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('hint').textContent = 'Note: saved'; }"><p id="hint" style="${placedAt(480, 1000, 200, 24)}">Note: draft</p>
         <button style="${placedAt(440, 600, 120, 36)}" onclick="history.pushState(null, '', 'deep/' + 'page'.repeat(${DEEP_PATH_REPEAT}))">Deep</button>
         <button style="${placedAt(500, 600, 120, 36)}" onclick="history.pushState(null, '', 'orders/${TOKEN_PART}/receipt')">Token</button>
-        <div style="height:4000px"></div>`);
+        <button style="${placedAt(560, 600, 120, 36)}" onclick="this.style.top = '1700px'">Sink</button>
+        <div style="height:4000px;pointer-events:none"></div>`);
     }
     return null;
   },
@@ -1517,6 +1519,121 @@ describe("the agent core", () => {
     assert.ok(token!.endsWith("/orders/…/receipt"), token);
     assert.ok(deep!.includes("/orders/…/deep/page") && deep!.length <= 201, deep);
     assert.equal((await liveText()).includes(TOKEN_PART), false, "a part of a path that reads as a token reached the live log");
+  });
+
+  test("a step is neither pictured nor measured when the window is on another website as the step is told", async () => {
+    // As the click is told, the window is taken to be on another website the first time the run asks.
+    const kinds = await browserKinds();
+    const onSite = AgentBrowser.prototype.onSite;
+    const takeActed = AgentBrowser.prototype.takeActed;
+    const { screenshot } = kinds.page;
+    const { isVisible } = kinds.element;
+    let handedOver = false;
+    let away = false;
+    let lookedAtAway = 0;
+    AgentBrowser.prototype.takeActed = function (this: AgentBrowser) {
+      const held = takeActed.call(this);
+      if (held !== undefined && !handedOver) handedOver = away = true;
+      return held;
+    };
+    AgentBrowser.prototype.onSite = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["onSite"]>) {
+      if (away && given.length === 0) {
+        away = false;
+        return false;
+      }
+      return onSite.apply(this, given);
+    };
+    kinds.page.screenshot = async function (this: unknown, ...given: unknown[]) {
+      if (away) lookedAtAway += 1;
+      return screenshot.apply(this, given);
+    };
+    kinds.element.isVisible = function (this: unknown, ...given: unknown[]) {
+      if (away) lookedAtAway += 1;
+      return isVisible.apply(this, given);
+    };
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Stay button" })],
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(handedOver, true);
+      assert.equal(lookedAtAway, 0, "a window on another website was pictured, or an element in it measured");
+      const click = (await events()).find((event) => event.kind === "step" && event.tool === "click");
+      assert.ok(click);
+      assert.deepEqual([click.ok, click.frame ?? null, click.box ?? null], [true, null, null]);
+    } finally {
+      AgentBrowser.prototype.takeActed = takeActed;
+      AgentBrowser.prototype.onSite = onSite;
+      kinds.page.screenshot = screenshot;
+      kinds.element.isVisible = isVisible;
+    }
+  });
+
+  test("where a step's element lies is measured within a second: past it, the step is told with its picture and no box", async () => {
+    const kinds = await browserKinds();
+    const { boundingBox } = kinds.element;
+    const ownBox = Object.hasOwn(kinds.element, "boundingBox");
+    let slowly = false;
+    kinds.element.boundingBox = async function (this: object, ...given: unknown[]) {
+      if (slowly) await new Promise((resolve) => setTimeout(resolve, 2_500));
+      return boundingBox.apply(this, given);
+    };
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Stay button" })],
+          (turn) => {
+            slowly = true;
+            return [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })];
+          },
+          () => {
+            slowly = false;
+            return answered();
+          },
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const click = (await events()).find((event) => event.kind === "step" && event.tool === "click");
+      assert.ok(click);
+      assert.deepEqual([click.ok, typeof click.frame === "string", click.box ?? null], [true, true, null]);
+    } finally {
+      if (ownBox) kinds.element.boundingBox = boundingBox;
+      else delete (kinds.element as Partial<HandleKind>).boundingBox;
+    }
+  });
+
+  test("a step on the page's background, or on an element wholly outside the window once the action is done, has no box", async () => {
+    const { outcome, events } = await run(
+      briefOf(),
+      [
+        // Empty space: the page's body. A click there acts on no element; a drag that starts there holds the body.
+        () => [use("left_click", { target: { type: "coordinate", x: 100, y: 100 } })],
+        () => [use("left_click_drag", { from: { type: "coordinate", x: 100, y: 100 }, target: { type: "coordinate", x: 140, y: 120 } })],
+        // The middle of "Sink", which moves itself below the first window once clicked.
+        () => [use("left_click", { target: { type: "coordinate", x: 660, y: 578 } })],
+        () => answered(),
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.steps.filter((step) => step.tool === "left_click" || step.tool === "left_click_drag").map((step) => step.ok), [true, true, true]);
+    const steps = (await events()).filter((event) => event.kind === "step" && (event.tool === "click" || event.tool === "drag"));
+    assert.deepEqual(steps.map((event) => [event.tool, typeof event.frame === "string", event.box ?? null]), [
+      // No element: no picture of its own.
+      ["click", false, null],
+      // The body is no part of the page: pictured, and no box.
+      ["drag", true, null],
+      // Still shown, and wholly below the window: pictured, and no box.
+      ["click", true, null],
+    ]);
   });
 
   test("a picture whose step the live log left out is taken away, and does not stand for the window as the turn left it", async () => {
