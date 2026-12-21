@@ -432,6 +432,27 @@ const shapes: Site = {
   truth,
 };
 
+/**
+ * Forms sent with GET in ways the run cannot tie to the form a step acts on, read whole: a search sent by a control
+ * outside its form, and a form that shows no sign of a search to which the page's script adds a search's field as it is
+ * sent.
+ */
+const untied: Site = {
+  id: "untied",
+  name: "Untied",
+  respond(at) {
+    if (at === "/") {
+      return titled("Untied", `<h1 style="margin:0;height:40px">Untied</h1>
+        <form id="away" method="get" action="search"><input type="hidden" name="q" value="mug"></form>
+        <div role="button" onclick="document.getElementById('away').submit()" style="position:absolute;left:20px;top:60px;width:140px;height:30px">Search</div>
+        <form method="get" action="items" onsubmit="const q = document.createElement('input'); q.type = 'hidden'; q.name = 'q'; q.value = 'mug'; this.appendChild(q)" style="position:absolute;left:20px;top:105px;margin:0"><button style="width:140px;height:30px">Show</button> <select name="colour"><option value="red">Red</option></select></form>`);
+    }
+    if (at === "/search" || at === "/items") return titled("Next", "<h1>Next</h1>");
+    return null;
+  },
+  truth,
+};
+
 /** A menu whose links move the page as a single-page site does: by its own script, with no page asked of the server. */
 const single: Site = {
   id: "single",
@@ -454,6 +475,8 @@ const FORM_NOT_SENT = "A form was not sent: the instructions rule out submitting
 /** What a form that looks something up, held back by the ban, is declined as: words of the ban, none of submitting forms. */
 const LOOKUP_NOT_SENT = "A form that looks something up (a search, a sort, a filter) was not sent: before the test began, the instructions were read as ruling out searching, sorting or filtering.";
 const BAN_REFUSED = /Not done: that form looks something up \(a search, a sort, a filter\), and before this test began its instructions were read as ruling out searching, sorting or filtering\. Nothing was sent\./;
+/** What the run says of a form sent with GET it cannot tie to the form a step acts on, where the ban holds it back. */
+const CANNOT_TELL = /A form was about to be sent with GET, as a search, a sort or a filter is, and the run could not tell that it does not look something up\. Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent\./;
 const BAN_STOPPED = /A form that looks something up was about to be sent\. Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent\./;
 const NOT_OPENED = "A link or an address of another page was not opened: the instructions are to stay on the page under test.";
 const LEFT = "A step left the page under test, and the browser was returned to it: the instructions are to stay on that page.";
@@ -863,7 +886,7 @@ describe("the agent's limits, held where they take effect", () => {
     // A sort list, and a box to tick, that send the page to itself by their own script: stopped as they are sent.
     for (const [query, ref, value, sent] of [["Sort by dropdown", /combobox "Sort by"/, "price", /\?sort=price"/], ["Red checkbox", /checkbox "Red"/, true, /\?colour=red"/]] as const) {
       let changed = "";
-      const { outcome } = await run(banned, [
+      const { outcome, text } = await run(banned, [
         () => [use("find", { query })],
         (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, ref) }, value })],
         (turn) => { changed = wordsOf(turn); return answered(); },
@@ -871,6 +894,9 @@ describe("the agent's limits, held where they take effect", () => {
       assert.match(changed, BAN_STOPPED, query);
       assert.doesNotMatch(changed, sent, query);
       assert.deepEqual(outcome.declined.map((entry) => entry.words), [LOOKUP_NOT_SENT], query);
+      // Held as it was sent, and counted so: the report says one was refused.
+      assert.equal(outcome.lookupsHeld, 1, query);
+      assert.match(text, /were held back: .* 1 was refused\./, query);
     }
     // Forms that do not look something up follow the rule on forms, which here lets them through: sent as before.
     for (const index of [0, 2]) {
@@ -879,6 +905,23 @@ describe("the agent's limits, held where they take effect", () => {
       assert.equal(asked(mount, `/${one.to}`), 1, `${one.button} -> /${one.to}`);
       assert.deepEqual(outcome.declined, [], one.button);
       assert.match(text, /would be held back/, one.button);
+    }
+  });
+
+  test("told not to search, and read so by the model, with forms not ruled out, a form sent with GET that the run cannot tie to the step's own form is held back: a search sent by a control outside it, and a form whose script adds a field as it is sent", async () => {
+    const banned = briefOf({ noFormSubmission: false, noLookups: true });
+    const free = briefOf({ noFormSubmission: false });
+    for (const [what, y, to] of [["a control outside the form", 75, "/search"], ["a field the page adds", 120, "/items"]] as const) {
+      let told = "";
+      const held = await run(banned, [() => [use("left_click", { target: { type: "coordinate", x: 90, y } })], (turn) => { told = wordsOf(turn); return answered(); }], { site: untied });
+      assert.equal(asked(held.mount, to), 0, `${what}: nothing reached the site`);
+      assert.match(told, CANNOT_TELL, what);
+      assert.doesNotMatch(told, /rule out submitting|submit no form/, what);
+      assert.equal(held.outcome.declined.length, 1, what);
+      // With nothing ruled out, both are sent.
+      const sentFree = await run(free, [() => [use("left_click", { target: { type: "coordinate", x: 90, y } })], () => answered()], { site: untied });
+      assert.equal(asked(sentFree.mount, to), 1, `${what}: sent with nothing ruled out`);
+      assert.deepEqual(sentFree.outcome.declined, [], what);
     }
   });
 
