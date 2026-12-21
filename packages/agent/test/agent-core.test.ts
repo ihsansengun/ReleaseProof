@@ -1545,6 +1545,15 @@ describe("the agent core", () => {
     for (const name of ["jane.roe", "john.doe"]) assert.equal(text.includes(name), false, `${name} reached the live log`);
   });
 
+  test("the test's title in the live log keeps no part of an address that reads as a token, nor its query", async () => {
+    const { outcome, events, liveText } = await run(briefOf({ summary: `Smoke test of https://shop.example/orders/${TOKEN_PART}/receipt?key=abc123` }), [() => answered()], { live: true });
+    assert.equal(outcome.stopped, undefined);
+    const started = (await events()).find((event) => event.kind === "scenario" && event.state === "started");
+    assert.equal(started?.title, "Smoke test of https://shop.example/orders/…/receipt");
+    const text = await liveText();
+    for (const part of [TOKEN_PART, "abc123"]) assert.equal(text.includes(part), false, `${part} reached the live log`);
+  });
+
   test("a step is neither pictured nor measured when the window is on another website as the step is told", async () => {
     // As the click is told, the window is taken to be on another website the first time the run asks.
     const kinds = await browserKinds();

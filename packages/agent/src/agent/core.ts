@@ -686,7 +686,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await Promise.race([open.browser.close().catch(() => undefined), soon(15_000)]);
   };
   live?.emit({ kind: "stage", stage: "execute", state: "started" });
-  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: session.scenario.title, attempt: "first" });
+  // The test is named by the model's reading of the instructions, held to what every word of the model's told is held to: it may repeat an address.
+  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: keptWords(clean(session.scenario.title)), attempt: "first" });
   const began = Date.now();
 
   let finished = false;
