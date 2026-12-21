@@ -1325,7 +1325,9 @@ export class AgentBrowser {
     while (Date.now() < deadline) {
       await this.page.waitForTimeout(120);
       const open = this.session.openRequests?.() ?? 0;
-      const now = (await this.reading()) ?? `moving ${Math.random()}`;
+      const now = await this.page
+        .evaluate(() => `${location.href}|${document.readyState}|${document.querySelectorAll("*").length}|${document.body?.innerText.length ?? 0}|${Array.from(document.images).filter((image) => !image.complete && image.loading !== "lazy").length}|${Math.round(window.scrollY)}`)
+        .catch(() => `moving ${Math.random()}`);
       // Requests still open hold it for a while, never for long: a page may keep one open for good.
       const quiet = open === 0 || Date.now() - began > 1_500;
       if (now === last && quiet && !now.includes("|loading|")) {
@@ -1334,19 +1336,6 @@ export class AgentBrowser {
       } else same = 0;
       last = now;
     }
-  }
-
-  /**
-   * A cheap reading of the page as it is now: its address, how far its document has loaded, how many elements and how
-   * much text it has, how many of its images are still loading, and how far down it is scrolled. Two readings that
-   * differ mean the page changed between them; two that are the same mean it most likely did not, though a change
-   * that keeps all of these (a colour, a word swapped for one as long) is not seen. Undefined when the page cannot be
-   * read.
-   */
-  private async reading(): Promise<string | undefined> {
-    return this.page
-      .evaluate(() => `${location.href}|${document.readyState}|${document.querySelectorAll("*").length}|${document.body?.innerText.length ?? 0}|${Array.from(document.images).filter((image) => !image.complete && image.loading !== "lazy").length}|${Math.round(window.scrollY)}`)
-      .catch(() => undefined);
   }
 
   /** A picture of the window for the model. Text in its place when none can be made with every secret covered. */
