@@ -12,7 +12,7 @@ import { configOf } from "../bench/run.ts";
 import { measure } from "../bench/measure.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import { MOST_CHECKS, type BriefDraft } from "../src/agent/brief.ts";
-import { HALTED, MEMBERS } from "../src/agent/browser.ts";
+import { AgentBrowser, HALTED, MEMBERS } from "../src/agent/browser.ts";
 import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -246,6 +246,18 @@ const placed: Site = {
 class NoPictures extends LiveLog {
   override frame(): string | undefined {
     return undefined;
+  }
+}
+
+type HandleKind = { isVisible: (...given: unknown[]) => Promise<boolean>; dispose: (...given: unknown[]) => Promise<void> };
+/** The browser's own class of element handle, from a browser of the test's: the run's handles are of the same class. */
+async function browserKinds(): Promise<{ element: HandleKind }> {
+  const spare = await chromium.launch();
+  try {
+    const page = await spare.newPage();
+    return { element: Object.getPrototypeOf(await page.$("html")) };
+  } finally {
+    await spare.close();
   }
 }
 
@@ -885,14 +897,7 @@ describe("the agent core", () => {
   });
 
   test("an element held to show where a step acted is let go once that step is told, a failed step's too, and only in a live run", async () => {
-    // The browser's own class of element handle, from a browser of this test's: the run's handles are of the same class.
-    const spare = await chromium.launch();
-    let kind: { isVisible: (...given: unknown[]) => Promise<boolean>; dispose: (...given: unknown[]) => Promise<void> };
-    try {
-      kind = Object.getPrototypeOf(await (await spare.newPage()).$("html"));
-    } finally {
-      await spare.close();
-    }
+    const kind = (await browserKinds()).element;
     // The run measures each element it holds (`isVisible`): every one measured is let go before the next is.
     const measured: object[] = [];
     const released = new Set<object>();
@@ -928,14 +933,26 @@ describe("the agent core", () => {
       assert.equal(measured.length, 4, "each click held its element, the failed one too");
       assert.deepEqual(heldOnPast, [], "no element was still held when the next was");
       assert.equal(measured.every((one) => released.has(one)), true, "every element held was let go");
-      // Outside a live run nothing is held, so nothing is measured.
+      // Outside a live run nothing is held: no step hands an element over to be told, and nothing is measured.
       measured.length = 0;
-      const quiet = await run(briefOf(), [
-        () => [use("find", { query: "Stay button" })],
-        (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
-        () => answered(),
-      ], { site: placed });
-      assert.equal(stepOf(quiet.outcome, "left_click")?.ok, true);
+      const takeActed = AgentBrowser.prototype.takeActed;
+      let handedOver = 0;
+      AgentBrowser.prototype.takeActed = function (this: AgentBrowser) {
+        const held = takeActed.call(this);
+        if (held !== undefined) handedOver += 1;
+        return held;
+      };
+      try {
+        const quiet = await run(briefOf(), [
+          () => [use("find", { query: "Stay button" })],
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+          () => answered(),
+        ], { site: placed });
+        assert.equal(stepOf(quiet.outcome, "left_click")?.ok, true);
+      } finally {
+        AgentBrowser.prototype.takeActed = takeActed;
+      }
+      assert.equal(handedOver, 0, "an element was held outside a live run");
       assert.equal(measured.length, 0);
     } finally {
       kind.isVisible = isVisible;
