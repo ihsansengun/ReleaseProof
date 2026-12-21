@@ -1545,6 +1545,33 @@ describe("the agent core", () => {
     for (const name of ["jane.roe", "john.doe"]) assert.equal(text.includes(name), false, `${name} reached the live log`);
   });
 
+  test("a closing look that takes longer than its limit is not waited for: the test ends without it", async () => {
+    const hook = pictureHook((await browserKinds()).page);
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Stay button" })],
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+          // The page changes while the model answers, and its next picture, the closing one, waits longer than the limit.
+          async () => {
+            await hook.inPage(`{ const note = document.createElement("p"); note.style.cssText = "${placedAt(700, 300, 300, 30)}"; note.textContent = "Saved a moment later"; document.body.append(note); window.onPicture = () => { window.onPicture = undefined; return ${SLOW_PICTURE_MS}; }; }`);
+            return [says("Let me think about this.")];
+          },
+          () => [says("I have nothing more to add.")],
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, "The agent stopped without finishing the test.");
+      await hook.settled();
+      const all = await events();
+      assert.deepEqual(all.filter((event) => typeof event.frame === "string").map((event) => event.tool), ["navigate", "click"]);
+      assert.equal(all[all.length - 1]!.kind, "ended");
+    } finally {
+      hook.undo();
+    }
+  });
+
   test("the test's title in the live log keeps no part of an address that reads as a token, nor its query", async () => {
     const { outcome, events, liveText } = await run(briefOf({ summary: `Smoke test of https://shop.example/orders/${TOKEN_PART}/receipt?key=abc123` }), [() => answered()], { live: true });
     assert.equal(outcome.stopped, undefined);
