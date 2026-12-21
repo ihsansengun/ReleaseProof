@@ -12,7 +12,7 @@ import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Route } f
 import { z } from "zod";
 import { modelPicture, SECRET_FIELDS, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
-import { ActionRefused, actsWhenOpened, SafeguardStopped } from "../execute/safeguards.ts";
+import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, PAYS_WORDS, SafeguardStopped, TO_OTHERS } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 
@@ -97,6 +97,8 @@ const DECLINED = {
   otherPage: "A link or an address of another page was not opened: the instructions are to stay on the page under test.",
   left: "A step left the page under test, and the browser was returned to it: the instructions are to stay on that page.",
   form: "A form was not sent: the instructions rule out submitting forms.",
+  lookup: "A form that looks something up (a search, a sort, a filter) was not sent: before the test began, the instructions were read as ruling out searching, sorting or filtering.",
+  untold: "A form was not sent with GET: before the test began, the instructions were read as ruling out searching, sorting or filtering, and the run could not tell that this form does not look something up.",
   acts: "An address that acts when it is opened (it unsubscribes, or confirms a deletion) was not opened: this run removes and cancels nothing.",
   away: "The site sent the browser to another website. Nothing of that page was read or recorded, and the browser was returned to the website under test.",
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
@@ -205,24 +207,309 @@ const MOST_MENU = 12;
 const MOST_LOOKUP_FORMS = 6;
 /** How long reading the page for `Reach` may take. */
 const SURVEY_MS = 4_000;
-/**
- * What a field asks for that a person would be, by the purpose a page gives it (`autocomplete`): a form with such a
- * field does more than look something up. Read in the page, by `maySend` and by `surveyed`, as the same words.
- */
-const PERSONAL_PURPOSE = String.raw`^(?:email|username|name|given-name|additional-name|family-name|nickname|honorific-prefix|honorific-suffix|one-time-code|street-address|postal-code|organization|sex|bday.*|tel.*|cc-.*|.*password|address-.*|impp|photo|url)$`;
+/** What a field asks for that a person would be, by the purpose a page gives it (`autocomplete`): a form with such a field does more than look something up (`looksUpOnly`). */
+const PERSONAL_PURPOSE = /^(?:email|username|name|given-name|additional-name|family-name|nickname|honorific-prefix|honorific-suffix|one-time-code|street-address|postal-code|organization|sex|bday.*|tel.*|cc-.*|.*password|address-.*|impp|photo|url)$/;
 /** Kinds of field that ask for something a person would be, or for more than a word to look for. */
-const PERSONAL_KINDS = ["email", "tel", "password", "file", "url"];
+const PERSONAL_KINDS = ["email", "tel", "password", "file", "url", "textarea"];
 /**
- * What a field's name or id says it holds that a person would be, read as words ("userEmail" as "user email"): a
- * form with such a field does more than look something up, whatever kind of field it is drawn as.
+ * What a field's name or id says it holds that a person would be, read as words ("userEmail" as "user email"),
+ * whatever kind of field it is drawn as. With the names the run takes for a secret's (`FIELD_FACTS`: "pwd", "pass"),
+ * and words some languages use for an e-mail address.
  */
-const PERSONAL_NAME = String.raw`(?:^|[^a-z])(?:e-?mail|mail|phone|tel|mobile|name|first-?name|last-?name|full-?name|user-?name|surname|address|street|post-?code|zip|message|comment|password|passwd|card)(?:$|[^a-z])`;
+const PERSONAL_NAME = /(?:^|[^a-z])(?:e ?mail|mail|correo|courriel|phone|tel|mobile|name|first ?name|last ?name|full ?name|user ?name|surname|handle|log ?in|address|street|post ?code|zip|message|comment|notes?|pass ?word|passwd|pass|pwd|pass ?code|pin|otp|secret|token|card)(?:$|[^a-z])/;
+/**
+ * What a field's label, placeholder, accessible name or title says it asks for that a person would be: "Your e-mail
+ * address", "Password". Phrases rather than single words such as "name", so that "sort by name" asks for none.
+ */
+const PERSONAL_WORDS = /\b(?:e-?mail|correo|courriel|(?:tele)?phone|mobile number|pass ?(?:word|code|phrase)|pin|one-time code|(?:your|first|last|full|user) ?name|surname|street|(?:your|home|postal|billing|delivery) address|post ?code|postal code|zip code|date of birth|birthday|card number|(?:credit|debit) card|security code|secret|token)\b/i;
 /** Kinds of field a visitor fills in or chooses: a form that looks something up has one, and is more than hidden fields and a button. */
-const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio"];
-/** An address of the menu that ends a visit rather than showing a page: not one to open on a look over the menu. */
-const ENDS_VISIT = /(?:^|[^a-z])(?:log[-_]?out|sign[-_]?out|log[-_]?off|sign[-_]?off)(?:$|[^a-z])/i;
+const FILL_KINDS = ["text", "search", "number", "range", "date", "month", "week", "time", "datetime-local", "checkbox", "radio", "select"];
 /** Kinds of field that make a form one to list for a look over the site: a search box, a list, a box to tick. */
-const LIST_KINDS = ["text", "search", "checkbox", "radio"];
+const LIST_KINDS = ["text", "search", "checkbox", "radio", "select"];
+/** Kinds of field that are a choice among what the page offers, or are set by the page: a form of only these asks for no words. */
+const CHOICE_KINDS = ["select", "checkbox", "radio", "range", "hidden"];
+/** Words that say a form looks something up, on its labels, placeholders, names, buttons or the form itself. */
+const LOOKS_UP = /\b(?:search(?:es|ing)?|find|look ?up|lookup|filters?|filter(?:ed|ing)|sort(?:s|ed|ing)?|refine)\b/i;
+/** A field named as a search's own: "q", "query", "keywords". */
+const LOOKUP_NAME = /^(?:q|query|keywords?)$/i;
+/** A part of an address that names a search: "/search", "/catalogsearch", "/find", "/filter"; not "/research". */
+const LOOKUP_PATH = /(?<!re)search|lookup|^(?:find|filters?|sort)$/i;
+/**
+ * An address, or a button, that ends a visit rather than showing a page, in some of the languages sites are written
+ * in: not one to open on a look over the menu, and no form that only looks something up.
+ */
+const ENDS_VISIT = /(?:^|[^a-z\u00e0-\u00ff])(?:log[-_ ]?out|sign[-_ ]?out|log[-_ ]?off|sign[-_ ]?off|end[-_ ]?session|abmelden|ausloggen|d[e\u00e9]connexion|d[e\u00e9]connecter|desconectar(?:se)?|cerrar[-_ ]?sesi[o\u00f3]n|uitloggen|disconnetti)(?:$|[^a-z\u00e0-\u00ff])/i;
+/** A part of an address that empties or clears what a visitor holds or chose: opening it may change the site. */
+const CLEARS = /(?:^|[/_.\-?&=])(?:clear|empty|reset|wipe|flush)(?=$|[/_.\-?&=#])/i;
+/** A name, an address or a page's words read as words: "removeItem" and "remove_item" as "remove item". */
+const spaced = (text: string): string => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.[\]/=?&]+/g, " ").toLowerCase();
+/** An address read as one, or the same text where it is not one. */
+const decoded = (address: string): string => {
+  try {
+    return decodeURIComponent(address);
+  } catch {
+    return address;
+  }
+};
+/**
+ * The most fields, and the most buttons, of one form that are read, and the most of a field's or a button's words, and
+ * of the values the page set in a field, that are read: a form with more, or any of it cut short, is no form that only
+ * looks something up. What is cut short could say what the form does.
+ */
+const MOST_FORM_FIELDS = 100;
+const MOST_FORM_BUTTONS = 20;
+const MOST_FORM_WORDS = 1_000;
+const MOST_FORM_VALUES = 4_000;
+/** The most forms of one page that a look over the site reads. */
+const MOST_SURVEYED_FORMS = 40;
+
+/** A field of a form as `FORM_FACTS` reads it: its kind, names, purpose, the words a visitor reads for it, the values the page set (a hidden field's, a list's options), and the words a visitor reads for a list's options. */
+const FormField = z.object({ kind: z.string().max(40), name: z.string().max(200), id: z.string().max(200), purpose: z.string().max(200), words: z.string().max(MOST_FORM_WORDS), values: z.string().max(MOST_FORM_VALUES), options: z.string().max(MOST_FORM_VALUES) });
+/** A button that sends a form: its words, and how and where it sends the form. */
+const FormButton = z.object({ words: z.string().max(MOST_FORM_WORDS), name: z.string().max(200), value: z.string().max(MOST_FORM_VALUES), method: z.string().max(20), action: z.string().max(4_000) });
+/**
+ * A form as `FORM_FACTS` reads it in the page: how and where it is sent, the page it is on, the words on and around it,
+ * its buttons (`submitter`: the one that sends it for this step, or by default), its fields, whether it has more of
+ * either than were read or anything of it was cut short (`more`, `cut`), and the names a sending of it may carry. The
+ * page's words: read for what they say, never trusted as more.
+ */
+const FormFacts = z.object({
+  method: z.string().max(20),
+  action: z.string().max(4_000),
+  page: z.string().max(4_000),
+  words: z.string().max(MOST_FORM_WORDS),
+  searchRole: z.boolean(),
+  submitter: z.number().int().min(0).max(MOST_FORM_BUTTONS).nullable(),
+  buttons: z.array(FormButton).max(MOST_FORM_BUTTONS),
+  fields: z.array(FormField).max(MOST_FORM_FIELDS),
+  more: z.boolean(),
+  cut: z.boolean(),
+  names: z.array(z.string().max(200)).max(MOST_FORM_FIELDS + 3 * MOST_FORM_BUTTONS),
+});
+export type FormFacts = z.infer<typeof FormFacts>;
+/** What `FORM_FACTS` answers: whether the step sends a form, read apart from the form, so that a form that cannot be read still counts as sent. */
+const FormSends = z.object({ sends: z.boolean() });
+const FormOf = z.object({ form: FormFacts });
+
+/** Words that name a deletion, paying, a message to someone else, an account or the end of a visit, read as written and as words ("deleteItem" as "delete item"). */
+const namesAnAction = (words: string): boolean => [words, spaced(words)].some((text) => DESTRUCTIVE.test(text) || PAYS_WORDS.test(text) || TO_OTHERS.test(text) || ACCOUNT_AREA.test(text) || ENDS_VISIT.test(text));
+/**
+ * The same, of a name, a value or an address: read whole, and each part of it apart (parts split by spaces and by
+ * "/"), since the run's words for paying name it only as the first word ("then pay_now", "/now/pay").
+ */
+const namesActionIn = (text: string): boolean => namesAnAction(text) || text.split(/[\s/]+/).some((part) => part !== "" && namesAnAction(part));
+/** An address whose path names a deletion, a clearing, paying, a message to someone else, an account or the end of a visit. */
+const addressActs = (address: string): boolean => {
+  let path: string;
+  try {
+    path = new URL(address).pathname;
+  } catch {
+    return true;
+  }
+  return DESTRUCTIVE_PATH.test(path) || CLEARS.test(path) || namesActionIn(decoded(path));
+};
+
+/**
+ * Whether a form only looks something up on this site (a search, a sort, a filter), sent as `sending` says: with GET,
+ * to an address of this site, with a field a visitor fills in or chooses (`fills`). `maySend` and `surveyed` read a
+ * form this one way. It needs a sign that it looks something up: a search role on it or around it, a search field, a
+ * word for looking up on its fields, its buttons (`buttons`) or the form, a field named as a search's, or an address
+ * that names one; or it is made only of choices and sends the page to itself, as a sort list or boxes to tick do. And
+ * it is none where a field asks for what a person would be, by its kind, its purpose, its name or its words; nor where
+ * its buttons (their words, and the name and value each sends), its address, a field's name, a value the page set, a
+ * list's option a visitor reads, or the label of a round button or a box to tick name a deletion, paying, a message to
+ * someone else, an account or the end of a visit. A form sent with GET may still act: what it shows is all there is to
+ * go on.
+ */
+export function looksUpOnly(form: FormFacts, origin: string, sending: { method: string; action: string }, buttons: { words: string; name: string; value: string; action: string }[], fills: readonly string[]): boolean {
+  if (form.more || form.cut || sending.method.toLowerCase() !== "get") return false;
+  let to: URL;
+  try {
+    to = new URL(sending.action);
+  } catch {
+    return false;
+  }
+  if (to.origin !== origin) return false;
+  const fields = form.fields;
+  if (!fields.some((field) => fills.includes(field.kind))) return false;
+  const personal = fields.some(
+    (field) =>
+      PERSONAL_KINDS.includes(field.kind) ||
+      field.purpose.toLowerCase().split(/\s+/).some((mark) => PERSONAL_PURPOSE.test(mark)) ||
+      PERSONAL_NAME.test(spaced(`${field.name} ${field.id}`)) ||
+      PERSONAL_WORDS.test(field.words) ||
+      PERSONAL_WORDS.test(spaced(field.words)),
+  );
+  if (personal) return false;
+  if (namesAnAction(form.words) || addressActs(sending.action) || buttons.some((button) => namesAnAction(button.words) || addressActs(button.action))) return false;
+  // What is sent can name the action where the words on the button do not: a field's name, a value the page set, the
+  // button's own name and value, a list's option a visitor reads, the label of a round button or a box to tick.
+  if (fields.some((field) => namesActionIn(field.name) || namesActionIn(field.values))) return false;
+  if (buttons.some((button) => namesActionIn(button.name) || namesActionIn(button.value))) return false;
+  if (fields.some((field) => namesActionIn(field.options) || ((field.kind === "radio" || field.kind === "checkbox") && namesActionIn(field.words)))) return false;
+  return showsLookup(form, sending, buttons);
+}
+
+/**
+ * Whether a form shows a sign that it looks something up (a search, a sort, a filter), sent as `sending` says: a search
+ * role on it or around it, a field of the kind search, a word for looking something up on its buttons (`buttons`), on
+ * the form or on a field a visitor sees, such a field named as a search's, or an address that names a search; or only
+ * choices, sent with GET to the page itself, as a sort list or boxes to tick. Whatever else the form asks for or does:
+ * where the instructions were read as ruling out looking something up, such a form is held back (`maySend`).
+ */
+export function showsLookup(form: FormFacts, sending: { method: string; action: string }, buttons: { words: string }[]): boolean {
+  const fields = form.fields;
+  // A field the page set and a visitor does not see is no sign: only what a visitor fills in or chooses says what the form is for.
+  const seen = fields.filter((field) => field.kind !== "hidden");
+  const said = [form.words, ...buttons.map((button) => button.words), ...seen.map((field) => field.words)].some((words) => LOOKS_UP.test(spaced(words)));
+  const named = seen.some((field) => LOOKUP_NAME.test(field.name) || LOOKS_UP.test(spaced(field.name)));
+  let to: URL | undefined;
+  try {
+    to = new URL(sending.action);
+  } catch {
+    to = undefined;
+  }
+  const addressed = to !== undefined && decoded(to.pathname).split("/").some((part) => LOOKUP_PATH.test(part));
+  if (form.searchRole || seen.some((field) => field.kind === "search") || said || named || addressed) return true;
+  // A sort list or boxes to tick: only choices, and the page sent to itself with them.
+  const same = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
+  return to !== undefined && sending.method.toLowerCase() === "get" && seen.length > 0 && fields.every((field) => CHOICE_KINDS.includes(field.kind)) && same(to.pathname) === same(form.page);
+}
+
+/**
+ * Asked of an element in the page: the form it belongs to (or the form itself), as `looksUpOnly` reads one, and
+ * whether this step sends it: a press of its sending button, or Enter in one of its fields (`enter`), which the browser
+ * takes as sending it. Written as text and made into a function here, as `FIELD_FACTS` is, so that it is the same
+ * where it runs: in the page for a step (`maySend`), and in a world of script of the run's own for a look over the
+ * site (`surveyed`).
+ */
+const FORM_FACTS = new Function(
+  "node",
+  "enter",
+  `
+  const mostFields = ${MOST_FORM_FIELDS};
+  const mostButtons = ${MOST_FORM_BUTTONS};
+  const mostWords = ${MOST_FORM_WORDS};
+  const mostValues = ${MOST_FORM_VALUES};` +
+    String.raw`
+  let short = false;
+  const cut = (text, most) => {
+    const clean = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
+    if (clean.length > most) short = true;
+    return clean.slice(0, most);
+  };
+  const up = (at) => at.assignedSlot || at.parentElement || (at.getRootNode && at.getRootNode().host) || null;
+  const pressable = (one) => one && one.matches && one.matches("button, input");
+  const sender = (one) => {
+    const type = String(one.type || "").toLowerCase();
+    return one.tagName === "BUTTON" ? type === "submit" : type === "submit" || type === "image";
+  };
+  let sends = false;
+  let pressed = null;
+  let form = node instanceof HTMLFormElement ? node : null;
+  for (let at = node; at && !form; at = up(at)) {
+    if (at instanceof HTMLFormElement) form = at;
+    else if (at instanceof HTMLLabelElement && at.control) form = at.control.form;
+    else if ("form" in at && at.form instanceof HTMLFormElement) form = at.form;
+  }
+  if (!(node instanceof HTMLFormElement)) {
+    seek: for (let at = node; at; at = up(at)) {
+      // A label hands a click on to the control it is for: that control is asked first, then the element itself.
+      for (const one of at instanceof HTMLLabelElement && at.control ? [at.control, at] : [at]) {
+        if (!pressable(one)) continue;
+        const type = String(one.type || "").toLowerCase();
+        sends = !one.form ? false : sender(one) ? true : one.tagName === "INPUT" && enter && !["button", "reset", "file", "hidden"].includes(type);
+        if (sends) {
+          pressed = one;
+          form = one.form;
+        }
+        if (sends || one === at) break seek;
+      }
+    }
+  }
+  if (!form) return { sends: sends, form: null };
+  const methodOf = (value) => {
+    const said = String(value || "").trim().toLowerCase();
+    return said === "post" || said === "dialog" ? said : "get";
+  };
+  const actionOf = (value) => {
+    try {
+      return new URL(value == null || String(value).trim() === "" ? document.URL : String(value), document.baseURI).href;
+    } catch (error) {
+      return "";
+    }
+  };
+  const root = form.getRootNode();
+  const owned = Array.from(root && root.querySelectorAll ? root.querySelectorAll("button, input, select, textarea") : []).filter((one) => one.form === form);
+  const senders = owned.filter((one) => pressable(one) && sender(one));
+  const wordsOf = (one) => cut([one.tagName === "INPUT" ? one.value : one.textContent, one.getAttribute("aria-label"), one.getAttribute("title"), one.getAttribute("alt")].filter((part) => part).join(" "), mostWords);
+  // A button sends its own name and value with the form: what it sends can say what the form does, whatever its words.
+  const buttons = senders.slice(0, mostButtons).map((one) => ({
+    words: wordsOf(one),
+    name: String(one.getAttribute("name") || "").slice(0, 200),
+    value: cut(one.value, mostValues),
+    method: one.hasAttribute("formmethod") ? methodOf(one.getAttribute("formmethod")) : methodOf(form.getAttribute("method")),
+    action: one.hasAttribute("formaction") ? actionOf(one.getAttribute("formaction")) : actionOf(form.getAttribute("action")),
+  }));
+  // The button that sends the form for this step: the one pressed, or else the form's first, as Enter and a script's sending use it.
+  let submitter = pressed ? senders.indexOf(pressed) : -1;
+  if (submitter < 0) submitter = senders.length > 0 ? 0 : -1;
+  const kindOf = (one) => (one.tagName === "SELECT" ? "select" : one.tagName === "TEXTAREA" ? "textarea" : String(one.type || "text").toLowerCase());
+  const labelled = (one) => {
+    let words = "";
+    try {
+      for (const label of Array.from(one.labels || [])) words += " " + String(label.textContent || "").replace(String(one.textContent || ""), " ");
+      const owner = one.getRootNode();
+      for (const id of String(one.getAttribute("aria-labelledby") || "").split(/\s+/)) {
+        const by = id && owner && owner.getElementById ? owner.getElementById(id) : null;
+        if (by && by !== one) words += " " + String(by.textContent || "");
+      }
+    } catch (error) {}
+    return cut(words + " " + [one.getAttribute("placeholder"), one.getAttribute("aria-label"), one.getAttribute("title")].filter((part) => part).join(" "), mostWords);
+  };
+  const fields = owned.filter((one) => one.tagName !== "BUTTON" && !["submit", "button", "reset", "image"].includes(kindOf(one)));
+  const valuesOf = (one) => {
+    const kind = kindOf(one);
+    if (kind === "select") return cut(Array.from(one.options || []).map((option) => option.value).join(" "), mostValues);
+    return kind === "hidden" || kind === "checkbox" || kind === "radio" ? cut(one.value, mostValues) : "";
+  };
+  // What a visitor reads for each of a list's options: any of them can be the one chosen.
+  const optionsOf = (one) => (kindOf(one) === "select" ? cut(Array.from(one.options || []).map((option) => [option.getAttribute("label"), option.text].filter((part) => part).join(" ")).join(" "), mostValues) : "");
+  let searchRole = false;
+  for (let at = form; at && !searchRole; at = up(at)) searchRole = at.tagName === "SEARCH" || String((at.getAttribute && at.getAttribute("role")) || "").toLowerCase().split(/\s+/).includes("search");
+  // A picture that sends the form adds where it was pressed: x and y, under its name where it has one.
+  const names = owned
+    .filter((one) => !(one.tagName === "INPUT" && String(one.type || "").toLowerCase() === "image"))
+    .map((one) => String(one.getAttribute("name") || "").slice(0, 200))
+    .filter((name) => name !== "")
+    .concat(
+      senders
+        .filter((one) => one.tagName === "INPUT" && String(one.type || "").toLowerCase() === "image")
+        .flatMap((one) => {
+          const name = String(one.getAttribute("name") || "").slice(0, 190);
+          return name === "" ? ["x", "y"] : [name + ".x", name + ".y"];
+        }),
+    );
+  return {
+    sends: sends,
+    form: {
+      method: methodOf(form.getAttribute("method")),
+      action: actionOf(form.getAttribute("action")),
+      page: String(document.location.pathname),
+      words: cut([form.getAttribute("aria-label"), form.getAttribute("title"), form.getAttribute("name"), form.id].filter((part) => part).join(" "), mostWords),
+      searchRole: searchRole,
+      submitter: submitter >= 0 && submitter < mostButtons ? submitter : null,
+      buttons: buttons,
+      fields: fields.slice(0, mostFields).map((one) => ({ kind: cut(kindOf(one), 40), name: String(one.getAttribute("name") || "").slice(0, 200), id: String(one.id || "").slice(0, 200), purpose: cut(one.getAttribute("autocomplete"), 200), words: labelled(one), values: valuesOf(one), options: optionsOf(one) })),
+      more: fields.length > mostFields || senders.length > mostButtons,
+      cut: short,
+      names: names.slice(0, mostFields + 3 * mostButtons),
+    },
+  };
+`,
+) as (node: Element, enter: boolean) => unknown;
+/** The same, as text to send into a world of script of the run's own. */
+const FORM_FACTS_SOURCE = FORM_FACTS.toString();
 
 const INTERACTIVE = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "slider", "spinbutton", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "listbox", "treeitem"]);
 
@@ -524,6 +811,8 @@ export class Reach {
   readonly formsSent = new Set<string>();
   /** Forms that only look something up, sent while the instructions rule out forms: let through, and counted for the report. */
   lookups = 0;
+  /** Forms held back because the instructions were read as ruling out looking something up (`AgentBrowser.maySend`, `formHeld`): counted for the report. */
+  lookupsHeld = 0;
 
   /**
    * What is within reach and was not looked at: pages the menu links to that the window never opened, and forms that
@@ -555,13 +844,11 @@ export class Reach {
 
 /**
  * Read in the page, in a world of script of the run's own (`AgentBrowser.survey`): the addresses of the site its menus
- * link to, and where each form on it that only looks something up is sent. A form only looks something up when it is
- * sent with GET to an address of this site and none of its fields asks for something a person would be; `maySend`
- * reads a form the same way. It runs in the page and may use nothing from outside itself.
+ * link to, and each form on it that is not sent with POST, as `facts` (`FORM_FACTS`) reads one. Which of those only
+ * look something up is judged outside the page (`looksUpOnly`), as for a step. It runs in the page and may use nothing
+ * from outside itself but what it is handed.
  */
-function surveyed(origin: string, purpose: string, kinds: string[], naming: string, fills: string[]): { menu: string[]; lookups: string[] } {
-  const personal = new RegExp(purpose);
-  const personalName = new RegExp(naming);
+function surveyed(origin: string, facts: (node: Element, enter: boolean) => unknown, most: number): { menu: string[]; forms: unknown[] } {
   const menu: string[] = [];
   for (const link of Array.from(document.querySelectorAll("nav a[href], header a[href], [role=navigation] a[href], [role=banner] a[href], [role=menubar] a[href]"))) {
     try {
@@ -571,29 +858,17 @@ function surveyed(origin: string, purpose: string, kinds: string[], naming: stri
       // An address that cannot be read is no page to open.
     }
   }
-  const lookups: string[] = [];
+  const forms: unknown[] = [];
   for (const form of Array.from(document.forms)) {
-    if (form.method !== "get" || lookups.length >= 100) continue;
-    let action: URL;
-    try {
-      action = new URL(form.action, document.baseURI);
-    } catch {
-      continue;
-    }
-    if (action.origin !== origin) continue;
-    const fields = Array.from(form.elements);
-    const asks = fields.some((field) => field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && kinds.includes(field.type.toLowerCase())) || (field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).some((mark) => personal.test(mark)) || personalName.test(`${field.getAttribute("name") ?? ""} ${field.id}`.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()));
-    const filled = fields.some((field) => field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && fills.includes(field.type.toLowerCase())));
-    // Where every button that sends the form sends it another way than GET, it does not look anything up.
-    const senders = fields.filter((field) => (field instanceof HTMLButtonElement && field.type === "submit") || (field instanceof HTMLInputElement && (field.type === "submit" || field.type === "image")));
-    const posts = senders.length > 0 && senders.every((field) => field.hasAttribute("formmethod") && (field as HTMLButtonElement).formMethod !== "get");
-    if (!asks && filled && !posts) lookups.push(action.pathname);
+    if (forms.length >= most) break;
+    const method = (form.getAttribute("method") ?? "").trim().toLowerCase();
+    if (method !== "post" && method !== "dialog") forms.push(facts(form, false));
   }
-  return { menu, lookups };
+  return { menu, forms };
 }
 
-/** What `surveyed` may give back: addresses, as text, and no more of them than a page could sensibly hold. */
-const SURVEYED = z.object({ menu: z.array(z.string().max(2_000)).max(2_000), lookups: z.array(z.string().max(2_000)).max(500) });
+/** What `surveyed` may give back: addresses, as text, and forms, each read again (`FormFacts`), no more of them than a page could sensibly hold. */
+const SURVEYED = z.object({ menu: z.array(z.string().max(2_000)).max(2_000), forms: z.array(z.unknown()).max(MOST_SURVEYED_FORMS) });
 
 /** A field as the run reads it: whether it holds a secret by its purpose, what it holds, and where it is drawn in its own document. */
 type FieldFacts = { secret: boolean; values: string[]; box: [number, number, number, number] };
@@ -923,8 +1198,8 @@ export type BrowserLimits = {
   noSubmit: boolean;
   /**
    * The instructions, as read before the test began, rule out searching, sorting or filtering (`Brief.noLookups`: the
-   * model's reading or code's): under `noSubmit`, no form is let through as one that only looks something up; and none
-   * is listed for a look over the site.
+   * model's reading): under `noSubmit`, no form is let through as one that only looks something up; and none is listed
+   * for a look over the site.
    */
   noLookups?: boolean;
 };
@@ -980,6 +1255,7 @@ export class AgentBrowser {
   beginStep(): void {
     this.dialogsInStep = 0;
     this.lookingAt = undefined;
+    this.formAt = undefined;
     this.letGo();
   }
   /**
@@ -1014,6 +1290,12 @@ export class AgentBrowser {
    * GET, by the step: to that path, with no name in its query that is not one of the form's.
    */
   private lookingAt?: { path: string; names: string[] };
+  /**
+   * Where the instructions were read as ruling out looking something up: the form a step acts on, read whole, as
+   * `maySend` read it: where it is sent, the names of its fields, and whether it shows a sign of looking something up
+   * (`showsLookup`). The request filter holds a form back by it (`formHeld`).
+   */
+  private formAt?: { origin: string; path: string; names: string[]; lookup: boolean };
   private giveUp: (why: string) => void = () => undefined;
   /** Settles, with the reason, when the page has stopped responding in a way the run can tell by itself (dialog after dialog). */
   readonly stuck = new Promise<string>((resolve) => {
@@ -1397,6 +1679,14 @@ export class AgentBrowser {
       const reason = await this.reasonOf(own, request.url());
       const sentWithGet = request.method().toUpperCase() === "GET";
       const formSent = reason !== undefined && FORM_SENT.test(reason);
+      // Where the instructions were read as ruling out looking something up, a form that does is held back, whether or not
+      // forms are ruled out (`formHeld`).
+      const held = this.limits.noLookups && formSent ? this.formHeld(request.url(), sentWithGet) : undefined;
+      if (held !== undefined) {
+        this.reach.lookupsHeld += 1;
+        this.stopped(held.words, held.declined);
+        return route.abort("aborted").catch(() => undefined);
+      }
       // A form: the browser says so itself, and a navigation sent with anything but GET is one whatever it says. A form
       // that only looks something up goes on, when a step of the run acted on one of its controls (`maySend`).
       let lookup = false;
@@ -1857,78 +2147,71 @@ export class AgentBrowser {
   /**
    * Refuses, before anything is done, a step that would send a form, when the instructions say to submit none: a press of
    * a form's own sending button, or Enter in one of its fields, which the browser takes as sending it. A form that only
-   * looks something up (a search, a sort, a filter) is let through, unless the instructions rule that out too: it is
-   * sent with GET to an address of this site, has a field a visitor fills in or chooses, and none of its fields asks,
-   * by its kind, its purpose or its name, for something a person would be (`surveyed` reads a form the same way). For
-   * the rest of the step that form, and no other, may be sent, with GET, to that address (`mayLookUp`): by its button,
-   * by Enter, or by the page's own script when one of its lists or boxes is changed.
+   * looks something up (a search, a sort, a filter: `looksUpOnly`, read the same way for a look over the site) is let
+   * through. For the rest of the step that form, and no other, may be sent, with GET, to that address (`mayLookUp`): by
+   * its button, by Enter, or by the page's own script when one of its lists or boxes is changed.
+   *
+   * Where the instructions were read as ruling out looking something up, a form that shows a sign of it (`showsLookup`)
+   * is refused, whether or not forms are ruled out, whatever else it asks for or does; any other form follows the rule
+   * on forms. The form the step acts on is noted (`formAt`), so that the request filter holds such a form back however
+   * it is sent (`formHeld`).
    */
   private async maySend(element: ElementHandle<Element>, entered: boolean): Promise<void> {
+    if (!this.limits.noSubmit && !this.limits.noLookups) return;
+    const read: unknown = await element.evaluate(FORM_FACTS, entered).catch(() => undefined);
+    const form = FormOf.safeParse(read).data?.form ?? null;
+    const sends = FormSends.safeParse(read).data?.sends ?? false;
+    // The button that sends the form for this step can send it another way, or to another address, than the form says.
+    const submitter = form && form.submitter !== null ? form.buttons[form.submitter] : undefined;
+    const sending = submitter ?? form;
+    const buttons = submitter ? [submitter] : [];
+    let at: { origin: string; path: string } | undefined;
+    try {
+      const to = sending ? new URL(sending.action) : undefined;
+      at = to && { origin: to.origin, path: to.pathname };
+    } catch {
+      at = undefined;
+    }
+    if (this.limits.noLookups && form && sending && showsLookup(form, sending, buttons)) {
+      if (at) this.formAt = { ...at, names: form.names, lookup: true };
+      if (sends) {
+        this.reach.lookupsHeld += 1;
+        throw new Failed("Not done: that form looks something up (a search, a sort, a filter), and before this test began its instructions were read as ruling out searching, sorting or filtering. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.lookup);
+      }
+      return;
+    }
+    // A form read whole that shows no such sign may be sent by this step, as the rule on forms says.
+    if (this.limits.noLookups && form && at && !form.cut && !form.more) this.formAt = { ...at, names: form.names, lookup: false };
     if (!this.limits.noSubmit) return;
-    const found = await element
-      .evaluate(
-        (node, [enter, origin, purpose, kinds, naming, fills]) => {
-          // No function is named in here: this runs in the page, which has none of the helpers a build adds around one.
-          let sends = false;
-          let sender: HTMLButtonElement | HTMLInputElement | undefined;
-          let form: HTMLFormElement | null = null;
-          for (let at: Element | null = node; at && !form; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-            if (at instanceof HTMLFormElement) form = at;
-            else if (at instanceof HTMLLabelElement && at.control) form = (at.control as HTMLInputElement).form;
-            else if ("form" in at && (at as HTMLInputElement).form instanceof HTMLFormElement) form = (at as HTMLInputElement).form;
-          }
-          seek: for (let at: Element | null = node; at; at = at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null) {
-            // A label hands a click on to the control it is for: that control is asked first, then the element itself.
-            for (const one of at instanceof HTMLLabelElement && at.control ? [at.control, at] : [at]) {
-              if (!one.matches("button, input")) continue;
-              const control = one as HTMLButtonElement | HTMLInputElement;
-              const type = (control.type || "").toLowerCase();
-              sends = !control.form ? false : control.tagName === "BUTTON" ? type === "submit" : type === "submit" || type === "image" ? true : enter && !["button", "reset", "file", "hidden"].includes(type);
-              if (sends) {
-                sender = control;
-                form = control.form;
-              }
-              if (sends || one === at) break seek;
-            }
-          }
-          if (!form) return { sends, lookup: null };
-          // The button that sends a form can send it another way, or to another address, than the form says.
-          const method = sender && sender.hasAttribute("formmethod") ? sender.formMethod : form.method;
-          let action: URL;
-          try {
-            action = new URL(sender && sender.hasAttribute("formaction") ? sender.formAction : form.action, document.baseURI);
-          } catch {
-            return { sends, lookup: null };
-          }
-          const personal = new RegExp(purpose);
-          const personalName = new RegExp(naming);
-          const fields = Array.from(form.elements);
-          const asks = fields.some((field) => field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && kinds.includes(field.type.toLowerCase())) || (field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).some((mark) => personal.test(mark)) || personalName.test(`${field.getAttribute("name") ?? ""} ${field.id}`.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()));
-          const filled = fields.some((field) => field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && fills.includes(field.type.toLowerCase())));
-          // A picture that sends the form adds where it was pressed: x and y, under its name where it has one. The
-          // browser leaves such a picture out of the form's own list of fields, so it is looked for on its own.
-          const pictures = Array.from((form.getRootNode() as Document | ShadowRoot).querySelectorAll("input")).filter((field) => field.type.toLowerCase() === "image" && field.form === form);
-          const names = [
-            ...fields.map((field) => field.getAttribute("name") ?? "").filter((name) => name !== ""),
-            ...pictures.flatMap((field) => {
-              const name = field.getAttribute("name") ?? "";
-              return name === "" ? ["x", "y"] : [`${name}.x`, `${name}.y`];
-            }),
-          ];
-          return { sends, lookup: method === "get" && action.origin === origin && filled && !asks ? { path: action.pathname, names } : null };
-        },
-        [entered, this.origin, PERSONAL_PURPOSE, PERSONAL_KINDS, PERSONAL_NAME, FILL_KINDS] as const,
-      )
-      .catch(() => ({ sends: false, lookup: null }));
-    if (found.lookup !== null && this.limits.noLookups) {
-      if (found.sends) throw new Failed("Not done: that form looks something up, and before this test began its instructions were read as ruling that out too. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+    const lookup = form && sending && at && looksUpOnly(form, this.origin, sending, buttons, FILL_KINDS) ? { path: at.path, names: form.names } : null;
+    if (lookup !== null) {
+      this.lookingAt = lookup;
       return;
     }
-    if (found.lookup !== null) {
-      this.lookingAt = found.lookup;
-      return;
+    if (sends) throw new Failed("Not done: that would send a form, and the instructions for this test are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+  }
+
+  /**
+   * Where the instructions were read as ruling out looking something up: whether a form the browser is sending is held
+   * back, and the words that say so. The form a step acts on is held back where it shows a sign of looking something up
+   * (`maySend`). A form sent with GET that is not the one a step acts on and read whole as showing none is held back
+   * too, where forms are not ruled out: a search, a sort or a filter is sent so, and what it is cannot be told. (Where
+   * they are, the rule on forms holds it, in its own words.) Any other form follows the rule on forms. Each is listed
+   * for what it was held back as: a form that looks something up, or one the run could not tell of.
+   */
+  private formHeld(address: string, get: boolean): { words: string; declined: string } | undefined {
+    const step = this.session.acting === undefined ? undefined : this.formAt;
+    let to: URL | undefined;
+    try {
+      to = new URL(address);
+    } catch {
+      to = undefined;
     }
-    if (found.sends) throw new Failed("Not done: that would send a form, and the instructions for this test are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+    const tail = "Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.";
+    const theStep = step !== undefined && to !== undefined && to.origin === step.origin && to.pathname === step.path && (!get || [...to.searchParams.keys()].every((name) => step.names.includes(name)));
+    if (theStep && step.lookup) return { words: `A form that looks something up was about to be sent. ${tail}`, declined: DECLINED.lookup };
+    if (get && !theStep && !this.limits.noSubmit) return { words: `A form was about to be sent with GET, as a search, a sort or a filter is, and the run could not tell that it does not look something up. ${tail}`, declined: DECLINED.untold };
+    return undefined;
   }
 
   /**
@@ -1950,7 +2233,8 @@ export class AgentBrowser {
    * Notes, for `Reach`, what the page in the window offers within the site: on the first page noted (the page under
    * test), the addresses its menus link to; on every page, where each form that only looks something up is sent. Read
    * in a world of script of the run's own, so that the page's script is not in the way, and read again here: only
-   * addresses of this site, and none that acts when it is opened.
+   * addresses of this site; of the menu, none that acts when it is opened, deletes, clears or ends a visit; of the
+   * forms, those that only look something up (`looksUpOnly`), whether or not forms are ruled out.
    */
   async survey(): Promise<void> {
     // A page that does not answer holds nothing up: what is not read in time is not noted.
@@ -1971,14 +2255,14 @@ export class AgentBrowser {
     // The page in the window was opened, however it came there: a single-page site moves by its own script, and asks
     // the server for no page.
     this.reach.opened.add(page);
-    let found: { menu: string[]; lookups: string[] } | undefined;
+    let found: { menu: string[]; forms: unknown[] } | undefined;
     const control = await this.session.context.newCDPSession(this.page).catch(() => undefined);
     if (!control) return;
     try {
       const tree = await control.send("Page.getFrameTree");
       const world = await control.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "releaseproof-survey" });
       // Sent as text, with a stand-in for the helper a TypeScript runner may wrap named functions in: the page has no such helper.
-      const answer = await control.send("Runtime.evaluate", { expression: `(() => { const __name = (made) => made; return (${surveyed.toString()})(${[this.origin, PERSONAL_PURPOSE, PERSONAL_KINDS, PERSONAL_NAME, LIST_KINDS].map((one) => JSON.stringify(one)).join(", ")}); })()`, contextId: world.executionContextId, returnByValue: true });
+      const answer = await control.send("Runtime.evaluate", { expression: `(() => { const __name = (made) => made; return (${surveyed.toString()})(${JSON.stringify(this.origin)}, ${FORM_FACTS_SOURCE}, ${MOST_SURVEYED_FORMS}); })()`, contextId: world.executionContextId, returnByValue: true });
       found = answer.exceptionDetails ? undefined : SURVEYED.safeParse(answer.result.value).data;
     } catch {
       found = undefined;
@@ -1988,9 +2272,14 @@ export class AgentBrowser {
     if (!found) return;
     const kept = (address: string) => address.startsWith("/") && address.length <= 300 && !actsWhenOpened(address);
     // The menu of the first page that shows one: a menu drawn late is read on a later turn.
-    if (!this.reach.menu?.length) this.reach.menu = [...new Set(found.menu)].filter((address) => kept(address) && !ENDS_VISIT.test(address) && address !== page).slice(0, MOST_MENU);
+    if (!this.reach.menu?.length) this.reach.menu = [...new Set(found.menu)].filter((address) => kept(address) && !DESTRUCTIVE_PATH.test(address) && !CLEARS.test(address) && !ENDS_VISIT.test(decoded(address)) && address !== page).slice(0, MOST_MENU);
     if (this.limits.noLookups) return;
-    for (const to of found.lookups) {
+    for (const one of found.forms) {
+      const form = FormOf.safeParse(one).data?.form;
+      // Where every button that sends the form sends it another way than GET, it does not look anything up.
+      if (!form || (form.buttons.length > 0 && form.buttons.every((button) => button.method !== "get"))) continue;
+      if (!looksUpOnly(form, this.origin, form, form.buttons, LIST_KINDS)) continue;
+      const to = new URL(form.action).pathname;
       if (kept(to) && !this.reach.lookupForms.has(to) && this.reach.lookupForms.size < MOST_LOOKUP_FORMS) this.reach.lookupForms.set(to, here.pathname);
     }
   }

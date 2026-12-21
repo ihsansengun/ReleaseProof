@@ -52,37 +52,46 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      opened is refused whatever its path. The model is told the address it is on after every step.
    - *Submit no form.* A form's button is not pressed and Enter is not pressed in its fields. One kind of form
      is let through: a form that only looks something up on the site (a search, a sort, a filter). It is sent
-     with GET to an address of the site itself, it has a field a visitor fills in or chooses, and none of its
-     fields asks, by its kind, its purpose or its name, for something a person would be. It goes through only
-     while a step of the run is acting on one of its own controls, only to its own address, and only with
-     names in its query that are its own fields'. Each one sent is counted in the report. Where the
-     instructions, as read before the test began, rule out searching, sorting or filtering, it lets no form
-     through at all. Two readings decide that, and either one arms it, as for the two limits themselves:
-     - *The model's reading.* The one model call that reads the brief also says whether the instructions rule
-       out searching, sorting or filtering, in any wording ("look at the pages without searching", "use the
-       menu instead of the search", "do not submit any forms: search, login, newsletter", "skip the search").
-       It is told to say no where they ask for it, allow it or set it apart ("any form other than the
-       search", "searching is fine", "you may search"), where they only narrow it to what is looked for, a
-       way or a time ("never search for personal data"), or where they say nothing of it. That call sees the
-       customer's instructions only, before any page opens, so no website can sway it.
-     - *Code's reading.* It arms the ban only on a plain one. Either what a ban governs is, whole, a search,
-       a sort or a filter of the site ("do not use the search", "never sort or filter the list", "no
-       searching", "the search must not be used", "avoid filtering", "do not type anything into the search
-       box"); or one is named as included right after a ban in the same sentence ("do not submit any forms,
-       including the search form", "no form submissions, not even search", "do not submit forms, search
-       included"). It arms nothing where the ban is narrowed to what is looked for, a way, a part or a
-       purpose ("never search for real names", "never sort by date", "do not use the search in the footer",
-       "do not use the search to look up names"), nor where anything after the ban in its sentence narrows
-       it, sets something apart, asks for something or allows something ("do not use the search, except to
-       find a name", "do not click the search button, press Enter", "do not use the search, the filters are
-       fine"). It arms nothing on a request joined to a ban by "and" ("do not submit forms and use the
-       search"), on another website's search ("do not use a web search"), or on what a page is said to show
-       ("the banner reads: do not use the search"). A ban said as a list, with "without" or "instead of", or
-       in a sentence of its own, it leaves to the model's reading.
+     with GET to an address of the site itself and has a field a visitor fills in or chooses. It shows a sign
+     that it looks something up: a search role on it or around it, a field of the kind search, a word for
+     searching, finding, filtering or sorting on its button, on the form, or on the label, placeholder or name
+     of a field a visitor sees (not a hidden one), such a field named as a search's ("q", "query",
+     "keywords"), or an address that names a search ("/search"). Or it is made only of choices (a list,
+     boxes to tick) and sends the page to itself, as a sort list does. And none of its fields asks for
+     something a person would be, by its kind, its purpose, its name or the words a visitor reads for it
+     ("Your e-mail address"); and its button (its words, and the name and value it sends), its address, a
+     field's name, a value the page set, a list's option a visitor reads, and the label of a round button or
+     a box to tick name no deletion, payment, message to someone else, account or end of a visit (the words
+     the run already refuses those actions by). A form with more fields or buttons than are read, or with words or values
+     too long to read whole, is none. It goes through only while a step of the run is acting on one of its
+     own controls, only to its own address, and only with names in its query that are its own fields'.
+     Each one sent is counted in the report.
 
-     Where no brief could be read, code's reading stands alone. The ban never arms "submit no form" by
-     itself. The prompt, the refusal and the report say it as a reading made before the test began, since
-     either reading can be wrong, and the agent is told to keep to what the instructions say.
+     Where the instructions, as read before the test began, rule out searching, sorting or filtering, code
+     holds back a form that shows a sign of looking something up (the signs above), whether or not forms are
+     ruled out, and whatever else the form asks for or does. The owner decided so on 21 December 2026 ("Yes,
+     block them"). A form that shows no such sign follows the rule on forms: with "submit no form" it is not
+     sent, and without it it is sent as any form is. Where forms are not ruled out, a form sent with GET that
+     is not the one a step acts on, read whole, is held back too: a search, a sort or a filter is sent so, and
+     what it is cannot be told. The refusal and the report say that the instructions were read as ruling out
+     searching, sorting or filtering, never that they rule out submitting forms. The report says the ban was
+     read and kept whenever it is on: that forms that look something up would be held back, or, where one
+     was, that they were and how many. The model's reading alone decides whether the ban is on. The one model call that reads the brief also says
+     whether the instructions rule out searching, sorting or filtering, in any wording ("do not use the
+     search", "look at the pages without searching", "use the menu instead of the search", "do not submit any
+     forms: search, login, newsletter", "skip the search"). It is told to say no where they ask for it, allow
+     it or set it apart ("any form other than the search", "searching is fine", "you may search", "check that
+     sorting works"), where they only narrow it to what is looked for, a way or a time ("never search for
+     personal data", "do not search until the page has loaded"), or where they say nothing of it. A rule
+     against submitting forms that names no search, sort or filter is no such ban. That call sees the
+     customer's instructions only, before any page opens, so no website can sway it.
+
+     Code reads no such ban of its own. Its reading was taken out on 21 December 2026, by the owner's
+     decision, because it read bans into sentences that held none ("do not enter real personal data
+     anywhere, including the search box"). A strict code reading, to stand beside the model's as a backup,
+     is to be built again later. Where no brief could be read, no such ban is armed. The ban never arms
+     "submit no form" by itself. The prompt, the refusal and the report say it as a reading made before the
+     test began, since a reading can be wrong, and the agent is told to keep to what the instructions say.
 
    Both are held where they take effect, not only where they can be foreseen (see "Where the limits are held").
 
@@ -373,9 +382,11 @@ its start page, finish waits once for a look over the rest of the site within re
 script of the run's own, the pages the site's menu links to (from the first page that shows a menu) and the
 forms that only look something up, and which of them the window has opened or sent. A page the window shows
 counts as opened however it came there, so a single-page site that moves by its own script is counted too.
-An address that acts when it is opened, or that ends a visit (signing out), is not listed. Where the
-instructions, as read before the test began, rule out searching, sorting or filtering (the model's reading or
-code's, see "Submit no form"), no form is listed.
+An address of the menu that acts when it is opened, deletes, clears what a visitor holds, or ends a visit
+(signing out, in some of the languages sites are written in), is not listed. A form is listed only where it
+would be let through as one that only looks something up (see "Submit no form"), whether or not forms are ruled
+out. Where the instructions, as read before the test began, rule out searching, sorting or filtering (the
+model's reading, see "Submit no form"), no form is listed.
 
 When the agent first calls finish with every item answered and anything of that left, it is told what, in
 quotes as the page's words, and asked to look where an item covers it. This happens only while at least 20
@@ -407,7 +418,10 @@ So each limit is now held at the point where it would take effect, in the browse
 
 - **Sending a form.** With "submit no form", any navigation the browser itself says began with a form being
   sent is stopped before its request leaves, as is any navigation that is not a plain read. The one exception
-  is a form that only looks something up (above), while a step acts on one of its controls. Where the browser
+  is a form that only looks something up (above), while a step acts on one of its controls, unless looking
+  something up was ruled out too. Where it was, and forms are not ruled out, a form the browser sends is
+  stopped the same way where it is the form a step acts on and shows a sign of looking something up, or where
+  it is sent with GET and is not the form a step acts on, read whole. Where the browser
   says more than one thing of the same address at once (a form sent, and a script asking for the same
   address), the form is what counts. A form sent by script as a background request is a write, and the request
   filter refuses it as it always has.
@@ -542,15 +556,52 @@ for this.
   after another instruction in the same clause ("check the homepage and do not submit any forms") or in the
   middle of a sentence ("look at the forms, without submitting"); items numbered on one line. Any request for
   another page or for a submission, anywhere in the instructions, leaves that limit to the model's reading.
-- A ban on searching, sorting or filtering as code reads it, what it does not arm (the model's reading can): a
-  ban said as a list after another ("do not submit any forms: search, login, newsletter"), with "without" or
-  "instead of", with "skip", or in a sentence of its own ("do not submit forms. That includes the search").
-  Where the model's reading misses such a ban as well, a form that only looks something up may still be sent
-  under "submit no form": a read, held by the run's other limits.
-- One flag covers searching, sorting and filtering. Where the instructions plainly rule out one of them in one
-  sentence and ask for another elsewhere ("Search for an item you have seen. Do not sort the results."), either
-  reading can arm the ban, and the search they ask for is then held back too. Whether to keep one flag, to
-  split it, or to arm nothing where a lookup is also asked for is the owner's decision, not yet taken.
+- A ban on searching, sorting or filtering rests on the model's reading alone, with no code reading beside
+  it. Where the model misses a ban, a form that only looks something up may still be sent under "submit no
+  form": a read, held by the run's other limits. Where the model reads a ban that was not meant, the search,
+  sort or filter the instructions ask for is held back. How often either happens has not been measured with
+  a real model.
+- One flag covers searching, sorting and filtering. Where the instructions rule out one of them in one
+  sentence and ask for another elsewhere ("Search for an item you have seen. Do not sort the results."), the
+  model is told to say no, since they ask for a lookup; if it says yes, the search they ask for is held back
+  too. The owner kept one flag on 21 December 2026, for now.
+- The ban on looking something up, and the one form "submit no form" lets through, cover forms only. A link to
+  a search address, an address opened by `navigate` with a query, a search box with no form whose script sets
+  the address, and a list that sorts by its own script all go through: each is a read, held by the run's other
+  limits (an address that acts when it is opened is refused whatever the limits).
+- Under a ban on looking something up, a form is held back by its sign. A form that looks something up and
+  shows none of the signs (a box named "term" with a button "Go", sent to "/items") is not held back where
+  forms are not ruled out, when a step sends it by its button or by Enter. Where forms are ruled out it is not
+  sent either way.
+- With the ban on and forms allowed, the ban also holds back some ordinary forms. A form sent with GET that the
+  run cannot tie to the form a step acts on, read whole, cannot be told from a search: a form sent by a step's
+  control outside it, and a form whose page adds a field as it is sent, are held back so, and listed as forms the
+  run could not tell of. A form with words of a search is held back as one: a list labelled "Spam filter", sent
+  with GET.
+- Whether a form only looks something up is read from what it shows, so a page can still make a form that acts
+  look like a search: one with a sign of a search (a search role, "Search" on its button) whose words for what
+  it does are not among the run's (another language, or a word such as "add"), or a list or boxes to tick that
+  send the page to itself with GET and change something there. Sent with GET to the site's own address, such a
+  form is let through under "submit no form". A site that changes something on a GET request breaks the web's
+  own rule for GET; the run cannot see that from the page.
+- What a form shows is read once, before the step that sends it, and not all of it is read:
+  - the value a page set in a text box, a hidden one included (a box of the search form, out of sight, that
+    holds "delete"), is not read; the values of hidden fields, of boxes to tick, of round buttons and of lists
+    are;
+  - a value the page's script changes as the form is sent (a hidden field set to "delete" when the button is
+    pressed, or a second button the script sends the form with) is not seen: when the form is sent, its address
+    and the names of its fields are checked again, not their values;
+  - the run's words joined into one ("deleteitem", "paynow"), or standing beside a box or a round button as
+    plain text that is not its label, are not read as the run's words.
+
+  Such a form, with a sign of a search, is let through under "submit no form" as a search is. A check of the
+  address the browser sends, name by name and value by value, at the moment it is sent, would close these;
+  it is not built.
+- The other way round, a form that looks something up is refused under "submit no form" where any of its
+  options, the label of any of its boxes or round buttons, any name or value of its fields, or its address
+  names an action, whichever option is chosen: a sort list with an option "Account type", a list of categories
+  with "Wedding invitations", a box "Pay later", a hidden field naming an account. Common shop forms are not
+  affected; forms of web applications can be. The run then tests less of the site's search than it could.
 - A page with more than 1,500 fields in closed components gets no picture (see "Secrets").
 - Characters that are not seen: only the format class and the control characters are taken out. A letter of
   another script that looks like a Latin one, a filler character that counts as a letter, and a variation
@@ -616,6 +667,9 @@ session, except the last three:
   answers to requests for data are kept for the report; an element handle can be given where a planned
   scenario gives a locator; an element that lies in no control is named by its own words, unless the page
   draws it as something to press.
+- `execute/safeguards.ts`: four lists of words, for deleting, for an address that deletes, for paying and for
+  sending to others, are exported, unchanged (the one for paying under a second name, `PAYS_WORDS`), so that
+  the agent core reads a form by the same words.
 - `execute/preloading.ts` (new), `execute/run.ts`, `execute/request-policy.ts`, for every session that is
   held to safeguards or limits what may be sent: a page's rules for loading ahead are kept from the browser
   (see "Loading ahead"). This closes a way past the request rules that the default pipeline had too, so it

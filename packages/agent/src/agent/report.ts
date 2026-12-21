@@ -40,6 +40,8 @@ export type AgentSection = {
   dialogs?: number;
   /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms. Absent when none. */
   lookups?: number;
+  /** How many forms that look something up were held back because the instructions were read as ruling that out. Absent when none. */
+  lookupsHeld?: number;
   /** What ended a look over the rest of the site within reach that finish waited for, every item having an answer (`AgentOutcome.reachCutShort`). Absent otherwise. */
   reachCutShort?: string;
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
@@ -145,6 +147,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       findings: outcome.findings,
       ...(outcome.summary ? { summary: outcome.summary } : {}),
       ...(outcome.lookups ? { lookups: outcome.lookups } : {}),
+      ...(outcome.lookupsHeld ? { lookupsHeld: outcome.lookupsHeld } : {}),
       ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,
@@ -258,7 +261,12 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("");
   const limits = [agent.brief.stayOnStartPage ? "stay on the page it started on" : "", agent.brief.noFormSubmission ? "submit no form" : "", ...agent.brief.otherLimits.map((limit) => line(limit, 200))].filter(Boolean);
   if (limits.length > 0) lines.push(`Limits read from the instructions: ${limits.join("; ")}.`, "");
-  if (agent.brief.noFormSubmission && agent.brief.noLookups) lines.push("Forms that only look something up were held back too: before the test began, the instructions were read as ruling out searching, sorting or filtering.", "");
+  // The ban was read and kept whether or not forms are ruled out: said as held back only where one was.
+  if (agent.brief.noLookups) {
+    const held = agent.lookupsHeld ?? 0;
+    const read = "before the test began, the instructions were read as ruling out searching, sorting or filtering.";
+    lines.push(held > 0 ? `Forms that look something up (a search, a sort, a filter) were held back: ${read} ${held === 1 ? "1 was" : `${held} were`} refused.` : `Forms that look something up (a search, a sort, a filter) would be held back: ${read}`, "");
+  }
   if (agent.brief.noFormSubmission && (agent.lookups ?? 0) > 0) lines.push(`Forms that only look something up (a search, a sort, a filter) were let through under that limit: ${agent.lookups === 1 ? "1 was" : `${agent.lookups} were`} sent.`, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
