@@ -676,9 +676,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /**
    * Writes a step down, and tells it to the live log. A picture of the window goes with the step when `frame` asks for
    * one, and with a step that acted on an element (`AgentBrowser.takeActed`), together with where that element lies in
-   * it. Never a picture of a page of another website. The element is let go here, whatever happens.
+   * it. Never a picture of a page of another website. The element is let go here, whatever happens. Whether the step
+   * was told with a picture.
    */
-  const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
+  const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<boolean> => {
     // Taken from the browser at once, so that it is let go below however the step is told.
     const acted = browser.takeActed();
     try {
@@ -688,7 +689,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       session.steps.push(step);
       // A step a limit of the test refused is listed in the report with the other limits the run met.
       if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
-      if (!live) return;
+      if (!live) return false;
       // Where the element the step acted on lies is measured once the action is done, just before the picture is taken,
       // and kept only when the picture is, and when the element lies just there once it was taken: an element that
       // moved meanwhile is not where the box would say, and one on a page the window left went with that page, and is
@@ -703,7 +704,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const box = place && again && samePlace(place, again) ? place : undefined;
       // A step abandoned while it was being told, or told only once the test is over, is not told at all: the live log
       // may have ended, and nothing follows its end.
-      if (abandoned || over) return;
+      if (abandoned || over) return false;
       let at: string | undefined;
       try {
         at = new URL(session.page.url()).pathname;
@@ -711,6 +712,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         at = undefined;
       }
       live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown, ...(box ? { box } : {}) } : {}) });
+      return shown !== undefined;
     } finally {
       // Never waited on for long, and not at all on a page that stopped responding.
       const going = acted?.dispose().catch(() => undefined);
@@ -1062,6 +1064,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
         let failed = false;
         let changed = false;
+        /** Whether the last step of the turn that was recorded was told with a picture of the window. */
+        let lastPictured = false;
         let last: Outcome | undefined;
         for (const call of calls) {
           // A call to the browser toolset is answered as one, whichever member it names: one that is switched off is refused in the toolset's own name.
@@ -1095,7 +1099,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           // What the page's secret fields hold now is read before the step is written down or told.
           if (sessionOpen) await inTime(browser.refresh(), "reading the page");
           // A step on an element is told with a picture, which waits on the page as any other does.
-          await inTime(record(call.name, call.input, result, false), "recording the step");
+          lastPictured = await inTime(record(call.name, call.input, result, false), "recording the step");
           if (result.error) failed = true;
           if (result.changed) changed = true;
           if (call.name === "screenshot" && !result.error) changed = false;
@@ -1134,7 +1138,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         if (extra.length > 0 && !final.is_error) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
         tell([...results, ...after]);
         added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? tokensOf(result.content) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
-        if (live && changed && sessionOpen) {
+        // The window as the turn left it, unless the turn's last step was told with a picture of it: then nothing has
+        // touched the page since (what was done once that step's action calmed only reads it), and a second picture of
+        // the same moment would only take the place of the one that shows where that step acted. A window the run
+        // brought back is pictured again.
+        if (live && changed && sessionOpen && (away !== undefined || !lastPictured)) {
           const shown = live.frame(await inTime(liveFrame(session), "taking a picture"));
           if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
         }

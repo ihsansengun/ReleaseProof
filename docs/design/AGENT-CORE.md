@@ -256,16 +256,21 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    the engine's own redaction would cut). Pictures are kept where every
    scenario of a run keeps its evidence (`scenarios/agent/`). The live log tells the steps in the words every
    run's log uses, reports no comparison (the agent's answers are its own), and ends as every run's does.
-   It has a picture of the window for the first step, after each turn that changed the page, and for each
-   step that acted on an element: a click, a hover over a named element, a drag, a scroll to an element,
-   typing, and a value entered, chosen or ticked in a field. Such a step also says where that element lies
-   in its picture (`box`), as the engine's other runs do: its place and size, measured once the action is
-   done and just before the picture is taken, and nothing the element shows. There is no box when the
-   element is gone, hidden or outside the window, when the window has left the page it was on, when no
-   picture is kept, or when measuring it does not answer within a second. A key, a scroll or a pointer moved
-   at a place, a page opened and a look at the window act on no element, and have none. The element is held
-   only while a live log is written, and let go after every step, one that failed included. No page of
-   another website is pictured.
+   It has a picture of the window for the first step, and for each step that acted on an element: a click,
+   a hover over a named element, a drag, a scroll to an element, typing, and a value entered, chosen or
+   ticked in a field. Such a step also says where that element lies in its picture (`box`), as the engine's
+   other runs do: its place and size, measured once the action is done and just before the picture is
+   taken, and nothing the element shows. The element is measured again once the picture is taken, and the
+   box is kept only when it lies at the very same place. There is no box when the element is gone, hidden,
+   outside the window or moved, when the window has left the page it was on, when no picture is kept, or
+   when measuring it does not answer within a second. A key, a scroll or a pointer moved at a place, a page
+   opened and a look at the window act on no element, and have none. A turn that changed the page ends with
+   a picture of the window as the turn left it, unless its last step was told with a picture of its own:
+   nothing touched the page since, so a second picture of the same moment would only take the place of the
+   one that shows where that step acted. A window the run brought back from another website is pictured
+   again. The element is held only while a live log is written, and let go after every step, one that
+   failed included. No page of another website is pictured: the window is looked at again once a picture is
+   taken, before it is kept. A step still being told when the test ends is not told.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 

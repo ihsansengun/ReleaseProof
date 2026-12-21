@@ -1000,6 +1000,49 @@ describe("the agent core", () => {
     }
   });
 
+  test("a turn that ends on a step pictured where it acted adds no picture of the same moment; a turn that ends on another step, or that the run brought back, still does", async () => {
+    // The run says it brought the window back at the end of a turn when asked to: an action asks for itself, with a word given.
+    const home = AgentBrowser.prototype.home;
+    let bringBack = false;
+    AgentBrowser.prototype.home = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["home"]>) {
+      const said = await home.apply(this, given);
+      if (!bringBack || given.length > 0) return said;
+      bringBack = false;
+      return said ?? "The site sent the browser to another website, and the browser was returned to the website under test.";
+    };
+    try {
+      let refs: ReturnType<typeof placedRefs> | undefined;
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("read_page", { filter: "all" })],
+          // One click: its own picture is the window as the turn left it.
+          (turn) => { refs = placedRefs(turn); return [use("left_click", { target: { type: "ref", ref: refs.stay } })]; },
+          // A key after a click: the window as the turn left it is pictured once more.
+          () => [use("left_click", { target: { type: "ref", ref: refs!.point } }), use("key", { text: "Tab" })],
+          // The window brought back at the end of the turn: pictured once more.
+          () => { bringBack = true; return [use("left_click", { target: { type: "ref", ref: refs!.stay } })]; },
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(bringBack, false);
+      // Every picture in the live log, in order, with the step it went with.
+      const pictured = (await events()).filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => [event.tool, event.box ?? null]);
+      assert.deepEqual(pictured, [
+        ["navigate", null],
+        ["click", { x: 300, y: 200, width: 120, height: 36 }],
+        ["click", { x: 300, y: 260, width: 120, height: 36 }],
+        ["observe", null],
+        ["click", { x: 300, y: 200, width: 120, height: 36 }],
+        ["observe", null],
+      ]);
+    } finally {
+      AgentBrowser.prototype.home = home;
+    }
+  });
+
   test("an element that moves or goes after it was measured and before the picture was taken has no box", async () => {
     const hook = pictureHook((await browserKinds()).page);
     try {
