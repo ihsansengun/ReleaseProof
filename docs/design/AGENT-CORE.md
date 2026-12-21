@@ -266,8 +266,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    has left the page it was on, when no picture is kept, or when measuring it does not answer within a
    second. A key, a scroll or a pointer moved at a place, a click on empty space, a page opened and a look
    at the window act on no element, and have none. A step names its page as the pipeline's steps do
-   (`livePath`): by its path alone, never on another website, clipped to 200 characters, and with no part
-   that reads as a token (`keptWords`).
+   (`livePath`): by its path alone, never on another website, and clipped to 200 characters followed by an
+   ellipsis when it is longer. Before it is clipped, each part of the path is decoded and judged by what
+   every record keeps (`keptWords`): a part that reads as a token, an e-mail address, a query or a
+   parameter reads "…", and so does a part whose escapes cannot be decoded.
    Every turn, the one that ends the test included, ends with a look at the window as the turn left it,
    whatever the turn did, a wait or the model's own picture included. A test that ends between turns (on
    replies with no step, a refusal, a reply cut off, a model that could not be asked, a limit met as it was
@@ -281,12 +283,14 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    because a step was abandoned (the page stopped responding, or the run's time ran out) takes no closing
    look: nothing waits on the page then, and the live view may stay on an older picture than the window.
    A picture counts as shown only once the event that names it is written. One whose event the live log
-   left out (a line too long, past its limit on events) is removed, and the next look is compared with the
-   picture shown before it. The element is held only while a live log is written, and let go after every
-   step, one that failed included. No picture for the live log is taken while the window is on another
-   website: the window is looked at before every such picture, and again once it is taken, before it is
-   kept. This matters because the run no longer brings the window back once the safeguards have stopped the
-   test. A step still being told when the test ends is not told, and its picture is not kept.
+   left out (a line too long, past its limit on events) is removed, unless deleting the file fails, and the
+   next look is compared with the picture shown before it. The element is held only while a live log is
+   written, and let go after every step, one that failed included. No picture of another website is kept
+   for the live log: the window is looked at before every such picture is taken, and again once it is
+   taken, before it is kept. A picture can still be taken and then thrown away, when the window leaves the
+   website between the two looks. This matters because the run no longer brings the window back once the
+   safeguards have stopped the test. A step still being told when the test ends is not told, and its picture
+   is not kept. The test's title in the live log keeps no token or query of an address either.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 
