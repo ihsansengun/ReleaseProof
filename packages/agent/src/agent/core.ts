@@ -199,6 +199,11 @@ async function placeOf(element: ElementHandle<Element>, page: Page): Promise<{ x
   return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
 }
 
+/** Whether two places measured by `placeOf` are the same, to the pixel. */
+function samePlace(one: { x: number; y: number; width: number; height: number }, other: { x: number; y: number; width: number; height: number }): boolean {
+  return one.x === other.x && one.y === other.y && one.width === other.width && one.height === other.height;
+}
+
 /** The page stopped responding during a step, or the run's time ran out while one was under way: the test ends, and the browser is closed without waiting on the page. */
 class StepAbandoned extends Error {
   /** `byLimit`: the run's time limit ended the step, not the page. */
@@ -685,12 +690,14 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
       if (!live) return;
       // Where the element the step acted on lies is measured once the action is done, just before the picture is taken,
-      // and kept only when the picture is, and when the element is still shown once it was taken: an element on a page
-      // the window left meanwhile went with that page, and is never shown on another.
+      // and kept only when the picture is, and when the element lies just there once it was taken: an element that
+      // moved meanwhile is not where the box would say, and one on a page the window left went with that page, and is
+      // never shown on another.
       const pictured = (frame || acted !== undefined) && !abandoned && browser.onSite();
       const place = pictured && acted ? await placeOf(acted, session.page) : undefined;
       const shown = pictured ? live.frame(await liveFrame(session)) : undefined;
-      const box = shown && place && acted && !abandoned && (await shortly(acted.isVisible(), BOX_DEADLINE_MS)) === true ? place : undefined;
+      const again = shown && place && acted && !abandoned ? await placeOf(acted, session.page) : undefined;
+      const box = place && again && samePlace(place, again) ? place : undefined;
       let at: string | undefined;
       try {
         at = new URL(session.page.url()).pathname;

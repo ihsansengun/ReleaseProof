@@ -222,7 +222,9 @@ const folded: Site = {
 const placedAt = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
 /**
  * Controls at places set by hand, for where the element a step acted on lies in its picture: one that stays, one at
- * a place to click, one that goes when clicked, a field, one under a cover, and one far below the first window.
+ * a place to click, one that goes when clicked, a field, one under a cover, and one far below the first window. Two
+ * act only when the next picture of the window is taken, where a test hooks it (`pictureHook`): one moves, and one
+ * goes.
  */
 const placed: Site = {
   id: "placed",
@@ -235,6 +237,8 @@ const placed: Site = {
         <label style="${placedAt(380, 40, 60, 20)}" for="name">Name</label><input id="name" type="text" style="${placedAt(380, 300, 200, 30)}">
         <button style="${placedAt(440, 300, 120, 36)}">Covered</button><div style="${placedAt(430, 280, 200, 60)};background:#eee">A cover</div>
         <button style="${placedAt(1600, 300, 120, 36)}" onclick="this.textContent='Low pressed'">Low</button>
+        <button style="${placedAt(520, 300, 120, 36)}" onclick="window.onPicture = () => { this.style.top = '640px'; window.onPicture = undefined; }">Shift</button>
+        <button style="${placedAt(580, 300, 120, 36)}" onclick="window.onPicture = () => { this.remove(); window.onPicture = undefined; }">Drop</button>
         <div style="height:4000px"></div>`);
     }
     return null;
@@ -250,15 +254,34 @@ class NoPictures extends LiveLog {
 }
 
 type HandleKind = { isVisible: (...given: unknown[]) => Promise<boolean>; dispose: (...given: unknown[]) => Promise<void> };
-/** The browser's own class of element handle, from a browser of the test's: the run's handles are of the same class. */
-async function browserKinds(): Promise<{ element: HandleKind }> {
+type PageKind = { screenshot: (...given: unknown[]) => Promise<Buffer> };
+/** The browser's own classes of a page and of an element handle, from a browser of the test's: the run's are of the same classes. */
+async function browserKinds(): Promise<{ page: PageKind; element: HandleKind }> {
   const spare = await chromium.launch();
   try {
     const page = await spare.newPage();
-    return { element: Object.getPrototypeOf(await page.$("html")) };
+    return { page: Object.getPrototypeOf(page), element: Object.getPrototypeOf(await page.$("html")) };
   } finally {
     await spare.close();
   }
+}
+
+/**
+ * Has every picture of the window first call the page's `onPicture`, where the page has one: what the page does then
+ * happens after the run measured the element a step acted on and before the picture is taken. Gives back what undoes
+ * it.
+ */
+function pictureHook(kind: PageKind): { undo: () => void } {
+  const screenshot = kind.screenshot;
+  kind.screenshot = async function (this: { evaluate: (work: () => unknown) => Promise<unknown> }, ...given: unknown[]) {
+    await this.evaluate(() => (window as unknown as { onPicture?: () => unknown }).onPicture?.()).catch(() => undefined);
+    return screenshot.apply(this, given);
+  };
+  return {
+    undo: () => {
+      kind.screenshot = screenshot;
+    },
+  };
 }
 
 const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
@@ -958,6 +981,33 @@ describe("the agent core", () => {
       kind.isVisible = isVisible;
       if (ownDispose) kind.dispose = dispose;
       else delete (kind as Partial<typeof kind>).dispose;
+    }
+  });
+
+  test("an element that moves or goes after it was measured and before the picture was taken has no box", async () => {
+    const hook = pictureHook((await browserKinds()).page);
+    try {
+      let refs: Record<"shift" | "drop" | "stay", string> | undefined;
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("read_page", { filter: "all" })],
+          (turn) => {
+            refs = { shift: refOf(turn, /button "Shift"/), drop: refOf(turn, /button "Drop"/), stay: refOf(turn, /button "Stay"/) };
+            return [use("left_click", { target: { type: "ref", ref: refs.shift } })];
+          },
+          () => [use("left_click", { target: { type: "ref", ref: refs!.drop } })],
+          () => [use("left_click", { target: { type: "ref", ref: refs!.stay } })],
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const clicks = (await events()).filter((event) => event.kind === "step" && event.tool === "click").map((event) => [event.ok, typeof event.frame === "string", event.box ?? null]);
+      // Moved down, then gone: each picture shows it elsewhere, or not at all. One that stays has its box.
+      assert.deepEqual(clicks, [[true, true, null], [true, true, null], [true, true, { x: 300, y: 200, width: 120, height: 36 }]]);
+    } finally {
+      hook.undo();
     }
   });
 
