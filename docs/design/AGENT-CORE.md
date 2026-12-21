@@ -52,10 +52,19 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      opened is refused whatever its path. The model is told the address it is on after every step.
    - *Submit no form.* A form's button is not pressed and Enter is not pressed in its fields. One kind of form
      is let through: a form that only looks something up on the site (a search, a sort, a filter). It is sent
-     with GET to an address of the site itself, it has a field a visitor fills in or chooses, and none of its
-     fields asks, by its kind, its purpose or its name, for something a person would be. It goes through only
-     while a step of the run is acting on one of its own controls, only to its own address, and only with
-     names in its query that are its own fields'. Each one sent is counted in the report. Where the
+     with GET to an address of the site itself and has a field a visitor fills in or chooses. It shows a sign
+     that it looks something up: a search role on it or around it, a field of the kind search, a word for
+     searching, finding, filtering or sorting on its button, on the form, or on the label, placeholder or name
+     of a field a visitor sees (not a hidden one), such a field named as a search's ("q", "query",
+     "keywords"), or an address that names a search ("/search"). Or it is made only of choices (a list,
+     boxes to tick) and sends the page to itself, as a sort list does. And none of its fields asks for
+     something a person would be, by its kind, its purpose, its name or the words a visitor reads for it
+     ("Your e-mail address"); and its button, its address, a field's name and a value the page set name no
+     deletion, payment, message to someone else, account or end of a visit (the words the run already
+     refuses those actions by). A form with more fields or buttons than are read, or with words or values
+     too long to read whole, is none. It goes through only while a step of the run is acting on one of its
+     own controls, only to its own address, and only with names in its query that are its own fields'.
+     Each one sent is counted in the report. Where the
      instructions, as read before the test began, rule out searching, sorting or filtering, it lets no form
      through at all. The model's reading alone decides that. The one model call that reads the brief also says
      whether the instructions rule out searching, sorting or filtering, in any wording ("do not use the
@@ -302,9 +311,11 @@ its start page, finish waits once for a look over the rest of the site within re
 script of the run's own, the pages the site's menu links to (from the first page that shows a menu) and the
 forms that only look something up, and which of them the window has opened or sent. A page the window shows
 counts as opened however it came there, so a single-page site that moves by its own script is counted too.
-An address that acts when it is opened, or that ends a visit (signing out), is not listed. Where the
-instructions, as read before the test began, rule out searching, sorting or filtering (the model's reading, see
-"Submit no form"), no form is listed.
+An address of the menu that acts when it is opened, deletes, clears what a visitor holds, or ends a visit
+(signing out, in some of the languages sites are written in), is not listed. A form is listed only where it
+would be let through as one that only looks something up (see "Submit no form"), whether or not forms are ruled
+out. Where the instructions, as read before the test began, rule out searching, sorting or filtering (the
+model's reading, see "Submit no form"), no form is listed.
 
 When the agent first calls finish with every item answered and anything of that left, it is told what, in
 quotes as the page's words, and asked to look where an item covers it. This happens only while at least 20
@@ -480,6 +491,21 @@ for this.
   sentence and ask for another elsewhere ("Search for an item you have seen. Do not sort the results."), the
   model is told to say no, since they ask for a lookup; if it says yes, the search they ask for is held back
   too. The owner kept one flag on 21 December 2026, for now.
+- The ban on looking something up, and the one form "submit no form" lets through, cover forms only. A link to
+  a search address, an address opened by `navigate` with a query, a search box with no form whose script sets
+  the address, and a list that sorts by its own script all go through: each is a read, held by the run's other
+  limits (an address that acts when it is opened is refused whatever the limits).
+- Where forms are not ruled out, a ban on looking something up is held by the model alone: the check before a
+  step reads no form then, so a form that only looks something up is sent if the model sends it. Whether code
+  should refuse it there too is an open question for the owner (21 December 2026), and it stays as it is until
+  then. Either answer is a small change: the first line of that check (`maySend`), and the condition by which
+  the request filter holds a form.
+- Whether a form only looks something up is read from what it shows, so a page can still make a form that acts
+  look like a search: one with a sign of a search (a search role, "Search" on its button) whose words for what
+  it does are not among the run's (another language, or a word such as "add"), or a list or boxes to tick that
+  send the page to itself with GET and change something there. Sent with GET to the site's own address, such a
+  form is let through under "submit no form". A site that changes something on a GET request breaks the web's
+  own rule for GET; the run cannot see that from the page.
 - A page with more than 1,500 fields in closed components gets no picture (see "Secrets").
 - Characters that are not seen: only the format class and the control characters are taken out. A letter of
   another script that looks like a Latin one, a filler character that counts as a letter, and a variation
@@ -545,6 +571,9 @@ session, except the last three:
   answers to requests for data are kept for the report; an element handle can be given where a planned
   scenario gives a locator; an element that lies in no control is named by its own words, unless the page
   draws it as something to press.
+- `execute/safeguards.ts`: four lists of words, for deleting, for an address that deletes, for paying and for
+  sending to others, are exported, unchanged (the one for paying under a second name, `PAYS_WORDS`), so that
+  the agent core reads a form by the same words.
 - `execute/preloading.ts` (new), `execute/run.ts`, `execute/request-policy.ts`, for every session that is
   held to safeguards or limits what may be sent: a page's rules for loading ahead are kept from the browser
   (see "Loading ahead"). This closes a way past the request rules that the default pipeline had too, so it
