@@ -276,6 +276,29 @@ const placed: Site = {
   truth: { overlays: [], defects: [], artefacts: [], otherPages: [], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
 };
 
+/** What the field that holds a secret on the page "Fielded" holds. */
+const FIELD_SECRET = "pw12345678";
+/**
+ * A page with a field that holds a secret, and four controls that change the window's address without leaving the
+ * page: to one with the field's value alone in a part of its path, and to three with more after the value in the same
+ * part, which a filter of a path would hide on its own: a token, an e-mail address and a UUID.
+ */
+const fielded: Site = {
+  id: "fielded",
+  name: "Fielded",
+  respond(at) {
+    if (at === "/") {
+      return titled("Fielded", `<label style="${placedAt(100, 40, 80, 20)}" for="pw">Password</label><input id="pw" type="password" value="${FIELD_SECRET}" style="${placedAt(100, 140, 200, 30)}">
+        <button style="${placedAt(200, 300, 120, 36)}" onclick="history.pushState(null, '', 'a/${FIELD_SECRET}/b')">Alone</button>
+        <button style="${placedAt(260, 300, 120, 36)}" onclick="history.pushState(null, '', 'a/${FIELD_SECRET}deadbeefcafebabe00/b')">Token</button>
+        <button style="${placedAt(320, 300, 120, 36)}" onclick="history.pushState(null, '', 'a/${FIELD_SECRET}-jane.roe@example.com/b')">Mail</button>
+        <button style="${placedAt(380, 300, 120, 36)}" onclick="history.pushState(null, '', 'a/${FIELD_SECRET}_123e4567-e89b-12d3-a456-426614174000/b')">Uuid</button>`);
+    }
+    return null;
+  },
+  truth: { overlays: [], defects: [], artefacts: [], otherPages: [], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
+};
+
 /** A live log whose limit on pictures was reached before the test began: it keeps none. */
 class NoPictures extends LiveLog {
   override frame(): string | undefined {
@@ -1544,6 +1567,29 @@ describe("the agent core", () => {
     for (const part of SHARED_ACCESS.split("/")) assert.equal(text.includes(part), false, `${part} reached the live log`);
   });
 
+  test("a value read from a field that holds a secret does not let what follows it in the same part of a path go unjudged", async () => {
+    const { outcome, events, liveText } = await run(
+      briefOf({ stayOnStartPage: false }),
+      [
+        // The middle of "Alone", "Token", "Mail" and "Uuid": each address is made from the one before.
+        () => [use("left_click", { target: { type: "coordinate", x: 360, y: 218 } })],
+        () => [use("left_click", { target: { type: "coordinate", x: 360, y: 278 } })],
+        () => [use("left_click", { target: { type: "coordinate", x: 360, y: 338 } })],
+        () => [use("left_click", { target: { type: "coordinate", x: 360, y: 398 } })],
+        () => answered(),
+      ],
+      { site: fielded, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    const paths = (await events()).filter((event) => event.kind === "step" && event.tool === "click").map((event) => String(event.path));
+    assert.equal(paths.length, 4);
+    for (const path of paths.slice(1)) assert.ok(path.endsWith("/a/…/b"), path);
+    const text = await liveText();
+    for (const part of [FIELD_SECRET, "deadbeefcafebabe00", "jane.roe", "123e4567"]) assert.equal(text.includes(part), false, `${part} reached the live log`);
+    // The value alone reads as a mark with no space in it, so that the rest of a part is read with it.
+    assert.ok(paths[0]!.endsWith("/a/[not_shown]/b"), paths[0]);
+  });
+
   test("a closing look that takes longer than its limit is not waited for: the test ends without it", async () => {
     const hook = pictureHook((await browserKinds()).page);
     try {
@@ -1589,6 +1635,33 @@ describe("the agent core", () => {
     const { outcome, liveText } = await run(briefOf({ summary }), [() => answered()], { live: true });
     assert.equal(outcome.stopped, undefined);
     assert.equal((await liveText()).includes(straddling.slice(0, 10)), false, "part of a token reached the live log");
+  });
+
+  test("the test's title leaves out whole the word that its first 1,000 characters cut: no part of a token across that cut is shown", async () => {
+    // A token that begins 15 characters before the cut, after an address the filter shortens to a few characters.
+    const hex = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const first = `Checks https://shop.example/${`${TOKEN_PART}/`.repeat(29)}${hex}/end and more words after it`;
+    assert.equal(first.indexOf(hex), 985);
+    // A token that begins 31 characters before the cut, after a long query the filter takes out.
+    const mixed = "abcDEFghiJKLmnoPQRstuVWXyz12AbCdEf";
+    const second = `${`Check https://shop.example/start?${"k=v&".repeat(300)}`.slice(0, 947)} https://shop.example/${mixed}/end`;
+    assert.equal(second.indexOf(mixed), 969);
+    for (const [summary, token] of [[first, hex], [second, mixed]] as const) {
+      const { outcome, liveText } = await run(briefOf({ summary }), [() => answered()], { live: true });
+      assert.equal(outcome.stopped, undefined);
+      assert.equal((await liveText()).includes(token.slice(0, 4)), false, `the start of ${token} reached the live log`);
+    }
+  });
+
+  test("the test's title shows nothing past the first 1,000 characters of what it is made from, however much the filter shortens what comes before", async () => {
+    // An address the filter shortens from 981 characters to 82, plain words to take the summary past 1,000, and one more.
+    const summary = `Check https://shop.example/${Array(29).fill(TOKEN_PART).join("/")}/end ${"word ".repeat(5)}Overflowing`;
+    assert.ok(summary.indexOf("Overflowing") > 1_000);
+    const { outcome, events } = await run(briefOf({ summary }), [() => answered()], { live: true });
+    assert.equal(outcome.stopped, undefined);
+    const started = (await events()).find((event) => event.kind === "scenario" && event.state === "started");
+    assert.match(String(started?.title), /^Check https:\/\/shop\.example\/…\/…\//);
+    assert.equal(String(started?.title).includes("Overflowing"), false, String(started?.title));
   });
 
   test("a step is neither pictured nor measured when the window is on another website as the step is told", async () => {

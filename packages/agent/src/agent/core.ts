@@ -664,8 +664,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   live?.emit({ kind: "stage", stage: "execute", state: "started" });
   // The test is named by the model's reading of the instructions, held to what every word of the model's told is held to: it may repeat an address.
   // Filtered whole and then cut, as the scenario's own title is cut: a token across the cut would no longer read as one.
-  // At most its first 1,000 characters are filtered, which bounds the work and still filters well past the cut.
-  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: keptWords(clean(brief.summary.slice(0, 1_000))).slice(0, 200) || "Website test", attempt: "first" });
+  // At most its first 1,000 characters are filtered, which bounds the work. The word this cut splits is left out whole,
+  // for the same reason: once the filter shortens what comes before it, the rest of that word could reach the 200.
+  const summaryHead = brief.summary.length > 1_000 ? brief.summary.slice(0, 1_000).replace(/\S+$/, "") : brief.summary;
+  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: keptWords(clean(summaryHead)).slice(0, 200) || "Website test", attempt: "first" });
   const began = Date.now();
 
   let finished = false;
@@ -749,8 +751,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const box = shown && place && again && samePlace(place, again) ? place : undefined;
       // The page by its path alone, as the pipeline names one (`livePath`), and with no part of it that reads as a token
       // (`keptWords`): never a page of another website. The path is judged whole, so a secret of the run in it is found
-      // whole, a "/" in it or not.
-      const at = livePath(session.page.url(), session.baseUrl, (whole) => keptWords(clean(whole)));
+      // whole, a "/" in it or not. A value read from a field that holds a secret reads "[not shown]": its space is
+      // joined, as every space is, so that the rest of the part it stands in is still judged with it.
+      const at = livePath(session.page.url(), session.baseUrl, (whole) => keptWords(clean(whole).replace(/\s+/g, "_")));
       tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}) }, shown, box);
     } finally {
       // Never waited on for long, and not at all on a page that stopped responding.

@@ -268,19 +268,26 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    at the window act on no element, and have none. A step names its page as the pipeline's steps do
    (`livePath`): by its path alone, with no query or fragment, never on another website, and clipped to 200
    characters followed by an ellipsis when it is longer. Before it is clipped, the path is judged whole, as
-   the address writes it, escapes and all. First the run's secrets (the access given for the run, in each of
-   its written forms, a "/" in it or not) and the values read from fields that hold a secret are replaced by
-   a placeholder (`{{secret:...}}`). Then the rules every record keeps (`keptWords`) take out a parameter
-   written after ";" or "&" (`;sid=abc`), and a part between two "/" reads "…" when it holds a UUID; 16 or
-   more hexadecimal digits in a row; a run of 20 or more letters, digits and "_" with at least three letters
-   and three digits; an escaped "?", "=" or "&" (`%3F`, `%3D`, `%26`); or, when the part holds a digit, "@"
-   or "=", what the sanitiser of records takes out: an e-mail address written with its "@" and a dot in its
-   domain, a signed token, a credential named outright (`token=...`), or 32 or more letters, digits, "_",
-   "-" or "+" with no break. A path longer than 1,000 characters is not judged at all and reads "/…", so the
-   work stays small however long the path is. A known limit: the rules read a part as it is written and do
-   not decode it. An e-mail address written with "%40" for its "@" is therefore kept
-   (`/u/jane.roe%40example.com/profile` is written as it is), and so is anything else that the rules would
-   find only once an escape is decoded. A decoding filter is to be built later.
+   the address writes it, escapes and all. First the run's secrets (the access given for the run) are
+   replaced by a placeholder (`{{secret:...}}`), a "/" in them or not. A secret is found as written, as
+   `encodeURIComponent` writes it, and with every character in it other than a letter or a digit escaped the
+   same way (each as `%2F`, or each as `%2f`). A value read from a field that holds a secret is found as
+   written and as `encodeURIComponent` writes it, and reads `[not_shown]`: every space in the path is
+   joined with "_" before the rules below are applied, so that what follows such a value in the same part is
+   still judged with it. Then the rules every record keeps (`keptWords`) take out a parameter written after
+   ";" or "&" (`;sid=abc`), and each part of the path, the last one included, reads "…" when it holds a
+   UUID; 16 or more hexadecimal digits in a row; a run of 20 or more letters, digits and "_" with at least
+   three letters and three digits; an escaped "?", "=" or "&" (`%3F`, `%3D`, `%26`); or, when the part
+   holds a digit, "@" or "=", what the sanitiser of records takes out: an e-mail address written with its
+   "@" and a dot in its domain, a signed token, a credential named outright (`token=...`), or 32 or more
+   letters, digits, "_", "-" or "+" with no break. A path longer than 1,000 characters is not judged at all
+   and reads "/…", so the work stays small however long the path is. Known limits, both because the filter
+   reads a path as it is written and does not decode it: an e-mail address written with "%40" for its "@"
+   is kept (`/u/jane.roe%40example.com/profile` is written as it is), and so is anything else that the rules
+   would find only once an escape is decoded; and a secret of the run's, or a value read from a field that
+   holds one, is not found when only some of its characters are escaped (only its "/" as `%2F`, with a "+"
+   or "=" left as written) or when it is escaped twice. A later rebuild of the filter is to decode what it
+   judges.
    Every turn, the one that ends the test included, ends with a look at the window as the turn left it,
    whatever the turn did, a wait or the model's own picture included. A test that ends between turns (on
    replies with no step, a refusal, a reply cut off, a model that could not be asked, a limit met as it was
@@ -301,9 +308,12 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    taken, before it is kept. A picture can still be taken and then thrown away, when the window leaves the
    website between the two looks. This matters because the run no longer brings the window back once the
    safeguards have stopped the test. A step still being told when the test ends is not told, and its picture
-   is not kept. The test's title in the live log goes through the same filter (`keptWords`, once the run's
-   secrets are taken out), whole, before it is cut to 200 characters. Only its first 1,000 characters are
-   filtered, which bounds the work.
+   is not kept. The test's title in the live log is the model's reading of the instructions, through the
+   same rules (`keptWords`, once the run's secrets are taken out), whole, and then cut to 200 characters;
+   the live log clips it again, to 160 characters followed by an ellipsis. Of a reading longer than 1,000
+   characters, only the first 1,000 are filtered, which bounds the work, and the last word in them is left
+   out whole, since the cut may split it: once the filter has shortened what comes before, what was left of
+   a token cut short would no longer read as one, and could be shown.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 
