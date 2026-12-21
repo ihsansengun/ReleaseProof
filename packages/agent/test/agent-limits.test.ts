@@ -475,6 +475,8 @@ const FORM_NOT_SENT = "A form was not sent: the instructions rule out submitting
 /** What a form that looks something up, held back by the ban, is declined as: words of the ban, none of submitting forms. */
 const LOOKUP_NOT_SENT = "A form that looks something up (a search, a sort, a filter) was not sent: before the test began, the instructions were read as ruling out searching, sorting or filtering.";
 const BAN_REFUSED = /Not done: that form looks something up \(a search, a sort, a filter\), and before this test began its instructions were read as ruling out searching, sorting or filtering\. Nothing was sent\./;
+/** What a form sent with GET that the run cannot tie to the form a step acts on is declined as, where the ban holds it back: not as a lookup. */
+const UNTOLD_NOT_SENT = "A form was not sent with GET: before the test began, the instructions were read as ruling out searching, sorting or filtering, and the run could not tell that this form does not look something up.";
 /** What the run says of a form sent with GET it cannot tie to the form a step acts on, where the ban holds it back. */
 const CANNOT_TELL = /A form was about to be sent with GET, as a search, a sort or a filter is, and the run could not tell that it does not look something up\. Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent\./;
 const BAN_STOPPED = /A form that looks something up was about to be sent\. Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent\./;
@@ -917,7 +919,7 @@ describe("the agent's limits, held where they take effect", () => {
       assert.equal(asked(held.mount, to), 0, `${what}: nothing reached the site`);
       assert.match(told, CANNOT_TELL, what);
       assert.doesNotMatch(told, /rule out submitting|submit no form/, what);
-      assert.equal(held.outcome.declined.length, 1, what);
+      assert.deepEqual(held.outcome.declined.map((entry) => entry.words), [UNTOLD_NOT_SENT], what);
       // With nothing ruled out, both are sent.
       const sentFree = await run(free, [() => [use("left_click", { target: { type: "coordinate", x: 90, y } })], () => answered()], { site: untied });
       assert.equal(asked(sentFree.mount, to), 1, `${what}: sent with nothing ruled out`);

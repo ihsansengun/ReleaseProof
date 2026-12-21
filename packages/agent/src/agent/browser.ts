@@ -98,6 +98,7 @@ const DECLINED = {
   left: "A step left the page under test, and the browser was returned to it: the instructions are to stay on that page.",
   form: "A form was not sent: the instructions rule out submitting forms.",
   lookup: "A form that looks something up (a search, a sort, a filter) was not sent: before the test began, the instructions were read as ruling out searching, sorting or filtering.",
+  untold: "A form was not sent with GET: before the test began, the instructions were read as ruling out searching, sorting or filtering, and the run could not tell that this form does not look something up.",
   acts: "An address that acts when it is opened (it unsubscribes, or confirms a deletion) was not opened: this run removes and cancels nothing.",
   away: "The site sent the browser to another website. Nothing of that page was read or recorded, and the browser was returned to the website under test.",
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
@@ -1652,7 +1653,7 @@ export class AgentBrowser {
       const held = this.limits.noLookups && formSent ? this.formHeld(request.url(), sentWithGet) : undefined;
       if (held !== undefined) {
         this.reach.lookupsHeld += 1;
-        this.stopped(held, DECLINED.lookup);
+        this.stopped(held.words, held.declined);
         return route.abort("aborted").catch(() => undefined);
       }
       // A form: the browser says so itself, and a navigation sent with anything but GET is one whatever it says. A form
@@ -2152,9 +2153,10 @@ export class AgentBrowser {
    * back, and the words that say so. The form a step acts on is held back where it shows a sign of looking something up
    * (`maySend`). A form sent with GET that is not the one a step acts on and read whole as showing none is held back
    * too, where forms are not ruled out: a search, a sort or a filter is sent so, and what it is cannot be told. (Where
-   * they are, the rule on forms holds it, in its own words.) Any other form follows the rule on forms.
+   * they are, the rule on forms holds it, in its own words.) Any other form follows the rule on forms. Each is listed
+   * for what it was held back as: a form that looks something up, or one the run could not tell of.
    */
-  private formHeld(address: string, get: boolean): string | undefined {
+  private formHeld(address: string, get: boolean): { words: string; declined: string } | undefined {
     const step = this.session.acting === undefined ? undefined : this.formAt;
     let to: URL | undefined;
     try {
@@ -2164,8 +2166,8 @@ export class AgentBrowser {
     }
     const tail = "Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.";
     const theStep = step !== undefined && to !== undefined && to.origin === step.origin && to.pathname === step.path && (!get || [...to.searchParams.keys()].every((name) => step.names.includes(name)));
-    if (theStep && step.lookup) return `A form that looks something up was about to be sent. ${tail}`;
-    if (get && !theStep && !this.limits.noSubmit) return `A form was about to be sent with GET, as a search, a sort or a filter is, and the run could not tell that it does not look something up. ${tail}`;
+    if (theStep && step.lookup) return { words: `A form that looks something up was about to be sent. ${tail}`, declined: DECLINED.lookup };
+    if (get && !theStep && !this.limits.noSubmit) return { words: `A form was about to be sent with GET, as a search, a sort or a filter is, and the run could not tell that it does not look something up. ${tail}`, declined: DECLINED.untold };
     return undefined;
   }
 
