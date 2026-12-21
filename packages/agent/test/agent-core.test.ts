@@ -13,8 +13,8 @@ import { configOf } from "../bench/run.ts";
 import { measure } from "../bench/measure.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import { MOST_CHECKS, type BriefDraft } from "../src/agent/brief.ts";
-import { AgentBrowser, HALTED, MEMBERS } from "../src/agent/browser.ts";
-import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/agent/core.ts";
+import { AgentBrowser, HALTED, keptWords, MEMBERS } from "../src/agent/browser.ts";
+import { EVIDENCE_DIR, liveToolOf, pathKept, runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
@@ -1521,7 +1521,8 @@ describe("the agent core", () => {
     assert.deepEqual(clicks.map((event) => typeof event.frame === "string"), [true, true]);
     const [token, deep] = clicks.map((event) => String(event.path));
     assert.ok(token!.endsWith("/orders/…/receipt"), token);
-    assert.ok(deep!.includes("/orders/…/deep/page") && deep!.length <= 201, deep);
+    // A part longer than the live log shows is not judged: it reads "…".
+    assert.ok(deep!.endsWith("/orders/…/deep/…"), deep);
     assert.equal((await liveText()).includes(TOKEN_PART), false, "a part of a path that reads as a token reached the live log");
   });
 
@@ -1579,6 +1580,17 @@ describe("the agent core", () => {
     assert.equal(started?.title, "Smoke test of https://shop.example/orders/…/receipt");
     const text = await liveText();
     for (const part of [TOKEN_PART, "abc123"]) assert.equal(text.includes(part), false, `${part} reached the live log`);
+  });
+
+  test("the test's title is filtered whole before it is cut: a token across the cut leaves no part of itself", async () => {
+    // Four tokens the filter shortens to one character each, then a token that begins ten characters before the
+    // two hundredth: cut first, its first ten characters would read as nothing and be kept.
+    const straddling = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const summary = `Check https://shop.example/${Array(4).fill(TOKEN_PART).join("/")}/end and https://shop.example/r/${straddling}/end`;
+    assert.equal(summary.indexOf(straddling), 190);
+    const { outcome, liveText } = await run(briefOf({ summary }), [() => answered()], { live: true });
+    assert.equal(outcome.stopped, undefined);
+    assert.equal((await liveText()).includes(straddling.slice(0, 10)), false, "part of a token reached the live log");
   });
 
   test("a step is neither pictured nor measured when the window is on another website as the step is told", async () => {
@@ -1834,5 +1846,34 @@ describe("the agent core's model", () => {
     assert.throws(() => configOf("agent:model=claude-haiku-9"), /is not a model/);
     // The agent core has no stages to give a model each.
     assert.throws(() => configOf("agent:execute=claude-haiku-5-5"), /not a model setting of agent: model, effort,/);
+  });
+});
+
+describe("a page's path as the live log names it", () => {
+  const named = (path: string) => pathKept(path, keptWords);
+
+  test("a part is judged as written and as each of its decodings: an escaped mark of a parameter or a query, and an e-mail address escaped once or more, read as nothing", () => {
+    assert.equal(named("/x/name%3DJane%20Roe/end"), "/x/…/end");
+    assert.equal(named("/s/uid%3D12345/end"), "/s/…/end");
+    assert.equal(named("/s/a%26b/end"), "/s/…/end");
+    assert.equal(named("/u/jane.roe%2540example.com/profile"), "/u/…/profile");
+    assert.equal(named("/u/jane.roe%252540example.com/profile"), "/u/…/profile");
+    // One that cannot be decoded, or that still changes after four decodings, is not read.
+    assert.equal(named("/u/john%E0%A4%A/profile"), "/u/…/profile");
+    assert.equal(named("/u/a%2525252540b/profile"), "/u/…/profile");
+  });
+
+  test("a part that names a page as words do stays readable, in any script", () => {
+    for (const path of ["/products/blue-shirt/reviews", "/menu/caf%C3%A9", "/city/%D0%BC%D0%BE%D1%81%D0%BA%D0%B2%D0%B0", "/a//b/"]) assert.equal(named(path), path);
+  });
+
+  test("the work is bounded: a part longer than the live log shows is not judged, and nothing is judged past what it shows", () => {
+    let began = performance.now();
+    assert.equal(named(`/x/${"x".repeat(80_000)}1/end`), "/x/…/end");
+    assert.ok(performance.now() - began < 100, `a long part took ${Math.round(performance.now() - began)} ms`);
+    began = performance.now();
+    const many = named("/a".repeat(500_000));
+    assert.ok(performance.now() - began < 100, `many parts took ${Math.round(performance.now() - began)} ms`);
+    assert.ok(many.length > 200 && many.length < 300, String(many.length));
   });
 });

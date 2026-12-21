@@ -267,9 +267,20 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    second. A key, a scroll or a pointer moved at a place, a click on empty space, a page opened and a look
    at the window act on no element, and have none. A step names its page as the pipeline's steps do
    (`livePath`): by its path alone, never on another website, and clipped to 200 characters followed by an
-   ellipsis when it is longer. Before it is clipped, each part of the path is decoded and judged by what
-   every record keeps (`keptWords`): a part that reads as a token, an e-mail address, a query or a
-   parameter reads "…", and so does a part whose escapes cannot be decoded.
+   ellipsis when it is longer. Before it is clipped, each part of the path is judged as written and again
+   after each decoding of its escapes, up to four decodings, by the rules every record keeps (`keptWords`,
+   with the run's secrets taken out), a space read in it separating what is judged. A part reads "…" when
+   these rules would change any of its readings: a UUID; 16 or more hexadecimal digits in a row; a run of 20
+   or more letters, digits and "_" with at least three letters and three digits; when the reading holds a
+   digit, "@" or "=", also 32 or more letters, digits, "_", "-" or "+" with no break, a signed token, an
+   e-mail address whose domain has a dot, or a credential named outright (`token=...`); an escaped "?", "="
+   or "&" in the written form; a "?" or "#" once decoded; a parameter written after "&" or ";"
+   (`;key=value`); or a secret of the run's. A plain "=" or "&" with none of these is kept as written
+   (`name=Jane`, `a&b`), and so is an address with no dot in its domain, or a short value after a word such
+   as "Bearer". A part also reads "…" when its escapes cannot be decoded (privacy over detail: `50%25-off` is
+   one), when it still changes after four decodings (an e-mail address escaped five times is one), or when it
+   is longer than 200 characters, which is not judged. Once what is kept is longer than 200 characters, the
+   rest is not judged. Parts kept are written as the address has them, escapes included.
    Every turn, the one that ends the test included, ends with a look at the window as the turn left it,
    whatever the turn did, a wait or the model's own picture included. A test that ends between turns (on
    replies with no step, a refusal, a reply cut off, a model that could not be asked, a limit met as it was
@@ -290,7 +301,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    taken, before it is kept. A picture can still be taken and then thrown away, when the window leaves the
    website between the two looks. This matters because the run no longer brings the window back once the
    safeguards have stopped the test. A step still being told when the test ends is not told, and its picture
-   is not kept. The test's title in the live log keeps no token or query of an address either.
+   is not kept. The test's title in the live log goes through `keptWords` too, whole, before it is cut to
+   200 characters.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 
