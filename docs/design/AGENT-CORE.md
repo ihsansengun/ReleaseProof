@@ -64,9 +64,18 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      refuses those actions by). A form with more fields or buttons than are read, or with words or values
      too long to read whole, is none. It goes through only while a step of the run is acting on one of its
      own controls, only to its own address, and only with names in its query that are its own fields'.
-     Each one sent is counted in the report. Where the
-     instructions, as read before the test began, rule out searching, sorting or filtering, it lets no form
-     through at all. The model's reading alone decides that. The one model call that reads the brief also says
+     Each one sent is counted in the report.
+
+     Where the instructions, as read before the test began, rule out searching, sorting or filtering, code
+     holds back a form that shows a sign of looking something up (the signs above), whether or not forms are
+     ruled out, and whatever else the form asks for or does. The owner decided so on 21 December 2026 ("Yes,
+     block them"). A form that shows no such sign follows the rule on forms: with "submit no form" it is not
+     sent, and without it it is sent as any form is. Where forms are not ruled out, a form sent with GET that
+     is not the one a step acts on, read whole, is held back too: a search, a sort or a filter is sent so, and
+     what it is cannot be told. The refusal and the report say that the instructions were read as ruling out
+     searching, sorting or filtering, never that they rule out submitting forms. The report says the ban was
+     read and kept whenever it is on: that forms that look something up would be held back, or, where one
+     was, that they were and how many. The model's reading alone decides whether the ban is on. The one model call that reads the brief also says
      whether the instructions rule out searching, sorting or filtering, in any wording ("do not use the
      search", "look at the pages without searching", "use the menu instead of the search", "do not submit any
      forms: search, login, newsletter", "skip the search"). It is told to say no where they ask for it, allow
@@ -347,7 +356,10 @@ So each limit is now held at the point where it would take effect, in the browse
 
 - **Sending a form.** With "submit no form", any navigation the browser itself says began with a form being
   sent is stopped before its request leaves, as is any navigation that is not a plain read. The one exception
-  is a form that only looks something up (above), while a step acts on one of its controls. Where the browser
+  is a form that only looks something up (above), while a step acts on one of its controls, unless looking
+  something up was ruled out too. Where it was, and forms are not ruled out, a form the browser sends is
+  stopped the same way where it is the form a step acts on and shows a sign of looking something up, or where
+  it is sent with GET and is not the form a step acts on, read whole. Where the browser
   says more than one thing of the same address at once (a form sent, and a script asking for the same
   address), the form is what counts. A form sent by script as a background request is a write, and the request
   filter refuses it as it always has.
@@ -495,11 +507,10 @@ for this.
   a search address, an address opened by `navigate` with a query, a search box with no form whose script sets
   the address, and a list that sorts by its own script all go through: each is a read, held by the run's other
   limits (an address that acts when it is opened is refused whatever the limits).
-- Where forms are not ruled out, a ban on looking something up is held by the model alone: the check before a
-  step reads no form then, so a form that only looks something up is sent if the model sends it. Whether code
-  should refuse it there too is an open question for the owner (21 December 2026), and it stays as it is until
-  then. Either answer is a small change: the first line of that check (`maySend`), and the condition by which
-  the request filter holds a form.
+- Under a ban on looking something up, a form is held back by its sign. A form that looks something up and
+  shows none of the signs (a box named "term" with a button "Go", sent to "/items") is not held back where
+  forms are not ruled out, when a step sends it by its button or by Enter. Where forms are ruled out it is not
+  sent either way.
 - Whether a form only looks something up is read from what it shows, so a page can still make a form that acts
   look like a search: one with a sign of a search (a search role, "Search" on its button) whose words for what
   it does are not among the run's (another language, or a word such as "add"), or a list or boxes to tick that

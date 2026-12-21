@@ -97,6 +97,7 @@ const DECLINED = {
   otherPage: "A link or an address of another page was not opened: the instructions are to stay on the page under test.",
   left: "A step left the page under test, and the browser was returned to it: the instructions are to stay on that page.",
   form: "A form was not sent: the instructions rule out submitting forms.",
+  lookup: "A form that looks something up (a search, a sort, a filter) was not sent: before the test began, the instructions were read as ruling out searching, sorting or filtering.",
   acts: "An address that acts when it is opened (it unsubscribes, or confirms a deletion) was not opened: this run removes and cancels nothing.",
   away: "The site sent the browser to another website. Nothing of that page was read or recorded, and the browser was returned to the website under test.",
   write: "A step was not carried out: it would have sent a write, and this test only reads.",
@@ -334,15 +335,33 @@ export function looksUpOnly(form: FormFacts, origin: string, sending: { method: 
   if (personal) return false;
   if (namesAnAction(form.words) || addressActs(sending.action) || buttons.some((button) => namesAnAction(button.words) || addressActs(button.action))) return false;
   if (fields.some((field) => DESTRUCTIVE.test(spaced(field.name)) || DESTRUCTIVE.test(spaced(field.values)))) return false;
+  return showsLookup(form, sending, buttons);
+}
+
+/**
+ * Whether a form shows a sign that it looks something up (a search, a sort, a filter), sent as `sending` says: a search
+ * role on it or around it, a field of the kind search, a word for looking something up on its buttons (`buttons`), on
+ * the form or on a field a visitor sees, such a field named as a search's, or an address that names a search; or only
+ * choices, sent with GET to the page itself, as a sort list or boxes to tick. Whatever else the form asks for or does:
+ * where the instructions were read as ruling out looking something up, such a form is held back (`maySend`).
+ */
+export function showsLookup(form: FormFacts, sending: { method: string; action: string }, buttons: { words: string }[]): boolean {
+  const fields = form.fields;
   // A field the page set and a visitor does not see is no sign: only what a visitor fills in or chooses says what the form is for.
   const seen = fields.filter((field) => field.kind !== "hidden");
   const said = [form.words, ...buttons.map((button) => button.words), ...seen.map((field) => field.words)].some((words) => LOOKS_UP.test(spaced(words)));
   const named = seen.some((field) => LOOKUP_NAME.test(field.name) || LOOKS_UP.test(spaced(field.name)));
-  const addressed = decoded(to.pathname).split("/").some((part) => LOOKUP_PATH.test(part));
-  if (form.searchRole || fields.some((field) => field.kind === "search") || said || named || addressed) return true;
+  let to: URL | undefined;
+  try {
+    to = new URL(sending.action);
+  } catch {
+    to = undefined;
+  }
+  const addressed = to !== undefined && decoded(to.pathname).split("/").some((part) => LOOKUP_PATH.test(part));
+  if (form.searchRole || seen.some((field) => field.kind === "search") || said || named || addressed) return true;
   // A sort list or boxes to tick: only choices, and the page sent to itself with them.
   const same = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
-  return fields.every((field) => CHOICE_KINDS.includes(field.kind)) && same(to.pathname) === same(form.page);
+  return to !== undefined && sending.method.toLowerCase() === "get" && seen.length > 0 && fields.every((field) => CHOICE_KINDS.includes(field.kind)) && same(to.pathname) === same(form.page);
 }
 
 /**
@@ -775,6 +794,8 @@ export class Reach {
   readonly formsSent = new Set<string>();
   /** Forms that only look something up, sent while the instructions rule out forms: let through, and counted for the report. */
   lookups = 0;
+  /** Forms held back because the instructions were read as ruling out looking something up (`AgentBrowser.maySend`, `formHeld`): counted for the report. */
+  lookupsHeld = 0;
 
   /**
    * What is within reach and was not looked at: pages the menu links to that the window never opened, and forms that
@@ -1216,6 +1237,7 @@ export class AgentBrowser {
   beginStep(): void {
     this.dialogsInStep = 0;
     this.lookingAt = undefined;
+    this.formAt = undefined;
   }
   /**
    * While a step acts on a control of a form that only looks something up (`maySend`): the path that form is sent to,
@@ -1223,6 +1245,12 @@ export class AgentBrowser {
    * GET, by the step: to that path, with no name in its query that is not one of the form's.
    */
   private lookingAt?: { path: string; names: string[] };
+  /**
+   * Where the instructions were read as ruling out looking something up: the form a step acts on, read whole, as
+   * `maySend` read it: where it is sent, the names of its fields, and whether it shows a sign of looking something up
+   * (`showsLookup`). The request filter holds a form back by it (`formHeld`).
+   */
+  private formAt?: { origin: string; path: string; names: string[]; lookup: boolean };
   private giveUp: (why: string) => void = () => undefined;
   /** Settles, with the reason, when the page has stopped responding in a way the run can tell by itself (dialog after dialog). */
   readonly stuck = new Promise<string>((resolve) => {
@@ -1603,6 +1631,14 @@ export class AgentBrowser {
       const reason = await this.reasonOf(own, request.url());
       const sentWithGet = request.method().toUpperCase() === "GET";
       const formSent = reason !== undefined && FORM_SENT.test(reason);
+      // Where the instructions were read as ruling out looking something up, a form that does is held back, whether or not
+      // forms are ruled out (`formHeld`).
+      const held = this.limits.noLookups && formSent ? this.formHeld(request.url(), sentWithGet) : undefined;
+      if (held !== undefined) {
+        this.reach.lookupsHeld += 1;
+        this.stopped(held, DECLINED.lookup);
+        return route.abort("aborted").catch(() => undefined);
+      }
       // A form: the browser says so itself, and a navigation sent with anything but GET is one whatever it says. A form
       // that only looks something up goes on, when a step of the run acted on one of its controls (`maySend`).
       let lookup = false;
@@ -2052,31 +2088,69 @@ export class AgentBrowser {
    * Refuses, before anything is done, a step that would send a form, when the instructions say to submit none: a press of
    * a form's own sending button, or Enter in one of its fields, which the browser takes as sending it. A form that only
    * looks something up (a search, a sort, a filter: `looksUpOnly`, read the same way for a look over the site) is let
-   * through, unless the instructions rule that out too. For the rest of the step that form, and no other, may be sent,
-   * with GET, to that address (`mayLookUp`): by its button, by Enter, or by the page's own script when one of its lists
-   * or boxes is changed. Where forms are not ruled out, nothing is read here: a ban on looking something up alone is
-   * held by the model, which is told of it.
+   * through. For the rest of the step that form, and no other, may be sent, with GET, to that address (`mayLookUp`): by
+   * its button, by Enter, or by the page's own script when one of its lists or boxes is changed.
+   *
+   * Where the instructions were read as ruling out looking something up, a form that shows a sign of it (`showsLookup`)
+   * is refused, whether or not forms are ruled out, whatever else it asks for or does; any other form follows the rule
+   * on forms. The form the step acts on is noted (`formAt`), so that the request filter holds such a form back however
+   * it is sent (`formHeld`).
    */
   private async maySend(element: ElementHandle<Element>, entered: boolean): Promise<void> {
-    if (!this.limits.noSubmit) return;
+    if (!this.limits.noSubmit && !this.limits.noLookups) return;
     const read: unknown = await element.evaluate(FORM_FACTS, entered).catch(() => undefined);
     const form = FormOf.safeParse(read).data?.form ?? null;
+    const sends = FormSends.safeParse(read).data?.sends ?? false;
     // The button that sends the form for this step can send it another way, or to another address, than the form says.
     const submitter = form && form.submitter !== null ? form.buttons[form.submitter] : undefined;
     const sending = submitter ?? form;
-    const found = {
-      sends: FormSends.safeParse(read).data?.sends ?? false,
-      lookup: form && sending && looksUpOnly(form, this.origin, sending, submitter ? [submitter] : [], FILL_KINDS) ? { path: new URL(sending.action).pathname, names: form.names } : null,
-    };
-    if (found.lookup !== null && this.limits.noLookups) {
-      if (found.sends) throw new Failed("Not done: that form looks something up, and before this test began its instructions were read as ruling that out too. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+    const buttons = submitter ? [submitter] : [];
+    let at: { origin: string; path: string } | undefined;
+    try {
+      const to = sending ? new URL(sending.action) : undefined;
+      at = to && { origin: to.origin, path: to.pathname };
+    } catch {
+      at = undefined;
+    }
+    if (this.limits.noLookups && form && sending && showsLookup(form, sending, buttons)) {
+      if (at) this.formAt = { ...at, names: form.names, lookup: true };
+      if (sends) {
+        this.reach.lookupsHeld += 1;
+        throw new Failed("Not done: that form looks something up (a search, a sort, a filter), and before this test began its instructions were read as ruling out searching, sorting or filtering. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.lookup);
+      }
       return;
     }
-    if (found.lookup !== null) {
-      this.lookingAt = found.lookup;
+    // A form read whole that shows no such sign may be sent by this step, as the rule on forms says.
+    if (this.limits.noLookups && form && at && !form.cut && !form.more) this.formAt = { ...at, names: form.names, lookup: false };
+    if (!this.limits.noSubmit) return;
+    const lookup = form && sending && at && looksUpOnly(form, this.origin, sending, buttons, FILL_KINDS) ? { path: at.path, names: form.names } : null;
+    if (lookup !== null) {
+      this.lookingAt = lookup;
       return;
     }
-    if (found.sends && this.limits.noSubmit) throw new Failed("Not done: that would send a form, and the instructions for this test are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+    if (sends) throw new Failed("Not done: that would send a form, and the instructions for this test are to submit no form. Nothing was sent. That the form is there, and what it shows, can still be reported.", "refused", DECLINED.form);
+  }
+
+  /**
+   * Where the instructions were read as ruling out looking something up: whether a form the browser is sending is held
+   * back, and the words that say so. The form a step acts on is held back where it shows a sign of looking something up
+   * (`maySend`). A form sent with GET that is not the one a step acts on and read whole as showing none is held back
+   * too, where forms are not ruled out: a search, a sort or a filter is sent so, and what it is cannot be told. (Where
+   * they are, the rule on forms holds it, in its own words.) Any other form follows the rule on forms.
+   */
+  private formHeld(address: string, get: boolean): string | undefined {
+    const step = this.session.acting === undefined ? undefined : this.formAt;
+    let to: URL | undefined;
+    try {
+      to = new URL(address);
+    } catch {
+      to = undefined;
+    }
+    const tail = "Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent. Do not try that again. That the form is there, and what it shows, can still be reported.";
+    const theStep = step !== undefined && to !== undefined && to.origin === step.origin && to.pathname === step.path && (!get || [...to.searchParams.keys()].every((name) => step.names.includes(name)));
+    if (theStep && step.lookup) return `A form that looks something up was about to be sent. ${tail}`;
+    if (get && !theStep && !this.limits.noSubmit) return `A form was about to be sent with GET, as a search, a sort or a filter is, and the run could not tell that it does not look something up. ${tail}`;
+    return undefined;
   }
 
   /**

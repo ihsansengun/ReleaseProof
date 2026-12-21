@@ -1359,7 +1359,7 @@ describe("the agent's limits, second part", () => {
     assert.equal(none.outcome.brief.noFormSubmission, true);
     // Code reads no ban on looking something up: with no brief read, none is armed, and the report names none.
     assert.equal("noLookups" in none.outcome.brief, false);
-    assert.doesNotMatch(none.text, /Forms that only look something up/);
+    assert.doesNotMatch(none.text, /Forms that (only )?look something up|held back/);
   });
 
   test("a click or a drag on what is no control, and Enter or Space with nothing focused, are not refused for words elsewhere on the page; an element that is itself named for a removal, or drawn as something to press and named so inside, still is", async () => {

@@ -420,6 +420,10 @@ const html = (title: string, body: string) => `<!doctype html><html><head><title
 const stepOf = (outcome: AgentOutcome, tool: string, nth = 0) => outcome.steps.filter((step) => step.tool === tool)[nth];
 
 const FORM_NOT_SENT = "A form was not sent: the instructions rule out submitting forms.";
+/** What a form that looks something up, held back by the ban, is declined as: words of the ban, none of submitting forms. */
+const LOOKUP_NOT_SENT = "A form that looks something up (a search, a sort, a filter) was not sent: before the test began, the instructions were read as ruling out searching, sorting or filtering.";
+const BAN_REFUSED = /Not done: that form looks something up \(a search, a sort, a filter\), and before this test began its instructions were read as ruling out searching, sorting or filtering\. Nothing was sent\./;
+const BAN_STOPPED = /A form that looks something up was about to be sent\. Before this test began, the instructions were read as ruling out searching, sorting or filtering, so the run stopped it and nothing was sent\./;
 const NOT_OPENED = "A link or an address of another page was not opened: the instructions are to stay on the page under test.";
 const LEFT = "A step left the page under test, and the browser was returned to it: the instructions are to stay on that page.";
 const WRITE_NOT_SENT = "A step was not carried out: it would have sent a write, and this test only reads.";
@@ -584,19 +588,22 @@ describe("the agent's limits, held where they take effect", () => {
       (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
     ], { site: menus, instructions: "Report any broken images. Do not submit any forms, including the search form." });
     assert.equal(asked(mount, "/search"), 0, "the search did not reach the site");
-    assert.match(refused, /Not done: that form looks something up, and before this test began its instructions were read as ruling that out too/);
+    assert.match(refused, BAN_REFUSED);
+    assert.doesNotMatch(refused, /rule out submitting|submit no form/);
     assert.equal(outcome.lookups ?? 0, 0);
-    assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
+    assert.deepEqual(outcome.declined.map((entry) => entry.words), [LOOKUP_NOT_SENT]);
     assert.match(held, /\/alpha"/);
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
     assert.match(allText(driver), /- Submitting forms: not allowed by the instructions\. Before the test began, they were also read as ruling out searching, sorting or filtering, so code lets no form through, a search, a sort and a filter included\. Keep to what the instructions say/);
-    assert.match(text, /Forms that only look something up would be held back too: before the test began, the instructions were read as ruling out searching, sorting or filtering\./);
+    // One was refused: the report says it was, not that one would be.
+    assert.match(text, /Forms that look something up \(a search, a sort, a filter\) were held back: before the test began, the instructions were read as ruling out searching, sorting or filtering\. 1 was refused\./);
+    assert.doesNotMatch(text, /would be held back/);
     assert.doesNotMatch(`${allText(driver)}${text}`, /as code reads|as code read/);
   });
 
   test("told not to search, and read so by the model, with forms not ruled out, finish does not ask for a form that only looks something up, and no limit is added", async () => {
     let held = "";
-    const { outcome, driver } = await run(briefOf({ noFormSubmission: false, noLookups: true }), [
+    const { outcome, driver, text } = await run(briefOf({ noFormSubmission: false, noLookups: true }), [
       () => answered(),
       (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
     ], { site: menus, instructions: "Report any broken images. Do not use the search." });
@@ -604,7 +611,10 @@ describe("the agent's limits, held where they take effect", () => {
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
     assert.equal(outcome.brief.noFormSubmission, false);
     // The prompt says how the instructions were read, and to keep to them: it does not claim of its own that they forbid anything.
-    assert.match(allText(driver), /- Submitting forms: not ruled out by the instructions; the run's own limits still refuse anything that would change the site\. Before the test began, the instructions were read as ruling out searching, sorting or filtering\. Keep to what they say\./);
+    assert.match(allText(driver), /- Submitting forms: not ruled out by the instructions; the run's own limits still refuse anything that would change the site\. Before the test began, the instructions were read as ruling out searching, sorting or filtering, so code holds back a form that looks something up \(a search, a sort, a filter\)\. Keep to what they say: where an item needs one of those, answer could_not_tell and say why\./);
+    // The report says the ban was read and kept, though forms are not ruled out; none was tried, so none was refused.
+    assert.match(text, /Forms that look something up \(a search, a sort, a filter\) would be held back: before the test began, the instructions were read as ruling out searching, sorting or filtering\./);
+    assert.doesNotMatch(text, /were held back|was refused/);
     assert.doesNotMatch(allText(driver), /as code reads/);
   });
 
@@ -621,13 +631,14 @@ describe("the agent's limits, held where they take effect", () => {
     assert.equal(asked(mount, "/search"), 0, "the search did not reach the site");
     assert.equal(outcome.brief.noLookups, true);
     assert.equal(outcome.brief.noFormSubmission, true);
-    assert.match(refused, /Not done: that form looks something up, and before this test began its instructions were read as ruling that out too/);
+    assert.match(refused, BAN_REFUSED);
+    assert.doesNotMatch(refused, /rule out submitting|submit no form/);
     assert.equal(outcome.lookups ?? 0, 0);
-    assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT]);
+    assert.deepEqual(outcome.declined.map((entry) => entry.words), [LOOKUP_NOT_SENT]);
     assert.match(held, /\/alpha"/);
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
     assert.match(allText(driver), /Before the test began, they were also read as ruling out searching, sorting or filtering/);
-    assert.match(text, /Forms that only look something up would be held back too/);
+    assert.match(text, /Forms that look something up \(a search, a sort, a filter\) were held back: .* 1 was refused\./);
     // The model's reading that nothing is ruled out lets the same search through.
     const free = await run(briefOf(), [
       () => [use("find", { query: "Find field" })],
@@ -762,6 +773,64 @@ describe("the agent's limits, held where they take effect", () => {
       assert.equal(outcome.lookups, 1, query);
       assert.deepEqual(outcome.declined, [], query);
     }
+  });
+
+  test("told not to search, and read so by the model, with forms not ruled out, a form that looks something up is refused before it is sent, by its button or by its own script; a form that does not is sent as before", async () => {
+    const banned = briefOf({ noFormSubmission: false, noLookups: true });
+    // A search, by its button.
+    let told = "";
+    const search = await run(banned, [() => [use("left_click", { target: rowAt(ACTING_FORMS.length) })], (turn) => { told = wordsOf(turn); return answered(); }], { site: acting, instructions: "Report any broken images. Do not use the search." });
+    assert.equal(asked(search.mount, "/search"), 0, "the search did not reach the site");
+    assert.match(told, BAN_REFUSED);
+    assert.doesNotMatch(told, /rule out submitting|submit no form/);
+    assert.deepEqual(search.outcome.declined.map((entry) => entry.words), [LOOKUP_NOT_SENT]);
+    assert.match(search.text, /Forms that look something up \(a search, a sort, a filter\) were held back: before the test began, the instructions were read as ruling out searching, sorting or filtering\. 1 was refused\./);
+    // A form signed as a search that also asks for what a person would be is held back too: the ban goes by the sign.
+    const asking = ACTING_FORMS.findIndex((one) => one.button === "Search" && one.to === "letters");
+    let askingTold = "";
+    const signed = await run(banned, [() => [use("left_click", { target: rowAt(asking) })], (turn) => { askingTold = wordsOf(turn); return answered(); }], { site: acting });
+    assert.equal(asked(signed.mount, "/letters"), 0);
+    assert.match(askingTold, BAN_REFUSED);
+    // A sort list, and a box to tick, that send the page to itself by their own script: stopped as they are sent.
+    for (const [query, ref, value, sent] of [["Sort by dropdown", /combobox "Sort by"/, "price", /\?sort=price"/], ["Red checkbox", /checkbox "Red"/, true, /\?colour=red"/]] as const) {
+      let changed = "";
+      const { outcome } = await run(banned, [
+        () => [use("find", { query })],
+        (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, ref) }, value })],
+        (turn) => { changed = wordsOf(turn); return answered(); },
+      ], { site: shapes });
+      assert.match(changed, BAN_STOPPED, query);
+      assert.doesNotMatch(changed, sent, query);
+      assert.deepEqual(outcome.declined.map((entry) => entry.words), [LOOKUP_NOT_SENT], query);
+    }
+    // Forms that do not look something up follow the rule on forms, which here lets them through: sent as before.
+    for (const index of [0, 2]) {
+      const one = ACTING_FORMS[index]!;
+      const { mount, outcome, text } = await run(banned, [() => [use("left_click", { target: rowAt(index) })], () => answered()], { site: acting });
+      assert.equal(asked(mount, `/${one.to}`), 1, `${one.button} -> /${one.to}`);
+      assert.deepEqual(outcome.declined, [], one.button);
+      assert.match(text, /would be held back/, one.button);
+    }
+  });
+
+  test("with nothing ruled out, nothing more is refused: a search, a sort list and a form sent with GET that does not look anything up are all sent, and the report says nothing of a ban", async () => {
+    const free = briefOf({ noFormSubmission: false });
+    const search = await run(free, [() => [use("left_click", { target: rowAt(ACTING_FORMS.length) })], () => answered()], { site: acting });
+    assert.equal(asked(search.mount, "/search"), 1);
+    assert.deepEqual(search.outcome.declined, []);
+    assert.doesNotMatch(search.text, /held back|ruling out searching/);
+    let changed = "";
+    const sort = await run(free, [
+      () => [use("find", { query: "Sort by dropdown" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /combobox "Sort by"/) }, value: "price" })],
+      (turn) => { changed = wordsOf(turn); return answered(); },
+    ], { site: shapes });
+    assert.doesNotMatch(changed, /Not done|was about to be sent/);
+    assert.match(changed, /\?sort=price"/);
+    assert.deepEqual(sort.outcome.declined, []);
+    const ordinary = await run(free, [() => [use("left_click", { target: rowAt(0) })], () => answered()], { site: acting });
+    assert.equal(asked(ordinary.mount, `/${ACTING_FORMS[0]!.to}`), 1);
+    assert.deepEqual(ordinary.outcome.declined, []);
   });
 
   test("a look over the site lists no form that acts or asks for what a person would be, and no page of the menu that acts or ends a visit, whether or not forms are ruled out", async () => {

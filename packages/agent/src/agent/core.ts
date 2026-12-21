@@ -103,6 +103,8 @@ export type AgentOutcome = {
   reachCutShort?: string;
   /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms: let through by code, and absent when none were. */
   lookups?: number;
+  /** How many forms that look something up were held back because the instructions were read as ruling that out: absent when none were. */
+  lookupsHeld?: number;
   /** Which commit the website said it runs, and what the run was told to expect, where either is known. */
   environment?: { deployedSha?: string; expectedSha?: string; commitEstablished?: string };
   startedAt: string;
@@ -918,7 +920,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             `- Stay on the page under test: ${brief.stayOnStartPage ? "yes. Code refuses or undoes any step that leaves it. Links may be looked at, not followed." : "not required; the whole site under test may be visited."}`,
             // How the instructions were read is said as a reading: a reading can be wrong, and the agent keeps to what
             // the instructions themselves say.
-            `- Submitting forms: ${brief.noFormSubmission && brief.noLookups ? "not allowed by the instructions. Before the test began, they were also read as ruling out searching, sorting or filtering, so code lets no form through, a search, a sort and a filter included. Keep to what the instructions say: where an item needs one of those, answer could_not_tell and say why." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : `not ruled out by the instructions; the run's own limits still refuse anything that would change the site.${brief.noLookups ? " Before the test began, the instructions were read as ruling out searching, sorting or filtering. Keep to what they say." : ""}`}`,
+            `- Submitting forms: ${brief.noFormSubmission && brief.noLookups ? "not allowed by the instructions. Before the test began, they were also read as ruling out searching, sorting or filtering, so code lets no form through, a search, a sort and a filter included. Keep to what the instructions say: where an item needs one of those, answer could_not_tell and say why." : brief.noFormSubmission ? "not allowed by the instructions, except a form that only looks something up on this site (a search, a sort, a filter): code lets such a form through when it is sent with GET to this site, has a field to fill in or choose, and asks nothing about a person. Use one where the test needs it, unless the instructions say not to search, sort or filter. Do not submit any other form." : `not ruled out by the instructions; the run's own limits still refuse anything that would change the site.${brief.noLookups ? " Before the test began, the instructions were read as ruling out searching, sorting or filtering, so code holds back a form that looks something up (a search, a sort, a filter). Keep to what they say: where an item needs one of those, answer could_not_tell and say why." : ""}`}`,
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
@@ -1107,6 +1109,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     if (outcome.reachCutShort !== undefined) outcome.reachCutShort = held.scrub(outcome.reachCutShort);
     if (safeguards) outcome.safeguards = safeguards.record;
     if (reach.lookups > 0) outcome.lookups = reach.lookups;
+    if (reach.lookupsHeld > 0) outcome.lookupsHeld = reach.lookupsHeld;
     outcome.durationMs = Date.now() - startedAt.getTime();
     live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
     live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });
