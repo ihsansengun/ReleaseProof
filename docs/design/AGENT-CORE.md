@@ -264,9 +264,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    box is kept only when it lies at the very same place. There is no box when the element is gone, hidden,
    outside the window or moved, when the window has left the page it was on, when no picture is kept, or
    when measuring it does not answer within a second. A key, a scroll or a pointer moved at a place, a page
-   opened and a look at the window act on no element, and have none. Every turn that does not finish the
-   test ends with a picture of the window as the turn left it, whatever the turn did, a wait or the model's
-   own picture included. It is kept only when its bytes differ from those of the last picture kept for the
+   opened and a look at the window act on no element, and have none. Every turn, the one that ends the test
+   included, ends with a picture of the window as the turn left it, whatever the turn did, a wait or the
+   model's own picture included, before the browser is closed and the live log ends. It is kept only when its bytes differ from those of the last picture kept for the
    live log, of any kind. A page that changed since, by itself or through the turn's steps, is pictured
    again: a line added, a figure changed for one as long, a line faded in and a field filled in by the page
    are all seen. A page that did not change keeps the last picture as the last in the live view, a step's

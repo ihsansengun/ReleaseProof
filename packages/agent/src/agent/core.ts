@@ -1150,16 +1150,17 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         if (extra.length > 0 && !final.is_error) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
         tell([...results, ...after]);
         added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? tokensOf(result.content) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
-        // The window as the turn left it, whatever the turn did: a page changes by itself too, during a wait or once a
-        // step's picture is taken. A picture whose bytes are those of the last one kept shows nothing new, and is not
-        // kept: the live view then still ends on that picture, the box of a step's included. Any other is kept, for a
-        // live view left on an older page is worse than a box replaced. A field with the focus can make two pictures of
-        // the same page differ, as its caret blinks: the newer is then kept. Nothing of a window on another website is
-        // read or pictured, before the picture or once it is taken: the run does not bring the window back once the
-        // safeguards have stopped the test.
-        if (live && sessionOpen && !finished && browser.onSite()) {
+        // The window as the turn left it, whatever the turn did, the turn that ends the test included: a page changes by
+        // itself too, during a wait or once a step's picture is taken. A picture whose bytes are those of the last one
+        // kept shows nothing new, and is not kept: the live view then still ends on that picture, the box of a step's
+        // included. Any other is kept, for a live view left on an older page is worse than a box replaced. A field with
+        // the focus can make two pictures of the same page differ, as its caret blinks: the newer is then kept. Nothing
+        // of a window on another website is read or pictured, before the picture or once it is taken: the run does not
+        // bring the window back once the safeguards have stopped the test. Taken while the session is open, before the
+        // browser is closed and the live log ends; nothing is kept once the test is over.
+        if (live && sessionOpen && !over && browser.onSite()) {
           const picture = await inTime(liveFrame(session), "taking a picture");
-          const shown = picture && browser.onSite() && digestOf(picture) !== lastKept ? keep(picture) : undefined;
+          const shown = picture && sessionOpen && !over && browser.onSite() && digestOf(picture) !== lastKept ? keep(picture) : undefined;
           if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
         }
         if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;

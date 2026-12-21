@@ -1154,6 +1154,26 @@ describe("the agent core", () => {
     }
   });
 
+  test("the turn that ends the test still ends with a picture of the window as it now is, before the live log ends", async () => {
+    const { outcome, events } = await run(
+      briefOf(),
+      [
+        // The key moves the focus, and has no picture of its own; the test ends in the same turn.
+        () => [use("key", { text: "Tab" }), ...answered()],
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(stepOf(outcome, "finish")?.ok, true);
+    const all = await events();
+    const pictured = all.filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => event.tool);
+    assert.deepEqual(pictured, ["navigate", "observe"]);
+    const look = all.findIndex((event) => event.kind === "step" && event.tool === "observe" && typeof event.frame === "string");
+    const press = all.findIndex((event) => event.kind === "step" && event.tool === "press");
+    assert.ok(press < look, "the picture is of the window after the key");
+    assert.equal(all[all.length - 1]!.kind, "ended");
+  });
+
   test("after a step that leaves a text field with the focus, the live view ends the turn on the window as it now is", async () => {
     const hook = pictureHook((await browserKinds()).page);
     let liveDir: string | undefined;
@@ -1240,6 +1260,7 @@ describe("the agent core", () => {
           // The focus moved again; the window goes to another website once the second picture of the turn is taken:
           // the model's own, and then the one for the live view.
           () => { picturesLeft = 2; return [use("key", { text: "Tab" })]; },
+          // Back on the website: the turn that ends the test pictures the window as it now is.
           () => { away = false; return answered(); },
         ],
         { site: placed, live: true },
@@ -1248,8 +1269,10 @@ describe("the agent core", () => {
       assert.equal(picturedAway, 0, "a picture was taken of a window on another website");
       const steps = (await events()).filter((event) => event.kind === "step");
       const presses = steps.filter((event) => event.tool === "press").map((event) => event.step);
+      const finish = steps.find((event) => event.tool === "finish")?.step;
       assert.equal(presses.length, 2);
-      assert.deepEqual(steps.filter((event) => event.tool === "observe" && typeof event.frame === "string").map((event) => event.step), [presses[0]]);
+      // None for the turn whose window went to another website as its picture was taken.
+      assert.deepEqual(steps.filter((event) => event.tool === "observe" && typeof event.frame === "string").map((event) => event.step), [presses[0], finish]);
     } finally {
       AgentBrowser.prototype.home = home;
       AgentBrowser.prototype.onSite = onSite;
