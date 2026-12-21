@@ -307,10 +307,11 @@ async function browserKinds(): Promise<{ page: PageKind; element: HandleKind }> 
  * happens after the run measured the element a step acted on and before the picture is taken. A number it gives back
  * is how long the picture then waits, in milliseconds; anything else is given to `heard`. Once the picture is taken,
  * the page's `afterPicture` is called, and what it gives back is given to `heard`. Gives back what undoes it, what
- * waits until every picture begun so far has ended, and what takes a picture of the page last pictured now, as a live
- * picture is taken (`liveFrame`, on a page with no secret to cover), with nothing of the page's called.
+ * waits until every picture begun so far has ended, what takes a picture of the page last pictured now, as a live
+ * picture is taken (`liveFrame`, on a page with no secret to cover), with nothing of the page's called, and what runs
+ * a script in that page, as one of its own would.
  */
-function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo: () => void; settled: () => Promise<void>; now: () => Promise<Buffer> } {
+function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo: () => void; settled: () => Promise<void>; now: () => Promise<Buffer>; inPage: (script: string) => Promise<unknown> } {
   const screenshot = kind.screenshot;
   const taking = new Set<Promise<Buffer>>();
   let last: unknown;
@@ -337,6 +338,7 @@ function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo:
       await Promise.allSettled([...taking]);
     },
     now: () => screenshot.call(last, { type: "jpeg", quality: 55, caret: "initial", scale: "css", timeout: 5_000 }),
+    inPage: (script) => (last as { evaluate: (script: string) => Promise<unknown> }).evaluate(script),
   };
 }
 
@@ -1173,24 +1175,39 @@ describe("the agent core", () => {
     }
   });
 
-  test("the turn that ends the test still ends with a picture of the window as it now is, before the live log ends", async () => {
-    const { outcome, events } = await run(
-      briefOf(),
-      [
-        // The key moves the focus, and has no picture of its own; the test ends in the same turn.
-        () => [use("key", { text: "Tab" }), ...answered()],
-      ],
-      { site: placed, live: true },
-    );
-    assert.equal(outcome.stopped, undefined);
-    assert.equal(stepOf(outcome, "finish")?.ok, true);
-    const all = await events();
-    const pictured = all.filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => event.tool);
-    assert.deepEqual(pictured, ["navigate", "observe"]);
-    const look = all.findIndex((event) => event.kind === "step" && event.tool === "observe" && typeof event.frame === "string");
-    const press = all.findIndex((event) => event.kind === "step" && event.tool === "press");
-    assert.ok(press < look, "the picture is of the window after the key");
-    assert.equal(all[all.length - 1]!.kind, "ended");
+  test("the turn that ends the test still ends with a picture of the window as it now is, before the live log ends, and with that one only", async () => {
+    // Pictures begun once the finish step was told: the turn's own look, and no second one to close the test, for
+    // nothing happened since.
+    const kinds = await browserKinds();
+    const { screenshot } = kinds.page;
+    let liveDir: string | undefined;
+    let begunAfterFinish = 0;
+    kinds.page.screenshot = async function (this: unknown, ...given: unknown[]) {
+      if (liveDir && (await readFile(path.join(liveDir, "events.jsonl"), "utf8").catch(() => "")).includes('"tool":"finish"')) begunAfterFinish += 1;
+      return screenshot.apply(this, given);
+    };
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          // The key moves the focus, and has no picture of its own; the test ends in the same turn.
+          () => [use("key", { text: "Tab" }), ...answered()],
+        ],
+        { site: placed, live: (dir) => { liveDir = dir; return new LiveLog(dir); } },
+      );
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(stepOf(outcome, "finish")?.ok, true);
+      const all = await events();
+      const pictured = all.filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => event.tool);
+      assert.deepEqual(pictured, ["navigate", "observe"]);
+      const look = all.findIndex((event) => event.kind === "step" && event.tool === "observe" && typeof event.frame === "string");
+      const press = all.findIndex((event) => event.kind === "step" && event.tool === "press");
+      assert.ok(press < look, "the picture is of the window after the key");
+      assert.equal(all[all.length - 1]!.kind, "ended");
+      assert.equal(begunAfterFinish, 1);
+    } finally {
+      kinds.page.screenshot = screenshot;
+    }
   });
 
   test("after a step that leaves a text field with the focus, the live view ends the turn on the window as it now is", async () => {
@@ -1327,7 +1344,18 @@ describe("the agent core", () => {
   });
 
   test("a step whose telling outlasts the step's time is not told: nothing is added to the live log once the test is over", async () => {
-    const hook = pictureHook((await browserKinds()).page);
+    const kinds = await browserKinds();
+    const hook = pictureHook(kinds.page);
+    // Pictures begun once the click's own began, which outlasts the step: none, for nothing waits on the page once a
+    // step was abandoned, the picture that closes a test included.
+    const hooked = kinds.page.screenshot;
+    let slowBegun = false;
+    let begunAfter = 0;
+    kinds.page.screenshot = async function (this: { evaluate: (work: () => unknown) => Promise<unknown> }, ...given: unknown[]) {
+      if (slowBegun) begunAfter += 1;
+      else if (await this.evaluate(() => typeof (window as unknown as { onPicture?: unknown }).onPicture === "function").catch(() => false)) slowBegun = true;
+      return hooked.apply(this, given);
+    };
     try {
       const { outcome, events } = await run(
         briefOf(),
@@ -1346,7 +1374,10 @@ describe("the agent core", () => {
       const all = await events();
       assert.equal(all[all.length - 1]!.kind, "ended", JSON.stringify(all.slice(-2)));
       assert.equal(all.some((event) => event.kind === "step" && event.tool === "click"), false);
+      assert.equal(slowBegun, true);
+      assert.equal(begunAfter, 0, "a picture was begun after the step was abandoned");
     } finally {
+      kinds.page.screenshot = hooked;
       hook.undo();
     }
   });
@@ -1428,6 +1459,41 @@ describe("the agent core", () => {
     } finally {
       hook.undo();
       AgentBrowser.prototype.onSite = onSite;
+    }
+  });
+
+  test("a test that ends on replies with no step ends with a picture of the window as it was left, before the live log ends", async () => {
+    const hook = pictureHook((await browserKinds()).page);
+    let left: Buffer | undefined;
+    try {
+      const { outcome, events, outDir } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Stay button" })],
+          // The click's own picture is the window as the turn left it.
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+          // The page then changes by itself while the model answers, twice with words and no step: the test is over.
+          async () => {
+            await hook.inPage(`{ const note = document.createElement("p"); note.style.cssText = "${placedAt(700, 300, 300, 30)}"; note.textContent = "Saved a moment later"; document.body.append(note); }`);
+            return [says("Let me think about this.")];
+          },
+          async () => {
+            left = await hook.now();
+            return [says("I have nothing more to add.")];
+          },
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, "The agent stopped without finishing the test.");
+      const all = await events();
+      const framed = all.filter((event) => typeof event.frame === "string");
+      assert.deepEqual(framed.map((event) => event.tool), ["navigate", "click", "observe"]);
+      assert.equal(digest(await readFile(path.join(outDir, "live", String(framed.at(-1)!.frame)))), digest(left!), "the last picture is not of the window as the test left it");
+      const closing = all.indexOf(framed.at(-1)!);
+      assert.ok(closing < all.findIndex((event) => event.kind === "scenario" && event.state === "ended"), "the picture comes before the test is told to have ended");
+      assert.equal(all[all.length - 1]!.kind, "ended");
+    } finally {
+      hook.undo();
     }
   });
 

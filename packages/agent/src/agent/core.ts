@@ -167,6 +167,8 @@ const OPEN_DEADLINE_MS = 150_000;
 const BOX_DEADLINE_MS = 1_000;
 /** A step as the live log tells it. */
 type LiveStep = Extract<LiveEvent, { kind: "step" }>;
+/** How long the picture that closes a test may take (`lookLive`): past it, the test ends without one. */
+const CLOSING_PICTURE_MS = 3_000;
 
 /** What work gives within `ms`, or undefined when it fails or takes longer. What it does after that is not waited on. */
 async function shortly<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
@@ -697,6 +699,18 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     if (written) lastKept = digestOf(picture!);
     else live.unframe(name);
   };
+  /**
+   * Tells the live log of the window as it now is, as a look. Never of a page of another website: the window is looked
+   * at before the picture is taken and once it is. Not when the picture's bytes are those of the last picture the live
+   * log shows, which shows the same. `taking` sets how long the picture may take.
+   */
+  const lookLive = async (taking: (picture: Promise<Buffer | undefined>) => Promise<Buffer | undefined>): Promise<void> => {
+    if (!live || !sessionOpen || !browser.onSite()) return;
+    const picture = await taking(liveFrame(session));
+    if (picture && sessionOpen && browser.onSite() && digestOf(picture) !== lastKept) tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true }, picture);
+  };
+  /** Whether the last turn ended with its look at the window (`lookLive`) and nothing happened since: the test then needs no closing picture. */
+  let lookedAtEnd = false;
 
   /**
    * Writes a step down, and tells it to the live log. A picture of the window goes with the step when `frame` asks for
@@ -1038,6 +1052,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           break;
         }
         let response: Anthropic.Beta.BetaMessage;
+        // The model is asked, and the page may change meanwhile: the window as the last turn left it is no longer sure to be the window now.
+        lookedAtEnd = false;
         try {
           // The cost limit is asked with what the prompt has grown to: by what was actually added, where that is more than a turn usually adds.
           response = await driver.converse({ system: SYSTEM, tools, messages, promptTokens: promptTokens + Math.max(TURN_GROWTH_TOKENS, added + 1_000), maxTokens: TURN_MAX_TOKENS });
@@ -1159,16 +1175,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? tokensOf(result.content) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
         // The window as the turn left it, whatever the turn did, the turn that ends the test included: a page changes by
         // itself too, during a wait or once a step's picture is taken. A picture whose bytes are those of the last one
-        // kept shows nothing new, and is not kept: the live view then still ends on that picture, the box of a step's
-        // included. Any other is kept, for a live view left on an older page is worse than a box replaced. A field with
-        // the focus can make two pictures of the same page differ, as its caret blinks: the newer is then kept. Nothing
-        // of a window on another website is read or pictured, before the picture or once it is taken: the run does not
-        // bring the window back once the safeguards have stopped the test. Taken while the session is open, before the
-        // browser is closed and the live log ends; nothing is kept once the test is over.
-        if (live && sessionOpen && !over && browser.onSite()) {
-          const picture = await inTime(liveFrame(session), "taking a picture");
-          if (picture && sessionOpen && !over && browser.onSite() && digestOf(picture) !== lastKept) tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true }, picture);
-        }
+        // the live log shows shows nothing new, and is not kept: the live view then still ends on that picture, the box
+        // of a step's included. Any other is kept, for a live view left on an older page is worse than a box replaced. A
+        // field with the focus can make two pictures of the same page differ, as its caret blinks: the newer is then
+        // kept. Nothing of a window on another website is read or pictured (`lookLive`): the run does not bring the
+        // window back once the safeguards have stopped the test.
+        await lookLive((picture) => inTime(picture, "taking a picture"));
+        lookedAtEnd = true;
         if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
       }
     }
@@ -1182,6 +1195,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       stoppedByRun = error.byLimit;
     }
   } finally {
+    // A test that ended between turns, without its last turn's look at the window (on a reply with no step, a refusal,
+    // a reply cut off, a model that could not be asked, a limit met as it was asked), ends with one, on the same rules,
+    // while the browser is open and before the live log ends. Never waited on for long, and not at all after a step
+    // was abandoned: the page may have stopped responding.
+    if (!abandoned && !lookedAtEnd) await lookLive((picture) => shortly(picture, CLOSING_PICTURE_MS)).catch(() => undefined);
     over = true;
     await closeSession();
     outcome.steps = session.steps;
