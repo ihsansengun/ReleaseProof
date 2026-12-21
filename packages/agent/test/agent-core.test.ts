@@ -218,13 +218,15 @@ const folded: Site = {
   truth: { overlays: [], defects: [], artefacts: [], otherPages: [], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
 };
 
+/** How long the next picture of the window waits once "Slow" was clicked (`pictureHook`). */
+const SLOW_PICTURE_MS = 4_500;
 /** A place set by hand, in CSS pixels from the top left of the page: where an element lies is then known exactly. */
 const placedAt = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
 /**
  * Controls at places set by hand, for where the element a step acted on lies in its picture: one that stays, one at
- * a place to click, one that goes when clicked, a field, one under a cover, and one far below the first window. Two
- * act only when the next picture of the window is taken, where a test hooks it (`pictureHook`): one moves, and one
- * goes.
+ * a place to click, one that goes when clicked, a field, one under a cover, and one far below the first window. Four
+ * act only when the next picture of the window is taken, where a test hooks it (`pictureHook`): one moves, one goes,
+ * one has the picture wait, and one says the window should be taken to have left the website.
  */
 const placed: Site = {
   id: "placed",
@@ -239,6 +241,8 @@ const placed: Site = {
         <button style="${placedAt(1600, 300, 120, 36)}" onclick="this.textContent='Low pressed'">Low</button>
         <button style="${placedAt(520, 300, 120, 36)}" onclick="window.onPicture = () => { this.style.top = '640px'; window.onPicture = undefined; }">Shift</button>
         <button style="${placedAt(580, 300, 120, 36)}" onclick="window.onPicture = () => { this.remove(); window.onPicture = undefined; }">Drop</button>
+        <button style="${placedAt(200, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return ${SLOW_PICTURE_MS}; }">Slow</button>
+        <button style="${placedAt(260, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return 'leave'; }">Leave</button>
         <div style="height:4000px"></div>`);
     }
     return null;
@@ -268,18 +272,30 @@ async function browserKinds(): Promise<{ page: PageKind; element: HandleKind }> 
 
 /**
  * Has every picture of the window first call the page's `onPicture`, where the page has one: what the page does then
- * happens after the run measured the element a step acted on and before the picture is taken. Gives back what undoes
- * it.
+ * happens after the run measured the element a step acted on and before the picture is taken. A number it gives back
+ * is how long the picture then waits, in milliseconds; anything else is given to `heard`. Gives back what undoes it,
+ * and what waits until every picture begun so far has ended.
  */
-function pictureHook(kind: PageKind): { undo: () => void } {
+function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo: () => void; settled: () => Promise<void> } {
   const screenshot = kind.screenshot;
-  kind.screenshot = async function (this: { evaluate: (work: () => unknown) => Promise<unknown> }, ...given: unknown[]) {
-    await this.evaluate(() => (window as unknown as { onPicture?: () => unknown }).onPicture?.()).catch(() => undefined);
-    return screenshot.apply(this, given);
+  const taking = new Set<Promise<Buffer>>();
+  kind.screenshot = function (this: { evaluate: (work: () => unknown) => Promise<unknown> }, ...given: unknown[]) {
+    const picture = (async () => {
+      const answer = await this.evaluate(() => (window as unknown as { onPicture?: () => unknown }).onPicture?.()).catch(() => undefined);
+      if (typeof answer === "number") await new Promise((resolve) => setTimeout(resolve, answer));
+      else if (answer !== undefined) heard?.(answer);
+      return screenshot.apply(this, given);
+    })();
+    taking.add(picture);
+    void picture.catch(() => undefined).finally(() => taking.delete(picture));
+    return picture;
   };
   return {
     undo: () => {
       kind.screenshot = screenshot;
+    },
+    settled: async () => {
+      await Promise.allSettled([...taking]);
     },
   };
 }
@@ -302,7 +318,7 @@ describe("the agent core", () => {
   after(async () => { await bench.close(); });
 
   /** `live`: a live log, or what makes one in the directory given. */
-  type Options = { maxTurns?: number; maxFresh?: number; briefFails?: Error; site?: Site; scope?: "read_only" | "functional" | null; expectedSha?: string; access?: Record<string, string>; live?: boolean | ((dir: string) => LiveLog) };
+  type Options = { maxTurns?: number; maxFresh?: number; briefFails?: Error; site?: Site; scope?: "read_only" | "functional" | null; expectedSha?: string; access?: Record<string, string>; live?: boolean | ((dir: string) => LiveLog); stepDeadlineMs?: number };
   const run = async (brief: BriefDraft, script: Line[], { briefFails, site = corner, scope = "read_only", access, live, ...options }: Options = {}) => {
     const mount = bench.mount(site, "control");
     const at = new URL(mount.url);
@@ -1008,6 +1024,68 @@ describe("the agent core", () => {
       assert.deepEqual(clicks, [[true, true, null], [true, true, null], [true, true, { x: 300, y: 200, width: 120, height: 36 }]]);
     } finally {
       hook.undo();
+    }
+  });
+
+  test("a step whose telling outlasts the step's time is not told: nothing is added to the live log once the test is over", async () => {
+    const hook = pictureHook((await browserKinds()).page);
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Slow button" })],
+          // The click's own picture waits longer than a step may take.
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Slow"/) } })],
+          () => answered(),
+        ],
+        { site: placed, live: true, stepDeadlineMs: 3_000 },
+      );
+      assert.match(outcome.stopped ?? "", /recording the step/);
+      // The picture is given time to end, and the step to be told if it would be.
+      await hook.settled();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const all = await events();
+      assert.equal(all[all.length - 1]!.kind, "ended", JSON.stringify(all.slice(-2)));
+      assert.equal(all.some((event) => event.kind === "step" && event.tool === "click"), false);
+    } finally {
+      hook.undo();
+    }
+  });
+
+  test("a step's picture is not kept when the window has left the website by the time it was taken", async () => {
+    // The page asks, as its picture is taken, that the window be taken for one on another website the next time the run asks.
+    const onSite = AgentBrowser.prototype.onSite;
+    let leave = false;
+    AgentBrowser.prototype.onSite = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["onSite"]>) {
+      if (leave && given.length === 0) {
+        leave = false;
+        return false;
+      }
+      return onSite.apply(this, given);
+    };
+    const hook = pictureHook((await browserKinds()).page, (answer) => {
+      if (answer === "leave") leave = true;
+    });
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Leave button" })],
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Leave"/) } })],
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const steps = (await events()).filter((event) => event.kind === "step");
+      const click = steps.find((event) => event.tool === "click");
+      assert.ok(click);
+      assert.deepEqual([click.ok, click.frame ?? null, click.box ?? null], [true, null, null]);
+      // The window as the turn left it is pictured instead: the run looks again, and finds it on the website.
+      assert.equal(steps.some((event) => event.tool === "observe" && event.step === click.step && typeof event.frame === "string"), true);
+    } finally {
+      hook.undo();
+      AgentBrowser.prototype.onSite = onSite;
     }
   });
 

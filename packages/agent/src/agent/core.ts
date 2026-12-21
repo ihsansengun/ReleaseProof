@@ -693,11 +693,17 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       // and kept only when the picture is, and when the element lies just there once it was taken: an element that
       // moved meanwhile is not where the box would say, and one on a page the window left went with that page, and is
       // never shown on another.
-      const pictured = (frame || acted !== undefined) && !abandoned && browser.onSite();
+      const pictured = (frame || acted !== undefined) && !abandoned && !over && browser.onSite();
       const place = pictured && acted ? await placeOf(acted, session.page) : undefined;
-      const shown = pictured ? live.frame(await liveFrame(session)) : undefined;
-      const again = shown && place && acted && !abandoned ? await placeOf(acted, session.page) : undefined;
+      const picture = pictured ? await liveFrame(session) : undefined;
+      // The window is looked at again once the picture is taken: one that went to another website meanwhile, while the
+      // element was measured or the page's secret fields were looked for, is not kept.
+      const shown = picture && !abandoned && !over && browser.onSite() ? live.frame(picture) : undefined;
+      const again = shown && place && acted && !abandoned && !over ? await placeOf(acted, session.page) : undefined;
       const box = place && again && samePlace(place, again) ? place : undefined;
+      // A step abandoned while it was being told, or told only once the test is over, is not told at all: the live log
+      // may have ended, and nothing follows its end.
+      if (abandoned || over) return;
       let at: string | undefined;
       try {
         at = new URL(session.page.url()).pathname;
