@@ -261,12 +261,32 @@ test("limits hold for pictures: one too large, or past the count, is left out an
   assert.equal(log.leftOut.frames, 2);
 });
 
+test("an event says whether it was written, and a picture that no written event names can be taken back", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-live-taken-back-"));
+  const log = new LiveLog(dir);
+  const picture = Buffer.from([0xff, 0xd8, 0xff]);
+  assert.equal(log.emit({ kind: "stage", stage: "execute", state: "started" }), true);
+  const name = log.frame(picture)!;
+  assert.equal(log.emit({ kind: "step", scenario: "S1", attempt: "first", step: 1, tool: "click", ok: true, path: `/${"p".repeat(LIVE_LIMITS.lineBytes)}`, frame: name }), false, "a line too long is not written");
+  log.unframe(name);
+  assert.equal(existsSync(path.join(dir, name)), false, "the picture no event names is taken away");
+  assert.deepEqual(readdirSync(path.join(dir, "frames")), []);
+  // Its place among the run's pictures is given back; its name is never given again.
+  const names = Array.from({ length: LIVE_LIMITS.frames }, () => log.frame(picture));
+  assert.ok(names.every((one) => one !== undefined && one !== name));
+  assert.equal(log.frame(picture), undefined);
+  // Past the limit on events, nothing is written either.
+  for (let i = 0; i < LIVE_LIMITS.events; i += 1) log.emit({ kind: "stage", stage: "execute", state: "started" });
+  assert.equal(log.emit({ kind: "ended" }), false);
+});
+
 test("a live log that cannot be written stops writing and never stops the run", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rp-live-broken-"));
   const blocked = path.join(dir, "not-a-directory");
   writeFileSync(blocked, "x");
   const log = new LiveLog(blocked);
   assert.doesNotThrow(() => log.emit({ kind: "ended" }));
+  assert.equal(log.emit({ kind: "ended" }), false, "an event not written says so");
   assert.equal(log.frame(Buffer.from([0xff, 0xd8])), undefined);
 });
 

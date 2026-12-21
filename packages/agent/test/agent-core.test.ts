@@ -18,7 +18,7 @@ import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/ag
 import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
-import { LiveLog } from "../src/live.ts";
+import { LiveLog, type LiveEvent } from "../src/live.ts";
 import { agentRoutingFromEnv, HAIKU, OPUS, SONNET } from "../src/routing.ts";
 import { Manifest } from "../src/schema.ts";
 
@@ -223,6 +223,10 @@ const folded: Site = {
 const SLOW_PICTURE_MS = 4_500;
 /** How long the next picture of the window waits once "Linger" was clicked: less than the step's time in the test that clicks it, and less by under a second. */
 const LINGER_PICTURE_MS = 2_200;
+/** How many times a word of four letters is repeated in the path "Deep" moves the window's address to: well over the live log's longest line. */
+const DEEP_PATH_REPEAT = 975;
+/** A part of a path that reads as a token: an order's secret key, as an address can carry one. */
+const TOKEN_PART = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
 /** A place set by hand, in CSS pixels from the top left of the page: where an element lies is then known exactly. */
 const placedAt = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
 /**
@@ -233,7 +237,8 @@ const placedAt = (top: number, left: number, width: number, height: number) => `
  * wait, and once it is taken asks that the next measuring of an element be slow. One adds a line to the page by
  * itself as soon as the picture is taken, as a page does when an answer it waited for comes in; three more change it
  * then in ways that keep its length and counts: a total's figure, a line faded in, a field filled in. A field changes a
- * line beside it once the next picture after something is typed in it is taken.
+ * line beside it once the next picture after something is typed in it is taken. Two change the window's address without
+ * leaving the page: to a very long one, and to one with a part that reads as a token.
  */
 const placed: Site = {
   id: "placed",
@@ -256,6 +261,8 @@ const placed: Site = {
         <button style="${placedAt(260, 900, 120, 36)}" onclick="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('faded').style.opacity = '1'; }">Fade</button><p id="faded" style="${placedAt(260, 1040, 160, 24)};opacity:0">Saved</p>
         <button style="${placedAt(320, 900, 120, 36)}" onclick="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('filled').value = 'Filled in'; }">Fill</button><input id="filled" aria-label="Filled by the page" style="${placedAt(320, 1040, 160, 30)}">
         <label style="${placedAt(440, 900, 60, 20)}" for="note">Note</label><input id="note" type="text" style="${placedAt(440, 1000, 200, 30)}" oninput="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('hint').textContent = 'Note: saved'; }"><p id="hint" style="${placedAt(480, 1000, 200, 24)}">Note: draft</p>
+        <button style="${placedAt(440, 600, 120, 36)}" onclick="history.pushState(null, '', 'deep/' + 'page'.repeat(${DEEP_PATH_REPEAT}))">Deep</button>
+        <button style="${placedAt(500, 600, 120, 36)}" onclick="history.pushState(null, '', 'orders/${TOKEN_PART}/receipt')">Token</button>
         <div style="height:4000px"></div>`);
     }
     return null;
@@ -267,6 +274,18 @@ const placed: Site = {
 class NoPictures extends LiveLog {
   override frame(): string | undefined {
     return undefined;
+  }
+}
+
+/** A live log that leaves out the first click told with a picture, as it leaves out a line too long or one past its limit on events. */
+class LeavesOutAClick extends LiveLog {
+  private leftOne = false;
+  override emit(event: LiveEvent): boolean {
+    if (!this.leftOne && event.kind === "step" && event.tool === "click" && event.frame !== undefined) {
+      this.leftOne = true;
+      return false;
+    }
+    return super.emit(event);
   }
 }
 
@@ -1410,6 +1429,47 @@ describe("the agent core", () => {
       hook.undo();
       AgentBrowser.prototype.onSite = onSite;
     }
+  });
+
+  test("a step names its page in the live log by its path alone, clipped as the pipeline's are, with no part that reads as a token", async () => {
+    const { outcome, events, liveText } = await run(
+      briefOf({ stayOnStartPage: false }),
+      [
+        // The middle of "Token", then of "Deep": the second address is made from the first, and is long.
+        () => [use("left_click", { target: { type: "coordinate", x: 660, y: 518 } })],
+        () => [use("left_click", { target: { type: "coordinate", x: 660, y: 458 } })],
+        () => answered(),
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.steps.filter((step) => step.tool === "left_click").map((step) => step.ok), [true, true]);
+    const clicks = (await events()).filter((event) => event.kind === "step" && event.tool === "click");
+    // Both are told, the one on the long address too, each with its picture.
+    assert.deepEqual(clicks.map((event) => typeof event.frame === "string"), [true, true]);
+    const [token, deep] = clicks.map((event) => String(event.path));
+    assert.ok(token!.endsWith("/orders/…/receipt"), token);
+    assert.ok(deep!.includes("/orders/…/deep/page") && deep!.length <= 201, deep);
+    assert.equal((await liveText()).includes(TOKEN_PART), false, "a part of a path that reads as a token reached the live log");
+  });
+
+  test("a picture whose step the live log left out is taken away, and does not stand for the window as the turn left it", async () => {
+    const { outcome, events, outDir } = await run(
+      briefOf(),
+      [
+        () => [use("find", { query: "Stay button" })],
+        // The click's picture is the window as the turn left it; the click itself is not written.
+        (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+        () => answered(),
+      ],
+      { site: placed, live: (dir) => new LeavesOutAClick(dir) },
+    );
+    assert.equal(outcome.stopped, undefined);
+    const framed = (await events()).filter((event) => typeof event.frame === "string");
+    // The look at the end of the turn shows the window as the click left it, since the click's own picture is not seen.
+    assert.deepEqual(framed.map((event) => event.tool), ["navigate", "observe"]);
+    const named = framed.map((event) => String(event.frame).replace(/^frames\//, "")).sort();
+    assert.deepEqual((await readdir(path.join(outDir, "live", "frames"))).sort(), named, "a picture is kept that no event names");
   });
 
   test("a test is held to what every run is held to at its start: the commit, the access given, and a read-only scope", async () => {

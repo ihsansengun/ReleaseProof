@@ -23,7 +23,7 @@ import { describeApiError, type Driver } from "../drivers/driver.ts";
 import { endCapture, evidencePicture, liveFrame, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
 import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards } from "../execute/safeguards.ts";
-import type { LiveLog } from "../live.ts";
+import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { limitsInWords, lookupsHeldBack, readBrief, type Brief } from "./brief.ts";
@@ -165,6 +165,8 @@ const STEP_DEADLINE_MS = 45_000;
 const OPEN_DEADLINE_MS = 150_000;
 /** How long finding where the element a step acted on lies may take, each time it is asked: past it, the step has no box. */
 const BOX_DEADLINE_MS = 1_000;
+/** A step as the live log tells it. */
+type LiveStep = Extract<LiveEvent, { kind: "step" }>;
 
 /** What work gives within `ms`, or undefined when it fails or takes longer. What it does after that is not waited on. */
 async function shortly<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
@@ -679,13 +681,21 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
 
-  /** A digest of the bytes of the last picture kept for the live log, of any kind (`keep`). */
+  /** A digest of the bytes of the last picture the live log shows, of any kind (`tellLive`). */
   let lastKept: string | undefined;
-  /** Keeps a picture for the live log (`LiveLog.frame`), and notes it as the last kept. Its name, when it was kept. */
-  const keep = (picture: Buffer): string | undefined => {
-    const name = live?.frame(picture);
-    if (name !== undefined) lastKept = digestOf(picture);
-    return name;
+  /**
+   * Tells the live log of a step, with `picture` when there is one, and `box` with it. The picture is kept
+   * (`LiveLog.frame`) and noted as the last the live log shows only once the event that names it is written: one whose
+   * event the log left out (a line too long, past its limit on events) is taken back, and no picture stays that no
+   * event names.
+   */
+  const tellLive = (event: Omit<LiveStep, "frame" | "box">, picture?: Buffer, box?: LiveStep["box"]): void => {
+    if (!live) return;
+    const name = picture === undefined ? undefined : live.frame(picture);
+    const written = live.emit({ ...event, ...(name === undefined ? {} : { frame: name, ...(box ? { box } : {}) }) });
+    if (name === undefined) return;
+    if (written) lastKept = digestOf(picture!);
+    else live.unframe(name);
   };
 
   /**
@@ -718,15 +728,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (abandoned || over) return;
       // The window is looked at again once the picture is taken, just before it is kept: one that went to another
       // website meanwhile, while the element was measured or the page's secret fields were looked for, is not kept.
-      const shown = picture && browser.onSite() ? keep(picture) : undefined;
+      const shown = picture && browser.onSite() ? picture : undefined;
       const box = shown && place && again && samePlace(place, again) ? place : undefined;
-      let at: string | undefined;
-      try {
-        at = new URL(session.page.url()).pathname;
-      } catch {
-        at = undefined;
-      }
-      live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown, ...(box ? { box } : {}) } : {}) });
+      // The page by its path alone, as the pipeline names one (`livePath`), and with no part of it that reads as a token
+      // (`keptWords`): never a page of another website.
+      const at = livePath(session.page.url(), session.baseUrl, (whole) => keptWords(clean(whole)));
+      tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}) }, shown, box);
     } finally {
       // Never waited on for long, and not at all on a page that stopped responding.
       const going = acted?.dispose().catch(() => undefined);
@@ -1160,8 +1167,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         // browser is closed and the live log ends; nothing is kept once the test is over.
         if (live && sessionOpen && !over && browser.onSite()) {
           const picture = await inTime(liveFrame(session), "taking a picture");
-          const shown = picture && sessionOpen && !over && browser.onSite() && digestOf(picture) !== lastKept ? keep(picture) : undefined;
-          if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
+          if (picture && sessionOpen && !over && browser.onSite() && digestOf(picture) !== lastKept) tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true }, picture);
         }
         if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
       }
