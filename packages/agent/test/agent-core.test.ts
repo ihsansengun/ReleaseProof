@@ -229,7 +229,8 @@ const placedAt = (top: number, left: number, width: number, height: number) => `
  * a place to click, one that goes when clicked, a field, one under a cover, and one far below the first window. Four
  * act only when the next picture of the window is taken, where a test hooks it (`pictureHook`): one moves, one goes,
  * one has the picture wait, and one says the window should be taken to have left the website. One has the picture
- * wait, and once it is taken asks that the next measuring of an element be slow.
+ * wait, and once it is taken asks that the next measuring of an element be slow. One adds a line to the page by
+ * itself as soon as the picture is taken, as a page does when an answer it waited for comes in.
  */
 const placed: Site = {
   id: "placed",
@@ -246,6 +247,7 @@ const placed: Site = {
         <button style="${placedAt(580, 300, 120, 36)}" onclick="window.onPicture = () => { this.remove(); window.onPicture = undefined; }">Drop</button>
         <button style="${placedAt(200, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return ${SLOW_PICTURE_MS}; }">Slow</button>
         <button style="${placedAt(260, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return 'leave'; }">Leave</button>
+        <button style="${placedAt(320, 600, 120, 36)}" onclick="window.afterPicture = () => { window.afterPicture = undefined; const note = document.createElement('p'); note.style.cssText = '${placedAt(700, 300, 300, 30)}'; note.textContent = 'Saved a moment later'; document.body.append(note); }">Later</button>
         <button style="${placedAt(380, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return ${LINGER_PICTURE_MS}; }; window.afterPicture = () => { window.afterPicture = undefined; return 'measure slowly'; }">Linger</button>
         <div style="height:4000px"></div>`);
     }
@@ -1048,6 +1050,53 @@ describe("the agent core", () => {
       ]);
     } finally {
       AgentBrowser.prototype.home = home;
+    }
+  });
+
+  test("a turn whose steps after the one pictured only read the page keeps that step's picture as the last, with its box", async () => {
+    const { outcome, events } = await run(
+      briefOf(),
+      [
+        () => [use("find", { query: "Stay button" })],
+        (turn) => [
+          use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } }),
+          use("read_page", { filter: "interactive" }),
+          use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at yet." }] }),
+        ],
+        () => answered(),
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    const pictured = (await events()).filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => [event.tool, event.box ?? null]);
+    assert.deepEqual(pictured, [
+      ["navigate", null],
+      ["click", { x: 300, y: 200, width: 120, height: 36 }],
+    ]);
+  });
+
+  test("a turn whose page changes by itself once a step's picture is taken still ends with a picture of the window as it now is", async () => {
+    const hook = pictureHook((await browserKinds()).page);
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("find", { query: "Later button" })],
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Later"/) } })],
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const pictured = (await events()).filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => [event.tool, event.box ?? null]);
+      assert.deepEqual(pictured, [
+        ["navigate", null],
+        ["click", { x: 600, y: 320, width: 120, height: 36 }],
+        // The line the page added after the click's picture: the live view is not left on an older page.
+        ["observe", null],
+      ]);
+    } finally {
+      hook.undo();
     }
   });
 

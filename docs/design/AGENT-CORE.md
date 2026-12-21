@@ -265,12 +265,19 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    outside the window or moved, when the window has left the page it was on, when no picture is kept, or
    when measuring it does not answer within a second. A key, a scroll or a pointer moved at a place, a page
    opened and a look at the window act on no element, and have none. A turn that changed the page ends with
-   a picture of the window as the turn left it, unless its last step was told with a picture of its own:
-   nothing touched the page since, so a second picture of the same moment would only take the place of the
-   one that shows where that step acted. A window the run brought back from another website is pictured
-   again. The element is held only while a live log is written, and let go after every step, one that
-   failed included. No page of another website is pictured: the window is looked at again once a picture is
-   taken, before it is kept. A step still being told when the test ends is not told.
+   a picture of the window as the turn left it, unless the last picture a step of the turn was told with
+   still shows it. That is so when the run did not bring the window back, no later step of the turn acted
+   on the page without a picture of its own (a step that only reads the page does not count), and the page
+   reads just as it did before that picture was taken. The reading is the cheap one the browser waits on
+   after every action: the page's address, how far it has loaded, how many elements and how much text it
+   has, how many images are still loading, and how far down it is scrolled. A page can change by itself
+   after a step's picture, as when an answer it waited for comes in: it then reads otherwise, and is
+   pictured again, as is a page that cannot be read. A change that no reading sees (a colour, a word
+   swapped for one as long) shows in the next step's picture. Skipping the second picture keeps the one
+   that shows where the step acted. The element is held only while a live log is written, and let go after
+   every step, one that failed included. No page of another website is pictured: the window is looked at
+   again once a picture is taken, before it is kept. A step still being told when the test ends is not
+   told, and its picture is not kept.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 
