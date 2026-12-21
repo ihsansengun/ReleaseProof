@@ -1343,7 +1343,7 @@ export class AgentBrowser {
    * that keeps all of these (a colour, a word swapped for one as long) is not seen. Undefined when the page cannot be
    * read.
    */
-  async reading(): Promise<string | undefined> {
+  private async reading(): Promise<string | undefined> {
     return this.page
       .evaluate(() => `${location.href}|${document.readyState}|${document.querySelectorAll("*").length}|${document.body?.innerText.length ?? 0}|${Array.from(document.images).filter((image) => !image.complete && image.loading !== "lazy").length}|${Math.round(window.scrollY)}`)
       .catch(() => undefined);

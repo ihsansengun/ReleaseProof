@@ -1,6 +1,7 @@
 // The agent core with a scripted model: what code holds whatever a model says. One real browser, one made-up site
 // served by the benchmark's server, and a driver that answers from a script.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -135,7 +136,7 @@ const refOf = (turn: Turn, line: RegExp): string => {
   return ref;
 };
 
-type Line = (turn: Turn) => Block[] | Error;
+type Line = (turn: Turn) => Block[] | Error | Promise<Block[] | Error>;
 
 /** How many results marked as errors the scripted model was sent, over the whole file: the rule above is exercised. */
 let errorResultsSeen = 0;
@@ -171,7 +172,7 @@ class Scripted implements Driver {
       }
     }
     const next = this.script.shift();
-    const content = next ? next(turn) : [says("Nothing more to do.")];
+    const content = next ? await next(turn) : [says("Nothing more to do.")];
     if (content instanceof Error) throw content;
     return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: content.some((block) => block.type === "tool_use") ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
   }
@@ -230,7 +231,9 @@ const placedAt = (top: number, left: number, width: number, height: number) => `
  * act only when the next picture of the window is taken, where a test hooks it (`pictureHook`): one moves, one goes,
  * one has the picture wait, and one says the window should be taken to have left the website. One has the picture
  * wait, and once it is taken asks that the next measuring of an element be slow. One adds a line to the page by
- * itself as soon as the picture is taken, as a page does when an answer it waited for comes in.
+ * itself as soon as the picture is taken, as a page does when an answer it waited for comes in; three more change it
+ * then in ways that keep its length and counts: a total's figure, a line faded in, a field filled in. A field changes a
+ * line beside it once the next picture after something is typed in it is taken.
  */
 const placed: Site = {
   id: "placed",
@@ -246,9 +249,13 @@ const placed: Site = {
         <button style="${placedAt(520, 300, 120, 36)}" onclick="window.onPicture = () => { this.style.top = '640px'; window.onPicture = undefined; }">Shift</button>
         <button style="${placedAt(580, 300, 120, 36)}" onclick="window.onPicture = () => { this.remove(); window.onPicture = undefined; }">Drop</button>
         <button style="${placedAt(200, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return ${SLOW_PICTURE_MS}; }">Slow</button>
-        <button style="${placedAt(260, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return 'leave'; }">Leave</button>
+        <button style="${placedAt(260, 600, 120, 36)}" onclick="this.textContent = 'Left'; window.onPicture = () => { window.onPicture = undefined; return 'leave'; }">Leave</button>
         <button style="${placedAt(320, 600, 120, 36)}" onclick="window.afterPicture = () => { window.afterPicture = undefined; const note = document.createElement('p'); note.style.cssText = '${placedAt(700, 300, 300, 30)}'; note.textContent = 'Saved a moment later'; document.body.append(note); }">Later</button>
         <button style="${placedAt(380, 600, 120, 36)}" onclick="window.onPicture = () => { window.onPicture = undefined; return ${LINGER_PICTURE_MS}; }; window.afterPicture = () => { window.afterPicture = undefined; return 'measure slowly'; }">Linger</button>
+        <button style="${placedAt(200, 900, 120, 36)}" onclick="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('total').textContent = 'Total: 20.00'; }">Total</button><p id="total" style="${placedAt(200, 1040, 160, 24)}">Total: 10.00</p>
+        <button style="${placedAt(260, 900, 120, 36)}" onclick="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('faded').style.opacity = '1'; }">Fade</button><p id="faded" style="${placedAt(260, 1040, 160, 24)};opacity:0">Saved</p>
+        <button style="${placedAt(320, 900, 120, 36)}" onclick="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('filled').value = 'Filled in'; }">Fill</button><input id="filled" aria-label="Filled by the page" style="${placedAt(320, 1040, 160, 30)}">
+        <label style="${placedAt(440, 900, 60, 20)}" for="note">Note</label><input id="note" type="text" style="${placedAt(440, 1000, 200, 30)}" oninput="window.afterPicture = () => { window.afterPicture = undefined; document.getElementById('hint').textContent = 'Note: saved'; }"><p id="hint" style="${placedAt(480, 1000, 200, 24)}">Note: draft</p>
         <div style="height:4000px"></div>`);
     }
     return null;
@@ -280,13 +287,16 @@ async function browserKinds(): Promise<{ page: PageKind; element: HandleKind }> 
  * Has every picture of the window first call the page's `onPicture`, where the page has one: what the page does then
  * happens after the run measured the element a step acted on and before the picture is taken. A number it gives back
  * is how long the picture then waits, in milliseconds; anything else is given to `heard`. Once the picture is taken,
- * the page's `afterPicture` is called, and what it gives back is given to `heard`. Gives back what undoes it, and what
- * waits until every picture begun so far has ended.
+ * the page's `afterPicture` is called, and what it gives back is given to `heard`. Gives back what undoes it, what
+ * waits until every picture begun so far has ended, and what takes a picture of the page last pictured now, as a live
+ * picture is taken (`liveFrame`, on a page with no secret to cover), with nothing of the page's called.
  */
-function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo: () => void; settled: () => Promise<void> } {
+function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo: () => void; settled: () => Promise<void>; now: () => Promise<Buffer> } {
   const screenshot = kind.screenshot;
   const taking = new Set<Promise<Buffer>>();
+  let last: unknown;
   kind.screenshot = function (this: { evaluate: (work: () => unknown) => Promise<unknown> }, ...given: unknown[]) {
+    last = this;
     const picture = (async () => {
       const answer = await this.evaluate(() => (window as unknown as { onPicture?: () => unknown }).onPicture?.()).catch(() => undefined);
       if (typeof answer === "number") await new Promise((resolve) => setTimeout(resolve, answer));
@@ -307,8 +317,11 @@ function pictureHook(kind: PageKind, heard?: (answer: unknown) => void): { undo:
     settled: async () => {
       await Promise.allSettled([...taking]);
     },
+    now: () => screenshot.call(last, { type: "jpeg", quality: 55, caret: "initial", scale: "css", timeout: 5_000 }),
   };
 }
+
+const digest = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   summary: "Smoke test of the homepage",
@@ -1010,47 +1023,29 @@ describe("the agent core", () => {
     }
   });
 
-  test("a turn that ends on a step pictured where it acted adds no picture of the same moment; a turn that ends on another step, or that the run brought back, still does", async () => {
-    // The run says it brought the window back at the end of a turn when asked to: an action asks for itself, with a word given.
-    const home = AgentBrowser.prototype.home;
-    let bringBack = false;
-    AgentBrowser.prototype.home = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["home"]>) {
-      const said = await home.apply(this, given);
-      if (!bringBack || given.length > 0) return said;
-      bringBack = false;
-      return said ?? "The site sent the browser to another website, and the browser was returned to the website under test.";
-    };
-    try {
-      let refs: ReturnType<typeof placedRefs> | undefined;
-      const { outcome, events } = await run(
-        briefOf(),
-        [
-          () => [use("read_page", { filter: "all" })],
-          // One click: its own picture is the window as the turn left it.
-          (turn) => { refs = placedRefs(turn); return [use("left_click", { target: { type: "ref", ref: refs.stay } })]; },
-          // A key after a click: the window as the turn left it is pictured once more.
-          () => [use("left_click", { target: { type: "ref", ref: refs!.point } }), use("key", { text: "Tab" })],
-          // The window brought back at the end of the turn: pictured once more.
-          () => { bringBack = true; return [use("left_click", { target: { type: "ref", ref: refs!.stay } })]; },
-          () => answered(),
-        ],
-        { site: placed, live: true },
-      );
-      assert.equal(outcome.stopped, undefined);
-      assert.equal(bringBack, false);
-      // Every picture in the live log, in order, with the step it went with.
-      const pictured = (await events()).filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => [event.tool, event.box ?? null]);
-      assert.deepEqual(pictured, [
-        ["navigate", null],
-        ["click", { x: 300, y: 200, width: 120, height: 36 }],
-        ["click", { x: 300, y: 260, width: 120, height: 36 }],
-        ["observe", null],
-        ["click", { x: 300, y: 200, width: 120, height: 36 }],
-        ["observe", null],
-      ]);
-    } finally {
-      AgentBrowser.prototype.home = home;
-    }
+  test("a turn that ends with the window just as its last picture shows it adds no copy of that picture; a turn that changed the window since adds one", async () => {
+    let refs: ReturnType<typeof placedRefs> | undefined;
+    const { outcome, events } = await run(
+      briefOf(),
+      [
+        () => [use("read_page", { filter: "all" })],
+        // One click on a still page: its own picture is the window as the turn left it, and the last.
+        (turn) => { refs = placedRefs(turn); return [use("left_click", { target: { type: "ref", ref: refs.stay } })]; },
+        // A key after a click moves the focus: the window as the turn left it is pictured once more.
+        () => [use("left_click", { target: { type: "ref", ref: refs!.point } }), use("key", { text: "Tab" })],
+        () => answered(),
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    // Every picture in the live log, in order, with the step it went with.
+    const pictured = (await events()).filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => [event.tool, event.box ?? null]);
+    assert.deepEqual(pictured, [
+      ["navigate", null],
+      ["click", { x: 300, y: 200, width: 120, height: 36 }],
+      ["click", { x: 300, y: 260, width: 120, height: 36 }],
+      ["observe", null],
+    ]);
   });
 
   test("a turn whose steps after the one pictured only read the page keeps that step's picture as the last, with its box", async () => {
@@ -1075,14 +1070,74 @@ describe("the agent core", () => {
     ]);
   });
 
-  test("a turn whose page changes by itself once a step's picture is taken still ends with a picture of the window as it now is", async () => {
+  test("a turn that only reads a page that did not change adds no copy of the last picture", async () => {
+    const { outcome, events } = await run(
+      briefOf(),
+      [
+        () => [use("find", { query: "Stay button" })],
+        (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+        () => [use("read_page", { filter: "all" })],
+        () => [use("find", { query: "Point button" })],
+        () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at yet." }] })],
+        () => answered(),
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    const pictured = (await events()).filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => [event.tool, event.box ?? null]);
+    assert.deepEqual(pictured, [
+      ["navigate", null],
+      ["click", { x: 300, y: 200, width: 120, height: 36 }],
+    ]);
+  });
+
+  test("a page that changes by itself once a step's picture is taken, in any way that shows, ends the turn with a picture of the window as it now is", async () => {
+    const hook = pictureHook((await browserKinds()).page);
+    try {
+      const click = (name: string) => (turn: Turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, new RegExp(`button "${name}"`)) } })];
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => [use("read_page", { filter: "all" })],
+          // A line added; a figure changed for one as long; a line faded in; a field filled in by the page.
+          click("Later"),
+          () => [use("read_page", { filter: "all" })],
+          click("Total"),
+          () => [use("read_page", { filter: "all" })],
+          click("Fade"),
+          () => [use("read_page", { filter: "all" })],
+          click("Fill"),
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const pictured = (await events()).filter((event) => event.kind === "step" && typeof event.frame === "string").map((event) => [event.tool, event.box ?? null]);
+      // After each click's picture the page changed: the live view is not left on an older page.
+      assert.deepEqual(pictured, [
+        ["navigate", null],
+        ["click", { x: 600, y: 320, width: 120, height: 36 }],
+        ["observe", null],
+        ["click", { x: 900, y: 200, width: 120, height: 36 }],
+        ["observe", null],
+        ["click", { x: 900, y: 260, width: 120, height: 36 }],
+        ["observe", null],
+        ["click", { x: 900, y: 320, width: 120, height: 36 }],
+        ["observe", null],
+      ]);
+    } finally {
+      hook.undo();
+    }
+  });
+
+  test("a turn that waits and then takes the model's own picture still ends with a picture for the live view of a page that changed", async () => {
     const hook = pictureHook((await browserKinds()).page);
     try {
       const { outcome, events } = await run(
         briefOf(),
         [
           () => [use("find", { query: "Later button" })],
-          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Later"/) } })],
+          (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Later"/) } }), use("wait", { duration: 1 }), use("screenshot")],
           () => answered(),
         ],
         { site: placed, live: true },
@@ -1092,7 +1147,6 @@ describe("the agent core", () => {
       assert.deepEqual(pictured, [
         ["navigate", null],
         ["click", { x: 600, y: 320, width: 120, height: 36 }],
-        // The line the page added after the click's picture: the live view is not left on an older page.
         ["observe", null],
       ]);
     } finally {
@@ -1100,13 +1154,65 @@ describe("the agent core", () => {
     }
   });
 
-  test("the window as a turn left it is not pictured while it is on another website and was not brought back", async () => {
+  test("after a step that leaves a text field with the focus, the live view ends the turn on the window as it now is", async () => {
+    const hook = pictureHook((await browserKinds()).page);
+    let liveDir: string | undefined;
+    // Whether the last picture kept for the live view is one of the window now: pictures of it are taken for a little
+    // longer than the caret takes to blink, for the field's caret is drawn in some and not in others.
+    const lastIsNow = async (): Promise<boolean> => {
+      const all = (await readFile(path.join(liveDir!, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      const last = all.filter((event) => typeof event.frame === "string").at(-1);
+      const kept = digest(await readFile(path.join(liveDir!, String(last?.frame))));
+      const now = new Set<string>();
+      for (let shot = 0; shot < 8; shot += 1) {
+        now.add(digest(await hook.now()));
+        await new Promise((resolve) => setTimeout(resolve, 170));
+      }
+      return now.has(kept);
+    };
+    const seen: boolean[] = [];
+    try {
+      let refs: { name: string; note: string } | undefined;
+      const { outcome } = await run(
+        briefOf(),
+        [
+          () => [use("read_page", { filter: "all" })],
+          // Typed in a field: nothing else on the page changes.
+          (turn) => {
+            refs = { name: refOf(turn, /textbox "Name"/), note: refOf(turn, /textbox "Note"/) };
+            return [use("left_click", { target: { type: "ref", ref: refs.name } }), use("type", { text: "Ada" })];
+          },
+          // Typed in a field: the page changes the line beside it once the step's picture is taken, and keeps its length.
+          async () => {
+            seen.push(await lastIsNow());
+            return [use("left_click", { target: { type: "ref", ref: refs!.note } }), use("type", { text: "Bea" })];
+          },
+          async () => {
+            seen.push(await lastIsNow());
+            return answered();
+          },
+        ],
+        { site: placed, live: (dir) => { liveDir = dir; return new LiveLog(dir); } },
+      );
+      assert.equal(outcome.stopped, undefined);
+      assert.deepEqual(seen, [true, true]);
+    } finally {
+      hook.undo();
+    }
+  });
+
+  test("the window as a turn left it is never pictured on another website: not when it is there at the end of the turn, nor when it goes there as its picture is taken", async () => {
     // At the end of one turn the window is taken to be on another website, and the run to bring nothing back, as when
-    // the safeguards have stopped the test. The end of a turn asks with nothing given; an action asks with a word.
+    // the safeguards have stopped the test; at the end of another it is taken to go there once its picture is taken.
+    // The end of a turn asks with nothing given; an action asks with a word.
     const home = AgentBrowser.prototype.home;
     const onSite = AgentBrowser.prototype.onSite;
+    const kinds = await browserKinds();
+    const { screenshot } = kinds.page;
     let leaveAtEnd = false;
     let away = false;
+    let picturesLeft = 0;
+    let picturedAway = 0;
     AgentBrowser.prototype.home = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["home"]>) {
       if (!leaveAtEnd || given.length > 0) return home.apply(this, given);
       leaveAtEnd = false;
@@ -1116,25 +1222,38 @@ describe("the agent core", () => {
     AgentBrowser.prototype.onSite = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["onSite"]>) {
       return away && given.length === 0 ? false : onSite.apply(this, given);
     };
+    kinds.page.screenshot = async function (this: unknown, ...given: unknown[]) {
+      if (away) picturedAway += 1;
+      const taken = await screenshot.apply(this, given);
+      picturesLeft -= 1;
+      if (picturesLeft === 0) away = true;
+      return taken;
+    };
     try {
       const { outcome, events } = await run(
         briefOf(),
         [
-          () => { leaveAtEnd = true; return [use("key", { text: "Tab" })]; },
-          // Back on the website: the window as the turn left it is pictured.
+          // On another website at the end of a turn that only noted its checklist.
+          () => { leaveAtEnd = true; return [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at yet." }] })]; },
+          // Back on the website: the window, its focus moved, is pictured.
           () => { away = false; return [use("key", { text: "Tab" })]; },
-          () => answered(),
+          // The focus moved again; the window goes to another website once the second picture of the turn is taken:
+          // the model's own, and then the one for the live view.
+          () => { picturesLeft = 2; return [use("key", { text: "Tab" })]; },
+          () => { away = false; return answered(); },
         ],
         { site: placed, live: true },
       );
       assert.equal(outcome.stopped, undefined);
+      assert.equal(picturedAway, 0, "a picture was taken of a window on another website");
       const steps = (await events()).filter((event) => event.kind === "step");
       const presses = steps.filter((event) => event.tool === "press").map((event) => event.step);
       assert.equal(presses.length, 2);
-      assert.deepEqual(steps.filter((event) => event.tool === "observe" && typeof event.frame === "string").map((event) => event.step), [presses[1]]);
+      assert.deepEqual(steps.filter((event) => event.tool === "observe" && typeof event.frame === "string").map((event) => event.step), [presses[0]]);
     } finally {
       AgentBrowser.prototype.home = home;
       AgentBrowser.prototype.onSite = onSite;
+      kinds.page.screenshot = screenshot;
     }
   });
 
@@ -1262,7 +1381,7 @@ describe("the agent core", () => {
       const click = steps.find((event) => event.tool === "click");
       assert.ok(click);
       assert.deepEqual([click.ok, click.frame ?? null, click.box ?? null], [true, null, null]);
-      // The window as the turn left it is pictured instead: the run looks again, and finds it on the website.
+      // The window as the turn left it, changed by the click, is pictured instead: the run looks again, and finds it on the website.
       assert.equal(steps.some((event) => event.tool === "observe" && event.step === click.step && typeof event.frame === "string"), true);
     } finally {
       hook.undo();

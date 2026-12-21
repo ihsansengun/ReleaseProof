@@ -12,6 +12,7 @@
 // to be independent of the first, the agent asks for a fresh session: the browser is closed and a clean one opens at
 // the page under test, under the same limits. What it sees there of an earlier finding is recorded on that finding,
 // as seen again or not seen again. That is a second observation by the same agent, not a verification.
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
@@ -197,6 +198,11 @@ async function placeOf(element: ElementHandle<Element>, page: Page): Promise<{ x
   if (!box || !view || box.width <= 0 || box.height <= 0) return undefined;
   if (box.x >= view.width || box.y >= view.height || box.x + box.width <= 0 || box.y + box.height <= 0) return undefined;
   return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+}
+
+/** A digest of a picture's bytes: two pictures with the same digest show the same, to the pixel. */
+function digestOf(picture: Buffer): string {
+  return createHash("sha256").update(picture).digest("hex");
 }
 
 /** Whether two places measured by `placeOf` are the same, to the pixel. */
@@ -673,13 +679,21 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
 
+  /** A digest of the bytes of the last picture kept for the live log, of any kind (`keep`). */
+  let lastKept: string | undefined;
+  /** Keeps a picture for the live log (`LiveLog.frame`), and notes it as the last kept. Its name, when it was kept. */
+  const keep = (picture: Buffer): string | undefined => {
+    const name = live?.frame(picture);
+    if (name !== undefined) lastKept = digestOf(picture);
+    return name;
+  };
+
   /**
    * Writes a step down, and tells it to the live log. A picture of the window goes with the step when `frame` asks for
    * one, and with a step that acted on an element (`AgentBrowser.takeActed`), together with where that element lies in
-   * it. Never a picture of a page of another website. The element is let go here, whatever happens. When the step was
-   * told with a picture, what the page read just before it was taken (`AgentBrowser.reading`), where it could be read.
+   * it. Never a picture of a page of another website. The element is let go here, whatever happens.
    */
-  const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<{ reading: string | undefined } | undefined> => {
+  const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
     // Taken from the browser at once, so that it is let go below however the step is told.
     const acted = browser.takeActed();
     try {
@@ -689,24 +703,22 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       session.steps.push(step);
       // A step a limit of the test refused is listed in the report with the other limits the run met.
       if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
-      if (!live) return undefined;
+      if (!live) return;
       // Where the element the step acted on lies is measured once the action is done, just before the picture is taken,
       // and kept only when the picture is, and when the element lies just there once it was taken: an element that
       // moved meanwhile is not where the box would say, and one on a page the window left went with that page, and is
       // never shown on another.
       const pictured = (frame || acted !== undefined) && !abandoned && !over && browser.onSite();
       const place = pictured && acted ? await placeOf(acted, session.page) : undefined;
-      // Read before the picture is taken, so that whatever changes from here on reads otherwise at the end of the turn.
-      const before = pictured ? await shortly(browser.reading(), BOX_DEADLINE_MS) : undefined;
       const picture = pictured ? await liveFrame(session) : undefined;
       const again = picture && place && acted && !abandoned && !over ? await placeOf(acted, session.page) : undefined;
       // A step abandoned while it was being told, or told only once the test is over, is not told at all: the live log
       // may have ended, and nothing follows its end. Its picture is not kept either, so that none is kept that no step
       // names, to count toward the limit on pictures.
-      if (abandoned || over) return undefined;
+      if (abandoned || over) return;
       // The window is looked at again once the picture is taken, just before it is kept: one that went to another
       // website meanwhile, while the element was measured or the page's secret fields were looked for, is not kept.
-      const shown = picture && browser.onSite() ? live.frame(picture) : undefined;
+      const shown = picture && browser.onSite() ? keep(picture) : undefined;
       const box = shown && place && again && samePlace(place, again) ? place : undefined;
       let at: string | undefined;
       try {
@@ -715,7 +727,6 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         at = undefined;
       }
       live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown, ...(box ? { box } : {}) } : {}) });
-      return shown === undefined ? undefined : { reading: before };
     } finally {
       // Never waited on for long, and not at all on a page that stopped responding.
       const going = acted?.dispose().catch(() => undefined);
@@ -1067,11 +1078,6 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
         let failed = false;
         let changed = false;
-        /**
-         * What the page read just before the last picture a step of this turn was told with (`record`), unless a step
-         * that acted on the page with no picture of its own has come since. Undefined when there is none.
-         */
-        let lastShown: { reading: string | undefined } | undefined;
         let last: Outcome | undefined;
         for (const call of calls) {
           // A call to the browser toolset is answered as one, whichever member it names: one that is switched off is refused in the toolset's own name.
@@ -1105,12 +1111,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           // What the page's secret fields hold now is read before the step is written down or told.
           if (sessionOpen) await inTime(browser.refresh(), "reading the page");
           // A step on an element is told with a picture, which waits on the page as any other does.
-          const told = await inTime(record(call.name, call.input, result, false), "recording the step");
-          // A newer picture takes the place of the one before, and a step that only read the page leaves it be. A step
-          // that acted with no picture of its own (a key, a scroll or a pointer moved at a place, a wait) may have changed
-          // what no reading sees, such as where the focus is: the window is pictured again at the end of the turn.
-          if (told) lastShown = told;
-          else if (result.changed) lastShown = undefined;
+          await inTime(record(call.name, call.input, result, false), "recording the step");
           if (result.error) failed = true;
           if (result.changed) changed = true;
           if (call.name === "screenshot" && !result.error) changed = false;
@@ -1149,16 +1150,16 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         if (extra.length > 0 && !final.is_error) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
         tell([...results, ...after]);
         added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? tokensOf(result.content) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
-        // The window as the turn left it, unless the last picture a step of the turn was told with still shows it: the
-        // run did not bring the window back, and the page reads just as it did before that picture was taken. A second
-        // picture would then only take the place of the one that shows where that step acted. A page that changed by
-        // itself since (an answer it waited for came in, a message it shows a moment later) reads otherwise and is
-        // pictured again, and so is one that cannot be read: a live view left on an older page is worse than an outline
-        // lost. A change that no reading sees waits for the next step's picture. A window on another website is never
-        // pictured: the run does not bring it back once the safeguards have stopped the test.
-        const unchanged = live !== undefined && changed && sessionOpen && away === undefined && lastShown?.reading !== undefined && (await shortly(browser.reading(), BOX_DEADLINE_MS)) === lastShown.reading;
-        if (live && changed && sessionOpen && !unchanged && browser.onSite()) {
-          const shown = live.frame(await inTime(liveFrame(session), "taking a picture"));
+        // The window as the turn left it, whatever the turn did: a page changes by itself too, during a wait or once a
+        // step's picture is taken. A picture whose bytes are those of the last one kept shows nothing new, and is not
+        // kept: the live view then still ends on that picture, the box of a step's included. Any other is kept, for a
+        // live view left on an older page is worse than a box replaced. A field with the focus can make two pictures of
+        // the same page differ, as its caret blinks: the newer is then kept. Nothing of a window on another website is
+        // read or pictured, before the picture or once it is taken: the run does not bring the window back once the
+        // safeguards have stopped the test.
+        if (live && sessionOpen && !finished && browser.onSite()) {
+          const picture = await inTime(liveFrame(session), "taking a picture");
+          const shown = picture && browser.onSite() && digestOf(picture) !== lastKept ? keep(picture) : undefined;
           if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
         }
         if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
