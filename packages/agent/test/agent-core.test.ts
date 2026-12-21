@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
+import { chromium } from "playwright";
 import type { Site } from "../bench/contract.ts";
 import { configOf } from "../bench/run.ts";
 import { measure } from "../bench/measure.ts";
@@ -217,6 +218,37 @@ const folded: Site = {
   truth: { overlays: [], defects: [], artefacts: [], otherPages: [], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
 };
 
+/** A place set by hand, in CSS pixels from the top left of the page: where an element lies is then known exactly. */
+const placedAt = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
+/**
+ * Controls at places set by hand, for where the element a step acted on lies in its picture: one that stays, one at
+ * a place to click, one that goes when clicked, a field, one under a cover, and one far below the first window.
+ */
+const placed: Site = {
+  id: "placed",
+  name: "Placed",
+  respond(at) {
+    if (at === "/") {
+      return titled("Placed", `<button style="${placedAt(200, 300, 120, 36)}" onclick="this.textContent='Pressed'">Stay</button>
+        <button style="${placedAt(260, 300, 120, 36)}" onclick="this.textContent='Pointed at'">Point</button>
+        <button style="${placedAt(320, 300, 120, 36)}" onclick="this.remove()">Vanish</button>
+        <label style="${placedAt(380, 40, 60, 20)}" for="name">Name</label><input id="name" type="text" style="${placedAt(380, 300, 200, 30)}">
+        <button style="${placedAt(440, 300, 120, 36)}">Covered</button><div style="${placedAt(430, 280, 200, 60)};background:#eee">A cover</div>
+        <button style="${placedAt(1600, 300, 120, 36)}" onclick="this.textContent='Low pressed'">Low</button>
+        <div style="height:4000px"></div>`);
+    }
+    return null;
+  },
+  truth: { overlays: [], defects: [], artefacts: [], otherPages: [], formPath: "/join", interaction: { prompt: "", expected: "" }, traits: [] },
+};
+
+/** A live log whose limit on pictures was reached before the test began: it keeps none. */
+class NoPictures extends LiveLog {
+  override frame(): string | undefined {
+    return undefined;
+  }
+}
+
 const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   summary: "Smoke test of the homepage",
   checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "Report any broken images.", kind: "report" }],
@@ -234,7 +266,8 @@ describe("the agent core", () => {
   before(async () => { bench = await startBench(); });
   after(async () => { await bench.close(); });
 
-  type Options = { maxTurns?: number; maxFresh?: number; briefFails?: Error; site?: Site; scope?: "read_only" | "functional" | null; expectedSha?: string; access?: Record<string, string>; live?: boolean };
+  /** `live`: a live log, or what makes one in the directory given. */
+  type Options = { maxTurns?: number; maxFresh?: number; briefFails?: Error; site?: Site; scope?: "read_only" | "functional" | null; expectedSha?: string; access?: Record<string, string>; live?: boolean | ((dir: string) => LiveLog) };
   const run = async (brief: BriefDraft, script: Line[], { briefFails, site = corner, scope = "read_only", access, live, ...options }: Options = {}) => {
     const mount = bench.mount(site, "control");
     const at = new URL(mount.url);
@@ -251,7 +284,7 @@ describe("the agent core", () => {
       driver,
       budget,
       outDir,
-      ...(live ? { live: new LiveLog(liveDir) } : {}),
+      ...(live ? { live: live === true ? new LiveLog(liveDir) : live(liveDir) } : {}),
       ...(access ? { app: { access: { origin: at.origin, headers: access } } } : {}),
       ...options,
     });
@@ -762,6 +795,153 @@ describe("the agent core", () => {
     assert.equal(all[all.length - 1]!.kind, "ended");
     assert.equal(liveToolOf("left_click"), "click");
     assert.equal(liveToolOf("something_new"), "observe");
+  });
+
+  /** The live log's steps that are not a look, each as its tool, whether it has a picture, and its box. */
+  const placesOf = (all: Record<string, unknown>[]) => all.filter((event) => event.kind === "step" && event.tool !== "observe").map((event) => [event.tool, typeof event.frame === "string", event.box ?? null]);
+  /** The model's names for the placed page's controls, read from a listing of it. */
+  const placedRefs = (turn: Turn) => ({ stay: refOf(turn, /button "Stay"/), point: refOf(turn, /button "Point"/), vanish: refOf(turn, /button "Vanish"/), name: refOf(turn, /textbox "Name"/), covered: refOf(turn, /button "Covered"/), low: refOf(turn, /button "Low"/) });
+
+  test("a step on an element is pictured with where that element lies, measured once the action is done; a step on none has no place", async () => {
+    let refs: ReturnType<typeof placedRefs> | undefined;
+    const ref = (name: keyof ReturnType<typeof placedRefs>) => ({ type: "ref", ref: refs![name] });
+    const { outcome, events } = await run(
+      briefOf(),
+      [
+        () => [use("read_page", { filter: "all" })],
+        (turn) => { refs = placedRefs(turn); return [use("left_click", { target: ref("stay") })]; },
+        () => [use("hover", { target: ref("point") })],
+        // At a place: the middle of "Point".
+        () => [use("left_click", { target: { type: "coordinate", x: 360, y: 278 } })],
+        () => [use("left_click", { target: ref("name") })],
+        () => [use("type", { text: "Ada" })],
+        () => [use("form_input", { target: ref("name"), value: "Bea" })],
+        () => [use("key", { text: "Tab" })],
+        () => [use("left_click", { target: ref("vanish") })],
+        () => [use("scroll", { target: { type: "coordinate", x: 640, y: 400 }, scroll_direction: "down", scroll_amount: 2 })],
+        () => [use("scroll_to", { target: ref("low") })],
+        () => answered(),
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.steps.filter((step) => step.tool !== "update_checklist" && step.tool !== "finish").map((step) => step.ok), Array(12).fill(true), JSON.stringify(outcome.steps.map((step) => step.summary)));
+    const all = await events();
+    const places = placesOf(all);
+    // Scrolled into view, "Low" lies wherever the browser put it: in the window, at its own place across and its own size.
+    const low = places[10]?.[2] as { x: number; y: number; width: number; height: number } | null | undefined;
+    assert.ok(low && low.x === 300 && low.width === 120 && low.height === 36 && low.y >= 0 && low.y + low.height <= 800, JSON.stringify(places));
+    assert.deepEqual(places, [
+      // The first step's picture, of a page opened: no element.
+      ["navigate", true, null],
+      ["click", true, { x: 300, y: 200, width: 120, height: 36 }],
+      ["hover", true, { x: 300, y: 260, width: 120, height: 36 }],
+      // A click at a place shows the element the browser found there.
+      ["click", true, { x: 300, y: 260, width: 120, height: 36 }],
+      ["click", true, { x: 300, y: 380, width: 200, height: 30 }],
+      // Typing, and entering a value, show the field.
+      ["fill", true, { x: 300, y: 380, width: 200, height: 30 }],
+      ["fill", true, { x: 300, y: 380, width: 200, height: 30 }],
+      // A key acts on no element the step names.
+      ["press", false, null],
+      // Gone from the page once the action is done: the step has its picture, and no place in it.
+      ["click", true, null],
+      // A scroll at a place moves the page, not the element under the pointer: no element is shown.
+      ["scroll", false, null],
+      ["scroll", true, low],
+      ["checklist", false, null],
+      ["finish", false, null],
+    ]);
+    // A look at the window, and a reading of the page, act on no element.
+    assert.equal(all.some((event) => event.kind === "step" && event.tool === "observe" && event.box !== undefined), false);
+    // A place and a size, and nothing the element shows.
+    for (const event of all.filter((one) => one.box !== undefined)) assert.deepEqual(Object.keys(event.box as object).sort(), ["height", "width", "x", "y"]);
+  });
+
+  test("a click that leads to another page has no box: the element went with the page it was on", async () => {
+    const { outcome, events } = await run(briefOf({ stayOnStartPage: false }), [
+      () => [use("find", { query: "Our story button" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Our story"/) } })],
+      () => [use("navigate", { url: "./" })],
+      () => [use("find", { query: "About us link" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /link "About us"/) } })],
+      () => answered(),
+    ], { live: true });
+    assert.equal(outcome.stopped, undefined);
+    const clicks = (await events()).filter((event) => event.kind === "step" && event.tool === "click");
+    assert.deepEqual(clicks.map((event) => [event.ok, String(event.path).endsWith("/about"), typeof event.frame === "string", event.box ?? null]), [[true, true, true, null], [true, true, true, null]]);
+  });
+
+  test("a step whose picture is not kept has no box", async () => {
+    const { outcome, events } = await run(briefOf(), [
+      () => [use("find", { query: "Stay button" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+      () => answered(),
+    ], { site: placed, live: (dir) => new NoPictures(dir) });
+    assert.equal(stepOf(outcome, "left_click")?.ok, true);
+    const steps = (await events()).filter((event) => event.kind === "step");
+    assert.equal(steps.some((event) => event.tool === "click"), true);
+    assert.deepEqual(steps.filter((event) => event.frame !== undefined || event.box !== undefined), []);
+  });
+
+  test("an element held to show where a step acted is let go once that step is told, a failed step's too, and only in a live run", async () => {
+    // The browser's own class of element handle, from a browser of this test's: the run's handles are of the same class.
+    const spare = await chromium.launch();
+    let kind: { isVisible: (...given: unknown[]) => Promise<boolean>; dispose: (...given: unknown[]) => Promise<void> };
+    try {
+      kind = Object.getPrototypeOf(await (await spare.newPage()).$("html"));
+    } finally {
+      await spare.close();
+    }
+    // The run measures each element it holds (`isVisible`): every one measured is let go before the next is.
+    const measured: object[] = [];
+    const released = new Set<object>();
+    const heldOnPast: number[] = [];
+    const { isVisible, dispose } = kind;
+    const ownDispose = Object.hasOwn(kind, "dispose");
+    kind.isVisible = function (this: object, ...given: unknown[]) {
+      if (!measured.includes(this)) {
+        if (measured.some((one) => !released.has(one))) heldOnPast.push(measured.length);
+        measured.push(this);
+      }
+      return isVisible.apply(this, given);
+    };
+    kind.dispose = function (this: object, ...given: unknown[]) {
+      released.add(this);
+      return dispose.apply(this, given);
+    };
+    try {
+      let refs: ReturnType<typeof placedRefs> | undefined;
+      const { outcome } = await run(
+        briefOf(),
+        [
+          () => [use("read_page", { filter: "all" })],
+          (turn) => { refs = placedRefs(turn); return [use("left_click", { target: { type: "ref", ref: refs.stay } })]; },
+          // Covered: the click fails once the element is held.
+          () => [use("left_click", { target: { type: "ref", ref: refs!.covered } })],
+          () => [use("left_click", { target: { type: "ref", ref: refs!.vanish } }), use("left_click", { target: { type: "ref", ref: refs!.point } })],
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.deepEqual(outcome.steps.filter((step) => step.tool === "left_click").map((step) => step.ok), [true, false, true, true]);
+      assert.equal(measured.length, 4, "each click held its element, the failed one too");
+      assert.deepEqual(heldOnPast, [], "no element was still held when the next was");
+      assert.equal(measured.every((one) => released.has(one)), true, "every element held was let go");
+      // Outside a live run nothing is held, so nothing is measured.
+      measured.length = 0;
+      const quiet = await run(briefOf(), [
+        () => [use("find", { query: "Stay button" })],
+        (turn) => [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Stay"/) } })],
+        () => answered(),
+      ], { site: placed });
+      assert.equal(stepOf(quiet.outcome, "left_click")?.ok, true);
+      assert.equal(measured.length, 0);
+    } finally {
+      kind.isVisible = isVisible;
+      if (ownDispose) kind.dispose = dispose;
+      else delete (kind as Partial<typeof kind>).dispose;
+    }
   });
 
   test("a test is held to what every run is held to at its start: the commit, the access given, and a read-only scope", async () => {

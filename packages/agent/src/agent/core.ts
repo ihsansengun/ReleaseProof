@@ -15,6 +15,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
+import type { ElementHandle, Page } from "playwright";
 import { z } from "zod";
 import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
@@ -161,6 +162,42 @@ const PICTURE_TOKENS = 1_600;
 const STEP_DEADLINE_MS = 45_000;
 /** Opening a browser and the page under test takes longer than a step. */
 const OPEN_DEADLINE_MS = 150_000;
+/** How long finding where the element a step acted on lies may take, each time it is asked: past it, the step has no box. */
+const BOX_DEADLINE_MS = 1_000;
+
+/** What work gives within `ms`, or undefined when it fails or takes longer. What it does after that is not waited on. */
+async function shortly<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms).unref();
+  });
+  try {
+    return await Promise.race([work.catch(() => undefined), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Where an element lies in the window as a live picture shows it, for the live log's `box`: in CSS pixels from the top
+ * left of the viewport, rounded. Only for an element still in the page and shown, some of which lies within the
+ * viewport, and never the page's body or the document itself, which are no part of the page. Undefined otherwise, and
+ * when measuring fails or takes too long. Its place and its size, and nothing it shows.
+ */
+async function placeOf(element: ElementHandle<Element>, page: Page): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
+  const box = await shortly(
+    (async () => {
+      const whole = await element.evaluate((node) => node === node.ownerDocument.documentElement || node === node.ownerDocument.body);
+      if (whole || !(await element.isVisible())) return null;
+      return element.boundingBox();
+    })(),
+    BOX_DEADLINE_MS,
+  );
+  const view = page.viewportSize();
+  if (!box || !view || box.width <= 0 || box.height <= 0) return undefined;
+  if (box.x >= view.width || box.y >= view.height || box.x + box.width <= 0 || box.y + box.height <= 0) return undefined;
+  return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+}
 
 /** The page stopped responding during a step, or the run's time ran out while one was under way: the test ends, and the browser is closed without waiting on the page. */
 class StepAbandoned extends Error {
@@ -631,22 +668,41 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
 
+  /**
+   * Writes a step down, and tells it to the live log. A picture of the window goes with the step when `frame` asks for
+   * one, and with a step that acted on an element (`AgentBrowser.takeActed`), together with where that element lies in
+   * it. Never a picture of a page of another website. The element is let go here, whatever happens.
+   */
   const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
-    const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
-    // What is written down of a step names no address with its query: a token or a visitor's data can ride there.
-    const step: Step = { tool: name, input: keptInput(name, input, modelsWords), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
-    session.steps.push(step);
-    // A step a limit of the test refused is listed in the report with the other limits the run met.
-    if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
-    if (!live) return;
-    const shown = frame && !abandoned ? live.frame(await liveFrame(session)) : undefined;
-    let at: string | undefined;
+    // Taken from the browser at once, so that it is let go below however the step is told.
+    const acted = browser.takeActed();
     try {
-      at = new URL(session.page.url()).pathname;
-    } catch {
-      at = undefined;
+      const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
+      // What is written down of a step names no address with its query: a token or a visitor's data can ride there.
+      const step: Step = { tool: name, input: keptInput(name, input, modelsWords), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
+      session.steps.push(step);
+      // A step a limit of the test refused is listed in the report with the other limits the run met.
+      if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
+      if (!live) return;
+      // Where the element the step acted on lies is measured once the action is done, just before the picture is taken,
+      // and kept only when the picture is, and when the element is still shown once it was taken: an element on a page
+      // the window left meanwhile went with that page, and is never shown on another.
+      const pictured = (frame || acted !== undefined) && !abandoned && browser.onSite();
+      const place = pictured && acted ? await placeOf(acted, session.page) : undefined;
+      const shown = pictured ? live.frame(await liveFrame(session)) : undefined;
+      const box = shown && place && acted && !abandoned && (await shortly(acted.isVisible(), BOX_DEADLINE_MS)) === true ? place : undefined;
+      let at: string | undefined;
+      try {
+        at = new URL(session.page.url()).pathname;
+      } catch {
+        at = undefined;
+      }
+      live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown, ...(box ? { box } : {}) } : {}) });
+    } finally {
+      // Never waited on for long, and not at all on a page that stopped responding.
+      const going = acted?.dispose().catch(() => undefined);
+      if (going && !abandoned) await shortly(going, BOX_DEADLINE_MS);
     }
-    live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown } : {}) });
   };
 
   /** One of the agent's own tools. */
@@ -1018,12 +1074,15 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           } catch (error) {
             // The step that was abandoned is in the record as that, with no word of the page's.
             if (error instanceof StepAbandoned) session.steps.push({ tool: call.name, input: keptInput(call.name, call.input, modelsWords), ok: false, summary: "The step did not end: the page stopped responding, or the run's time ran out.", failure: "timeout" });
+            // An element the step held is let go without waiting on the page.
+            void browser.takeActed()?.dispose().catch(() => undefined);
             throw error;
           }
           budget.timed("tool", Date.now() - asked);
           // What the page's secret fields hold now is read before the step is written down or told.
           if (sessionOpen) await inTime(browser.refresh(), "reading the page");
-          await record(call.name, call.input, result, false);
+          // A step on an element is told with a picture, which waits on the page as any other does.
+          await inTime(record(call.name, call.input, result, false), "recording the step");
           if (result.error) failed = true;
           if (result.changed) changed = true;
           if (call.name === "screenshot" && !result.error) changed = false;
