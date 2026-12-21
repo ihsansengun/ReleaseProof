@@ -525,7 +525,7 @@ describe("the agent's limits, held where they take effect", () => {
     assert.match(held, /\/alpha"/);
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
     assert.match(allText(driver), /- Submitting forms: not allowed by the instructions\. Before the test began, they were also read as ruling out searching, sorting or filtering, so code lets no form through, a search, a sort and a filter included\. Keep to what the instructions say/);
-    assert.match(text, /Forms that only look something up were held back too: before the test began, the instructions were read as ruling out searching, sorting or filtering\./);
+    assert.match(text, /Forms that only look something up would be held back too: before the test began, the instructions were read as ruling out searching, sorting or filtering\./);
     assert.doesNotMatch(`${allText(driver)}${text}`, /as code reads|as code read/);
   });
 
@@ -562,7 +562,7 @@ describe("the agent's limits, held where they take effect", () => {
     assert.match(held, /\/alpha"/);
     assert.doesNotMatch(held, /sends to|Forms that only look something up/);
     assert.match(allText(driver), /Before the test began, they were also read as ruling out searching, sorting or filtering/);
-    assert.match(text, /Forms that only look something up were held back too/);
+    assert.match(text, /Forms that only look something up would be held back too/);
     // The model's reading that nothing is ruled out lets the same search through.
     const free = await run(briefOf(), [
       () => [use("find", { query: "Find field" })],
