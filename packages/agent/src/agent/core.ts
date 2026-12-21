@@ -204,54 +204,6 @@ async function placeOf(element: ElementHandle<Element>, page: Page): Promise<{ x
   return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
 }
 
-/** The most of a path the live log shows (`livePath`), and so the longest part of one that is judged (`pathKept`). */
-const PATH_SHOWN = 200;
-/** How many times a part of a path is decoded to be judged: one still changing after that is not judged, and not kept. */
-const PATH_DECODINGS = 4;
-
-/**
- * A path as the live log names a page by it. Each part is judged as the address writes it, and again after each
- * decoding of its escapes, decoded until it no longer changes: it is kept, as the address writes it, only when what
- * every record keeps (`kept`) would change none of these readings. Any other part reads "…", and so does one whose
- * escapes cannot be decoded, one still changing after four decodings, and one longer than the live log shows, which
- * is not judged. Privacy comes before detail: a part that only looks like one of these is lost too. A space read in a
- * part separates what is judged, as it does in words. Nothing is judged once what is kept is longer than the live
- * log shows: the rest reads "…".
- */
-export function pathKept(whole: string, kept: (words: string) => string): string {
-  const parts = whole.split("/");
-  let named = parts[0]!;
-  for (let index = 1; index < parts.length; index += 1) {
-    if (named.length > PATH_SHOWN) return `${named}/…`;
-    named += `/${partKept(parts[index]!, kept)}`;
-  }
-  return named;
-}
-
-/** One part of a path, as `pathKept` keeps it. */
-function partKept(part: string, kept: (words: string) => string): string {
-  if (part === "") return part;
-  if (part.length > PATH_SHOWN) return "…";
-  const readings = [part];
-  for (let decoded = 0; ; decoded += 1) {
-    const last = readings[readings.length - 1]!;
-    let next: string;
-    try {
-      next = decodeURIComponent(last);
-    } catch {
-      return "…";
-    }
-    if (next === last) break;
-    if (decoded === PATH_DECODINGS) return "…";
-    readings.push(next);
-  }
-  const unchanged = (reading: string): boolean => {
-    const judged = `/${reading.replace(/\s+/g, "/")}`;
-    return kept(judged) === judged;
-  };
-  return readings.every(unchanged) ? part : "…";
-}
-
 /** A digest of a picture's bytes: two pictures with the same digest show the same, to the pixel. */
 function digestOf(picture: Buffer): string {
   return createHash("sha256").update(picture).digest("hex");
@@ -712,7 +664,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   live?.emit({ kind: "stage", stage: "execute", state: "started" });
   // The test is named by the model's reading of the instructions, held to what every word of the model's told is held to: it may repeat an address.
   // Filtered whole and then cut, as the scenario's own title is cut: a token across the cut would no longer read as one.
-  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: keptWords(clean(brief.summary)).slice(0, 200) || "Website test", attempt: "first" });
+  // At most its first 1,000 characters are filtered, which bounds the work and still filters well past the cut.
+  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: keptWords(clean(brief.summary.slice(0, 1_000))).slice(0, 200) || "Website test", attempt: "first" });
   const began = Date.now();
 
   let finished = false;
@@ -795,8 +748,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const shown = picture && browser.onSite() ? picture : undefined;
       const box = shown && place && again && samePlace(place, again) ? place : undefined;
       // The page by its path alone, as the pipeline names one (`livePath`), and with no part of it that reads as a token
-      // once its escapes are decoded (`pathKept`): never a page of another website.
-      const at = livePath(session.page.url(), session.baseUrl, (whole) => pathKept(whole, (words) => keptWords(clean(words))));
+      // (`keptWords`): never a page of another website. The path is judged whole, so a secret of the run in it is found
+      // whole, a "/" in it or not.
+      const at = livePath(session.page.url(), session.baseUrl, (whole) => keptWords(clean(whole)));
       tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}) }, shown, box);
     } finally {
       // Never waited on for long, and not at all on a page that stopped responding.

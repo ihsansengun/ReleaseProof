@@ -13,8 +13,8 @@ import { configOf } from "../bench/run.ts";
 import { measure } from "../bench/measure.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import { MOST_CHECKS, type BriefDraft } from "../src/agent/brief.ts";
-import { AgentBrowser, HALTED, keptWords, MEMBERS } from "../src/agent/browser.ts";
-import { EVIDENCE_DIR, liveToolOf, pathKept, runAgent, type AgentOutcome } from "../src/agent/core.ts";
+import { AgentBrowser, HALTED, MEMBERS } from "../src/agent/browser.ts";
+import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
@@ -223,10 +223,12 @@ const folded: Site = {
 const SLOW_PICTURE_MS = 4_500;
 /** How long the next picture of the window waits once "Linger" was clicked: less than the step's time in the test that clicks it, and less by under a second. */
 const LINGER_PICTURE_MS = 2_200;
-/** How many times a word of four letters is repeated in the path "Deep" moves the window's address to: well over the live log's longest line. */
+/** How many times a word of four letters is repeated in the path "Deep" moves the window's address to: well over the live log's longest line, and over the longest path it judges. */
 const DEEP_PATH_REPEAT = 975;
 /** A part of a path that reads as a token: an order's secret key, as an address can carry one. */
 const TOKEN_PART = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+/** Access given for a run, as a header carries it, with a "/" in it: a page may write it into its own address. */
+const SHARED_ACCESS = "deadbeefcafebabe0/Zebra9xy";
 /** A place set by hand, in CSS pixels from the top left of the page: where an element lies is then known exactly. */
 const placedAt = (top: number, left: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
 /**
@@ -238,10 +240,9 @@ const placedAt = (top: number, left: number, width: number, height: number) => `
  * itself as soon as the picture is taken, as a page does when an answer it waited for comes in; three more change it
  * then in ways that keep its length and counts: a total's figure, a line faded in, a field filled in. A field changes a
  * line beside it once the next picture after something is typed in it is taken. Two change the window's address without
- * leaving the page: to a very long one, and to one with a part that reads as a token. Two more change it to one with
- * an e-mail address written with its "@" escaped, as a page that builds its addresses from the address does: one with
- * an escape that cannot be read after it, one with a space before the name of the mailbox. One moves itself below the
- * first window when clicked. The space that makes the page long takes no click: one where no control is lands on the body.
+ * leaving the page: to a very long one, and to one with a part that reads as a token. One more changes it to one that
+ * holds the access given for the run. One moves itself below the first window when clicked. The space that makes the
+ * page long takes no click: one where no control is lands on the body.
  */
 const placed: Site = {
   id: "placed",
@@ -267,8 +268,7 @@ const placed: Site = {
         <button style="${placedAt(440, 600, 120, 36)}" onclick="history.pushState(null, '', 'deep/' + 'page'.repeat(${DEEP_PATH_REPEAT}))">Deep</button>
         <button style="${placedAt(500, 600, 120, 36)}" onclick="history.pushState(null, '', 'orders/${TOKEN_PART}/receipt')">Token</button>
         <button style="${placedAt(560, 600, 120, 36)}" onclick="this.style.top = '1700px'">Sink</button>
-        <button style="${placedAt(560, 1040, 120, 36)}" onclick="history.pushState(null, '', 'u/jane.roe%40example.com%E0%A4%A/profile')">Mangled</button>
-        <button style="${placedAt(620, 1040, 120, 36)}" onclick="history.pushState(null, '', 'u/john.doe%20jr%40example.com/profile')">Mail</button>
+        <button style="${placedAt(560, 1040, 120, 36)}" onclick="history.pushState(null, '', 'share/${SHARED_ACCESS}/view')">Share</button>
         <div style="height:4000px;pointer-events:none"></div>`);
     }
     return null;
@@ -1503,7 +1503,7 @@ describe("the agent core", () => {
     }
   });
 
-  test("a step names its page in the live log by its path alone, clipped as the pipeline's are, with no part that reads as a token", async () => {
+  test("a step names its page in the live log by its path alone, with no part that reads as a token, and a path too long to judge as nothing", async () => {
     const { outcome, events, liveText } = await run(
       briefOf({ stayOnStartPage: false }),
       [
@@ -1521,29 +1521,27 @@ describe("the agent core", () => {
     assert.deepEqual(clicks.map((event) => typeof event.frame === "string"), [true, true]);
     const [token, deep] = clicks.map((event) => String(event.path));
     assert.ok(token!.endsWith("/orders/…/receipt"), token);
-    // A part longer than the live log shows is not judged: it reads "…".
-    assert.ok(deep!.endsWith("/orders/…/deep/…"), deep);
+    // A path of more than 1,000 characters is not judged: it reads as nothing.
+    assert.equal(deep, "/…");
     assert.equal((await liveText()).includes(TOKEN_PART), false, "a part of a path that reads as a token reached the live log");
   });
 
-  test("a part of a step's path is read as the browser would show it before it is kept: an escaped e-mail address is not kept, nor a part that cannot be read", async () => {
+  test("the access given for the run is not written when a page puts it in its path, with a slash in it or not: the path is judged whole", async () => {
     const { outcome, events, liveText } = await run(
       briefOf({ stayOnStartPage: false }),
       [
-        // The middle of "Mangled", then of "Mail": the second address is made from the first.
+        // The middle of "Share".
         () => [use("left_click", { target: { type: "coordinate", x: 1100, y: 578 } })],
-        () => [use("left_click", { target: { type: "coordinate", x: 1100, y: 638 } })],
         () => answered(),
       ],
-      { site: placed, live: true },
+      { site: placed, live: true, access: { "x-vercel-protection-bypass": SHARED_ACCESS } },
     );
     assert.equal(outcome.stopped, undefined);
     const paths = (await events()).filter((event) => event.kind === "step" && event.tool === "click").map((event) => String(event.path));
-    assert.equal(paths.length, 2);
-    assert.ok(paths[0]!.endsWith("/u/…/profile"), paths[0]);
-    assert.ok(paths[1]!.endsWith("/u/…/u/…/profile"), paths[1]);
+    assert.equal(paths.length, 1);
+    assert.ok(paths[0]!.endsWith("/share/{{secret:access.x-vercel-protection-bypass}}/view"), paths[0]);
     const text = await liveText();
-    for (const name of ["jane.roe", "john.doe"]) assert.equal(text.includes(name), false, `${name} reached the live log`);
+    for (const part of SHARED_ACCESS.split("/")) assert.equal(text.includes(part), false, `${part} reached the live log`);
   });
 
   test("a closing look that takes longer than its limit is not waited for: the test ends without it", async () => {
@@ -1846,34 +1844,5 @@ describe("the agent core's model", () => {
     assert.throws(() => configOf("agent:model=claude-haiku-9"), /is not a model/);
     // The agent core has no stages to give a model each.
     assert.throws(() => configOf("agent:execute=claude-haiku-5-5"), /not a model setting of agent: model, effort,/);
-  });
-});
-
-describe("a page's path as the live log names it", () => {
-  const named = (path: string) => pathKept(path, keptWords);
-
-  test("a part is judged as written and as each of its decodings: an escaped mark of a parameter or a query, and an e-mail address escaped once or more, read as nothing", () => {
-    assert.equal(named("/x/name%3DJane%20Roe/end"), "/x/…/end");
-    assert.equal(named("/s/uid%3D12345/end"), "/s/…/end");
-    assert.equal(named("/s/a%26b/end"), "/s/…/end");
-    assert.equal(named("/u/jane.roe%2540example.com/profile"), "/u/…/profile");
-    assert.equal(named("/u/jane.roe%252540example.com/profile"), "/u/…/profile");
-    // One that cannot be decoded, or that still changes after four decodings, is not read.
-    assert.equal(named("/u/john%E0%A4%A/profile"), "/u/…/profile");
-    assert.equal(named("/u/a%2525252540b/profile"), "/u/…/profile");
-  });
-
-  test("a part that names a page as words do stays readable, in any script", () => {
-    for (const path of ["/products/blue-shirt/reviews", "/menu/caf%C3%A9", "/city/%D0%BC%D0%BE%D1%81%D0%BA%D0%B2%D0%B0", "/a//b/"]) assert.equal(named(path), path);
-  });
-
-  test("the work is bounded: a part longer than the live log shows is not judged, and nothing is judged past what it shows", () => {
-    let began = performance.now();
-    assert.equal(named(`/x/${"x".repeat(80_000)}1/end`), "/x/…/end");
-    assert.ok(performance.now() - began < 100, `a long part took ${Math.round(performance.now() - began)} ms`);
-    began = performance.now();
-    const many = named("/a".repeat(500_000));
-    assert.ok(performance.now() - began < 100, `many parts took ${Math.round(performance.now() - began)} ms`);
-    assert.ok(many.length > 200 && many.length < 300, String(many.length));
   });
 });

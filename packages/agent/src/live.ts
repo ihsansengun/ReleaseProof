@@ -119,15 +119,20 @@ export type LiveEvent =
 
 const clip = (text: string, max: number = LIVE_LIMITS.text) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
+/** The longest path that `livePath` has judged (`kept`): a longer one is not judged, and reads as nothing. */
+const PATH_JUDGED = 1_000;
+
 /**
  * A path without its query or fragment, clipped. Never the address of another site. `kept`, when given, is what is
  * kept of the whole path, before it is clipped: a part cut short by the clip could no longer be told for what it is.
+ * A path longer than 1,000 characters is then not judged, and reads "/…": judging it could take very long.
  */
 export function livePath(address: string, origin?: string, kept?: (path: string) => string): string | undefined {
   try {
     const url = new URL(address, origin ?? "http://application.invalid");
     if (origin !== undefined && url.origin !== new URL(origin).origin) return undefined;
-    return clip(kept === undefined ? url.pathname : kept(url.pathname), 200);
+    if (kept === undefined) return clip(url.pathname, 200);
+    return url.pathname.length > PATH_JUDGED ? "/…" : clip(kept(url.pathname), 200);
   } catch {
     return undefined;
   }

@@ -242,6 +242,36 @@ test("a path is read for tokens whole, before it is clipped: a token cut short b
   assert.equal(livePath(address, undefined, keptWords), `/${"x".repeat(188)}/…/end`);
 });
 
+test("a path longer than 1,000 characters is not judged and reads as nothing, so the work stays small however long it is", () => {
+  const token = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+  // A path of 1,000 characters is still judged whole, and one more makes it too long to judge.
+  const judged = `/${token}/${"x".repeat(1_000 - token.length - 2)}`;
+  assert.equal(judged.length, 1_000);
+  assert.equal(livePath(judged, undefined, keptWords), `/…/${"x".repeat(197)}…`);
+  assert.equal(livePath(`${judged}x`, undefined, keptWords), "/…");
+  // Two million characters with a digit in one part. The filter's e-mail rule takes time that grows with the square
+  // of the length: about an hour on this one, if it were judged.
+  const huge = `/u/${"a.".repeat(1_000_000)}1/end`;
+  const began = performance.now();
+  assert.equal(livePath(huge, undefined, keptWords), "/…");
+  const took = performance.now() - began;
+  assert.ok(took < 100, `a path of two million characters took ${Math.round(took)} ms`);
+  // A path is judged only where something judges it: without `kept`, a long one is clipped as before.
+  assert.equal(livePath(`/${"a".repeat(1_500)}`)!.length, 201);
+});
+
+test("a part of a path with an escaped mark of a query or a parameter in it reads as nothing", () => {
+  assert.equal(livePath("/x/name%3DJane%20Roe/end", undefined, keptWords), "/x/…/end");
+  assert.equal(livePath("/s/a%26b/end", undefined, keptWords), "/s/…/end");
+  assert.equal(livePath("/s/next%3Fpage/end", undefined, keptWords), "/s/…/end");
+});
+
+test("a path that names a page as words do stays readable, in any script", () => {
+  for (const named of ["/products/blue-shirt/reviews", "/menu/caf%C3%A9", "/city/%D0%BC%D0%BE%D1%81%D0%BA%D0%B2%D0%B0", "/a//b/"]) {
+    assert.equal(livePath(named, undefined, keptWords), named);
+  }
+});
+
 test("limits hold: events past the limit and lines too long are left out and counted, never written in part", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rp-live-limits-"));
   const log = new LiveLog(dir);
