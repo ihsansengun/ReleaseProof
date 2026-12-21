@@ -295,7 +295,7 @@ const FormOf = z.object({ form: FormFacts });
 const namesAnAction = (words: string): boolean => [words, spaced(words)].some((text) => DESTRUCTIVE.test(text) || PAYS_WORDS.test(text) || TO_OTHERS.test(text) || ACCOUNT_AREA.test(text) || ENDS_VISIT.test(text));
 /**
  * The same, of a name, a value or an address: read whole, and each part of it apart (parts split by spaces and by
- * "/"), since the run's words for paying name it only as the first word ("then pay_now", "/shop/pay").
+ * "/"), since the run's words for paying name it only as the first word ("then pay_now", "/now/pay").
  */
 const namesActionIn = (text: string): boolean => namesAnAction(text) || text.split(/[\s/]+/).some((part) => part !== "" && namesAnAction(part));
 /** An address whose path names a deletion, a clearing, paying, a message to someone else, an account or the end of a visit. */
