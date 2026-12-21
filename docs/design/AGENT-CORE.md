@@ -523,6 +523,24 @@ for this.
   send the page to itself with GET and change something there. Sent with GET to the site's own address, such a
   form is let through under "submit no form". A site that changes something on a GET request breaks the web's
   own rule for GET; the run cannot see that from the page.
+- What a form shows is read once, before the step that sends it, and not all of it is read:
+  - the value a page set in a text box, a hidden one included (a box of the search form, out of sight, that
+    holds "delete"), is not read; the values of hidden fields, of boxes to tick, of round buttons and of lists
+    are;
+  - a value the page's script changes as the form is sent (a hidden field set to "delete" when the button is
+    pressed, or a second button the script sends the form with) is not seen: when the form is sent, its address
+    and the names of its fields are checked again, not their values;
+  - the run's words joined into one ("deleteitem", "paynow"), or standing beside a box or a round button as
+    plain text that is not its label, are not read as the run's words.
+
+  Such a form, with a sign of a search, is let through under "submit no form" as a search is. A check of the
+  address the browser sends, name by name and value by value, at the moment it is sent, would close these;
+  it is not built.
+- The other way round, a form that looks something up is refused under "submit no form" where any of its
+  options, the label of any of its boxes or round buttons, any name or value of its fields, or its address
+  names an action, whichever option is chosen: a sort list with an option "Account type", a list of categories
+  with "Wedding invitations", a box "Pay later", a hidden field naming an account. Common shop forms are not
+  affected; forms of web applications can be. The run then tests less of the site's search than it could.
 - A page with more than 1,500 fields in closed components gets no picture (see "Secrets").
 - Characters that are not seen: only the format class and the control characters are taken out. A letter of
   another script that looks like a Latin one, a filler character that counts as a letter, and a variation
