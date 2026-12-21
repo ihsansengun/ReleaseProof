@@ -204,6 +204,30 @@ async function placeOf(element: ElementHandle<Element>, page: Page): Promise<{ x
   return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
 }
 
+/**
+ * A path as the live log names a page by it. Each part is read as the browser would show it, its escapes decoded, and
+ * kept as the address writes it only when nothing in it is taken out by what every record keeps (`kept`: no token,
+ * no e-mail address, no query or parameter, no secret of the run's). Any other part reads "…", and so does a part
+ * whose escapes cannot be decoded: an escape written to hide what follows hides nothing. A space read in a part
+ * separates what is judged, as it does in words.
+ */
+function pathKept(whole: string, kept: (words: string) => string): string {
+  return whole
+    .split("/")
+    .map((part, index) => {
+      if (index === 0 || part === "") return part;
+      let read: string;
+      try {
+        read = decodeURIComponent(part);
+      } catch {
+        return "…";
+      }
+      const judged = `/${read.replace(/\s+/g, "/")}`;
+      return kept(judged) === judged ? part : "…";
+    })
+    .join("/");
+}
+
 /** A digest of a picture's bytes: two pictures with the same digest show the same, to the pixel. */
 function digestOf(picture: Buffer): string {
   return createHash("sha256").update(picture).digest("hex");
@@ -745,8 +769,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const shown = picture && browser.onSite() ? picture : undefined;
       const box = shown && place && again && samePlace(place, again) ? place : undefined;
       // The page by its path alone, as the pipeline names one (`livePath`), and with no part of it that reads as a token
-      // (`keptWords`): never a page of another website.
-      const at = livePath(session.page.url(), session.baseUrl, (whole) => keptWords(clean(whole)));
+      // once its escapes are decoded (`pathKept`): never a page of another website.
+      const at = livePath(session.page.url(), session.baseUrl, (whole) => pathKept(whole, (words) => keptWords(clean(words))));
       tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}) }, shown, box);
     } finally {
       // Never waited on for long, and not at all on a page that stopped responding.

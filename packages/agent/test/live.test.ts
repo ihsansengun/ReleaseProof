@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
+import { keptWords } from "../src/agent/browser.ts";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver } from "../src/drivers/driver.ts";
 import { runScenario } from "../src/execute/run.ts";
@@ -232,6 +233,13 @@ test("a path is named without its query, and never when it is on another site", 
   assert.equal(livePath("https://elsewhere.example/cart", "http://127.0.0.1:4000"), undefined);
   assert.equal(livePath("about:blank", "http://127.0.0.1:4000"), undefined);
   assert.equal(livePath(`/${"a".repeat(500)}`)!.length, 201, "clipped to 200 and marked");
+});
+
+test("a path is read for tokens whole, before it is clipped: a token cut short by the clip would no longer read as one", () => {
+  const token = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+  // The token begins ten characters before the clip and ends well after it.
+  const address = `/${"x".repeat(188)}/${token}/end`;
+  assert.equal(livePath(address, undefined, keptWords), `/${"x".repeat(188)}/…/end`);
 });
 
 test("limits hold: events past the limit and lines too long are left out and counted, never written in part", () => {

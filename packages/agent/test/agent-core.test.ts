@@ -238,8 +238,10 @@ const placedAt = (top: number, left: number, width: number, height: number) => `
  * itself as soon as the picture is taken, as a page does when an answer it waited for comes in; three more change it
  * then in ways that keep its length and counts: a total's figure, a line faded in, a field filled in. A field changes a
  * line beside it once the next picture after something is typed in it is taken. Two change the window's address without
- * leaving the page: to a very long one, and to one with a part that reads as a token. One moves itself below the first
- * window when clicked. The space that makes the page long takes no click: one where no control is lands on the body.
+ * leaving the page: to a very long one, and to one with a part that reads as a token. Two more change it to one with
+ * an e-mail address written with its "@" escaped, as a page that builds its addresses from the address does: one with
+ * an escape that cannot be read after it, one with a space before the name of the mailbox. One moves itself below the
+ * first window when clicked. The space that makes the page long takes no click: one where no control is lands on the body.
  */
 const placed: Site = {
   id: "placed",
@@ -265,6 +267,8 @@ const placed: Site = {
         <button style="${placedAt(440, 600, 120, 36)}" onclick="history.pushState(null, '', 'deep/' + 'page'.repeat(${DEEP_PATH_REPEAT}))">Deep</button>
         <button style="${placedAt(500, 600, 120, 36)}" onclick="history.pushState(null, '', 'orders/${TOKEN_PART}/receipt')">Token</button>
         <button style="${placedAt(560, 600, 120, 36)}" onclick="this.style.top = '1700px'">Sink</button>
+        <button style="${placedAt(560, 1040, 120, 36)}" onclick="history.pushState(null, '', 'u/jane.roe%40example.com%E0%A4%A/profile')">Mangled</button>
+        <button style="${placedAt(620, 1040, 120, 36)}" onclick="history.pushState(null, '', 'u/john.doe%20jr%40example.com/profile')">Mail</button>
         <div style="height:4000px;pointer-events:none"></div>`);
     }
     return null;
@@ -1519,6 +1523,26 @@ describe("the agent core", () => {
     assert.ok(token!.endsWith("/orders/…/receipt"), token);
     assert.ok(deep!.includes("/orders/…/deep/page") && deep!.length <= 201, deep);
     assert.equal((await liveText()).includes(TOKEN_PART), false, "a part of a path that reads as a token reached the live log");
+  });
+
+  test("a part of a step's path is read as the browser would show it before it is kept: an escaped e-mail address is not kept, nor a part that cannot be read", async () => {
+    const { outcome, events, liveText } = await run(
+      briefOf({ stayOnStartPage: false }),
+      [
+        // The middle of "Mangled", then of "Mail": the second address is made from the first.
+        () => [use("left_click", { target: { type: "coordinate", x: 1100, y: 578 } })],
+        () => [use("left_click", { target: { type: "coordinate", x: 1100, y: 638 } })],
+        () => answered(),
+      ],
+      { site: placed, live: true },
+    );
+    assert.equal(outcome.stopped, undefined);
+    const paths = (await events()).filter((event) => event.kind === "step" && event.tool === "click").map((event) => String(event.path));
+    assert.equal(paths.length, 2);
+    assert.ok(paths[0]!.endsWith("/u/…/profile"), paths[0]);
+    assert.ok(paths[1]!.endsWith("/u/…/u/…/profile"), paths[1]);
+    const text = await liveText();
+    for (const name of ["jane.roe", "john.doe"]) assert.equal(text.includes(name), false, `${name} reached the live log`);
   });
 
   test("a step is neither pictured nor measured when the window is on another website as the step is told", async () => {
