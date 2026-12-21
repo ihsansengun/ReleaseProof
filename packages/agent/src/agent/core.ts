@@ -1154,9 +1154,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         // picture would then only take the place of the one that shows where that step acted. A page that changed by
         // itself since (an answer it waited for came in, a message it shows a moment later) reads otherwise and is
         // pictured again, and so is one that cannot be read: a live view left on an older page is worse than an outline
-        // lost. A change that no reading sees waits for the next step's picture.
+        // lost. A change that no reading sees waits for the next step's picture. A window on another website is never
+        // pictured: the run does not bring it back once the safeguards have stopped the test.
         const unchanged = live !== undefined && changed && sessionOpen && away === undefined && lastShown?.reading !== undefined && (await shortly(browser.reading(), BOX_DEADLINE_MS)) === lastShown.reading;
-        if (live && changed && sessionOpen && !unchanged) {
+        if (live && changed && sessionOpen && !unchanged && browser.onSite()) {
           const shown = live.frame(await inTime(liveFrame(session), "taking a picture"));
           if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
         }

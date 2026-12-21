@@ -1100,6 +1100,44 @@ describe("the agent core", () => {
     }
   });
 
+  test("the window as a turn left it is not pictured while it is on another website and was not brought back", async () => {
+    // At the end of one turn the window is taken to be on another website, and the run to bring nothing back, as when
+    // the safeguards have stopped the test. The end of a turn asks with nothing given; an action asks with a word.
+    const home = AgentBrowser.prototype.home;
+    const onSite = AgentBrowser.prototype.onSite;
+    let leaveAtEnd = false;
+    let away = false;
+    AgentBrowser.prototype.home = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["home"]>) {
+      if (!leaveAtEnd || given.length > 0) return home.apply(this, given);
+      leaveAtEnd = false;
+      away = true;
+      return undefined;
+    };
+    AgentBrowser.prototype.onSite = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["onSite"]>) {
+      return away && given.length === 0 ? false : onSite.apply(this, given);
+    };
+    try {
+      const { outcome, events } = await run(
+        briefOf(),
+        [
+          () => { leaveAtEnd = true; return [use("key", { text: "Tab" })]; },
+          // Back on the website: the window as the turn left it is pictured.
+          () => { away = false; return [use("key", { text: "Tab" })]; },
+          () => answered(),
+        ],
+        { site: placed, live: true },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const steps = (await events()).filter((event) => event.kind === "step");
+      const presses = steps.filter((event) => event.tool === "press").map((event) => event.step);
+      assert.equal(presses.length, 2);
+      assert.deepEqual(steps.filter((event) => event.tool === "observe" && typeof event.frame === "string").map((event) => event.step), [presses[1]]);
+    } finally {
+      AgentBrowser.prototype.home = home;
+      AgentBrowser.prototype.onSite = onSite;
+    }
+  });
+
   test("an element that moves or goes after it was measured and before the picture was taken has no box", async () => {
     const hook = pictureHook((await browserKinds()).page);
     try {

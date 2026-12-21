@@ -276,8 +276,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    swapped for one as long) shows in the next step's picture. Skipping the second picture keeps the one
    that shows where the step acted. The element is held only while a live log is written, and let go after
    every step, one that failed included. No page of another website is pictured: the window is looked at
-   again once a picture is taken, before it is kept. A step still being told when the test ends is not
-   told, and its picture is not kept.
+   again once a step's picture is taken, before it is kept, and just before the picture at the end of a
+   turn, since the run no longer brings the window back once the safeguards have stopped the test. A step
+   still being told when the test ends is not told, and its picture is not kept.
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 
