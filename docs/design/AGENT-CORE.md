@@ -59,9 +59,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
      "keywords"), or an address that names a search ("/search"). Or it is made only of choices (a list,
      boxes to tick) and sends the page to itself, as a sort list does. And none of its fields asks for
      something a person would be, by its kind, its purpose, its name or the words a visitor reads for it
-     ("Your e-mail address"); and its button, its address, a field's name and a value the page set name no
-     deletion, payment, message to someone else, account or end of a visit (the words the run already
-     refuses those actions by). A form with more fields or buttons than are read, or with words or values
+     ("Your e-mail address"); and its button (its words, and the name and value it sends), its address, a
+     field's name, a value the page set, a list's option a visitor reads, and the label of a round button or
+     a box to tick name no deletion, payment, message to someone else, account or end of a visit (the words
+     the run already refuses those actions by). A form with more fields or buttons than are read, or with words or values
      too long to read whole, is none. It goes through only while a step of the run is acting on one of its
      own controls, only to its own address, and only with names in its query that are its own fields'.
      Each one sent is counted in the report.

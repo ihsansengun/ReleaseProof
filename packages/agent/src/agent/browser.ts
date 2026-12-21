@@ -262,10 +262,10 @@ const MOST_FORM_VALUES = 4_000;
 /** The most forms of one page that a look over the site reads. */
 const MOST_SURVEYED_FORMS = 40;
 
-/** A field of a form as `FORM_FACTS` reads it: its kind, names, purpose, the words a visitor reads for it, and the values the page set (a hidden field's, a list's options). */
-const FormField = z.object({ kind: z.string().max(40), name: z.string().max(200), id: z.string().max(200), purpose: z.string().max(200), words: z.string().max(MOST_FORM_WORDS), values: z.string().max(MOST_FORM_VALUES) });
+/** A field of a form as `FORM_FACTS` reads it: its kind, names, purpose, the words a visitor reads for it, the values the page set (a hidden field's, a list's options), and the words a visitor reads for a list's options. */
+const FormField = z.object({ kind: z.string().max(40), name: z.string().max(200), id: z.string().max(200), purpose: z.string().max(200), words: z.string().max(MOST_FORM_WORDS), values: z.string().max(MOST_FORM_VALUES), options: z.string().max(MOST_FORM_VALUES) });
 /** A button that sends a form: its words, and how and where it sends the form. */
-const FormButton = z.object({ words: z.string().max(MOST_FORM_WORDS), method: z.string().max(20), action: z.string().max(4_000) });
+const FormButton = z.object({ words: z.string().max(MOST_FORM_WORDS), name: z.string().max(200), value: z.string().max(MOST_FORM_VALUES), method: z.string().max(20), action: z.string().max(4_000) });
 /**
  * A form as `FORM_FACTS` reads it in the page: how and where it is sent, the page it is on, the words on and around it,
  * its buttons (`submitter`: the one that sends it for this step, or by default), its fields, whether it has more of
@@ -310,10 +310,12 @@ const addressActs = (address: string): boolean => {
  * word for looking up on its fields, its buttons (`buttons`) or the form, a field named as a search's, or an address
  * that names one; or it is made only of choices and sends the page to itself, as a sort list or boxes to tick do. And
  * it is none where a field asks for what a person would be, by its kind, its purpose, its name or its words; nor where
- * its buttons, its address, a field's name or a value the page set name a deletion, paying, a message to someone
- * else, an account or the end of a visit. A form sent with GET may still act: what it shows is all there is to go on.
+ * its buttons (their words, and the name and value each sends), its address, a field's name, a value the page set, a
+ * list's option a visitor reads, or the label of a round button or a box to tick name a deletion, paying, a message to
+ * someone else, an account or the end of a visit. A form sent with GET may still act: what it shows is all there is to
+ * go on.
  */
-export function looksUpOnly(form: FormFacts, origin: string, sending: { method: string; action: string }, buttons: { words: string; action: string }[], fills: readonly string[]): boolean {
+export function looksUpOnly(form: FormFacts, origin: string, sending: { method: string; action: string }, buttons: { words: string; name: string; value: string; action: string }[], fills: readonly string[]): boolean {
   if (form.more || form.cut || sending.method.toLowerCase() !== "get") return false;
   let to: URL;
   try {
@@ -335,6 +337,10 @@ export function looksUpOnly(form: FormFacts, origin: string, sending: { method: 
   if (personal) return false;
   if (namesAnAction(form.words) || addressActs(sending.action) || buttons.some((button) => namesAnAction(button.words) || addressActs(button.action))) return false;
   if (fields.some((field) => DESTRUCTIVE.test(spaced(field.name)) || DESTRUCTIVE.test(spaced(field.values)))) return false;
+  // What is sent can name the action where the words on the button do not: the button's own name and value, a list's
+  // option a visitor reads, the label of a round button or a box to tick.
+  if (buttons.some((button) => namesAnAction(button.name) || namesAnAction(button.value))) return false;
+  if (fields.some((field) => namesAnAction(field.options) || ((field.kind === "radio" || field.kind === "checkbox") && namesAnAction(field.words)))) return false;
   return showsLookup(form, sending, buttons);
 }
 
@@ -431,8 +437,11 @@ const FORM_FACTS = new Function(
   const owned = Array.from(root && root.querySelectorAll ? root.querySelectorAll("button, input, select, textarea") : []).filter((one) => one.form === form);
   const senders = owned.filter((one) => pressable(one) && sender(one));
   const wordsOf = (one) => cut([one.tagName === "INPUT" ? one.value : one.textContent, one.getAttribute("aria-label"), one.getAttribute("title"), one.getAttribute("alt")].filter((part) => part).join(" "), mostWords);
+  // A button sends its own name and value with the form: what it sends can say what the form does, whatever its words.
   const buttons = senders.slice(0, mostButtons).map((one) => ({
     words: wordsOf(one),
+    name: String(one.getAttribute("name") || "").slice(0, 200),
+    value: cut(one.value, mostValues),
     method: one.hasAttribute("formmethod") ? methodOf(one.getAttribute("formmethod")) : methodOf(form.getAttribute("method")),
     action: one.hasAttribute("formaction") ? actionOf(one.getAttribute("formaction")) : actionOf(form.getAttribute("action")),
   }));
@@ -458,6 +467,8 @@ const FORM_FACTS = new Function(
     if (kind === "select") return cut(Array.from(one.options || []).map((option) => option.value).join(" "), mostValues);
     return kind === "hidden" || kind === "checkbox" || kind === "radio" ? cut(one.value, mostValues) : "";
   };
+  // What a visitor reads for each of a list's options: any of them can be the one chosen.
+  const optionsOf = (one) => (kindOf(one) === "select" ? cut(Array.from(one.options || []).map((option) => [option.getAttribute("label"), option.text].filter((part) => part).join(" ")).join(" "), mostValues) : "");
   let searchRole = false;
   for (let at = form; at && !searchRole; at = up(at)) searchRole = at.tagName === "SEARCH" || String((at.getAttribute && at.getAttribute("role")) || "").toLowerCase().split(/\s+/).includes("search");
   // A picture that sends the form adds where it was pressed: x and y, under its name where it has one.
@@ -483,7 +494,7 @@ const FORM_FACTS = new Function(
       searchRole: searchRole,
       submitter: submitter >= 0 && submitter < mostButtons ? submitter : null,
       buttons: buttons,
-      fields: fields.slice(0, mostFields).map((one) => ({ kind: cut(kindOf(one), 40), name: String(one.getAttribute("name") || "").slice(0, 200), id: String(one.id || "").slice(0, 200), purpose: cut(one.getAttribute("autocomplete"), 200), words: labelled(one), values: valuesOf(one) })),
+      fields: fields.slice(0, mostFields).map((one) => ({ kind: cut(kindOf(one), 40), name: String(one.getAttribute("name") || "").slice(0, 200), id: String(one.id || "").slice(0, 200), purpose: cut(one.getAttribute("autocomplete"), 200), words: labelled(one), values: valuesOf(one), options: optionsOf(one) })),
       more: fields.length > mostFields || senders.length > mostButtons,
       cut: short,
       names: names.slice(0, mostFields + 3 * mostButtons),

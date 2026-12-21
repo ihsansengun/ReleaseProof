@@ -1001,8 +1001,8 @@ describe("the agent's limits, second part", () => {
 
   test("a form only looks something up with a sign that it does, and with nothing that names an action, asks for what a person would be, or was cut short when it was read", () => {
     const ORIGIN = "http://site.test";
-    const field = (more: Partial<FormFacts["fields"][number]> = {}): FormFacts["fields"][number] => ({ kind: "text", name: "term", id: "", purpose: "", words: "", values: "", ...more });
-    const button = (more: Partial<FormFacts["buttons"][number]> = {}): FormFacts["buttons"][number] => ({ words: "Go", method: "get", action: `${ORIGIN}/items`, ...more });
+    const field = (more: Partial<FormFacts["fields"][number]> = {}): FormFacts["fields"][number] => ({ kind: "text", name: "term", id: "", purpose: "", words: "", values: "", options: "", ...more });
+    const button = (more: Partial<FormFacts["buttons"][number]> = {}): FormFacts["buttons"][number] => ({ words: "Go", name: "", value: "", method: "get", action: `${ORIGIN}/items`, ...more });
     const form = (more: Partial<FormFacts> = {}): FormFacts => ({ method: "get", action: `${ORIGIN}/items`, page: "/", words: "", searchRole: false, submitter: 0, buttons: [button()], fields: [field({ words: "Search" })], more: false, cut: false, names: ["term"], ...more });
     const judged = (one: FormFacts) => looksUpOnly(one, ORIGIN, one, one.buttons, ["text", "search", "checkbox", "radio", "select"]);
     const signed: [string, FormFacts][] = [

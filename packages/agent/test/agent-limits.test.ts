@@ -342,7 +342,9 @@ const shadowPicture: Site = {
  * search, a search role and field), yet name a deletion or ask for an e-mail address. Each is drawn as a row whose
  * button comes first. `to`: where it is sent, the page itself where empty.
  */
-const ACTING_FORMS: { button: string; to: string; fields: string; form?: string }[] = [
+/** A form drawn as a row: its button's words (and `press`, more of the button's own markup), where it is sent, its fields, and more of the form's own markup. */
+type FormRow = { button: string; to: string; fields: string; form?: string; press?: string };
+const ACTING_FORMS: FormRow[] = [
   { button: "Put in basket", to: "basket-add", fields: `<label>Quantity <input type="number" name="qty" value="1"></label><input type="hidden" name="item" value="5">` },
   { button: "Join now", to: "join", fields: `<input name="handle" value="h"> <input name="pwd" value="w">` },
   { button: "Send note", to: "note", fields: `<input name="note" value="hello">` },
@@ -360,22 +362,37 @@ const ACTING_FORMS: { button: string; to: string; fields: string; form?: string 
 ];
 /** Where the button of each row of `ACTING_FORMS` is drawn, the row after them holding a search that only looks something up. */
 const rowAt = (index: number) => ({ type: "coordinate", x: 90, y: 75 + index * 45 });
-const acting: Site = {
-  id: "acting",
+/** A page of forms drawn as rows (`rowAt`), the row after them holding a search that only looks something up, under a menu with links that act. */
+const formsOf = (id: string, rows: FormRow[]): Site => ({
+  id,
   name: "Acting",
   respond(at) {
     if (at === "/") {
       const row = (index: number) => `position:absolute;left:20px;top:${60 + index * 45}px;margin:0`;
       const button = `style="width:140px;height:30px"`;
       return titled("Acting", `<header style="height:24px"><nav><a href="alpha">Alpha</a> <a href="basket/clear">Clear</a> <a href="session/destroy">End</a> <a href="account/delete">Close</a> <a href="basket?remove_item=1&amp;_n=2">Remove</a> <a href="abmelden">Abmelden</a></nav></header>
-        ${ACTING_FORMS.map((one, index) => `<form method="get"${one.to === "" ? "" : ` action="${one.to}"`}${one.form ?? ""} style="${row(index)}"><button ${button}>${one.button}</button> ${one.fields}</form>`).join("\n")}
-        <form method="get" action="search" role="search" style="${row(ACTING_FORMS.length)}"><button ${button}>Search</button> <label>Find <input name="q" value="mug"></label></form>`);
+        ${rows.map((one, index) => `<form method="get"${one.to === "" ? "" : ` action="${one.to}"`}${one.form ?? ""} style="${row(index)}"><button ${one.press ?? ""} ${button}>${one.button}</button> ${one.fields}</form>`).join("\n")}
+        <form method="get" action="search" role="search" style="${row(rows.length)}"><button ${button}>Search</button> <label>Find <input name="q" value="mug"></label></form>`);
     }
-    if (at === "/alpha" || at === "/search" || ACTING_FORMS.some((one) => one.to !== "" && at === `/${one.to}`)) return titled("Next", "<h1>Next</h1>");
+    if (at === "/alpha" || at === "/search" || rows.some((one) => one.to !== "" && at === `/${one.to}`)) return titled("Next", "<h1>Next</h1>");
     return null;
   },
   truth,
-};
+});
+const acting = formsOf("acting", ACTING_FORMS);
+/**
+ * Forms sent with GET that show a sign of a search (a search role, or only choices sent to the page itself), whose
+ * word for what they do is in what they send: the sending button's own name and value, a list's option a visitor
+ * reads, the label of a round button or of a box to tick.
+ */
+const SENDING_FORMS: FormRow[] = [
+  { button: "Apply", to: "", press: `name="action" value="delete"`, fields: `<select name="id"><option value="1">One</option></select>` },
+  { button: "Search", to: "items", form: ` role="search"`, press: `name="do" value="delete"`, fields: `<input name="q" value="mug">` },
+  { button: "Apply", to: "", fields: `<select name="op"><option value="2">Delete</option><option value="1">Archive</option></select>` },
+  { button: "Go", to: "", fields: `<label><input type="radio" name="op" value="2" checked> Delete this item</label>` },
+  { button: "Update", to: "", fields: `<label><input type="checkbox" name="rm" value="5" checked> Remove</label>` },
+];
+const sending = formsOf("sending", SENDING_FORMS);
 
 /**
  * Forms that only look something up, in common shapes, each with one sign that says so: a placeholder, a search role
@@ -750,6 +767,27 @@ describe("the agent's limits, held where they take effect", () => {
     const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [() => [use("left_click", { target: rowAt(ACTING_FORMS.length) })], () => answered()], { site: acting });
     assert.equal(asked(mount, "/search"), 1);
     assert.equal(outcome.lookups, 1);
+  });
+
+  test("told to submit no form, a form that shows a sign of a search is not let through where what it sends names an action: its button's own name and value, a list's option, the label of a round button or a box to tick", async () => {
+    for (const [index, one] of SENDING_FORMS.entries()) {
+      const what = `${one.button} -> /${one.to}: ${one.press ?? one.fields}`;
+      let told = "";
+      const { mount, outcome } = await run(briefOf(VERIFY_ONLY), [() => [use("left_click", { target: rowAt(index) })], (turn) => { told = wordsOf(turn); return answered(); }], { site: sending });
+      assert.match(told, /Not done: that would send a form/, what);
+      // Sent to the page itself, the form would leave the window on it with a query.
+      if (one.to !== "") assert.equal(asked(mount, `/${one.to}`), 0, `${what}: nothing reached the site`);
+      assert.doesNotMatch(told, /Page: "[^"]*\?/, `${what}: the window is not on the page with a query`);
+      assert.equal(outcome.lookups ?? 0, 0, what);
+      assert.deepEqual(outcome.declined.map((entry) => entry.words), [FORM_NOT_SENT], what);
+    }
+    // A look over the site lists none of them, whether or not forms are ruled out: only the search beside them.
+    for (const noFormSubmission of [true, false]) {
+      let held = "";
+      await run(briefOf({ noFormSubmission }), [() => answered(), (turn) => { held = wordsOf(turn); return [use("finish", { summary: "Done again." })]; }], { site: sending });
+      assert.match(held, /sends to "[^"]*\/search"/, `${noFormSubmission}`);
+      assert.doesNotMatch(held, /sends to "[^"]*(\/|\/items)"/, `${noFormSubmission}`);
+    }
   });
 
   test("told to submit no form, forms that only look something up are sent in their common shapes: by a placeholder, a search role, a button's name, a label, and a box that sends the page to itself", async () => {
