@@ -58,6 +58,13 @@ export const SEEN_AGAIN = "Seen again from a clean start — still not independe
 export const NOT_SEEN_AGAIN = "Not seen again from a clean start";
 export const SEEN_ONCE = "Seen in one browser session; not looked at again from a clean start";
 
+/**
+ * Said once, above the first findings that have a picture. A picture is taken as the agent records what it saw, and
+ * code cannot tell whether that was late, or whether the agent was mistaken: neither is said to be the reason.
+ */
+export const PICTURE_NOTE =
+  "Each picture was taken when the agent wrote down what it saw. That can be some time later, with the browser already showing something else. A picture that does not show what the agent describes does not confirm it.";
+
 export const wordsOf = (check: Pick<Check, "status">): string =>
   check.status === "holds" ? OBSERVED : check.status === "does not hold" ? MISMATCH : check.status === "could not tell" ? COULD_NOT_CONFIRM : NOT_CHECKED;
 
@@ -203,16 +210,21 @@ const pictureAt = (file: string) => `${EVIDENCE_DIR}/${file}`;
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
 const many = (count: number, one: string, more = `${one}s`) => `${count} ${count === 1 ? one : more}`;
 
+/** The page that was open as a finding, or a second look at one, was recorded. Never given as the place of the problem: the agent may have seen it on an earlier page. */
+const openPage = (where: string): string => line(where.replace(/^Page: /, ""));
+/** The note on pictures, for the findings it stands above: nothing where none of them has one. */
+const pictureNote = (findings: Finding[]): string[] => (findings.some((finding) => finding.picture || finding.again?.picture) ? [PICTURE_NOTE, ""] : []);
+
 function findingLines(finding: Finding, checks: Check[]): string[] {
   const check = finding.checkId ? checks.find((entry) => entry.id === finding.checkId) : undefined;
   return [
     `### ${finding.id}. ${line(finding.title, 200)}`,
     "",
     `- Kind: ${finding.kind}`,
-    `- Where: ${line(finding.where, 300)}`,
+    `- Page open when this was recorded: ${openPage(finding.where)}`,
     ...(check ? [`- For: ${line(check.text, 300)}`] : []),
     `- Seen: ${line(finding.seen, 1200)}`,
-    finding.picture ? `- Picture, as the browser showed it at step ${finding.step}: ![finding ${finding.id}](${pictureAt(finding.picture)})` : `- Picture: not collected`,
+    finding.picture ? `- Picture of the page open at step ${finding.step}: ![finding ${finding.id}](${pictureAt(finding.picture)})` : `- Picture: not collected`,
     ...againLines(finding),
     "",
   ];
@@ -225,7 +237,9 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
 function againLines(finding: Finding): string[] {
   const again = finding.again;
   if (!again) return [`- Second look: ${SEEN_ONCE}.`];
-  const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
+  const open = openPage(again.where);
+  const page = ` Page open when this second look was recorded: ${open}${open.endsWith(".") ? "" : "."}`;
+  const picture = again.picture ? `${page} Picture of the page open in the fresh browser at step ${again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : `${page} Picture of the second look: not collected.`;
   if (again.seen) return [`- Second look: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
   return [`- Second look: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
@@ -284,11 +298,13 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (!began) lines.push("None: nothing was tested.", "");
   else if (site.length === 0 && own.length > 0) lines.push(`The agent recorded nothing as a problem with the website itself. ${many(own.length, "thing")} it saw ${own.length === 1 ? "is" : "are"} listed below as put down to this run's own limits: whether the website has a fault there could not be told.`, "");
   else if (site.length === 0) lines.push(agent.checks.some((check) => check.status === "not checked" || check.status === "could not tell") || report.stopped ? "The agent recorded no problem with the website. Not everything asked for was checked, so this is not a finding that there is none." : "The agent recorded no problem with the website.", "");
+  lines.push(...pictureNote(site));
   for (const finding of site) lines.push(...findingLines(finding, agent.checks));
 
   if (own.length > 0) {
     lines.push("## Put down to this run's limits, not to the website", "");
     lines.push("What follows was seen on the page. For each, this run itself refused a request the page made; code confirmed the refusal. A visitor's browser sends that request, so a visitor may not see any of it. Whether the website has a fault there could not be told.", "");
+    if (pictureNote(site).length === 0) lines.push(...pictureNote(own));
     for (const finding of own) {
       const lines_ = findingLines(finding, agent.checks);
       const cause = finding.ownRefusalTied
