@@ -12,16 +12,18 @@
 // to be independent of the first, the agent asks for a fresh session: the browser is closed and a clean one opens at
 // the page under test, under the same limits. What it sees there of an earlier finding is recorded on that finding,
 // as seen again or not seen again. That is a second observation by the same agent, not a verification.
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
+import type { ElementHandle, Page } from "playwright";
 import { z } from "zod";
 import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
 import { endCapture, evidencePicture, liveFrame, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
 import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards } from "../execute/safeguards.ts";
-import type { LiveLog } from "../live.ts";
+import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { limitsInWords, readBrief, type Brief } from "./brief.ts";
@@ -163,6 +165,56 @@ const PICTURE_TOKENS = 1_600;
 const STEP_DEADLINE_MS = 45_000;
 /** Opening a browser and the page under test takes longer than a step. */
 const OPEN_DEADLINE_MS = 150_000;
+/** How long finding where the element a step acted on lies may take, each time it is asked: past it, the step has no box. */
+const BOX_DEADLINE_MS = 1_000;
+/** A step as the live log tells it. */
+type LiveStep = Extract<LiveEvent, { kind: "step" }>;
+/** How long the picture that closes a test may take (`lookLive`): past it, the test ends without one. */
+const CLOSING_PICTURE_MS = 3_000;
+
+/** What work gives within `ms`, or undefined when it fails or takes longer. What it does after that is not waited on. */
+async function shortly<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms).unref();
+  });
+  try {
+    return await Promise.race([work.catch(() => undefined), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Where an element lies in the window as a live picture shows it, for the live log's `box`: in CSS pixels from the top
+ * left of the viewport, rounded. Only for an element still in the page and shown, some of which lies within the
+ * viewport, and never the page's body or the document itself, which are no part of the page. Undefined otherwise, and
+ * when measuring fails or takes too long. Its place and its size, and nothing it shows.
+ */
+async function placeOf(element: ElementHandle<Element>, page: Page): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
+  const box = await shortly(
+    (async () => {
+      const whole = await element.evaluate((node) => node === node.ownerDocument.documentElement || node === node.ownerDocument.body);
+      if (whole || !(await element.isVisible())) return null;
+      return element.boundingBox();
+    })(),
+    BOX_DEADLINE_MS,
+  );
+  const view = page.viewportSize();
+  if (!box || !view || box.width <= 0 || box.height <= 0) return undefined;
+  if (box.x >= view.width || box.y >= view.height || box.x + box.width <= 0 || box.y + box.height <= 0) return undefined;
+  return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+}
+
+/** A digest of a picture's bytes: two pictures with the same digest show the same, to the pixel. */
+function digestOf(picture: Buffer): string {
+  return createHash("sha256").update(picture).digest("hex");
+}
+
+/** Whether two places measured by `placeOf` are the same, to the pixel. */
+function samePlace(one: { x: number; y: number; width: number; height: number }, other: { x: number; y: number; width: number; height: number }): boolean {
+  return one.x === other.x && one.y === other.y && one.width === other.width && one.height === other.height;
+}
 
 /** The page stopped responding during a step, or the run's time ran out while one was under way: the test ends, and the browser is closed without waiting on the page. */
 class StepAbandoned extends Error {
@@ -612,7 +664,15 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await Promise.race([open.browser.close().catch(() => undefined), soon(15_000)]);
   };
   live?.emit({ kind: "stage", stage: "execute", state: "started" });
-  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: session.scenario.title, attempt: "first" });
+  // The test is named by the model's reading of the instructions, held to what every word of the model's told is held to: it may repeat an address.
+  // Filtered whole and then cut, as the scenario's own title is cut: a token across the cut would no longer read as one.
+  // At most its first 1,000 characters are filtered, which bounds the work. When the 1,000th is not blank space, the
+  // last word they hold is left out whole, even one that ends exactly at the cut: the cut may have split it, and once
+  // the filter shortens what comes before, the rest of a token cut short could reach the 200 without reading as one.
+  // A title that is empty or only blank space reads as the default.
+  const summaryHead = brief.summary.length > 1_000 ? brief.summary.slice(0, 1_000).replace(/\S+$/, "") : brief.summary;
+  const liveTitle = keptWords(clean(summaryHead)).slice(0, 200);
+  live?.emit({ kind: "scenario", state: "started", scenario: SCENARIO_ID, title: liveTitle.trim() === "" ? "Website test" : liveTitle, attempt: "first" });
   const began = Date.now();
 
   let finished = false;
@@ -633,22 +693,78 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
 
-  const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
-    const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
-    // What is written down of a step names no address with its query: a token or a visitor's data can ride there.
-    const step: Step = { tool: name, input: keptInput(name, input, modelsWords), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
-    session.steps.push(step);
-    // A step a limit of the test refused is listed in the report with the other limits the run met.
-    if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
+  /** A digest of the bytes of the last picture the live log shows, of any kind (`tellLive`). */
+  let lastKept: string | undefined;
+  /**
+   * Tells the live log of a step, with `picture` when there is one, and `box` with it. The picture is kept
+   * (`LiveLog.frame`) and noted as the last the live log shows only once the event that names it is written: one whose
+   * event the log left out (a line too long, past its limit on events) is taken back, and no picture stays that no
+   * event names.
+   */
+  const tellLive = (event: Omit<LiveStep, "frame" | "box">, picture?: Buffer, box?: LiveStep["box"]): void => {
     if (!live) return;
-    const shown = frame && !abandoned ? live.frame(await liveFrame(session)) : undefined;
-    let at: string | undefined;
+    const name = picture === undefined ? undefined : live.frame(picture);
+    const written = live.emit({ ...event, ...(name === undefined ? {} : { frame: name, ...(box ? { box } : {}) }) });
+    if (name === undefined) return;
+    if (written) lastKept = digestOf(picture!);
+    else live.unframe(name);
+  };
+  /**
+   * Tells the live log of the window as it now is, as a look. Never of a page of another website: the window is looked
+   * at before the picture is taken and once it is. Not when the picture's bytes are those of the last picture the live
+   * log shows, which shows the same. `taking` sets how long the picture may take.
+   */
+  const lookLive = async (taking: (picture: Promise<Buffer | undefined>) => Promise<Buffer | undefined>): Promise<void> => {
+    if (!live || !sessionOpen || !browser.onSite()) return;
+    const picture = await taking(liveFrame(session));
+    if (picture && sessionOpen && browser.onSite() && digestOf(picture) !== lastKept) tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true }, picture);
+  };
+  /** Whether the last turn ended with its look at the window (`lookLive`) and nothing happened since: the test then needs no closing picture. */
+  let lookedAtEnd = false;
+
+  /**
+   * Writes a step down, and tells it to the live log. A picture of the window goes with the step when `frame` asks for
+   * one, and with a step that acted on an element (`AgentBrowser.takeActed`), together with where that element lies in
+   * it. Never a picture of a page of another website. The element is let go here, whatever happens.
+   */
+  const record = async (name: string, input: unknown, result: Outcome, frame: boolean): Promise<void> => {
+    // Taken from the browser at once, so that it is let go below however the step is told.
+    const acted = browser.takeActed();
     try {
-      at = new URL(session.page.url()).pathname;
-    } catch {
-      at = undefined;
+      const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
+      // What is written down of a step names no address with its query: a token or a visitor's data can ride there.
+      const step: Step = { tool: name, input: keptInput(name, input, modelsWords), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
+      session.steps.push(step);
+      // A step a limit of the test refused is listed in the report with the other limits the run met.
+      if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
+      if (!live) return;
+      // Where the element the step acted on lies is measured once the action is done, just before the picture is taken,
+      // and kept only when the picture is, and when the element lies just there once it was taken: an element that
+      // moved meanwhile is not where the box would say, and one on a page the window left went with that page, and is
+      // never shown on another.
+      const pictured = (frame || acted !== undefined) && !abandoned && !over && browser.onSite();
+      const place = pictured && acted ? await placeOf(acted, session.page) : undefined;
+      const picture = pictured ? await liveFrame(session) : undefined;
+      const again = picture && place && acted && !abandoned && !over ? await placeOf(acted, session.page) : undefined;
+      // A step abandoned while it was being told, or told only once the test is over, is not told at all: the live log
+      // may have ended, and nothing follows its end. Its picture is not kept either, so that none is kept that no step
+      // names, to count toward the limit on pictures.
+      if (abandoned || over) return;
+      // The window is looked at again once the picture is taken, just before it is kept: one that went to another
+      // website meanwhile, while the element was measured or the page's secret fields were looked for, is not kept.
+      const shown = picture && browser.onSite() ? picture : undefined;
+      const box = shown && place && again && samePlace(place, again) ? place : undefined;
+      // The page by its path alone, as the pipeline names one (`livePath`), and with no part of it that reads as a token
+      // (`keptWords`): never a page of another website. The path is judged whole, so a secret of the run in it is found
+      // whole, a "/" in it or not. A value read from a field that holds a secret reads "[not shown]": its space is
+      // joined, as every space is, so that the rest of the part it stands in is still judged with it.
+      const at = livePath(session.page.url(), session.baseUrl, (whole) => keptWords(clean(whole).replace(/\s+/g, "_")));
+      tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}) }, shown, box);
+    } finally {
+      // Never waited on for long, and not at all on a page that stopped responding.
+      const going = acted?.dispose().catch(() => undefined);
+      if (going && !abandoned) await shortly(going, BOX_DEADLINE_MS);
     }
-    live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}), ...(shown ? { frame: shown } : {}) });
   };
 
   /** One of the agent's own tools. */
@@ -948,6 +1064,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           break;
         }
         let response: Anthropic.Beta.BetaMessage;
+        // The model is asked, and the page may change meanwhile: the window as the last turn left it is no longer sure to be the window now.
+        lookedAtEnd = false;
         try {
           // The cost limit is asked with what the prompt has grown to: by what was actually added, where that is more than a turn usually adds.
           response = await driver.converse({ system: SYSTEM, tools, messages, promptTokens: promptTokens + Math.max(TURN_GROWTH_TOKENS, added + 1_000), maxTokens: TURN_MAX_TOKENS });
@@ -1020,12 +1138,15 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           } catch (error) {
             // The step that was abandoned is in the record as that, with no word of the page's.
             if (error instanceof StepAbandoned) session.steps.push({ tool: call.name, input: keptInput(call.name, call.input, modelsWords), ok: false, summary: "The step did not end: the page stopped responding, or the run's time ran out.", failure: "timeout" });
+            // An element the step held is let go without waiting on the page.
+            void browser.takeActed()?.dispose().catch(() => undefined);
             throw error;
           }
           budget.timed("tool", Date.now() - asked);
           // What the page's secret fields hold now is read before the step is written down or told.
           if (sessionOpen) await inTime(browser.refresh(), "reading the page");
-          await record(call.name, call.input, result, false);
+          // A step on an element is told with a picture, which waits on the page as any other does.
+          await inTime(record(call.name, call.input, result, false), "recording the step");
           if (result.error) failed = true;
           if (result.changed) changed = true;
           if (call.name === "screenshot" && !result.error) changed = false;
@@ -1064,10 +1185,15 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         if (extra.length > 0 && !final.is_error) final.content = [...(typeof final.content === "string" ? [said(final.content)] : (final.content ?? [])), ...extra];
         tell([...results, ...after]);
         added = results.reduce((sum, result) => sum + (typeof result.content === "string" ? tokensOf(result.content) : sizeOf((result.content ?? []) as Part[])), 0) + sizeOf(after);
-        if (live && changed && sessionOpen) {
-          const shown = live.frame(await inTime(liveFrame(session), "taking a picture"));
-          if (shown) live.emit({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf("look"), ok: true, frame: shown });
-        }
+        // The window as the turn left it, whatever the turn did, the turn that ends the test included: a page changes by
+        // itself too, during a wait or once a step's picture is taken. A picture whose bytes are those of the last one
+        // the live log shows shows nothing new, and is not kept: the live view then still ends on that picture, the box
+        // of a step's included. Any other is kept, for a live view left on an older page is worse than a box replaced. A
+        // field with the focus can make two pictures of the same page differ, as its caret blinks: the newer is then
+        // kept. Nothing of a window on another website is read or pictured (`lookLive`): the run does not bring the
+        // window back once the safeguards have stopped the test.
+        await lookLive((picture) => inTime(picture, "taking a picture"));
+        lookedAtEnd = true;
         if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
       }
     }
@@ -1081,6 +1207,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       stoppedByRun = error.byLimit;
     }
   } finally {
+    // A test that ended between turns, without its last turn's look at the window (on a reply with no step, a refusal,
+    // a reply cut off, a model that could not be asked, a limit met as it was asked), ends with one, on the same rules,
+    // while the browser is open and before the live log ends. Never waited on for long, and not at all after a step
+    // was abandoned: the page may have stopped responding.
+    if (!abandoned && !lookedAtEnd) await lookLive((picture) => shortly(picture, CLOSING_PICTURE_MS)).catch(() => undefined);
     over = true;
     await closeSession();
     outcome.steps = session.steps;

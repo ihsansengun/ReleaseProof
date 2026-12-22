@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
+import { keptWords } from "../src/agent/browser.ts";
 import { Budget, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver } from "../src/drivers/driver.ts";
 import { runScenario } from "../src/execute/run.ts";
@@ -234,6 +235,43 @@ test("a path is named without its query, and never when it is on another site", 
   assert.equal(livePath(`/${"a".repeat(500)}`)!.length, 201, "clipped to 200 and marked");
 });
 
+test("a path is read for tokens whole, before it is clipped: a token cut short by the clip would no longer read as one", () => {
+  const token = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+  // The token begins ten characters before the clip and ends well after it.
+  const address = `/${"x".repeat(188)}/${token}/end`;
+  assert.equal(livePath(address, undefined, keptWords), `/${"x".repeat(188)}/…/end`);
+});
+
+test("a path longer than 1,000 characters is not judged and reads as nothing, so the work stays small however long it is", () => {
+  const token = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+  // A path of 1,000 characters is still judged whole, and one more makes it too long to judge.
+  const judged = `/${token}/${"x".repeat(1_000 - token.length - 2)}`;
+  assert.equal(judged.length, 1_000);
+  assert.equal(livePath(judged, undefined, keptWords), `/…/${"x".repeat(197)}…`);
+  assert.equal(livePath(`${judged}x`, undefined, keptWords), "/…");
+  // Two million characters with a digit in one part. The filter's e-mail rule takes time that grows with the square
+  // of the length: about an hour on this one, if it were judged.
+  const huge = `/u/${"a.".repeat(1_000_000)}1/end`;
+  const began = performance.now();
+  assert.equal(livePath(huge, undefined, keptWords), "/…");
+  const took = performance.now() - began;
+  assert.ok(took < 100, `a path of two million characters took ${Math.round(took)} ms`);
+  // A path is judged only where something judges it: without `kept`, a long one is clipped as before.
+  assert.equal(livePath(`/${"a".repeat(1_500)}`)!.length, 201);
+});
+
+test("a part of a path with an escaped mark of a query or a parameter in it reads as nothing", () => {
+  assert.equal(livePath("/x/name%3DJane%20Roe/end", undefined, keptWords), "/x/…/end");
+  assert.equal(livePath("/s/a%26b/end", undefined, keptWords), "/s/…/end");
+  assert.equal(livePath("/s/next%3Fpage/end", undefined, keptWords), "/s/…/end");
+});
+
+test("a path that names a page as words do stays readable, in any script", () => {
+  for (const named of ["/products/blue-shirt/reviews", "/menu/caf%C3%A9", "/city/%D0%BC%D0%BE%D1%81%D0%BA%D0%B2%D0%B0", "/a//b/"]) {
+    assert.equal(livePath(named, undefined, keptWords), named);
+  }
+});
+
 test("limits hold: events past the limit and lines too long are left out and counted, never written in part", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rp-live-limits-"));
   const log = new LiveLog(dir);
@@ -261,12 +299,32 @@ test("limits hold for pictures: one too large, or past the count, is left out an
   assert.equal(log.leftOut.frames, 2);
 });
 
+test("an event says whether it was written, and a picture that no written event names can be taken back", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "rp-live-taken-back-"));
+  const log = new LiveLog(dir);
+  const picture = Buffer.from([0xff, 0xd8, 0xff]);
+  assert.equal(log.emit({ kind: "stage", stage: "execute", state: "started" }), true);
+  const name = log.frame(picture)!;
+  assert.equal(log.emit({ kind: "step", scenario: "S1", attempt: "first", step: 1, tool: "click", ok: true, path: `/${"p".repeat(LIVE_LIMITS.lineBytes)}`, frame: name }), false, "a line too long is not written");
+  log.unframe(name);
+  assert.equal(existsSync(path.join(dir, name)), false, "the picture no event names is taken away");
+  assert.deepEqual(readdirSync(path.join(dir, "frames")), []);
+  // Its place among the run's pictures is given back; its name is never given again.
+  const names = Array.from({ length: LIVE_LIMITS.frames }, () => log.frame(picture));
+  assert.ok(names.every((one) => one !== undefined && one !== name));
+  assert.equal(log.frame(picture), undefined);
+  // Past the limit on events, nothing is written either.
+  for (let i = 0; i < LIVE_LIMITS.events; i += 1) log.emit({ kind: "stage", stage: "execute", state: "started" });
+  assert.equal(log.emit({ kind: "ended" }), false);
+});
+
 test("a live log that cannot be written stops writing and never stops the run", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "rp-live-broken-"));
   const blocked = path.join(dir, "not-a-directory");
   writeFileSync(blocked, "x");
   const log = new LiveLog(blocked);
   assert.doesNotThrow(() => log.emit({ kind: "ended" }));
+  assert.equal(log.emit({ kind: "ended" }), false, "an event not written says so");
   assert.equal(log.frame(Buffer.from([0xff, 0xd8])), undefined);
 });
 

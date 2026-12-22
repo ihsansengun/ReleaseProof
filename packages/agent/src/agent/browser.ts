@@ -1248,13 +1248,41 @@ export class AgentBrowser {
   private lastDialogAt = 0;
 
   /**
-   * A step begins, whichever tool makes it: the dialogs counted so far are not counted against it. Called by `run` for
-   * a step in the browser, and by the core for a step of the run's own tools, which does not come through `run`.
+   * A step begins, whichever tool makes it: the dialogs counted so far are not counted against it, and an element an
+   * earlier step held is let go if the core did not take it. Called by `run` for a step in the browser, and by the core
+   * for a step of the run's own tools, which does not come through `run`.
    */
   beginStep(): void {
     this.dialogsInStep = 0;
     this.lookingAt = undefined;
     this.formAt = undefined;
+    this.letGo();
+  }
+  /**
+   * In a live run, the element the step under way acts on, held from just before the action so that the core can show
+   * where it lies in the step's picture once the action is done (`takeActed`). Nothing is held outside a live run, and
+   * nothing but the element's place is ever taken from it. One step's element is never held into the next.
+   */
+  private actedOn?: ElementHandle<Element>;
+
+  /** Holds the element a step is about to act on (`actedOn`), in a live run only. The checks before the action have let it go ahead. */
+  private hold(element: ElementHandle<Element>): void {
+    if (!this.session.live) return;
+    if (this.actedOn !== element) this.letGo();
+    this.actedOn = element;
+  }
+
+  /** Hands over the element the step just taken acted on, if one is held. Whoever takes it lets go of it. */
+  takeActed(): ElementHandle<Element> | undefined {
+    const held = this.actedOn;
+    this.actedOn = undefined;
+    return held;
+  }
+
+  /** Lets go of the element held, if one is. Never waited on: a page that stopped responding cannot hold up a step. */
+  private letGo(): void {
+    const held = this.takeActed();
+    void held?.dispose().catch(() => undefined);
   }
   /**
    * While a step acts on a control of a form that only looks something up (`maySend`): the path that form is sent to,
@@ -1381,8 +1409,11 @@ export class AgentBrowser {
     }
   }
 
-  /** Whether an address is one of the website under test. An address that is no web address (an empty page, an error page) is not another website. */
-  private onSite(address: string = this.page.url()): boolean {
+  /**
+   * Whether an address, by default the window's, is one of the website under test. An address that is no web address
+   * (an empty page, an error page) is not another website. The core pictures no page that is not.
+   */
+  onSite(address: string = this.page.url()): boolean {
     try {
       const url = new URL(address);
       return (url.protocol !== "http:" && url.protocol !== "https:") || url.origin === this.origin;
@@ -1777,11 +1808,15 @@ export class AgentBrowser {
         const { target } = input as z.infer<typeof inputs.hover>;
         await guard?.before("observe", undefined);
         let what = "";
+        // At a place, nothing is looked for there: the pointer moves, and no element is held to be shown as hovered.
         if (target.type === "coordinate") await this.page.mouse.move(target.x, target.y, { steps: 4 });
         else {
           const over = this.locator(target.ref);
           const element = await over.elementHandle({ timeout: 4_000 }).catch(() => null);
-          if (element) what = await this.describe(element);
+          if (element) {
+            what = await this.describe(element);
+            this.hold(element);
+          }
           await over.hover({ timeout: 4_000 });
         }
         await this.calm(1_200);
@@ -1796,6 +1831,7 @@ export class AgentBrowser {
         await this.mayLeave(element);
         await this.maySend(element, false);
         await guard?.before("click", { element });
+        this.hold(element);
         this.session.acting = "click";
         await this.page.mouse.move(from.x, from.y);
         await this.page.mouse.down();
@@ -1808,6 +1844,8 @@ export class AgentBrowser {
         const amount = scroll_amount ?? 3;
         await guard?.before("observe", undefined);
         // What may move: the page, a frame (one of another website's among them), or a part under the pointer that scrolls by itself.
+        // What lies under the pointer is found only to tell what moved: it is not held to be shown as acted on, since a
+        // scroll moves what holds it, and outlining it would say the step was aimed at it.
         const under = (await this.at(target.x, target.y).catch(() => undefined))?.element;
         const places = async (): Promise<{ page: string; frames: string; part: string }> => ({
           page: await this.page.evaluate(() => `${window.scrollX},${window.scrollY}`),
@@ -1852,6 +1890,7 @@ export class AgentBrowser {
         const to = this.locator(target.ref);
         const element = await to.elementHandle({ timeout: 4_000 }).catch(() => null);
         const what = element ? await this.describe(element) : "";
+        if (element) this.hold(element);
         await to.scrollIntoViewIfNeeded({ timeout: 4_000 });
         await this.calm(1_500);
         await this.kept();
@@ -1886,6 +1925,7 @@ export class AgentBrowser {
           await this.mayLeave(element);
           await this.maySend(element, false);
           await guard?.before("select", { element, option });
+          this.hold(element);
           this.session.acting = "select";
           await field
             .selectOption({ label: option }, { timeout: 3_000 })
@@ -1905,12 +1945,14 @@ export class AgentBrowser {
           await this.mayLeave(element);
           await this.maySend(element, false);
           await guard?.before("click", { element });
+          this.hold(element);
           this.session.acting = "click";
           await field.setChecked(value === true || value === "true" || value === 1, { timeout: 4_000 });
           return this.acted("click", `Set ${target.ref}.`, await this.describe(element));
         }
         await this.maySend(element, false);
         await guard?.before("fill", { element, text: String(value) });
+        this.hold(element);
         this.session.acting = "fill";
         await field.fill(String(value), { timeout: 4_000 });
         return this.acted("fill", `Entered a value in ${target.ref}.`, await this.describe(element));
@@ -2001,6 +2043,7 @@ export class AgentBrowser {
       }, pieces.join(" "))
       .catch(() => pieces.join(" "));
     await guard?.before("fill", { element, text: whole.slice(0, 20_000) });
+    this.hold(element);
     for (const [index, piece] of pieces.entries()) {
       // A line break is the Enter key: it goes through the same checks as a press of it (`press`).
       if (index > 0) await this.press(ENTER);
@@ -2364,6 +2407,8 @@ export class AgentBrowser {
       await this.maySend(one, false);
     }
     await this.session.guard?.before("click", { element });
+    // The page's background is no part of the page: a click on empty space is shown on no element.
+    if (what !== BACKGROUND) this.hold(element);
     this.session.acting = "click";
     for (const key of held) await this.page.keyboard.down(key);
     try {

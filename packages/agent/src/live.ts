@@ -28,7 +28,7 @@
  * Writing it never stops or fails the run: once a write fails, nothing more
  * is written.
  */
-import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { StepFailure } from "./schema.ts";
 import { scrubStrings, withheldScrubber } from "./secrets.ts";
@@ -119,12 +119,20 @@ export type LiveEvent =
 
 const clip = (text: string, max: number = LIVE_LIMITS.text) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-/** A path without its query or fragment, clipped. Never the address of another site. */
-export function livePath(address: string, origin?: string): string | undefined {
+/** The longest path that `livePath` has judged (`kept`): a longer one is not judged, and reads as nothing. */
+const PATH_JUDGED = 1_000;
+
+/**
+ * A path without its query or fragment, clipped. Never the address of another site. `kept`, when given, is what is
+ * kept of the whole path, before it is clipped: a part cut short by the clip could no longer be told for what it is.
+ * A path longer than 1,000 characters is then not judged, and reads "/…": judging it could take very long.
+ */
+export function livePath(address: string, origin?: string, kept?: (path: string) => string): string | undefined {
   try {
     const url = new URL(address, origin ?? "http://application.invalid");
     if (origin !== undefined && url.origin !== new URL(origin).origin) return undefined;
-    return clip(url.pathname, 200);
+    if (kept === undefined) return clip(url.pathname, 200);
+    return url.pathname.length > PATH_JUDGED ? "/…" : clip(kept(url.pathname), 200);
   } catch {
     return undefined;
   }
@@ -135,6 +143,10 @@ export class LiveLog {
   private seq = 0;
   private frameCount = 0;
   private frameBytes = 0;
+  /** Pictures named so far, taken back ones included: a name is never given twice. */
+  private framesNamed = 0;
+  /** The size of each picture kept, by its name, so that one can be taken back (`unframe`). */
+  private readonly frameSizes = new Map<string, number>();
   private broken = false;
   /** What the limits left out. */
   readonly leftOut = { events: 0, frames: 0 };
@@ -162,25 +174,30 @@ export class LiveLog {
     this.scrub = withheldScrubber(this.withheld);
   }
 
-  /** Writes one event. Clips its free text; leaves it out whole when it is still too long, or past the limit. */
-  emit(event: LiveEvent): void {
-    if (this.broken) return;
+  /**
+   * Writes one event. Clips its free text; leaves it out whole when it is still too long, or past the limit. Whether
+   * it was written: a picture it names that was not is taken back (`unframe`).
+   */
+  emit(event: LiveEvent): boolean {
+    if (this.broken) return false;
     if (this.seq >= LIVE_LIMITS.events) {
       this.leftOut.events += 1;
-      return;
+      return false;
     }
     // Scrubbed before it is clipped: a clip could otherwise leave part of a withheld value.
     const shown = this.scrub === undefined ? event : scrubStrings(event, this.scrub);
     const line = `${JSON.stringify({ seq: this.seq + 1, at: new Date().toISOString(), ...clipped(shown) })}\n`;
     if (Buffer.byteLength(line) > LIVE_LIMITS.lineBytes) {
       this.leftOut.events += 1;
-      return;
+      return false;
     }
     try {
       appendFileSync(path.join(this.dir, "events.jsonl"), line);
       this.seq += 1;
+      return true;
     } catch {
       this.broken = true;
+      return false;
     }
   }
 
@@ -194,7 +211,7 @@ export class LiveLog {
       this.leftOut.frames += 1;
       return undefined;
     }
-    const name = `${this.frameCount + 1}.jpg`;
+    const name = `${this.framesNamed + 1}.jpg`;
     try {
       const file = path.join(this.dir, "frames", name);
       writeFileSync(`${file}.part`, picture);
@@ -203,9 +220,30 @@ export class LiveLog {
       this.broken = true;
       return undefined;
     }
+    this.framesNamed += 1;
     this.frameCount += 1;
     this.frameBytes += picture.length;
+    this.frameSizes.set(`frames/${name}`, picture.length);
     return `frames/${name}`;
+  }
+
+  /**
+   * Takes back a picture `frame` kept, when the event that was to name it was not written: no picture stays that no
+   * event names, to count toward the limits on pictures. Its place under the limits is given back; its name is not
+   * given again. A picture that cannot be removed stays, and is still counted.
+   */
+  unframe(name: string): void {
+    const size = this.frameSizes.get(name);
+    if (size === undefined) return;
+    try {
+      unlinkSync(path.join(this.dir, name));
+    } catch {
+      return;
+    }
+    this.frameSizes.delete(name);
+    this.frameCount -= 1;
+    this.frameBytes -= size;
+    this.leftOut.frames += 1;
   }
 }
 

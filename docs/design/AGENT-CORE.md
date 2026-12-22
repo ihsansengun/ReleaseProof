@@ -265,6 +265,67 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    the engine's own redaction would cut). Pictures are kept where every
    scenario of a run keeps its evidence (`scenarios/agent/`). The live log tells the steps in the words every
    run's log uses, reports no comparison (the agent's answers are its own), and ends as every run's does.
+   It has a picture of the window for the first step, and for each step that acted on an element: a click,
+   a hover over a named element, a drag, a scroll to an element, typing, and a value entered, chosen or
+   ticked in a field. Such a step also says where that element lies in its picture (`box`), as the engine's
+   other runs do: its place and size, measured once the action is done and just before the picture is
+   taken, and nothing the element shows. The element is measured again once the picture is taken, and the
+   box is kept only when it lies at the very same place. There is no box when the element is gone, hidden,
+   wholly outside the window or moved, when it is the page's body or the document itself, when the window
+   has left the page it was on, when no picture is kept, or when measuring it does not answer within a
+   second. A key, a scroll or a pointer moved at a place, a click on empty space, a page opened and a look
+   at the window act on no element, and have none. A step names its page as the pipeline's steps do
+   (`livePath`): by its path alone, with no query or fragment, never on another website, and clipped to 200
+   characters followed by an ellipsis when it is longer. Before it is clipped, the path is judged whole, as
+   the address writes it, escapes and all. First the run's secrets are replaced by a placeholder
+   (`{{secret:...}}`), a "/" in them or not: the access given for the run, and the value of each cookie of 16
+   characters or more that the target sets in answer to a page load sent with that access
+   (`{{secret:access.cookie}}`), which lets its holder past the protection too. A secret is found as
+   written, as `encodeURIComponent` writes it, and with every character in it other than a letter or a digit
+   escaped the same way (each as `%2F`, or each as `%2f`). A value read from a field that holds a secret is
+   found as written and as `encodeURIComponent` writes it, and reads `[not_shown]`: every space in the path is
+   joined with "_" before the rules below are applied, so that what follows such a value in the same part is
+   still judged with it. Then the rules every record keeps (`keptWords`) take out a parameter written after
+   ";" or "&" (`;sid=abc`), and each part of the path, the last one included, reads "…" when it holds a
+   UUID; 16 or more hexadecimal digits in a row; a run of 20 or more letters, digits and "_" with at least
+   three letters and three digits; an escaped "?", "=" or "&" (`%3F`, `%3D`, `%26`); or, when the part
+   holds a digit, "@" or "=", what the sanitiser of records takes out: an e-mail address written with its
+   "@" and a dot in its domain, a signed token, a credential named outright (`token=...`), or 32 or more
+   letters, digits, "_", "-" or "+" with no break. A path longer than 1,000 characters is not judged at all
+   and reads "/…", so the work stays small however long the path is. Known limits, both because the filter
+   reads a path as it is written and does not decode it: an e-mail address written with "%40" for its "@"
+   is kept (`/u/jane.roe%40example.com/profile` is written as it is), and so is anything else that the rules
+   would find only once an escape is decoded; and a secret of the run's, or a value read from a field that
+   holds one, is not found when only some of its characters are escaped (only its "/" as `%2F`, with a "+"
+   or "=" left as written) or when it is escaped twice. A later rebuild of the filter is to decode what it
+   judges.
+   Every turn, the one that ends the test included, ends with a look at the window as the turn left it,
+   whatever the turn did, a wait or the model's own picture included. A test that ends between turns (on
+   replies with no step, a refusal, a reply cut off, a model that could not be asked, a limit met as it was
+   asked) ends with one more look, taken within 3 seconds or not at all. Both are taken while the browser is
+   open and before the live log ends. A look is kept only when its bytes differ from those of the last
+   picture the live log shows, of any kind. A page that changed since, by itself or through the turn's
+   steps, is pictured again: a line added, a figure changed for one as long, a line faded in and a field
+   filled in by the page are all seen. A page that did not change keeps the last picture as the last in the
+   live view, a step's box included. After a step that leaves a text field with the focus, the box is often
+   replaced by the next picture, because the blinking caret makes the two pictures differ. A test that ends
+   because a step was abandoned (the page stopped responding, or the run's time ran out) takes no closing
+   look: nothing waits on the page then, and the live view may stay on an older picture than the window.
+   A picture counts as shown only once the event that names it is written. One whose event the live log
+   left out (a line too long, past its limit on events) is removed, unless deleting the file fails, and the
+   next look is compared with the picture shown before it. The element is held only while a live log is
+   written, and let go after every step, one that failed included. No picture of another website is kept
+   for the live log: the window is looked at before every such picture is taken, and again once it is
+   taken, before it is kept. A picture can still be taken and then thrown away, when the window leaves the
+   website between the two looks. This matters because the run no longer brings the window back once the
+   safeguards have stopped the test. A step still being told when the test ends is not told, and its picture
+   is not kept. The test's title in the live log is the model's reading of the instructions, through the
+   same rules (`keptWords`, once the run's secrets are taken out), whole, and then cut to 200 characters;
+   the live log clips it again, to 160 characters followed by an ellipsis. Of a reading longer than 1,000
+   characters, only the first 1,000 are filtered, which bounds the work. When the 1,000th is not blank
+   space, the last word they hold is left out whole, even one that ends exactly at the cut, since the cut may
+   have split it: once the filter has shortened what comes before, what was left of a token cut short would
+   no longer read as one, and could be shown. A title that is empty or only blank space reads "Website test".
 10. **Which model drives is measured**, on the benchmark, for accuracy, time and cost, under the $2 limit of a
     run. The targets for the homepage test are three minutes and one dollar: targets to validate, not promises.
 
