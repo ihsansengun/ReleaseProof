@@ -12,7 +12,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { Site } from "../bench/contract.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import type { BriefDraft } from "../src/agent/brief.ts";
-import { keptWords, MEMBERS } from "../src/agent/browser.ts";
+import { keptWords, MEMBERS, Reach } from "../src/agent/browser.ts";
 import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -615,15 +615,155 @@ describe("the agent's limits, held where they take effect", () => {
     assert.equal(outcome.stopped, undefined);
   });
 
-  test("finish is not held once every page in the menu was opened and the form that only looks something up was used", async () => {
+  test("finish is not held once every page in the menu was opened and the form that only looks something up was used in two ways", async () => {
+    const { outcome } = await run(briefOf(), [
+      () => [use("navigate", { url: "alpha" })],
+      () => [use("navigate", { url: "beta?x=1" })],
+      () => [use("navigate", { url: "search?q=a" })],
+      () => [use("navigate", { url: "search?q=b" })],
+      () => answered(),
+    ], { site: menus });
+    assert.equal(outcome.summary, "Done.");
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("finish waits once for a form that only looks something up and was used in one way only, and says that it was used", async () => {
+    let told = "";
     const { outcome } = await run(briefOf(), [
       () => [use("navigate", { url: "alpha" })],
       () => [use("navigate", { url: "beta?x=1" })],
       () => [use("navigate", { url: "search?q=a" })],
       () => answered(),
+      (turn) => { told = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
     ], { site: menus });
-    assert.equal(outcome.summary, "Done.");
+    assert.match(told, /used in one way only: a form on "[^"]*\/" that sends to "[^"]*\/search"/);
+    assert.doesNotMatch(told, /have not opened|have not used/);
+    assert.equal(outcome.summary, "Done again.");
     assert.equal(outcome.stopped, undefined);
+  });
+
+  test("a form first used after finish waited for it, and in one way only, is asked for once more, and finish never waits a third time", async () => {
+    const told: string[] = [];
+    const { outcome } = await run(briefOf(), [
+      () => answered(),
+      (turn) => { told.push(wordsOf(turn)); return [use("navigate", { url: "search?q=a" })]; },
+      () => [use("finish", { summary: "Second." })],
+      (turn) => { told.push(wordsOf(turn)); return [use("finish", { summary: "Third." })]; },
+      (turn) => { told.push(wordsOf(turn)); return [use("finish", { summary: "Fourth." })]; },
+    ], { site: menus });
+    assert.match(told[0]!, /have not used: a form on/);
+    assert.match(told[1]!, /used in one way only: a form on/);
+    // What it was told of before, and left, is not asked for again.
+    assert.doesNotMatch(told[1]!, /have not opened/);
+    assert.equal(told.length, 2);
+    assert.equal(outcome.summary, "Third.");
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("the ways a form was used are told apart by what its own fields were sent with", () => {
+    const used = (fields: string[], ...opened: string[]) => {
+      const reach = new Reach();
+      reach.sees({ to: "/find", on: "/", fields });
+      for (const address of opened) reach.opened.add(address);
+      return reach.left().forms.map((form) => form.ways);
+    };
+    assert.deepEqual(used(["q"]), [0]);
+    assert.deepEqual(used(["q"], "/find?q=a"), [1]);
+    // The same again, another page of the same answer, and a slash at the end are no second way.
+    assert.deepEqual(used(["q"], "/find?q=a", "/find?q=a&page=2", "/find/?q=a"), [1]);
+    assert.deepEqual(used(["q"], "/find?q=a", "/find?q=A"), []);
+    assert.deepEqual(used(["q", "in"], "/find?q=a&in=x", "/find?q=a&in=y"), []);
+    // Where the page sends other names than its fields have, each address with a query is a way of its own.
+    assert.deepEqual(used(["q"], "/find?text=a"), [1]);
+    assert.deepEqual(used(["q"], "/find?text=a", "/find?text=b"), []);
+    // Two forms that send to one address are two forms.
+    const both = new Reach();
+    both.sees({ to: "/", on: "/", fields: ["q"] });
+    both.sees({ to: "/", on: "/", fields: ["sort"] });
+    both.sees({ to: "/", on: "/alpha", fields: ["sort"] });
+    for (const address of ["/?q=a", "/?q=b", "/?sort=x"]) both.opened.add(address);
+    assert.deepEqual(both.left().forms, [{ on: "/", to: "/", ways: 1 }]);
+    // Sent with nothing in its address: used, once.
+    const bare = new Reach();
+    bare.sees({ to: "/find", on: "/", fields: ["q"] });
+    bare.formsSent.add("/find");
+    assert.deepEqual(bare.left().forms, [{ on: "/", to: "/find", ways: 1 }]);
+  });
+
+  // ---- what a finding's picture shows ----
+  test("a finding is recorded where it shows: called with the window on another page, it is sent back there once", async () => {
+    let told = "";
+    const { outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("navigate", { url: "alpha" })],
+      () => [use("navigate", { url: "beta?x=1" })],
+      () => [use("report_finding", { title: "Odd heading", what_was_seen: "The heading reads alpha.", kind: "other", page: "alpha" })],
+      (turn) => { told = wordsOf(turn); return [use("navigate", { url: "alpha" })]; },
+      () => [use("report_finding", { title: "Odd heading", what_was_seen: "The heading reads alpha.", kind: "other", page: "alpha" })],
+      () => answered(),
+    ], { site: menus });
+    assert.match(told, /Not recorded yet: the window shows "[^"]*\/beta\?x=1", and you saw this on "[^"]*\/alpha"/);
+    assert.equal(outcome.findings.length, 1);
+    assert.match(outcome.findings[0]!.where, /^Page: \S*\/alpha \(the page's own title: "alpha"\)/);
+    assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+  });
+
+  test("a finding that no longer shows where it was seen is recorded with no picture, never with one of another page", async () => {
+    const { outcome, text } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("navigate", { url: "alpha" })],
+      () => [use("navigate", { url: "beta?x=1" })],
+      ...[1, 2].map(() => () => [use("report_finding", { title: "Odd heading", what_was_seen: "The heading reads alpha.", kind: "other", page: "alpha?token=tok_98765" })]),
+      () => answered(),
+    ], { site: menus });
+    assert.equal(outcome.findings.length, 1);
+    assert.equal(outcome.findings[0]!.picture, undefined);
+    assert.match(outcome.findings[0]!.where, /^Page: \S*\/alpha$/);
+    assert.equal(outcome.findings[0]!.placeNamed, true);
+    assert.match(text, /- Where: Page: \S*alpha \(as the agent named it: the window was on another page when this was recorded\)/);
+    assert.match(text, /- Picture: not collected/);
+    assert.doesNotMatch(JSON.stringify(outcome) + text, /tok_98765/);
+  });
+
+  test("a finding is recorded as before where the page is the one in the window, is left out, or is no address of this website", async () => {
+    for (const page of ["alpha", "alpha/", "alpha#top", "alpha?x=1", null, "https://elsewhere.example/a", "http://[", ""]) {
+      const { outcome } = await run(briefOf(VERIFY_ONLY), [
+        () => [use("navigate", { url: "alpha" })],
+        () => [use("report_finding", { title: "Odd heading", what_was_seen: "The heading reads alpha.", kind: "other", page })],
+        () => answered(),
+      ], { site: menus });
+      assert.deepEqual(outcome.findings.map((finding) => [finding.picture, finding.placeNamed]), [["finding-1.jpg", undefined]], JSON.stringify(page));
+    }
+  });
+
+  // ---- what the live log says of it ----
+  test("a finish that is sent back to look further is told as what the agent wrote, not as a step that failed", async () => {
+    const { outcome, liveText } = await run(briefOf(), [
+      () => [use("finish", { summary: "Too soon." })],
+      () => answered(),
+      () => [use("finish", { summary: "Done again." })],
+    ], { site: menus, live: true });
+    const steps = (await liveText()).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).filter((event) => event.kind === "step" && (event.tool === "finish" || event.tool === "checklist"));
+    assert.deepEqual(steps.map((event) => [event.tool, event.ok, event.failure ?? null, event.note ?? null]), [
+      ["checklist", true, null, null],
+      ["checklist", true, null, null],
+      ["checklist", true, null, null],
+      ["finish", true, null, null],
+    ]);
+    // The run's own record keeps each as the finish it was, not carried out, and as no failure to carry out what was asked.
+    assert.deepEqual(outcome.steps.filter((step) => step.tool === "finish").map((step) => [step.ok, step.failure ?? null]), [[false, null], [false, null], [true, null]]);
+  });
+
+  test("a value set in a field is told as what a visitor would do there: typed, chosen from a list, or ticked", async () => {
+    const { liveText } = await run(briefOf({ ...VERIFY_ONLY, noFormSubmission: false }), [
+      () => [use("read_page", { filter: "all" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /searchbox|textbox "Look for"/) }, value: "cup" })],
+      () => [use("read_page", { filter: "all" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /checkbox "In stock"/) }, value: true })],
+      () => [use("navigate", { url: "back" }), use("read_page", { filter: "all" })],
+      (turn) => [use("form_input", { target: { type: "ref", ref: refOf(turn, /combobox "Order"/) }, value: "b" })],
+      () => answered(),
+    ], { site: filters, live: true });
+    const steps = (await liveText()).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).filter((event) => event.kind === "step" && ["fill", "select", "click"].includes(String(event.tool)));
+    assert.deepEqual(steps.map((event) => event.tool), ["fill", "click", "select"]);
   });
 
   test("finish is not held for the menu when the instructions keep the test on its start page, or ask for nothing to be looked for", async () => {

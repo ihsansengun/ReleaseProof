@@ -51,9 +51,10 @@ export type Part = Anthropic.Beta.BetaTextBlockParam | Anthropic.Beta.BetaImageB
  * What one call came to. `changed`: it may have changed what the window shows, so a picture after it is worth having.
  * `target`: what it acted on, for the record of the step: a path, a direction, or an element by its role and name
  * (`role link "Learn more"`), never what was typed. `declined`: the step was refused by a limit of this test, in fixed
- * words for the report that name no address.
+ * words for the report that name no address. `told`: what the live log tells the step as, where the tool's name does
+ * not say it. `held`: the step asked for the end of the test and the test goes on; nothing in it went wrong.
  */
-export type Outcome = { parts: Part[]; error: boolean; failure?: StepFailure; changed?: boolean; target?: string; declined?: string };
+export type Outcome = { parts: Part[]; error: boolean; failure?: StepFailure; changed?: boolean; target?: string; declined?: string; told?: "select" | "click"; held?: true };
 
 const text = (words: string): Part => ({ type: "text", text: words });
 export const picturePart = (picture: Buffer): Part => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: picture.toString("base64") } });
@@ -796,6 +797,9 @@ export class Held {
   }
 }
 
+/** A form that only looks something up: where it is sent, the page it was seen on, and the names of the fields a visitor fills in or chooses. Never a value. */
+export type LookupForm = { to: string; on: string; fields: string[] };
+
 /**
  * What of the site within reach a test has looked at, kept for all of its sessions: the addresses the site's menu
  * links to, as the page under test shows them; where each form that only looks something up is sent, and the page it
@@ -804,8 +808,8 @@ export class Held {
  */
 export class Reach {
   menu?: string[];
-  /** Where each form that only looks something up is sent, against the page it was first seen on. */
-  readonly lookupForms = new Map<string, string>();
+  /** Each form that only looks something up, by where it is sent and the names of the fields a visitor fills in or chooses, with the page it was first seen on. */
+  private readonly lookupForms = new Map<string, LookupForm>();
   readonly opened = new Set<string>();
   /** The paths forms were sent to with GET from this site: a form that sends to one of them was used, with or without a query. */
   readonly formsSent = new Set<string>();
@@ -814,13 +818,20 @@ export class Reach {
   /** Forms held back because the instructions were read as ruling out looking something up (`AgentBrowser.maySend`, `formHeld`): counted for the report. */
   lookupsHeld = 0;
 
+  /** Notes a form that only looks something up. The same form on another page is the one already noted. */
+  sees(form: LookupForm): void {
+    const key = JSON.stringify([form.to, [...form.fields].sort()]);
+    if (!this.lookupForms.has(key) && this.lookupForms.size < MOST_LOOKUP_FORMS) this.lookupForms.set(key, form);
+  }
+
   /**
-   * What is within reach and was not looked at: pages the menu links to that the window never opened, and forms that
-   * only look something up that were never sent and whose address was never opened with a query. A page counts as
-   * opened at its path with any query, unless the menu's own link to it has a query: then with that one. A path is
-   * the same with or without a slash at its end.
+   * What is within reach and was not looked at, or was hardly looked at: pages the menu links to that the window never
+   * opened, and forms that only look something up that were not yet used in two ways (`ways`: 0 or 1). One answer of
+   * a search or a sorted list says little of whether it works, whatever it shows. A page counts as opened at its path
+   * with any query, unless the menu's own link to it has a query: then with that one. A path is the same with or
+   * without a slash at its end.
    */
-  left(): { pages: string[]; forms: { on: string; to: string }[] } {
+  left(): { pages: string[]; forms: { on: string; to: string; ways: 0 | 1 }[] } {
     const split = (address: string): [string, string] => {
       const at = address.indexOf("?");
       const path = at < 0 ? address : address.slice(0, at);
@@ -832,12 +843,16 @@ export class Reach {
       return !opened.some(([was, asked]) => was === path && (query === "" || asked === query));
     });
     const sent = new Set([...this.formsSent].map((path) => split(path)[0]));
-    const forms = [...this.lookupForms]
-      .filter(([to]) => {
-        const [path] = split(to);
-        return !sent.has(path) && !opened.some(([was, asked]) => was === path && asked.length > 1);
-      })
-      .map(([to, on]) => ({ on, to }));
+    const forms = [...this.lookupForms.values()].flatMap(({ on, to, fields }) => {
+      const [path] = split(to);
+      const asked = opened.filter(([was, query]) => was === path && query.length > 1).map(([, query]) => query);
+      // A way of using it is what its own fields were sent with: another page of the same answer is not a second way.
+      // Where the page's script sends other names than the fields have, each query is a way of its own.
+      const own = asked.map((query) => new URLSearchParams(query)).filter((query) => fields.some((name) => query.has(name)));
+      const used = new Set(own.length > 0 ? own.map((query) => JSON.stringify(fields.map((name) => query.getAll(name)))) : asked).size;
+      const ways = used === 0 && sent.has(path) ? 1 : used;
+      return ways > 1 ? [] : [{ on, to, ways: ways as 0 | 1 }];
+    });
     return { pages, forms };
   }
 }
@@ -1595,6 +1610,28 @@ export class AgentBrowser {
     return `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}. Showing ${place.top}–${Math.min(place.height, place.top + place.tall)} of ${place.height}px down the page.`;
   }
 
+  /**
+   * Where the window is not on the page of this website that the agent names (`named`, an address or a path): what the
+   * window shows and the page named, as the model is shown addresses, and the page as a record keeps it. Pages are
+   * told apart by their path alone. Undefined where they are the same page, and where what is named is no address of
+   * this website: there is then nothing to hold the window to.
+   */
+  elsewhere(named: string): { shows: string; page: string; kept: string } | undefined {
+    if (named.trim() === "" || !this.onSite()) return undefined;
+    let to: URL;
+    let here: URL;
+    try {
+      here = new URL(this.page.url());
+      to = new URL(named.trim(), here);
+    } catch {
+      return undefined;
+    }
+    const path = (one: URL) => (one.pathname.length > 1 ? one.pathname.replace(/\/+$/, "") : one.pathname);
+    if (to.origin !== this.origin || path(to) === path(here)) return undefined;
+    const address = to.toString();
+    return { shows: this.shown(here.toString()), page: this.shown(address), kept: `Page: ${pageWords(keptWords(this.shown(address)), 300)}` };
+  }
+
   /** Waits until what an action started has calmed: the document is there, requests have stopped, and the page reads the same twice. */
   async calm(most = 2_500): Promise<void> {
     const deadline = Date.now() + most;
@@ -1939,7 +1976,7 @@ export class AgentBrowser {
               if (index < 0) throw error;
               await field.selectOption({ index }, { timeout: 3_000 });
             });
-          return this.acted("select", `Chose ${quoted(option, 80)} in ${target.ref}.`, await this.describe(element));
+          return { ...(await this.acted("select", `Chose ${quoted(option, 80)} in ${target.ref}.`, await this.describe(element))), told: "select" };
         }
         if (kind === "tick") {
           await this.mayLeave(element);
@@ -1948,7 +1985,7 @@ export class AgentBrowser {
           this.hold(element);
           this.session.acting = "click";
           await field.setChecked(value === true || value === "true" || value === 1, { timeout: 4_000 });
-          return this.acted("click", `Set ${target.ref}.`, await this.describe(element));
+          return { ...(await this.acted("click", `Set ${target.ref}.`, await this.describe(element))), told: "click" };
         }
         await this.maySend(element, false);
         await guard?.before("fill", { element, text: String(value) });
@@ -2280,14 +2317,14 @@ export class AgentBrowser {
       if (!form || (form.buttons.length > 0 && form.buttons.every((button) => button.method !== "get"))) continue;
       if (!looksUpOnly(form, this.origin, form, form.buttons, LIST_KINDS)) continue;
       const to = new URL(form.action).pathname;
-      if (kept(to) && !this.reach.lookupForms.has(to) && this.reach.lookupForms.size < MOST_LOOKUP_FORMS) this.reach.lookupForms.set(to, here.pathname);
+      if (kept(to)) this.reach.sees({ to, on: here.pathname, fields: [...new Set(form.fields.filter((field) => field.kind !== "hidden" && field.name !== "").map((field) => field.name))] });
     }
   }
 
-  /** What is within reach and was not looked at (`Reach.left`), each address as the model is shown one. */
-  left(): { pages: string[]; forms: { on: string; to: string }[] } {
+  /** What is within reach and was not looked at, or hardly (`Reach.left`), each address as the model is shown one. */
+  left(): { pages: string[]; forms: { on: string; to: string; ways: 0 | 1 }[] } {
     const { pages, forms } = this.reach.left();
-    return { pages: pages.map((address) => this.shown(`${this.origin}${address}`)), forms: forms.map((form) => ({ on: this.shown(`${this.origin}${form.on}`), to: this.shown(`${this.origin}${form.to}`) })) };
+    return { pages: pages.map((address) => this.shown(`${this.origin}${address}`)), forms: forms.map((form) => ({ ...form, on: this.shown(`${this.origin}${form.on}`), to: this.shown(`${this.origin}${form.to}`) })) };
   }
 
   private async navigate(asked: string): Promise<Outcome> {
