@@ -2662,6 +2662,8 @@ export class AgentBrowser {
    * What an element is, in a few words of the page's own: its role and its name, the name in quotes and through
    * `pageWords`. Never a value it holds, and never what was typed into it. Where the element is the page's body or
    * the document itself (a click on empty space), it is named as that, in the run's words and with none of the page's.
+   * The role stands outside quotes, and what cuts it to one plain word runs in the page, where a script of the page's
+   * own can stand in for it: so it is held to that here as well.
    */
   private async describe(element: ElementHandle<Element>): Promise<string> {
     const named = (await element.evaluateHandle((node) => node.closest("a, button, [role], input, select, textarea, label, summary") ?? node).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined;
@@ -2684,10 +2686,11 @@ export class AgentBrowser {
       .catch(() => undefined);
     if (!words) return "";
     if (words.role === "") return BACKGROUND;
+    const role = typeof words.role === "string" && /^[a-z]{1,30}$/.test(words.role) ? words.role : "element";
     // A field that holds a secret by its purpose has no name given: a page may name it by what it holds.
     const facts = await named.evaluate(FIELD_FACTS, SECRET_FIELDS).catch(() => undefined);
-    if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))) return `${words.role} (a field that holds a secret)`;
-    return `${words.role} ${quoted(this.session.vault.scrub(words.name), 80)}`;
+    if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))) return `${role} (a field that holds a secret)`;
+    return `${role} ${quoted(this.session.vault.scrub(typeof words.name === "string" ? words.name : ""), 80)}`;
   }
 
   private stale(ref: string): string {

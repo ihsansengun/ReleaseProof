@@ -939,8 +939,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       }
       // Only once every item has an answer: a finish let through with items left is the end, as it always was.
       const within = looksOver && reachHeld < 2 && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
-      // The second time, only for a form first used since the first, and in one way only: what the agent was told of
-      // before, and left, it was asked to say why.
+      // The second time, only for a form first used since the first, and in one way only. What the agent was told of
+      // before, and left, it was asked to say why; a form first seen since, and not used, is not asked for.
       const unseen = within && reachHeld === 1 ? { pages: [], forms: within.forms.filter((form) => form.ways === 1 && !usedOnce.has(formKey(form))) } : within;
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
         reachHeld += 1;

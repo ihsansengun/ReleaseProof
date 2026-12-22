@@ -399,7 +399,7 @@ quotes as the page's words, and asked to look where an item covers it. Finish wa
 third, for a form the agent first used after that, and in one way only. The live log tells such a finish as the
 agent writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. A finish sent
 back because an item has no answer writes nothing down, and the live log is not told of it. The run's own record
-keeps both as a finish that was not carried out. This happens only while at least 20
+keeps both as a finish that was not carried out. Finish waits for this look only while at least 20
 turns are left and no more than half of the run's money and time is spent. The agent is told how many turns are
 left, and again when five are left. Where the run itself then ends the test (a limit of its turns, cost or
 time, or the agent stopping without a call), the test ends as finished, with the summary given then, and the
