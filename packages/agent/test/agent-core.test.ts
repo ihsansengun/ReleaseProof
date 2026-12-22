@@ -436,7 +436,7 @@ describe("the agent core", () => {
     assert.match(String(first[0]!.text), /- c1 \[verify\] The logo is visible\.\n- c2 \[report\] Report any broken images\./);
     assert.equal(first.some((block) => block.type === "image"), true);
     // The tools: the browser toolset, and the test's own.
-    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "picture_finding", "fresh_session", "recheck_finding", "finish"]);
+    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "fresh_session", "recheck_finding", "finish"]);
     assert.equal(outcome.sessions, 1);
     assert.match(renderAgentReport(report), /One browser session, kept open for the whole test\./);
     assert.equal(report.results.length, 1);

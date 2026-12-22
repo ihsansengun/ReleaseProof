@@ -1623,7 +1623,8 @@ export class AgentBrowser {
   /**
    * Where the window is, in a line. The path and the title are the page's own words (a script may set either): for
    * the model both stand in quotes. `kept`: as a record keeps it, the path alone with nothing that reads as a token,
-   * and a title with no address whole in it.
+   * and a title with no address whole in it. What the page answers may be anything, since a script of its own can stand
+   * in for what it is asked with: a title that is no text is none, and measures that are no numbers are left out.
    */
   async where(kept = false): Promise<string> {
     const place = await this.page
@@ -1632,8 +1633,10 @@ export class AgentBrowser {
     const shown = this.shown(this.page.url());
     const address = shown === "" ? "a page that is not a web address" : kept ? pageWords(keptWords(shown), 300) : quoted(shown, 300);
     if (!place) return `Page: ${address}`;
-    const title = pageWords(this.session.vault.scrub(kept ? keptWords(place.title) : place.title), 120);
-    return `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}. Showing ${place.top}–${Math.min(place.height, place.top + place.tall)} of ${place.height}px down the page.`;
+    const words = typeof place.title === "string" ? place.title : "";
+    const title = pageWords(this.session.vault.scrub(kept ? keptWords(words) : words), 120);
+    const showing = [place.top, place.height, place.tall].every((one) => Number.isFinite(one)) ? ` Showing ${place.top}–${Math.min(place.height, place.top + place.tall)} of ${place.height}px down the page.` : "";
+    return `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}${showing ? `.${showing}` : ""}`;
   }
 
   /** Waits until what an action started has calmed: the document is there, requests have stopped, and the page reads the same twice. */

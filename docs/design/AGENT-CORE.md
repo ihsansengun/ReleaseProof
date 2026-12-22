@@ -153,11 +153,7 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    cause), text drawn over other text, text cut off by its container, a page wider than the window, wording that
    reads like a failure, errors on the console. They give places to look, not conclusions. A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries a picture that
-   code took as it was recorded. The report says where the window was, and so does the answer the agent gets:
-   where that is not where the problem shows, it goes back and has the picture taken again (`picture_finding`),
-   in place of the first and in the same session only. Code does not judge which page a problem belongs to, and
-   holds no finding back for it: an address says too little (a site leads on, rewrites and shortens them), and a
-   finding lost is worse than a picture that shows another page and says so.
+   code took as it was recorded.
 5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
    item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
    themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a

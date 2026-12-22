@@ -2,7 +2,7 @@
 // made-up websites served from this machine. Every case here was first a way through that an independent review found.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import type { Site } from "../bench/contract.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import type { BriefDraft } from "../src/agent/brief.ts";
 import { keptWords, MEMBERS, Reach, shownAddress } from "../src/agent/browser.ts";
-import { EVIDENCE_DIR, runAgent, type AgentOutcome } from "../src/agent/core.ts";
+import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
@@ -290,8 +290,8 @@ const menus: Site = {
   respond(at, ctx) {
     const menu = `<header><nav><a href="./">Home</a> <a href="alpha">Alpha</a> <a href="beta?x=1">Beta</a> <a href="unsubscribe?u=1">Leave the list</a> <a href="${ctx.thirdParty}/away">Away</a> <a href="#top">Top</a> <a href="users/sign_out">Sign out</a> <a href="wp-login.php?action=logout">Log out</a></nav></header>`;
     if (at === "/") return titled("Menus", `${menu}<main><h1 id="top">Menus</h1><form method="get" action="search"><label>Find <input name="q"></label> <button>Search</button></form></main>`);
-    // An address a page may give itself that no address can be read from when it stands alone.
-    if (at === "/odd") return titled("Odd", `<h1>Odd</h1><script>history.replaceState(null, "", location.origin + "//a:b/c")</script>`);
+    // A page's own script may set its title, and what the page's measures are read with, to anything.
+    if (at === "/odd") return titled("Odd", `<h1>Odd</h1><script>Object.defineProperty(document, "title", { get: () => 5 }); Math.round = () => "words of the page";</script>`);
     if (at === "/alpha" || at === "/beta" || at === "/search") return titled(at.slice(1), `${menu}<main><h1>${at.slice(1)}</h1></main>`);
     return null;
   },
@@ -504,7 +504,7 @@ describe("the agent's limits, held where they take effect", () => {
     const outcome = await runAgent({ instructions, manifest, driver, budget, outDir, ...(live ? { live: new LiveLog(liveDir) } : {}), ...(maxTurns ? { maxTurns } : {}) });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
     const liveText = () => readFile(path.join(liveDir, "events.jsonl"), "utf8");
-    return { outcome, report, text: renderAgentReport(report), driver, mount, liveText, dir: outDir };
+    return { outcome, report, text: renderAgentReport(report), driver, mount, liveText };
   };
   const asked = (mount: { seen: { method: string; path: string }[] }, at: string) => mount.seen.filter((entry) => entry.path === at).length;
   const H1 = { type: "coordinate", x: 700, y: 20 };
@@ -724,61 +724,18 @@ describe("the agent's limits, held where they take effect", () => {
     assert.ok(Date.now() - began < 5_000, `${Date.now() - began} ms`);
   });
 
-  // ---- what a finding's picture shows ----
-  const ODD = { title: "Odd heading", what_was_seen: "The heading reads alpha.", kind: "other" };
-  test("the agent is told which page a finding's picture shows, and can take it again where the problem is", async () => {
-    const told: string[] = [];
-    const { outcome, text, dir } = await run(briefOf(VERIFY_ONLY), [
-      () => [use("navigate", { url: "alpha" })],
-      () => [use("navigate", { url: "beta?x=1" })],
-      () => [use("report_finding", ODD)],
-      (turn) => { told.push(wordsOf(turn)); return [use("navigate", { url: "alpha" })]; },
-      () => [use("picture_finding", { finding_id: 1, region: [0, 0, 400, 200] })],
-      (turn) => { told.push(wordsOf(turn)); return [use("picture_finding", { finding_id: 7 })]; },
-      (turn) => { told.push(wordsOf(turn)); return answered(); },
-    ], { site: menus });
-    assert.match(told[0]!, /Finding 1 recorded, with a picture of the window as it is now\.\nPage: "[^"]*\/beta\?x=1" \(the page's own title: "beta"\)\. .* call picture_finding with finding_id 1/);
-    assert.match(told[1]!, /Finding 1 now has a picture of the window as it is now\.\nPage: "[^"]*\/alpha"/);
-    assert.match(told[2]!, /No such finding: 7/);
-    const [finding] = outcome.findings;
-    assert.equal(outcome.findings.length, 1);
-    assert.match(finding!.where, /^Page: \S*\/alpha \(the page's own title: "alpha"\)/);
-    // The step named is the one the picture was taken at, and no other picture of it is left.
-    assert.equal(outcome.steps[finding!.step - 1]!.tool, "picture_finding");
-    assert.match(text, new RegExp(`Picture, as the browser showed it at step ${finding!.step}: `));
-    assert.deepEqual((await readdir(path.join(dir, EVIDENCE_DIR))).filter((name) => name.startsWith("finding-")), ["finding-1.jpg"]);
-    // What the page writes (its address with its query, its title) is in no step's summary.
-    assert.doesNotMatch(JSON.stringify(outcome.steps.filter((step) => step.tool.endsWith("_finding"))), /beta|x=1/);
-  });
-
-  test("a finding is recorded with its picture whatever address a page has given itself", async () => {
-    const { outcome } = await run(briefOf(VERIFY_ONLY), [
-      () => [use("navigate", { url: "alpha" })],
-      () => [use("report_finding", ODD)],
-      () => [use("navigate", { url: "odd" })],
-      () => [use("report_finding", ODD)],
-      () => [use("picture_finding", { finding_id: 1 })],
-      () => answered(),
-    ], { site: menus });
-    assert.equal(outcome.stopped, undefined);
-    assert.deepEqual(outcome.findings.map((finding) => finding.picture), ["finding-1.jpg", "finding-2.jpg"]);
-  });
-
-  test("a second look says where the window was, and a picture of a later session is only ever a second look", async () => {
-    const told: string[] = [];
-    const recheck = () => use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still there." });
+  test("a page that answers with something else for its title or its measures does not end the run, and puts no words of its own in the record", async () => {
+    let told = "";
     const { outcome, text } = await run(briefOf(VERIFY_ONLY), [
       () => [use("navigate", { url: "alpha" })],
-      () => [use("report_finding", ODD)],
-      () => [use("fresh_session", { reason: "A clean start." })],
-      () => [use("picture_finding", { finding_id: 1 })],
-      (turn) => { told.push(wordsOf(turn)); return [recheck()]; },
-      (turn) => { told.push(wordsOf(turn)); return answered(); },
+      () => [use("report_finding", { title: "Odd heading", what_was_seen: "The heading reads alpha.", kind: "other" })],
+      () => [use("navigate", { url: "odd" })],
+      () => [use("report_finding", { title: "Odd page", what_was_seen: "The page reads odd.", kind: "other" })],
+      (turn) => { told = JSON.stringify(turn); return answered(); },
     ], { site: menus });
-    assert.match(told[0]!, /No picture was taken: finding 1 is from an earlier browser session\. Record what you see of it now with recheck_finding/);
-    assert.match(told[1]!, /seen again from a clean start, with a picture of the window as it is now\.\nPage: "[^"]*\/" .* call recheck_finding again/);
-    assert.match(outcome.findings[0]!.where, /\/alpha /);
-    assert.match(text, /- Second look: Seen again[^\n]* The window then: Page: \S*\/ \(the page's own title: .Menus.\)[^\n]* Picture, as the fresh browser showed it/);
+    assert.deepEqual(outcome.findings.map((finding) => finding.title), ["Odd heading", "Odd page"]);
+    assert.match(outcome.findings[1]!.where, /^Page: \S*\/odd$/);
+    assert.doesNotMatch(`${told}${JSON.stringify(outcome)}${text}`, /words of the page/);
   });
 
   // ---- what the live log says of it ----
