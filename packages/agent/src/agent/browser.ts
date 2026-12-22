@@ -1690,13 +1690,14 @@ export class AgentBrowser {
     }
   }
 
-  /** A picture of the window for the model. Text in its place when none can be made with every secret covered. */
-  async picture(): Promise<Part> {
+  /** A picture of the window for the model, and its bytes. Text in its place, and no bytes, when none can be made with every secret covered. */
+  async picture(): Promise<{ part: Part; bytes?: Buffer }> {
     this.withheld = undefined;
     try {
-      return picturePart(await modelPicture(this.session));
+      const bytes = await modelPicture(this.session);
+      return { part: picturePart(bytes), bytes };
     } catch {
-      return text(this.withheld ?? "No picture could be taken of the window as it is now. Read the page instead.");
+      return { part: text(this.withheld ?? "No picture could be taken of the window as it is now. Read the page instead.") };
     }
   }
 
@@ -1854,7 +1855,7 @@ export class AgentBrowser {
     switch (member) {
       case "screenshot": {
         await guard?.before("observe", undefined);
-        return { parts: [text(await this.where()), await this.picture()], error: false };
+        return { parts: [text(await this.where()), (await this.picture()).part], error: false };
       }
       case "zoom": {
         const { region } = input as z.infer<typeof inputs.zoom>;

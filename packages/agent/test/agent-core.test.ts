@@ -1912,6 +1912,64 @@ describe("the agent core", () => {
 /** An address longer than a record gives: two that begin with it and differ after it read the same there. */
 const LONG_ADDRESS = "/long/" + "stretch-of-road-".repeat(40);
 
+/** Pages that do something by themselves, for the tests of the views. */
+const SPECIAL_PAGES: Record<string, string> = {
+  // An error that is gone again a second and a half after the page has loaded.
+  "/passing": `<div id="error" style="height:800px;background:#c00000">Something went wrong.</div><script>setTimeout(() => { document.getElementById("error").style.background = "#00c000"; }, 1500)</script>`,
+  // A page that stops answering for good two seconds after it has loaded.
+  "/stops": `<p>Stops</p><script>setTimeout(() => { for (;;); }, 2000)</script>`,
+  // A picture of the window that is larger than any picture kept.
+  "/noise": `<canvas id="c" width="1280" height="800"></canvas><script>const c = document.getElementById("c").getContext("2d"); const d = c.createImageData(1280, 800); for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 256; c.putImageData(d, 0, 0);</script>`,
+  // The same words on two pages: on the first as text, and on the second in a field that holds a secret.
+  "/repeats": `<p>Your code word is walrus-9-lantern.</p>`,
+  "/signs-in": `<input type="password" value="walrus-9-lantern" aria-label="Password">`,
+};
+
+/** The colour of a picture at each place given, as red, green and blue. */
+async function coloursAt(picture: Buffer, places: readonly (readonly [number, number])[]): Promise<number[][]> {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    return await page.evaluate(
+      async ({ data, places }) => {
+        const image = new Image();
+        image.src = `data:image/jpeg;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        return places.map(([x, y]) => [...context.getImageData(x!, y!, 1, 1).data].slice(0, 3));
+      },
+      { data: picture.toString("base64"), places },
+    );
+  } finally {
+    await browser.close();
+  }
+}
+const near = (colour: number[], hex: string): boolean => colour.every((part, index) => Math.abs(part - Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16)) < 12);
+/** The numbers of the views in each result the model was last given, in order: one list for each result, and one for what follows them. */
+const viewsIn = (turn: Turn): number[][] => {
+  const last = turn.messages[turn.messages.length - 1]!;
+  const numbers = (value: unknown): number[] => [...new Set([...JSON.stringify(value).matchAll(/\[View (\d+)\.\]/g)].map((match) => Number(match[1])))];
+  return (last.content as unknown as Block[]).filter((block) => block.type === "tool_result" || block.type === "text").map(numbers);
+};
+/** The pictures of the window the model was last given, as bytes. */
+const shownIn = (turn: Turn): Buffer[] => {
+  const found: Buffer[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") {
+      const block = value as Block;
+      if (block.type === "image") found.push(Buffer.from((block.source as { data: string }).data, "base64"));
+      if (block.content) walk(block.content);
+    }
+  };
+  walk(turn.messages[turn.messages.length - 1]!.content);
+  return found;
+};
+
 describe("a finding, and the page its picture shows", () => {
   let site: Server;
   let origin = "";
@@ -1924,6 +1982,11 @@ describe("a finding, and the page its picture shows", () => {
       if (fade) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${at.startsWith("/fades") ? "Before" : "After"}</title><style>@view-transition { navigation: auto } ::view-transition-old(root), ::view-transition-new(root) { animation-duration: ${fade}ms } a { position: absolute; left: 20px; top: 100px; width: 200px; height: 40px }</style></head><body><h1>Page</h1><a href="/faded/${fade}">Go on</a></body></html>`);
       // Asks for something this run refuses: it is a write.
       if (at === "/saves") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html><head><title>Saves</title></head><body><h1>Saves</h1><script>fetch("/save", { method: "POST" }).catch(() => undefined)</script></body></html>`);
+      // A page of one colour, named by it: which page a picture shows can be read off the picture.
+      const shade = /^\/shade\/([0-9a-f]{6})$/.exec(at)?.[1];
+      if (shade) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>Shade ${shade}</title><style>html { background: #${shade} } body { margin: 0; height: 3000px }</style></head><body><p>Shade ${shade}</p></body></html>`);
+      const special = SPECIAL_PAGES[at];
+      if (special) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${at.slice(1)}</title><style>body { margin: 0 }</style></head><body>${special}</body></html>`);
       const named = at === "/" ? "First" : at === "/second" ? "Second" : at === "/led-to" ? "Led to" : at.startsWith("//") ? "Doubled" : at.startsWith("/long/") ? "Long" : undefined;
       response.writeHead(named ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${named ?? "Not found"}</title></head><body><h1>${named ?? "Not found"}</h1></body></html>`);
     });
@@ -1940,10 +2003,19 @@ describe("a finding, and the page its picture shows", () => {
     const outcome = await runAgent({ instructions: "Smoke test the website.", manifest, driver, budget, outDir, ...(access ? { app: { access: { origin, headers: access } } } : {}), ...options });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
     const kept = async () => (await readdir(path.join(outDir, EVIDENCE_DIR))).filter((file) => file.startsWith("finding-")).sort();
-    return { outcome, text: renderAgentReport(report), driver, kept };
+    const picture = (file: string | undefined) => readFile(path.join(outDir, EVIDENCE_DIR, file ?? "none"));
+    return { outcome, text: renderAgentReport(report), driver, kept, picture };
   };
   const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
   const finding = (title = "A line is cut off") => use("report_finding", { title, what_was_seen: `${title}.`, kind: "layout" });
+  const RED = "c00000";
+  const GREEN = "00c000";
+  const BLUE = "0000c0";
+  const shade = (colour: string) => use("navigate", { url: `/shade/${colour}` });
+  const read = () => use("get_page_text");
+  /** A finding that says which view it was seen in. */
+  const seenIn = (view: unknown, title = "A line is cut off", rest: Record<string, unknown> = {}) => use("report_finding", { title, what_was_seen: `${title}.`, kind: "layout", view, ...rest });
+  const middle = async (picture: Buffer): Promise<number[]> => (await coloursAt(picture, [[640, 400]]))[0]!;
   /** What the report says of one finding. */
   const saidOf = (text: string, id = 1): string => text.slice(text.indexOf(`### ${id}. `)).split(/\n(?=##)/)[0]!;
   /** Has the page do something as the next picture for a finding is begun: `script` is run in the page once, and `then`, where given, with the browser's page. */
@@ -2097,15 +2169,18 @@ describe("a finding, and the page its picture shows", () => {
 
   test("an address that holds the access given for the run is kept without it, also where the address is all that is known of the window", async () => {
     const where = AgentBrowser.prototype.where;
+    let unanswered = false;
     let asked = 0;
     AgentBrowser.prototype.where = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["where"]>) {
       // Where the window was for the second finding is never answered: what is kept is what was known before asking.
-      return given[0] === true && ++asked === 2 ? new Promise<string>(() => undefined) : where.apply(this, given);
+      if (given[0] !== true || !unanswered) return where.apply(this, given);
+      asked += 1;
+      return new Promise<string>(() => undefined);
     };
     try {
       await asPictured(async () => {
-        const { outcome, text } = await run([() => [finding("One")], () => [finding("Two")], () => answered()], { access: { "x-vercel-protection-bypass": "blue-zebra-lane" } });
-        assert.equal(asked, 2);
+        const { outcome, text } = await run([() => [finding("One")], () => { unanswered = true; return [finding("Two")]; }, () => answered()], { access: { "x-vercel-protection-bypass": "blue-zebra-lane" } });
+        assert.equal(asked, 1);
         // The window went to that address as the first picture was taken.
         assert.match(outcome.findings[1]!.where, /^Page: \/share\/.+\/view$/);
         assert.equal(JSON.stringify(outcome.findings).includes("blue-zebra-lane"), false);
@@ -2116,23 +2191,15 @@ describe("a finding, and the page its picture shows", () => {
     }
   });
 
-  test("a page that does not answer where it is: the finding is kept, by the window's address alone, with its picture", async () => {
-    let unanswered = false;
+  test("a page that does not answer where it is: the finding is kept, by the window's address alone, with its picture, as it is recorded and in a view", async () => {
     const where = AgentBrowser.prototype.where;
     AgentBrowser.prototype.where = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["where"]>) {
-      if (given[0] === true && !unanswered) {
-        unanswered = true;
-        return new Promise<string>(() => undefined);
-      }
-      return where.apply(this, given);
+      return given[0] === true ? new Promise<string>(() => undefined) : where.apply(this, given);
     };
     try {
-      const { outcome } = await run([() => [finding()], () => answered()]);
-      assert.equal(unanswered, true);
+      const { outcome } = await run([() => [finding("Now"), seenIn(1, "In a view")], () => answered()]);
       assert.equal(outcome.stopped, undefined);
-      assert.equal(outcome.findings.length, 1);
-      assert.equal(outcome.findings[0]!.where, "Page: /");
-      assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+      assert.deepEqual(outcome.findings.map((one) => [one.title, one.where, one.picture]), [["Now", "Page: /", "finding-1.jpg"], ["In a view", "Page: /", "finding-2.jpg"]]);
     } finally {
       AgentBrowser.prototype.where = where;
     }
@@ -2276,6 +2343,282 @@ describe("a finding, and the page its picture shows", () => {
       assert.match(saidOf(frozen.text), /Picture of the second look: not collected\.$/m);
     } finally {
       kind.screenshot = screenshot;
+    }
+  });
+
+  // ---- the view a problem was seen in ----
+
+  test("two pages opened and read in one turn, a third after them, and only then the findings: each has the page, the picture and the step of the view it was seen in", async () => {
+    let views: number[][] = [];
+    const { outcome, text, picture } = await run([
+      () => [shade(RED), read(), shade(GREEN), read()],
+      (turn) => { views = viewsIn(turn); return [shade(BLUE)]; },
+      () => [seenIn(views[0]![0], "Red"), seenIn(views[3]![0], "Green"), finding("Blue")],
+      () => answered(),
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    // Opening a page and reading it is one view of it; the first view is the page the test began on.
+    assert.deepEqual(views, [[2], [2], [3], [3]]);
+    assert.deepEqual(outcome.findings.map((one) => one.where.split(" (")[0]), [`Page: /shade/${RED}`, `Page: /shade/${GREEN}`, `Page: /shade/${BLUE}`]);
+    for (const [index, colour] of [RED, GREEN, BLUE].entries()) {
+      const shown = await middle(await picture(outcome.findings[index]!.picture));
+      assert.ok(near(shown, colour), `finding ${index + 1} is pictured on ${colour}, not on ${shown}`);
+    }
+    // Each with the step the picture was taken at, and where the window was then, title and all.
+    assert.match(saidOf(text, 1), new RegExp(`^- Where: Page: /shade/${RED} \\(the page's own title: "Shade ${RED}"\\)\\. Showing 0–800 of \\d+px down the page\\.$`, "m"));
+    assert.match(saidOf(text, 1), /^- Picture, as the browser showed it at step 3: !\[finding 1\]/m);
+    assert.match(saidOf(text, 2), /^- Picture, as the browser showed it at step 5: !\[finding 2\]/m);
+    assert.match(saidOf(text, 3), /^- Picture, as the browser showed it at step 9: !\[finding 3\]/m);
+    // When it was written down is still in the record.
+    assert.deepEqual(outcome.findings.map((one) => one.step), [7, 8, 9]);
+  });
+
+  test("the model is asked for the view with every finding and every second look", async () => {
+    const { driver } = await run([() => answered()]);
+    for (const name of ["report_finding", "recheck_finding"]) {
+      const tool = driver.turns[0]!.tools.find((one) => "name" in one && one.name === name) as unknown as { input_schema: { required: string[]; properties: Record<string, unknown> } };
+      assert.equal(tool.input_schema.required.includes("view"), true, name);
+      assert.equal("view" in tool.input_schema.properties, true, name);
+    }
+  });
+
+  test("the picture of a view is the very one the model was shown, also where the page has changed by itself since", async () => {
+    let view: number | undefined;
+    let shown: Buffer | undefined;
+    const { outcome, picture } = await run([
+      () => [use("navigate", { url: "/passing" })],
+      async (turn) => {
+        view = viewsIn(turn)[0]![0];
+        shown = shownIn(turn)[0];
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        return [seenIn(view)];
+      },
+      () => answered(),
+    ]);
+    assert.ok(near(await middle(shown!), RED), "the model was shown the error");
+    assert.deepEqual(await picture(outcome.findings[0]!.picture), shown);
+  });
+
+  test("every result that shows the window carries its view, a turn that only reads begins a new one and sends no picture, and one that only writes down has none", async () => {
+    const views: number[][][] = [];
+    const pictures: number[] = [];
+    const hear = (blocks: () => Block[]): Line => (turn) => { views.push(viewsIn(turn)); pictures.push(shownIn(turn).length); return blocks(); };
+    await run([
+      hear(() => [read(), use("inspect")]),
+      hear(() => [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }] })]),
+      hear(() => [use("screenshot")]),
+      hear(() => [use("left_click", { target: { type: "ref", ref: "ref_999" } })]),
+      hear(() => answered()),
+    ]);
+    // The first message; a read and a measurement; an answer; a picture asked for; a step that failed, which is followed by the window as it is.
+    assert.deepEqual(views, [[[1]], [[2], [2]], [[]], [[3]], [[4], [4]]]);
+    assert.deepEqual(pictures, [1, 0, 0, 1, 1]);
+  });
+
+  test("a region is framed in the picture of the view it was given for", async () => {
+    let view: number | undefined;
+    const { outcome, picture } = await run([
+      () => [shade(RED)],
+      (turn) => { view = viewsIn(turn)[0]![0]; return [shade(GREEN)]; },
+      () => [seenIn(view, "Framed", { region: [200, 200, 600, 400] })],
+      () => answered(),
+    ]);
+    const [edge, inside, outside] = await coloursAt(await picture(outcome.findings[0]!.picture), [[196, 300], [400, 300], [900, 300]]);
+    // The line is thin, and the colours beside it run into it.
+    assert.ok(edge![2]! > 2 * edge![0]!, `the frame is drawn (${edge})`);
+    assert.ok(near(inside!, RED) && near(outside!, RED), `on the page it was seen on (${inside}; ${outside})`);
+  });
+
+  test("a number that names no view takes nothing away: the finding is kept, with the window as it is when it is recorded", async () => {
+    const given = [99, 0, -1, 2.5, Number.MAX_SAFE_INTEGER, "the page before", "", null, {}, [], true, "[View 99.]"];
+    const { outcome, driver } = await run([() => [shade(RED)], () => given.map((view, index) => seenIn(view, `Finding ${index + 1}`)), () => answered()]);
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.findings.map((one) => [one.title, one.where.split(" (")[0], one.picture]), given.map((_, index) => [`Finding ${index + 1}`, `Page: /shade/${RED}`, `finding-${index + 1}.jpg`]));
+    assert.match(wordsOf(driver.turns[2]!), /Finding 1 recorded with a picture of the window as it is now/);
+  });
+
+  test("a view is known by its number however it is written", async () => {
+    const { outcome, driver } = await run([() => [shade(RED)], () => [shade(GREEN)], () => [2, "2", "View 2", "[View 2.]"].map((view, index) => seenIn(view, `Finding ${index + 1}`)), () => answered()]);
+    assert.deepEqual(outcome.findings.map((one) => one.where.split(" (")[0]), Array(4).fill(`Page: /shade/${RED}`));
+    assert.match(wordsOf(driver.turns[3]!), /Finding 1 recorded with the picture of view 2\./);
+  });
+
+  test("a problem seen before a fresh session and recorded in it is of the session it was seen in, and may be looked at again there", async () => {
+    let view: number | undefined;
+    const { outcome, driver, picture } = await run([
+      () => [use("navigate", { url: "/saves" })],
+      (turn) => { view = viewsIn(turn)[0]![0]; return [use("fresh_session", { reason: "To look again." })]; },
+      // What this run refused in the session it was seen in is still known for the run's own doing.
+      () => [use("report_finding", { title: "Nothing was saved", what_was_seen: "Nothing was saved.", kind: "content not loading", resource: "/save", view })],
+      () => [shade(BLUE)],
+      // The view of a second look is one of the fresh session: an earlier one is not a look at it.
+      () => [use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still so.", view })],
+      () => answered(),
+    ]);
+    const [one] = outcome.findings;
+    assert.deepEqual([one!.where.split(" (")[0], one!.session, one!.ownRefusal], ["Page: /saves", 1, true]);
+    assert.deepEqual([one!.again!.where.split(" (")[0], one!.again!.session], [`Page: /shade/${BLUE}`, 2]);
+    assert.ok(near(await middle(await picture(one!.again!.picture)), BLUE));
+    assert.match(wordsOf(driver.turns[5]!), /with a picture of the window as it is now/);
+  });
+
+  test("a second look has the page, the picture and the step of the view of the fresh session it was made in", async () => {
+    let view: number | undefined;
+    const { outcome, text, picture } = await run([
+      () => [finding()],
+      () => [use("fresh_session", { reason: "To look again." })],
+      () => [shade(RED)],
+      (turn) => { view = viewsIn(turn)[0]![0]; return [shade(GREEN)]; },
+      () => [use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still so.", view })],
+      () => answered(),
+    ]);
+    assert.match(outcome.findings[0]!.again!.where, new RegExp(`^Page: /shade/${RED} `));
+    assert.ok(near(await middle(await picture(outcome.findings[0]!.again!.picture)), RED));
+    assert.match(saidOf(text), /Picture, as the fresh browser showed it at step 4: !\[finding 1, second look\]/);
+  });
+
+  /** As `asPictured`, for the picture of a view: `script` is run in the page as the first one after `arm` is called is begun. */
+  const asViewed = async (script: string, work: (arm: () => void) => Promise<void>): Promise<void> => {
+    const kind = (await browserKinds()).page;
+    const screenshot = kind.screenshot;
+    let armed = false;
+    kind.screenshot = async function (this: { evaluate: (script: string) => Promise<unknown> }, ...given: unknown[]) {
+      if (armed && (given[0] as { quality?: number }).quality === 72) {
+        armed = false;
+        await this.evaluate(script).catch(() => undefined);
+      }
+      return screenshot.apply(this, given);
+    };
+    try {
+      await work(() => { armed = true; });
+    } finally {
+      kind.screenshot = screenshot;
+    }
+  };
+
+  test("a window that goes to another page as a view is taken: a finding seen in that view has the page it was on, and no picture", async () => {
+    await asViewed(`history.pushState(null, "", "/second")`, async (arm) => {
+      let view: number | undefined;
+      const { outcome, kept } = await run([
+        () => { arm(); return [shade(RED), read(), shade(GREEN)]; },
+        (turn) => { view = viewsIn(turn)[0]![0]; return [seenIn(view)]; },
+        () => answered(),
+      ]);
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(outcome.findings[0]!.where, `Page: /shade/${RED}`);
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.deepEqual(await kept(), []);
+    });
+  });
+
+  test("a page that goes on to another by itself once it was read: what was read is of the page it was read on, and the window as it is now is a view of its own", async () => {
+    const run2 = AgentBrowser.prototype.run;
+    // Once the page has been read, it goes on by itself, with no step of the run.
+    AgentBrowser.prototype.run = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["run"]>) {
+      const result = await run2.apply(this, given);
+      if (given[0] === "find") setTimeout(() => void (this as unknown as { page: { evaluate: (script: string) => Promise<unknown> } }).page.evaluate(`history.pushState(null, "", "/second")`).catch(() => undefined), 0);
+      return result;
+    };
+    const refresh = AgentBrowser.prototype.refresh;
+    AgentBrowser.prototype.refresh = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["refresh"]>) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return refresh.apply(this, given);
+    };
+    try {
+      let views: number[][] = [];
+      const { outcome } = await run([() => [shade(RED), use("find", { query: "Shade" })], (turn) => { views = viewsIn(turn); return [seenIn(views[1]![0], "Read"), seenIn(views[1]!.at(-1), "Shown")]; }, () => answered()]);
+      assert.notEqual(views[1]![0], views[1]!.at(-1), "two views");
+      assert.deepEqual(outcome.findings.map((one) => [one.title, one.where.split(" (")[0], one.picture]), [["Read", `Page: /shade/${RED}`, undefined], ["Shown", "Page: /second", "finding-2.jpg"]]);
+    } finally {
+      AgentBrowser.prototype.run = run2;
+      AgentBrowser.prototype.refresh = refresh;
+    }
+  });
+
+  test("a view the browser still fades into from the page before keeps no picture", async () => {
+    let view: number | undefined;
+    const { outcome, kept } = await run([
+      () => [use("navigate", { url: "/fades/8000" })],
+      () => [use("left_click", { target: { type: "coordinate", x: 60, y: 115 } })],
+      (turn) => { view = viewsIn(turn)[0]![0]; return [seenIn(view)]; },
+      () => answered(),
+    ]);
+    assert.match(outcome.findings[0]!.where, /^Page: \/faded\/8000 /);
+    assert.equal(outcome.findings[0]!.picture, undefined);
+    assert.deepEqual(await kept(), []);
+  });
+
+  test("a picture taken before the run learned of a secret is not kept as evidence after it: the page may have shown it", async () => {
+    let views: (number | undefined)[] = [];
+    const { outcome, driver, kept } = await run([
+      () => [use("navigate", { url: "/repeats" })],
+      (turn) => { views = [viewsIn(turn)[0]![0]]; return [use("navigate", { url: "/signs-in" })]; },
+      (turn) => { views.push(viewsIn(turn)[0]![0]); return [seenIn(views[0], "Before"), seenIn(views[1], "After")]; },
+      () => answered(),
+    ]);
+    assert.deepEqual(outcome.findings.map((one) => [one.title, one.where.split(" (")[0], one.picture]), [["Before", "Page: /repeats", undefined], ["After", "Page: /signs-in", "finding-2.jpg"]]);
+    assert.deepEqual(await kept(), ["finding-2.jpg"]);
+    assert.match(wordsOf(driver.turns[3]!), /Finding 1 recorded; no picture of view 2 could be kept\./);
+  });
+
+  test("a picture of a view larger than any that is kept is left out, and the finding stands", async () => {
+    let view: number | undefined;
+    const { outcome, kept } = await run([() => [use("navigate", { url: "/noise" })], (turn) => { view = viewsIn(turn)[0]![0]; return [seenIn(view)]; }, () => answered()]);
+    assert.equal(outcome.stopped, undefined);
+    assert.match(outcome.findings[0]!.where, /^Page: \/noise /);
+    assert.equal(outcome.findings[0]!.picture, undefined);
+    assert.deepEqual(await kept(), []);
+  });
+
+  test("on a page that has stopped answering, a finding seen in an earlier view still has its page and its picture: the page is asked nothing", async () => {
+    let view: number | undefined;
+    const { outcome, picture } = await run([
+      () => [shade(RED)],
+      (turn) => { view = viewsIn(turn)[0]![0]; return [use("navigate", { url: "/stops" })]; },
+      async () => { await new Promise((resolve) => setTimeout(resolve, 2_500)); return [seenIn(view)]; },
+    ], { stepDeadlineMs: 6_000 });
+    assert.match(outcome.stopped ?? "", /^The page stopped responding during a step/);
+    assert.match(outcome.findings[0]!.where, new RegExp(`^Page: /shade/${RED} `));
+    assert.ok(near(await middle(await picture(outcome.findings[0]!.picture)), RED));
+  });
+
+  test("a page that freezes as a view is taken holds the test up for no longer than a step, and what was seen before it is kept", async () => {
+    await asViewed("for (;;) {}", async (arm) => {
+      let view: number | undefined;
+      const began = Date.now();
+      const { outcome } = await run([
+        () => [shade(RED)],
+        (turn) => { view = viewsIn(turn)[0]![0]; return [seenIn(view)]; },
+        () => { arm(); return [shade(GREEN), read(), shade(BLUE)]; },
+        () => answered(),
+      ], { stepDeadlineMs: 6_000 });
+      assert.ok(Date.now() - began < 45_000, `it returned in ${Date.now() - began} ms`);
+      assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+    });
+  });
+
+  test("a window on another website is no view: nothing of it is pictured or named, and no result carries a number for it", async () => {
+    const onSite = AgentBrowser.prototype.onSite;
+    let away = false;
+    AgentBrowser.prototype.onSite = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["onSite"]>) {
+      return away && given.length === 0 ? false : onSite.apply(this, given);
+    };
+    const home = AgentBrowser.prototype.home;
+    AgentBrowser.prototype.home = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["home"]>) {
+      return away ? undefined : home.apply(this, given);
+    };
+    try {
+      let views: number[][] = [];
+      const { outcome } = await run([
+        () => { away = true; return [read()]; },
+        (turn) => { views = viewsIn(turn); away = false; return [seenIn(2)]; },
+        () => answered(),
+      ]);
+      assert.deepEqual(views, [[]]);
+      assert.equal(outcome.findings[0]!.where.split(" (")[0], "Page: /");
+    } finally {
+      AgentBrowser.prototype.onSite = onSite;
+      AgentBrowser.prototype.home = home;
     }
   });
 });

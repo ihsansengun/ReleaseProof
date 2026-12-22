@@ -20,15 +20,16 @@ import type { ElementHandle, Page } from "playwright";
 import { z } from "zod";
 import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
-import { endCapture, evidencePicture, liveFrame, viewSettled, type Area } from "../execute/capture.ts";
+import { endCapture, evidencePicture, keptPicture, liveFrame, viewSettled, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
 import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards } from "../execute/safeguards.ts";
 import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { limitsInWords, readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
+import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
+import { Views, type View } from "./views.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
 
@@ -45,21 +46,24 @@ export type Finding = {
   kind: (typeof FINDING_KINDS)[number];
   checkId?: string;
   /**
-   * Where the window was when it was recorded: the page, and how far down where the page answered. With a picture, the
-   * page the picture shows. The agent may have seen the problem on an earlier page.
+   * Where the window was in the view the agent said it saw the problem in (`seenAt`): the page, and how far down where
+   * the page answered. Where it named none, where the window was when the finding was recorded: the agent may then have
+   * seen the problem on an earlier page. With a picture, always the page the picture shows.
    */
   where: string;
-  /** The picture code took as it was recorded, by its file name in the test's evidence directory (`EVIDENCE_DIR` under the run's). Absent when none could be kept. */
+  /** The picture of that view, or of the window as the finding was recorded, by its file name in the test's evidence directory (`EVIDENCE_DIR` under the run's). Absent when none could be kept. */
   picture?: string;
   /** The step it was recorded at. */
   step: number;
-  /** Which of the test's browser sessions it was recorded in, counted from 1. */
+  /** The step of the view the agent said it saw the problem in (`View.step`): `where`, `picture` and `session` are that view's. Absent when it named none, and they are of when it was recorded. */
+  seenAt?: number;
+  /** Which of the test's browser sessions it was seen in, counted from 1. */
   session: number;
   /**
    * What a later, fresh browser session showed of it: there again, or not. Absent when it was looked at in one session
    * only. A second observation by the same agent, so never a verification.
    */
-  again?: { seen: boolean; note: string; where: string; picture?: string; step: number; session: number };
+  again?: { seen: boolean; note: string; where: string; picture?: string; step: number; seenAt?: number; session: number };
   /**
    * Set by code, never by the model: the resource the finding rests on is one this run's own limits refused, and the
    * page may have needed it, so what was seen is put down to the run and not to the site. Only for a kind of finding a
@@ -178,6 +182,8 @@ type LiveStep = Extract<LiveEvent, { kind: "step" }>;
  */
 const FINDING_PICTURE_MS = 15_000;
 const FINDING_WHERE_MS = 2_000;
+/** How long a view may take that is taken between two steps of one turn: past it, the view has no picture. Never more than a third of a step's time. */
+const VIEW_MS = 6_000;
 /** How long the picture that closes a test may take (`lookLive`): past it, the test ends without one. */
 const CLOSING_PICTURE_MS = 3_000;
 
@@ -270,9 +276,10 @@ How to test
 - Opening a page, or using a form once, is not yet a look at it. Do there what different visitors would do, not only the one thing that is sure to work, and check what comes back against what was asked for and against what the site itself says.
 - Call inspect once you have scrolled the whole page, and again after anything that loads more. It measures by code what eyes miss: pictures that failed to load, text printed over other text, text spilling out of its box, a page wider than the window, wording that reads like a failure, failed requests. It gives places to look, not conclusions: go to each place and look (scroll, zoom) before you report it.
 - A picture of the window is attached after the last action of each turn, so you need not ask for one after acting. Use zoom to read small things. You may send several calls in one turn when the later ones do not depend on seeing what the earlier ones did.
+- Every result that shows you something of the window ends with the number of that view of it: [View 7.]. Code keeps each view: the page, how far down it was, and a picture of the window as it was.
 
 What to record
-- report_finding for each separate problem you have seen, while it is in the window: code takes the picture at that moment. Say plainly what you saw and where. One finding per problem, not one per symptom.
+- report_finding for each separate problem you have seen, with the number of the view you saw it in: the finding gets that view's page and picture, also when the window has moved on since. A picture shows the window only, so choose a view with the problem in the window; where you only read of it, or measured it, go to it first. Say plainly what you saw and where. One finding per problem, not one per symptom.
 - update_checklist as you go. "holds": you saw it hold. "does_not_hold": you saw it fail, and recorded the finding. "could_not_tell": you could not establish either; say what stopped you. Change an earlier answer when later evidence changes it.
 - "holds" means all of what the item asks is so. When part of it is not (a part the item names is missing, a section it covers stays empty or never loads), the answer is "does_not_hold", with the finding, even when the rest is fine.
 - Only what you observed. No guesses, nothing assumed from how such sites usually are. If you did not look, the answer is could_not_tell.
@@ -326,18 +333,19 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
   },
   {
     name: "report_finding",
-    description: "Records one problem you have seen. Code takes a picture of the window at this moment as its evidence, so have the problem in the window when you call it.",
+    description: "Records one problem you have seen, with the page and the picture of the view you saw it in as its evidence. Name the view that has the problem in the window, whether or not the window is still there.",
     input_schema: {
       type: "object",
       properties: {
         title: { type: "string", description: "The problem in a few words." },
         what_was_seen: { type: "string", description: "What you saw and where on the page, plainly. Include exact wording shown where that is the problem." },
         kind: { type: "string", enum: [...FINDING_KINDS] },
+        view: { type: "integer", description: "The number of the view you saw it in, as the result you saw it in gave it: 7 for [View 7.]." },
         check_id: { type: "string", description: "The checklist item it bears on, if one." },
-        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "Where in the window it shows, as [left, top, right, bottom], to be framed in the picture." },
+        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "Where in that view of the window it shows, as [left, top, right, bottom], to be framed in the picture." },
         resource: { type: "string", description: "For something that did not load: its address, as inspect gave it." },
       },
-      required: ["title", "what_was_seen", "kind"],
+      required: ["title", "what_was_seen", "kind", "view"],
       additionalProperties: false,
     },
   },
@@ -348,16 +356,17 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
   },
   {
     name: "recheck_finding",
-    description: "Records whether a finding you reported earlier shows again in a fresh browser session. Only after fresh_session, for a finding from an earlier session, and with the place the problem was (or would be) in the window: code takes a picture of it as it is now.",
+    description: "Records whether a finding you reported earlier shows again in a fresh browser session. Only after fresh_session, for a finding from an earlier session. Name the view of the fresh session that has the place the problem was (or would be) in the window: its picture is the evidence.",
     input_schema: {
       type: "object",
       properties: {
         finding_id: { type: "integer", description: "The finding's number, as report_finding gave it." },
         seen_again: { type: "boolean", description: "true: the same problem is there again. false: you went to the same place, did the same thing, and it is not there." },
         note: { type: "string", description: "What you saw this time and what you did to get there, plainly." },
-        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "Where in the window it shows or would show, as [left, top, right, bottom]." },
+        view: { type: "integer", description: "The number of the view of the fresh session you looked at it in, as the result gave it: 7 for [View 7.]." },
+        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "Where in that view of the window it shows or would show, as [left, top, right, bottom]." },
       },
-      required: ["finding_id", "seen_again", "note"],
+      required: ["finding_id", "seen_again", "note", "view"],
       additionalProperties: false,
     },
   },
@@ -382,13 +391,18 @@ export function tokensOf(text: string): number {
 }
 
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
+/** Steps that show the agent something of the window: the browser's own, and these of the run's. */
+const SHOWS: ReadonlySet<string> = new Set([...MEMBERS, "inspect", "fresh_session"]);
+/** Steps that leave the window as it is: they only look, or only write down. Any other ends the view that was open (`endView`). */
+const LEAVES_AS_IS: ReadonlySet<string> = new Set(["screenshot", "zoom", "read_page", "find", "get_page_text", ...[...OWN_NAMES].filter((name) => name !== "fresh_session")]);
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
 // A model may send null where a field is optional: it is read as left out.
 const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish() })).min(1).max(40) });
-const FindingInput = z.object({ title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
+// Which view is named is read by `Views.named`, whatever was sent: a finding is never refused for it.
+const FindingInput = z.object({ view: z.unknown().optional(), title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
 const FreshInput = z.object({ reason: z.string().max(1_000) });
-const RecheckInput = z.object({ finding_id: z.number().int(), seen_again: z.boolean(), note: z.string().min(1).max(2_000), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish() });
+const RecheckInput = z.object({ view: z.unknown().optional(), finding_id: z.number().int(), seen_again: z.boolean(), note: z.string().min(1).max(2_000), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish() });
 const FinishInput = z.object({ summary: z.string().min(1).max(4_000) });
 
 const STATUS: Record<string, CheckStatus> = { holds: "holds", does_not_hold: "does not hold", could_not_tell: "could not tell" };
@@ -590,7 +604,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   // What the test reads out of fields that hold a secret, kept for all of its sessions. The live log withholds the
   // longer values itself from then on, in whatever is written to it; a short one (a three-digit code) is taken out of
   // each event's words here, where it stands as a word of its own, so that it does not take a number of the log with it.
-  const held = new Held((values) => live?.withhold(values.filter((value) => value.length >= 8)));
+  // And every picture taken before then is let go, for the page may have drawn that value as text in one of them.
+  const views = new Views();
+  const held = new Held((values) => {
+    live?.withhold(values.filter((value) => value.length >= 8));
+    views.forgetPictures();
+  });
   // What of the site within reach the test has looked at, kept for all of its sessions as `held` is.
   const reach = new Reach();
   let open: Opened;
@@ -617,6 +636,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     throw error;
   }
   outcome.sessions = 1;
+  /** Every session of the test, the first one first, with what was noted of its failed requests: what is found of an earlier one is asked of that one. */
+  const sessions = [{ session, watched }];
   let sessionOpen = true;
   /** The turn in which the open session was opened: 0 for the first. */
   let openedAtTurn = 0;
@@ -792,6 +813,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     const [left, top, right, bottom] = region;
     return right > left && bottom > top ? [Math.max(0, left), Math.max(0, top), Math.min(VIEWPORT.width, right) - Math.max(0, left), Math.min(VIEWPORT.height, bottom) - Math.max(0, top)] : undefined;
   };
+  /** What came of the picture of something recorded, in words for the agent. */
+  const pictureWords = (kept: { picture?: string }, view: View | undefined): string =>
+    kept.picture ? ` with ${view ? `the picture of view ${view.number}` : "a picture of the window as it is now"}` : `; no picture ${view ? `of view ${view.number} ` : ""}could be kept`;
   /** Where the window is, as a finding keeps it, asking the page nothing. Never the address of a page of another website. */
   const whereNow = (): string => (browser.onSite() ? clean(`Page: ${browser.address(true)}`) : "not collected");
   /**
@@ -814,6 +838,63 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     if (!stayed() || !browser.onSite() || abandoned || over) return;
     if (where !== undefined) kept.where = clean(where);
     if (taken && (await writeFile(path.join(evidenceDir, file), taken).then(() => true, () => false))) kept.picture = file;
+  };
+
+  /** Gives what is already kept the picture of the view it was seen in. The page is asked nothing, so whatever it does by now, this is not held up by it. */
+  const addViewPicture = async (kept: { picture?: string }, file: string, view: View, mark: Area | undefined): Promise<void> => {
+    const taken = view.picture && (await shortly(keptPicture(session, view.picture, mark), FINDING_PICTURE_MS));
+    if (!taken || abandoned || over) return;
+    if (await writeFile(path.join(evidenceDir, file), taken).then(() => true, () => false)) kept.picture = file;
+  };
+
+  /**
+   * What the agent was told of the window since the last view was taken: the results that told it, the last step of
+   * them, and where the window was when the first of them came back. Absent when nothing was.
+   */
+  let shown: { where: string; stayed: () => boolean; step: number; results: Anthropic.Beta.BetaToolResultBlockParam[] } | undefined;
+  /** Notes a result that tells the agent something of the window. None is noted of a page of another website. */
+  const noteShown = (result: Anthropic.Beta.BetaToolResultBlockParam): void => {
+    if (!browser.onSite()) return;
+    shown ??= { where: whereNow(), stayed: browser.watchAddress(), step: 0, results: [] };
+    shown.step = session.steps.length;
+    shown.results.push(result);
+  };
+  /**
+   * The window as it is now, for a view: the picture for the model, and where the window is with the same picture to
+   * keep. The two belong together: where the window's address did not stay the same from before the picture until after
+   * it, or the browser was still fading from the view before, the picture is not sure to be of this page, and only
+   * the model is given it.
+   */
+  const lookNow = async (): Promise<{ part: Part; where: string; picture?: Buffer }> => {
+    const [at, page] = [browser, session.page];
+    const from = whereNow();
+    const stayed = at.watchAddress();
+    const soon = Math.min(FINDING_WHERE_MS, (options.stepDeadlineMs ?? STEP_DEADLINE_MS) / 6);
+    const [where, settled] = await Promise.all([shortly(at.where(true), soon), shortly(viewSettled(page, soon), soon)]);
+    const { part, bytes } = await at.picture();
+    const still = await shortly(viewSettled(page, 0), soon);
+    const same = stayed() && at.onSite();
+    return { part, where: same && where !== undefined ? clean(where) : from, ...(same && settled && still && bytes ? { picture: bytes } : {}) };
+  };
+  /** Keeps a view, and gives every result that belongs to it its number. Gives the number as the agent is told it. */
+  const addView = (view: { where: string; picture?: Buffer }): string => {
+    const { number } = views.add({ where: view.where, step: shown?.step ?? session.steps.length, session: outcome.sessions, ...(view.picture ? { picture: view.picture } : {}) });
+    const told = `[View ${number}.]`;
+    for (const result of shown?.results ?? []) result.content = [...((result.content ?? []) as Part[]), said(told)];
+    shown = undefined;
+    return told;
+  };
+  /**
+   * Ends the view the agent was last told of, where there is one: before a step that may change the window, and at the
+   * end of a turn. Where the window went to another page by itself meanwhile, what was told is of the page before, which
+   * cannot be pictured any more: the view has that page, and no picture.
+   */
+  const endView = async (): Promise<void> => {
+    if (!shown) return;
+    const { where } = shown;
+    const most = Math.min(VIEW_MS, (options.stepDeadlineMs ?? STEP_DEADLINE_MS) / 3);
+    const now = shown.stayed() ? await inTime(shortly(lookNow(), most), "taking a picture") : undefined;
+    addView(now ?? { where });
   };
 
   /** One of the agent's own tools. */
@@ -851,6 +932,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (!parsed.success) return { parts: [said(`Invalid input for report_finding: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
       const given = parsed.data;
       const id = findings.length + 1;
+      // The view the agent saw it in, whole: its page, its picture, its step and its session. Which one is the agent's
+      // word; that the four belong together is code's. With none it names, all four are of now.
+      const view = views.named(given.view);
+      const { session: seenIn, watched: noted } = sessions[(view?.session ?? outcome.sessions) - 1]!;
       // Whose doing it was is decided here, by code, from the run's own record of what it refused. A finding is the
       // run's own doing only when every request for the resource that failed was one the run refused, and the page
       // may have needed it. A refusal the page cannot read the answer of explains nothing the page shows, and a
@@ -868,22 +953,23 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         }
         const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
         // The site failed it itself: it answered this very address with an error, or a request to it failed that the run did not refuse.
-        const bySite = methods.some((method) => watched.answeredBadly.has(`${method} ${named.split("#")[0]}`) || (watched.failedKeys.has(refusalKey(method, named)) && refusedByRun(session, method, named) === undefined));
-        const weights = methods.map((method) => refusedByRun(session, method, named)).filter((weight): weight is RefusalWeight => weight !== undefined);
+        const bySite = methods.some((method) => noted.answeredBadly.has(`${method} ${named.split("#")[0]}`) || (noted.failedKeys.has(refusalKey(method, named)) && refusedByRun(seenIn, method, named) === undefined));
+        const weights = methods.map((method) => refusedByRun(seenIn, method, named)).filter((weight): weight is RefusalWeight => weight !== undefined);
         // Only what a refused request can explain: a picture whose own request was refused (code ties the two
         // itself: the same whole address, query included, asked for as a picture, and never answered), or something
         // that did not load or is missing (the agent's reading; code confirms the refusal).
-        const picture = given.kind === "broken image" && pictureRefusedByRun(session, watched, named);
+        const picture = given.kind === "broken image" && pictureRefusedByRun(seenIn, noted, named);
         const explains = picture || given.kind === "content not loading" || given.kind === "missing content";
         ownRefusal = !bySite && weights.includes("may") && explains;
         tied = ownRefusal && picture;
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
       // Kept before anything waits on the page: a page that froze, was closed or left the website takes no finding with it.
-      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: whereNow(), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
+      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
-      await addPicture(finding, `finding-${id}.jpg`, markOf(given.region));
-      const notes = [`Finding ${id} recorded${finding.picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
+      if (view) await addViewPicture(finding, `finding-${id}.jpg`, view, markOf(given.region));
+      else await addPicture(finding, `finding-${id}.jpg`, markOf(given.region));
+      const notes = [`Finding ${id} recorded${pictureWords(finding, view)}.`];
       // The window is brought back only now, with the finding kept.
       const away = await browser.home();
       if (away) notes.push(away);
@@ -917,6 +1003,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       outcome.sessions += 1;
       openedAtTurn = outcome.turns;
       watched = watch(session);
+      sessions.push({ session, watched });
       browser = new AgentBrowser(session, start, limits, held, reach);
       toldRefused = 0;
       toldSiteRefused = 0;
@@ -945,11 +1032,15 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       // Held by code as well: an answer given in the turn that opened the fresh browser was given before anything of it was seen.
       if (outcome.turns <= openedAtTurn) return { parts: [said(`Not recorded: the fresh browser has only just opened, and you have not seen it yet. Look at it first (the picture that comes back with this turn, then whatever it takes to get to where finding ${finding.id} was), and record what you see in a later turn.`)], error: true, failure: "form" };
       if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
+      // A view of an earlier session is no look from a clean start: the second look is then of the window as it is now.
+      const named = views.named(given.view);
+      const view = named?.session === outcome.sessions ? named : undefined;
       // Kept first, as the finding was, and pictured after.
-      const again: NonNullable<Finding["again"]> = { seen: given.seen_again, note: modelsWords(given.note.trim()), where: whereNow(), step: session.steps.length + 1, session: outcome.sessions };
+      const again: NonNullable<Finding["again"]> = { seen: given.seen_again, note: modelsWords(given.note.trim()), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: outcome.sessions };
       finding.again = again;
-      await addPicture(again, `finding-${finding.id}-again.jpg`, markOf(given.region));
-      return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${again.picture ? ", with a picture of the window as it is now" : "; no picture could be kept"}.`)], error: false };
+      if (view) await addViewPicture(again, `finding-${finding.id}-again.jpg`, view, markOf(given.region));
+      else await addPicture(again, `finding-${finding.id}-again.jpg`, markOf(given.region));
+      return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${again.picture ? "," : ""}${pictureWords(again, view)}.`)], error: false };
     }
     if (name === "finish") {
       const parsed = FinishInput.safeParse(input);
@@ -1057,6 +1148,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
     else {
       const notes = browser.takeNotes();
+      const window = await inTime(lookNow(), "taking a picture");
       const first: Anthropic.Beta.BetaContentBlockParam[] = [
         said(
           [
@@ -1080,10 +1172,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             newlyRefused() ?? "",
             // What the page did as it loaded that the run stopped or answered (a move it made by itself, a dialog).
             ...notes.map((note) => `[${note}]`),
-            "The window as it is now:",
+            `The window as it is now: ${addView(window)}`,
           ].join("\n"),
         ),
-        await inTime(browser.picture(), "taking a picture"),
+        window.part,
       ];
       pictures += 1;
       tell(first);
@@ -1158,6 +1250,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             results.push({ type: "tool_result", tool_use_id: call.id, content: HALTED, is_error: true, ...echo });
             continue;
           }
+          // The window is about to change: what the agent was told of it so far is kept as a view first.
+          if (!LEAVES_AS_IS.has(call.name)) await endView();
           budget.toolCall();
           const asked = Date.now();
           // A wait is as long as it was asked to be, and opening a fresh browser takes what opening the first took.
@@ -1188,7 +1282,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           if (call.name === "screenshot" && !result.error) changed = false;
           // A picture in a result that is an error is not sent (`tell`), so it is not counted either.
           if (!result.error) pictures += result.parts.filter((part) => part.type === "image").length;
+          // A step that only looks may have found the window on another website, and brought it back: a view of its own.
+          if (result.changed) await endView();
           results.push({ type: "tool_result", tool_use_id: call.id, content: result.parts, is_error: result.error, ...echo });
+          if (sessionOpen && SHOWS.has(call.name)) noteShown(results[results.length - 1]!);
           last = result;
         }
         // What the run has to tell the agent goes with the last result: what it refused meanwhile, a window it closed, and the window as it now is.
@@ -1209,12 +1306,20 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           extra.push(said(`[${turnsLeft} ${turnsLeft === 1 ? "turn is" : "turns are"} left in this test. Call finish soon, with your summary brought up to date: the test ends at its limit whether or not you have.]`));
         }
         const stopped = session.guard?.halted();
-        if (!stopped && !finished && sessionOpen && outcome.stopped === undefined && (changed || failed) && last !== undefined) {
-          if (pictures < MOST_PICTURES) {
-            extra.push(said(`[The window now. ${await inTime(browser.where(), "reading the page")}]`), await inTime(browser.picture(), "taking a picture"));
-            pictures += 1;
-          } else extra.push(said(`[${await inTime(browser.where(), "reading the page")} No picture is attached from here on: take a screenshot when you need one.]`));
+        if (!stopped && !finished && sessionOpen && outcome.stopped === undefined) {
+          if ((changed || failed) && last !== undefined) {
+            const where = await inTime(browser.where(), "reading the page");
+            // What was told of a page the window has left by itself since is a view of that page, apart from this one.
+            if (shown && !shown.stayed()) addView({ where: shown.where });
+            const window = await inTime(lookNow(), "taking a picture");
+            const number = browser.onSite() ? ` ${addView(window)}` : "";
+            if (pictures < MOST_PICTURES) {
+              extra.push(said(`[The window now. ${where}]${number}`), window.part);
+              pictures += 1;
+            } else extra.push(said(`[${where} No picture is attached from here on: take a screenshot when you need one.]${number}`));
+          } else await endView();
         }
+        shown = undefined;
         // A result marked as an error takes text only (the model API refuses a picture in one), so what the run adds to
         // such a result follows the results as parts of the same message.
         const after: Part[] = final.is_error ? extra : [];

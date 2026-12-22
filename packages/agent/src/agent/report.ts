@@ -212,7 +212,7 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
     `- Where: ${line(finding.where, 300)}`,
     ...(check ? [`- For: ${line(check.text, 300)}`] : []),
     `- Seen: ${line(finding.seen, 1200)}`,
-    finding.picture ? `- Picture, as the browser showed it at step ${finding.step}: ![finding ${finding.id}](${pictureAt(finding.picture)})` : `- Picture: not collected`,
+    finding.picture ? `- Picture, as the browser showed it at step ${finding.seenAt ?? finding.step}: ![finding ${finding.id}](${pictureAt(finding.picture)})` : `- Picture: not collected`,
     ...againLines(finding),
     "",
   ];
@@ -225,7 +225,7 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
 function againLines(finding: Finding): string[] {
   const again = finding.again;
   if (!again) return [`- Second look: ${SEEN_ONCE}.`];
-  const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
+  const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.seenAt ?? again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
   if (again.seen) return [`- Second look: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
   return [`- Second look: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
