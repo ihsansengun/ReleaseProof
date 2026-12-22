@@ -16,7 +16,7 @@ import { startBench, type BenchServer } from "../bench/server.ts";
 import { MOST_CHECKS, type BriefDraft } from "../src/agent/brief.ts";
 import { AgentBrowser, HALTED, MEMBERS } from "../src/agent/browser.ts";
 import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/agent/core.ts";
-import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
+import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, PICTURE_NOTE, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
 import { LiveLog, type LiveEvent } from "../src/live.ts";
@@ -1940,7 +1940,7 @@ describe("a finding, and the page its picture shows", () => {
     const outcome = await runAgent({ instructions: "Smoke test the website.", manifest, driver, budget, outDir, ...(access ? { app: { access: { origin, headers: access } } } : {}), ...options });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
     const kept = async () => (await readdir(path.join(outDir, EVIDENCE_DIR))).filter((file) => file.startsWith("finding-")).sort();
-    return { outcome, text: renderAgentReport(report), driver, kept };
+    return { outcome, report, text: renderAgentReport(report), driver, kept };
   };
   const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
   const finding = (title = "A line is cut off") => use("report_finding", { title, what_was_seen: `${title}.`, kind: "layout" });
@@ -1972,9 +1972,36 @@ describe("a finding, and the page its picture shows", () => {
     assert.equal(outcome.stopped, undefined);
     assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
     assert.match(outcome.findings[0]!.where, /^Page: \/second \(the page's own title: "Second"\)\. Showing 0–\d+ of \d+px down the page\.$/);
-    assert.match(saidOf(text), /^- Where: Page: \/second \(the page's own title: "Second"\)/m);
-    assert.match(saidOf(text), /^- Picture, as the browser showed it at step 3: !\[finding 1\]\(scenarios\/agent\/finding-1\.jpg\)$/m);
+    assert.match(saidOf(text), /^- Page open when this was recorded: \/second \(the page's own title: "Second"\)/m);
+    assert.equal(/^- Where:/m.test(text), false, "the page that was open is not given as the place of the problem");
+    assert.match(saidOf(text), /^- Picture of the page open at step 3: !\[finding 1\]\(scenarios\/agent\/finding-1\.jpg\)$/m);
     assert.deepEqual(await kept(), ["finding-1.jpg"]);
+    assert.equal(text.split(PICTURE_NOTE).length, 2, "what a picture may not show is said once");
+    assert.ok(text.indexOf("## Findings") < text.indexOf(PICTURE_NOTE) && text.indexOf(PICTURE_NOTE) < text.indexOf("### 1. "), "above the findings");
+  });
+
+  test("the note on pictures stands once, above the first findings that have one, and is left out where none has", async () => {
+    const { report, text } = await run([() => [finding()], () => answered()]);
+    const seen = report.agent.findings[0]!;
+    const told = (...findings: (typeof seen)[]): string => renderAgentReport({ ...report, agent: { ...report.agent, findings } });
+    const bare = { ...seen, picture: undefined };
+    const again = { seen: true, note: "Still cut off.", where: "not collected", step: 5, session: 2 };
+    const own = { ownRefusal: true as const };
+    const times = (words: string): number => words.split(PICTURE_NOTE).length - 1;
+    assert.equal(times(text), 1);
+    // Spelt out: these words are chosen with care, and none is changed by the way.
+    assert.ok(text.includes("\nEach picture was taken when the agent wrote down what it saw. That can be some time later, with the browser already showing something else. A picture that does not show what the agent describes does not confirm it.\n"));
+    assert.equal(times(told()), 0);
+    assert.equal(times(told(bare, { ...bare, id: 2, ...own, again })), 0);
+    assert.equal(times(told({ ...bare, again: { ...again, picture: "finding-1-again.jpg" } })), 1, "a picture of the second look alone");
+    const both = told(seen, { ...seen, id: 2, ...own });
+    assert.equal(times(both), 1, "both kinds of finding have one");
+    assert.ok(both.indexOf(PICTURE_NOTE) < both.indexOf("### 1. "), "above the first of them");
+    const limits = "## Put down to this run's limits, not to the website";
+    const apart = told(bare, { ...seen, id: 2, ...own });
+    assert.equal(times(apart), 1);
+    assert.ok(apart.indexOf(limits) < apart.indexOf(PICTURE_NOTE) && apart.indexOf(PICTURE_NOTE) < apart.indexOf("### 2. "), "above the ones that have pictures");
+    assert.match(saidOf(told({ ...bare, where: "Page: /", again }), 1), /Still cut off\. Page open when this second look was recorded: not collected\. Picture of the second look: not collected\.$/m);
   });
 
   test("recorded in the turn that also left the page: the finding is kept, with the page the picture shows", async () => {
@@ -2002,12 +2029,12 @@ describe("a finding, and the page its picture shows", () => {
     ]);
     assert.equal(outcome.stopped, undefined);
     assert.deepEqual(outcome.findings.map((one) => [one.title, one.picture, one.where.split(" (")[0]]), [["One", "finding-1.jpg", "Page: /"], ["Two", "finding-2.jpg", "Page: //second//part"], ["Three", "finding-3.jpg", "Page: //"]]);
-    assert.match(saidOf(text, 2), /^- Where: Page: \/\/second\/\/part /m);
+    assert.match(saidOf(text, 2), /^- Page open when this was recorded: \/\/second\/\/part /m);
   });
 
   test("two very long addresses that differ only at their end are not taken for one: a picture taken as the window goes from the one to the other is not kept", async () => {
     await asPictured(async () => {
-      const { outcome, kept } = await run([
+      const { outcome, text, kept } = await run([
         () => [use("navigate", { url: `${LONG_ADDRESS}one` })],
         () => [finding("One")],
         () => [finding("Two")],
@@ -2016,6 +2043,7 @@ describe("a finding, and the page its picture shows", () => {
       assert.equal(outcome.stopped, undefined);
       assert.deepEqual(outcome.findings.map((one) => [one.title, one.picture]), [["One", undefined], ["Two", "finding-2.jpg"]]);
       assert.match(outcome.findings[1]!.where, /^Page: \/long\/\S+ \(the page's own title: "Long"\)\. Showing /);
+      assert.match(saidOf(text, 2), /^- Page open when this was recorded: \/long\/\S+ \(the page's own title: "Long"\)\. Showing .+ down the page\.$/m, "a long address leaves room for the rest");
       assert.deepEqual(await kept(), ["finding-2.jpg"]);
     }, `history.pushState(null, "", ${JSON.stringify(`${LONG_ADDRESS}two`)})`);
   });
@@ -2224,7 +2252,7 @@ describe("a finding, and the page its picture shows", () => {
         assert.equal(outcome.findings[0]!.picture, undefined);
         assert.equal(outcome.findings[0]!.where, "not collected");
         assert.match(wordsOf(driver.turns[1]!), /Finding 1 recorded; no picture could be kept\. The site sent the browser to another website\./);
-        assert.match(saidOf(text), /^- Where: not collected$/m);
+        assert.match(saidOf(text), /^- Page open when this was recorded: not collected$/m);
         assert.deepEqual(await kept(), []);
       });
       assert.equal(pictured, 0, "none is even taken of it");
@@ -2258,7 +2286,7 @@ describe("a finding, and the page its picture shows", () => {
     const script = (): Line[] => [() => [finding()], () => [use("fresh_session", { reason: "To look again." })], () => [use("navigate", { url: "/second" })], () => [again()], () => answered()];
     const { outcome, text } = await run(script());
     assert.match(outcome.findings[0]!.again!.where, /^Page: \/second /);
-    assert.match(saidOf(text), /Still cut off\. Picture, as the fresh browser showed it at step 5: !\[finding 1, second look\]\(scenarios\/agent\/finding-1-again\.jpg\)$/m);
+    assert.match(saidOf(text), /Still cut off\. Page open when this second look was recorded: \/second \(the page's own title: "Second"\)\. Showing \d+–\d+ of \d+px down the page\. Picture of the page open in the fresh browser at step 5: !\[finding 1, second look\]\(scenarios\/agent\/finding-1-again\.jpg\)$/m);
 
     let nth = 0;
     const kind = (await browserKinds()).page;
