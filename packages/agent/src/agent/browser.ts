@@ -670,12 +670,19 @@ export class Held {
   private readonly pieces = new Set<string>();
   /** What has been looked up in the run's own words, so that a place met again is not looked up again. */
   private readonly looked = new Map<string, boolean>();
-  /** `learned`: told of each value as it is first kept, so that what writes a record of its own (the live log) withholds it too. */
+  /** Values read and not kept, so that each is told of once: as many as are kept, and past that every one is told of each time. */
+  private readonly notKept = new Set<string>();
+  /**
+   * `learned`: told of each value as it is first kept, so that what writes a record of its own (the live log) withholds
+   * it too. Told as well, with no value, of one that is read and not kept: it is a secret all the same, and a picture
+   * taken before its field was one that hides it may show it.
+   */
   constructor(private readonly learned: (values: string[]) => void = () => undefined) {}
 
   /** Keeps values read from fields that hold a secret. */
   add(values: readonly string[]): void {
     const fresh: string[] = [];
+    let passedOver = false;
     // As the field holds it, and as it is told and written down (`plain`): a value with a character in it that is not
     // seen is known in both forms, and is taken out of a line whichever of the two the line holds.
     const forms = values.flatMap((value) => {
@@ -684,7 +691,12 @@ export class Held {
     });
     for (const given of forms) {
       const value = given.slice(0, MOST_OF_A_VALUE);
-      if (this.values.has(value) || this.values.size >= MOST_HELD || ofTheRun(value.trim())) continue;
+      if (this.values.has(value) || this.notKept.has(value)) continue;
+      if (this.values.size >= MOST_HELD || ofTheRun(value.trim())) {
+        if (this.notKept.size < MOST_HELD) this.notKept.add(value);
+        passedOver = true;
+        continue;
+      }
       this.values.add(value);
       fresh.push(value);
       if (value.length < PIECES_FROM) continue;
@@ -693,7 +705,10 @@ export class Held {
         for (let index = 0; index + PIECE <= form.length && this.pieces.size < MOST_PIECES; index++) this.pieces.add(form.slice(index, index + PIECE));
       }
     }
-    if (fresh.length === 0) return;
+    if (fresh.length === 0) {
+      if (passedOver) this.learned([]);
+      return;
+    }
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
     this.patterns = this.ordered.flatMap((value) => {
       const forms = new Set([value]);

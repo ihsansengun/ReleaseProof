@@ -160,17 +160,27 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    two views, though the agent is sent a picture of the last alone. A finding names the view it was seen in and
    is given all of it, also when the window has moved on since, or the page has changed or stopped answering:
    nothing is asked of the page then. A finding that names no view, or one there is not, is never refused for it:
-   it has the window as it is when it is recorded. The finding is kept first in either case, before anything waits
+   it has the window as it is when it is recorded, and a place to frame that was given for a view there is not is not
+   framed in it. The finding is kept first in either case, before anything waits
    on the page or on a picture, so a page that freezes, closes or leaves the website takes no finding with it, and
    a picture that cannot be had is done without. The page named with a picture is the page pictured: where the
    window's address changed at any moment from just before the picture until just after it, the picture is not
-   kept, and neither is one taken while the browser still fades from the view before. Addresses are only held
-   against each other for that, whole, as the browser gives them, and none decides whether a finding is kept or
-   which view it is of. What this leaves: which view a problem was seen in is the agent's word, and it can name the
-   wrong one, or one with the problem outside the window; a result says what the page held as the step looked at
+   kept, and neither is one taken while the browser still fades from the view before. A page can also go on to
+   another by itself between two steps, or during one. Where the window is, is therefore noted before a step that
+   only looks, and as any other comes back: what was told of the page before is a view of that page, without a
+   picture; a window that goes on while a turn's last picture is taken is looked at once more, so that the words, the
+   picture and the view are of one page; and where it went on during a look, which page was seen is not known, and
+   the view says "not collected" for it. Addresses are only held against each other for that, as the browser gives
+   them or as a record names them, and none decides whether a finding is kept or which view it is of. What this leaves: which view a problem was seen in is the agent's word, and it can name the
+   wrong one, or one with the problem outside the window (a view's number comes back with the result that shows it, so
+   a finding recorded in the turn of that very step can only name an earlier one, and the agent is told to record it in
+   a later turn); a result says what the page held as the step looked at
    it, and its view is pictured a moment later, so what showed only in between is not in the picture; a view past
-   the memory kept for pictures (30 MB, the oldest first), and every view taken before the run learned what a field
-   that holds a secret holds, has its page and no picture; addresses are given without their query, and cut where
+   the memory kept for pictures (30 MB, the oldest first), one taken between two steps once such views have taken 30
+   seconds of the test, and every view taken before the run learned what a field that holds a secret holds, has its
+   page and no picture, so a page with a secret that keeps changing leaves the findings without; a page whose secret
+   fields hold the very words of a view's number has them taken out of what the agent is told, and its findings then
+   have the window as it is; addresses are given without their query, and cut where
    they are very long, so two pages that differ only there read as one; a page that changes its content and its
    address one after the other, without loading anew, may be pictured between the two, with the content of one page
    and the address of the other.
@@ -184,11 +194,11 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    closed and a clean one opens at the page under test, with no cookies and no storage, under the same limits
    and the run's one set of safeguards. What it sees there of an earlier finding is recorded on that finding as
    "seen again from a clean start" or "not seen again", with the page and the picture of the view it was seen in
-   there: a view of an earlier session is not taken for one. Code refuses to record a second
-   look made in the session the finding came from, or in the turn that opened the fresh one (before anything of
-   it was seen), and a test may open two fresh sessions at most. A finding
-   seen twice by the same agent is still an observation, and the report says so; one not seen again is still
-   reported, with both looks.
+   there: a view of an earlier session is not taken for one. Code refuses to record a second look made in the
+   session the finding was recorded in, also where the view it names is of an earlier one, or in the turn that
+   opened the fresh one (before anything of it was seen), and a test may open two fresh sessions at most. A
+   finding seen twice by the same agent is still an observation, and the report says so; one not seen again is
+   still reported, with both looks.
 7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
@@ -365,7 +375,9 @@ field of the page, so one inside a closed component or a frame is found as one i
   field is. Where a secret is drawn and its place cannot be read, or the page repeats a kept value in more
   places than are looked up for one picture (300), no picture is given or kept, and the model is told why. A
   picture held back for a later finding (a view's) covers what was known when it was taken: as soon as the run
-  learns another value, every picture held so far is let go.
+  learns another value, every picture held so far is let go. So it is where the value is one that is not kept (the
+  run's own words, or one past the most that are kept), and a picture during which the run learned a value is not
+  kept as evidence at all.
 - *In words.* The line of such a field in a listing says only that it holds a secret. What each holds is read
   before anything of the page is given out or written down, and kept for the rest of the test (a field that
   is removed, or switched to show its value, changes nothing). That text is then taken out of everything the
