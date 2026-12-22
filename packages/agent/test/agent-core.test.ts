@@ -2351,14 +2351,14 @@ describe("a finding, and the page its picture shows", () => {
   test("two pages opened and read in one turn, a third after them, and only then the findings: each has the page, the picture and the step of the view it was seen in", async () => {
     let views: number[][] = [];
     const { outcome, text, picture } = await run([
-      () => [shade(RED), read(), shade(GREEN), read()],
+      () => [shade(RED), read(), shade(GREEN), read(), use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }] })],
       (turn) => { views = viewsIn(turn); return [shade(BLUE)]; },
       () => [seenIn(views[0]![0], "Red"), seenIn(views[3]![0], "Green"), finding("Blue")],
       () => answered(),
     ]);
     assert.equal(outcome.stopped, undefined);
-    // Opening a page and reading it is one view of it; the first view is the page the test began on.
-    assert.deepEqual(views, [[2], [2], [3], [3]]);
+    // Opening a page and reading it is one view of it; the first view is the page the test began on. The window as the turn left it is the last of them.
+    assert.deepEqual(views, [[2], [2], [3], [3], [3]]);
     assert.deepEqual(outcome.findings.map((one) => one.where.split(" (")[0]), [`Page: /shade/${RED}`, `Page: /shade/${GREEN}`, `Page: /shade/${BLUE}`]);
     for (const [index, colour] of [RED, GREEN, BLUE].entries()) {
       const shown = await middle(await picture(outcome.findings[index]!.picture));
@@ -2367,10 +2367,11 @@ describe("a finding, and the page its picture shows", () => {
     // Each with the step the picture was taken at, and where the window was then, title and all.
     assert.match(saidOf(text, 1), new RegExp(`^- Where: Page: /shade/${RED} \\(the page's own title: "Shade ${RED}"\\)\\. Showing 0–800 of \\d+px down the page\\.$`, "m"));
     assert.match(saidOf(text, 1), /^- Picture, as the browser showed it at step 3: !\[finding 1\]/m);
+    // The last step that showed the page, not one that only wrote something down after it.
     assert.match(saidOf(text, 2), /^- Picture, as the browser showed it at step 5: !\[finding 2\]/m);
-    assert.match(saidOf(text, 3), /^- Picture, as the browser showed it at step 9: !\[finding 3\]/m);
+    assert.match(saidOf(text, 3), /^- Picture, as the browser showed it at step 10: !\[finding 3\]/m);
     // When it was written down is still in the record.
-    assert.deepEqual(outcome.findings.map((one) => one.step), [7, 8, 9]);
+    assert.deepEqual(outcome.findings.map((one) => one.step), [8, 9, 10]);
   });
 
   test("the model is asked for the view with every finding and every second look", async () => {
@@ -2525,10 +2526,18 @@ describe("a finding, and the page its picture shows", () => {
       return refresh.apply(this, given);
     };
     try {
+      const find = () => use("find", { query: "Shade" });
       let views: number[][] = [];
-      const { outcome } = await run([() => [shade(RED), use("find", { query: "Shade" })], (turn) => { views = viewsIn(turn); return [seenIn(views[1]![0], "Read"), seenIn(views[1]!.at(-1), "Shown")]; }, () => answered()]);
+      let within: number | undefined;
+      const { outcome } = await run([
+        // At the end of a turn, and before the next step of one.
+        () => [shade(RED), find()],
+        (turn) => { views = viewsIn(turn); return [shade(GREEN), find(), shade(BLUE)]; },
+        (turn) => { within = viewsIn(turn)[1]![0]; return [seenIn(views[1]![0], "Read"), seenIn(views[1]!.at(-1), "Shown"), seenIn(within, "Read within")]; },
+        () => answered(),
+      ]);
       assert.notEqual(views[1]![0], views[1]!.at(-1), "two views");
-      assert.deepEqual(outcome.findings.map((one) => [one.title, one.where.split(" (")[0], one.picture]), [["Read", `Page: /shade/${RED}`, undefined], ["Shown", "Page: /second", "finding-2.jpg"]]);
+      assert.deepEqual(outcome.findings.map((one) => [one.title, one.where.split(" (")[0], one.picture]), [["Read", `Page: /shade/${RED}`, undefined], ["Shown", "Page: /second", "finding-2.jpg"], ["Read within", `Page: /shade/${GREEN}`, undefined]]);
     } finally {
       AgentBrowser.prototype.run = run2;
       AgentBrowser.prototype.refresh = refresh;
@@ -2611,10 +2620,12 @@ describe("a finding, and the page its picture shows", () => {
       let views: number[][] = [];
       const { outcome } = await run([
         () => { away = true; return [read()]; },
-        (turn) => { views = viewsIn(turn); away = false; return [seenIn(2)]; },
+        // A step that failed is followed by the window as it is: that is no view either.
+        (turn) => { views = viewsIn(turn); return [use("left_click", { target: { type: "ref", ref: "ref_999" } })]; },
+        (turn) => { views.push(...viewsIn(turn)); away = false; return [seenIn(2)]; },
         () => answered(),
       ]);
-      assert.deepEqual(views, [[]]);
+      assert.deepEqual(views.flat(), []);
       assert.equal(outcome.findings[0]!.where.split(" (")[0], "Page: /");
     } finally {
       AgentBrowser.prototype.onSite = onSite;

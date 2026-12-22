@@ -1282,8 +1282,6 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           if (call.name === "screenshot" && !result.error) changed = false;
           // A picture in a result that is an error is not sent (`tell`), so it is not counted either.
           if (!result.error) pictures += result.parts.filter((part) => part.type === "image").length;
-          // A step that only looks may have found the window on another website, and brought it back: a view of its own.
-          if (result.changed) await endView();
           results.push({ type: "tool_result", tool_use_id: call.id, content: result.parts, is_error: result.error, ...echo });
           if (sessionOpen && SHOWS.has(call.name)) noteShown(results[results.length - 1]!);
           last = result;
