@@ -222,6 +222,7 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "Report any broken images.", kind: "report" }],
   stayOnStartPage: true,
   noFormSubmission: true,
+  noLookups: false,
   otherLimits: [],
   wantsScreenshots: true,
   unclear: [],

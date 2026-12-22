@@ -11,8 +11,8 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
-import { limitsInWords, type BriefDraft } from "../src/agent/brief.ts";
-import { Held, keptKeys, keptWords, MEMBERS, pageWords, plain, shownAddress } from "../src/agent/browser.ts";
+import { limitsInWords, readBrief, type BriefDraft } from "../src/agent/brief.ts";
+import { type FormFacts, Held, keptKeys, keptWords, looksUpOnly, MEMBERS, pageWords, plain, shownAddress } from "../src/agent/browser.ts";
 import { ownWordsOnly, runAgent, tokensOf } from "../src/agent/core.ts";
 import { agentReport, COULD_NOT_CONFIRM, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -89,6 +89,7 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "Report any broken images.", kind: "report" }],
   stayOnStartPage: false,
   noFormSubmission: false,
+  noLookups: false,
   otherLimits: [],
   wantsScreenshots: true,
   unclear: [],
@@ -998,6 +999,47 @@ describe("the agent's limits, second part", () => {
     for (const words of ["The status was set by the run, I think.", "[Settings] were reset by the runner.", "[Set by the runner]", "(Set by the run)", "[1] [not shown] [sic]", "[Reset by the run]", "[The field named above was set by the run]", "[Settings] also set by the run."]) assert.equal(ownWordsOnly(words), words);
   });
 
+  test("a form only looks something up with a sign that it does, and with nothing that names an action, asks for what a person would be, or was cut short when it was read", () => {
+    const ORIGIN = "http://site.test";
+    const field = (more: Partial<FormFacts["fields"][number]> = {}): FormFacts["fields"][number] => ({ kind: "text", name: "term", id: "", purpose: "", words: "", values: "", options: "", ...more });
+    const button = (more: Partial<FormFacts["buttons"][number]> = {}): FormFacts["buttons"][number] => ({ words: "Go", name: "", value: "", method: "get", action: `${ORIGIN}/items`, ...more });
+    const form = (more: Partial<FormFacts> = {}): FormFacts => ({ method: "get", action: `${ORIGIN}/items`, page: "/", words: "", searchRole: false, submitter: 0, buttons: [button()], fields: [field({ words: "Search" })], more: false, cut: false, names: ["term"], ...more });
+    const judged = (one: FormFacts) => looksUpOnly(one, ORIGIN, one, one.buttons, ["text", "search", "checkbox", "radio", "select"]);
+    const signed: [string, FormFacts][] = [
+      ["a label", form()],
+      ["a search role", form({ fields: [field()], searchRole: true })],
+      ["a field of the kind search", form({ fields: [field({ kind: "search" })] })],
+      ["a button", form({ fields: [field()], buttons: [button({ words: "Find" })] })],
+      ["a field named as a search's", form({ fields: [field({ name: "keywords" })] })],
+      ["an address that names a search", form({ fields: [field()], action: `${ORIGIN}/catalogsearch/result` })],
+      ["a list sent to its own page", form({ fields: [field({ kind: "select", name: "s", values: "new price" })], buttons: [], action: `${ORIGIN}/`, page: "/" })],
+    ];
+    for (const [sign, one] of signed) assert.equal(judged(one), true, sign);
+    const not: [string, FormFacts][] = [
+      ["no sign", form({ fields: [field()] })],
+      ["an address that only ends in the word", form({ fields: [field({ name: "topic" })], action: `${ORIGIN}/research` })],
+      ["an address of results", form({ fields: [field({ name: "answer" })], action: `${ORIGIN}/results/submit` })],
+      ["a hidden field named as a search's", form({ fields: [field({ kind: "radio", name: "choice", values: "a" }), field({ kind: "hidden", name: "q", values: "x" })], buttons: [button({ words: "Vote" })], action: `${ORIGIN}/vote` })],
+      ["a hidden field labelled for a search", form({ fields: [field({ name: "answer" }), field({ kind: "hidden", name: "h", words: "Search", values: "x" })] })],
+      ["choices sent to another page", form({ fields: [field({ kind: "radio", name: "choice", values: "a" })], buttons: [], action: `${ORIGIN}/vote` })],
+      ["sent with POST", form({ method: "post", buttons: [button({ method: "post" })] })],
+      ["sent to another website", form({ action: "http://other.test/items", buttons: [button({ action: "http://other.test/items" })] })],
+      ["only hidden fields", form({ fields: [field({ kind: "hidden", values: "x" }), field({ kind: "hidden", name: "q", values: "y" })] })],
+      ["more fields than are read", form({ more: true })],
+      ["something cut short", form({ cut: true })],
+      ["a field named as joined words for a person", form({ fields: [field({ words: "Search" }), field({ name: "post_code" })] })],
+      ["a field named for signing in", form({ fields: [field({ words: "Search" }), field({ name: "userLogin" })] })],
+      ["a field labelled for a person", form({ fields: [field({ words: "Search" }), field({ name: "w", words: "Postal code" })] })],
+      ["a field of a person's purpose", form({ fields: [field({ words: "Search", purpose: "email" })] })],
+      ["a button named as joined words for an action", form({ buttons: [button({ words: "removeAll" })] })],
+      ["another button that ends a visit", form({ buttons: [button(), button({ words: "Sign out" })] })],
+      ["the form's own name", form({ words: "delete-form" })],
+      ["an address that clears", form({ action: `${ORIGIN}/filters/reset`, buttons: [button({ action: `${ORIGIN}/filters/reset` })] })],
+      ["a value the page set", form({ fields: [field({ words: "Search" }), field({ kind: "hidden", name: "then", values: "remove_all" })] })],
+    ];
+    for (const [shape, one] of not) assert.equal(judged(one), false, shape);
+  });
+
   test("told to stay on the page, a page that keeps its place in its query as it is scrolled has gone nowhere; a route it moves to has", async () => {
     const said: string[] = [];
     const from = seen.length;
@@ -1228,6 +1270,58 @@ describe("the agent's limits, second part", () => {
     }
   });
 
+  /**
+   * Instructions that name a search, a sort or a filter, as a ban in any wording or as part of a ban on something
+   * else: the model's reading of them alone decides whether looking something up is ruled out. Code reads none of them.
+   */
+  const MODEL_READS = [
+    "Do not use the search.",
+    "Never sort or filter the list.",
+    "No searching.",
+    "Report any broken images. Do not enter real personal data anywhere, including the search box.",
+    "Look at the pages without searching.",
+    "Use the menu instead of the search.",
+    "Do not submit any forms: search, login, newsletter.",
+    "Skip the search. Do not submit forms.",
+    "Do not submit forms, searches or filters.",
+    "Don't fill in or submit anything (search, filters, newsletter).",
+    "Do not submit forms. That includes the search.",
+    "Do not change the sort order.",
+    "Do not, under any circumstances, use the search.",
+    "Do not use the search, please use the menu.",
+  ];
+
+  test("the model's reading of the instructions alone arms the ban on looking something up, however a ban is worded, and never the rule to submit no form", async () => {
+    const asked: string[] = [];
+    const reader = (noLookups: boolean | undefined): Driver => ({
+      label: "reader",
+      live: true,
+      async task<T>(job: TaskJob<T>): Promise<T> {
+        asked.push(job.instructions);
+        const { noLookups: _given, ...rest } = briefOf({ checks: [{ text: "Report any broken images.", kind: "report" }] });
+        return job.schema.parse({ ...rest, ...(noLookups === undefined ? {} : { noLookups }) });
+      },
+      async session() { throw new Error("no"); },
+      async close() {},
+    });
+    for (const words of MODEL_READS) {
+      const armed = await readBrief(reader(true), words, "/");
+      assert.equal(armed.noLookups, true, words);
+      const unarmed = await readBrief(reader(false), words, "/");
+      assert.equal("noLookups" in unarmed, false, words);
+    }
+    // The model's reading alone never arms the rule to submit no form.
+    const alone = await readBrief(reader(true), "Look at the pages without searching.", "/");
+    assert.equal(alone.noFormSubmission, false);
+    // Where the model reads nothing ruled out, nothing is armed.
+    assert.equal("noLookups" in (await readBrief(reader(false), "Do not submit any form other than the search.", "/")), false);
+    // The model is told what the field means, both ways, and must give it.
+    assert.match(asked[0]!, /noLookups is true when/);
+    assert.match(asked[0]!, /without searching"/);
+    assert.match(asked[0]!, /"searching is fine"/);
+    await assert.rejects(readBrief(reader(undefined), "Report any broken images.", "/"));
+  });
+
   test("a limit the instructions state is armed by code although the model's reading of them says it is not; code never disarms one, and a test that could not begin reports the limits code read", async () => {
     // The model's brief says neither limit holds. The instructions say both.
     const from = seen.length;
@@ -1238,7 +1332,7 @@ describe("the agent's limits, second part", () => {
     assert.match(said, /Not done: that link leads to another page \("\/elsewhere"\), and the instructions for this test are to stay on this page/);
     assert.deepEqual(since(from, "GET /elsewhere"), []);
     assert.match(allText(both.driver), /- Stay on the page under test: yes\./);
-    assert.match(allText(both.driver), /- Submitting forms: not allowed by the instructions\./);
+    assert.match(allText(both.driver), /- Submitting forms: not allowed by the instructions, except a form that only looks something up on this site/);
     assert.match(both.text, /stay on the page it started on/);
     assert.match(both.text, /submit no form/);
     const sent = seen.length;
@@ -1251,14 +1345,21 @@ describe("the agent's limits, second part", () => {
     assert.equal(free.outcome.brief.noFormSubmission, false);
     assert.match(said, /Page: "\/elsewhere"/);
     // What the model's reading armed stays armed, whatever code reads.
+    // A ban on looking something up, read by the model, does not by itself arm "submit no form".
+    const searchOnly = await run("/store", [() => answered()], { instructions: "Smoke test the page. Never use the search.", brief: { noLookups: true } });
+    assert.equal(searchOnly.outcome.brief.noFormSubmission, false);
+    assert.equal(searchOnly.outcome.brief.noLookups, true);
     const kept = await run("/store", [() => answered()], { instructions: "Submit the contact form.", brief: { stayOnStartPage: true, noFormSubmission: true } });
     assert.equal(kept.outcome.brief.stayOnStartPage, true);
     assert.equal(kept.outcome.brief.noFormSubmission, true);
     // No brief could be read: the report of the test that did not begin still names the limits the instructions state.
-    const none = await run("/store", [], { instructions: "Stay on the homepage. Do not submit forms.", brief: { checks: "none" as never } });
+    const none = await run("/store", [], { instructions: "Stay on the homepage. Do not submit forms. Do not use the search.", brief: { checks: "none" as never } });
     assert.match(none.outcome.stopped ?? "", /The instructions could not be read into a checklist/);
     assert.equal(none.outcome.brief.stayOnStartPage, true);
     assert.equal(none.outcome.brief.noFormSubmission, true);
+    // Code reads no ban on looking something up: with no brief read, none is armed, and the report names none.
+    assert.equal("noLookups" in none.outcome.brief, false);
+    assert.doesNotMatch(none.text, /Forms that (only )?look something up|held back/);
   });
 
   test("a click or a drag on what is no control, and Enter or Space with nothing focused, are not refused for words elsewhere on the page; an element that is itself named for a removal, or drawn as something to press and named so inside, still is", async () => {
