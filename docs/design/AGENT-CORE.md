@@ -378,9 +378,15 @@ field of the page, so one inside a closed component or a frame is found as one i
 ## A look over what is within reach
 
 Where the instructions ask for problems to be looked for (an item of kind "report") and do not keep the test to
-its start page, finish waits once for a look over the rest of the site within reach. Code notes, in a world of
+its start page, finish waits for a look over the rest of the site within reach. Code notes, in a world of
 script of the run's own, the pages the site's menu links to (from the first page that shows a menu) and the
-forms that only look something up, and which of them the window has opened or sent. A page the window shows
+forms that only look something up, and which of them the window has opened or sent. A form counts as looked at
+once it was used in two ways: one answer of a search or a sorted list says little of whether it works. That is
+one of its own fields sent with one value and then with another, so another page of the same answer is not a
+second way. Of a form that combines several (a search and an order), one field used in two ways is enough. Where a
+page's script sends other names than the fields have, the form counts as used once at most, and finish may wait
+for it although it was used. At most six forms are noted, three of them sent to one address, and 500 addresses,
+a very long one without its query: a page writes its own address, and may make it any length. A page the window shows
 counts as opened however it came there, so a single-page site that moves by its own script is counted too.
 An address of the menu that acts when it is opened, deletes, clears what a visitor holds, or ends a visit
 (signing out, in some of the languages sites are written in), is not listed. A form is listed only where it
@@ -389,7 +395,11 @@ out. Where the instructions, as read before the test began, rule out searching, 
 model's reading, see "Submit no form"), no form is listed.
 
 When the agent first calls finish with every item answered and anything of that left, it is told what, in
-quotes as the page's words, and asked to look where an item covers it. This happens only while at least 20
+quotes as the page's words, and asked to look where an item covers it. Finish waits a second time, and never a
+third, for a form the agent first used after that, and in one way only. The live log tells such a finish as the
+agent writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. A finish sent
+back because an item has no answer writes nothing down, and the live log is not told of it. The run's own record
+keeps both as a finish that was not carried out. Finish waits for this look only while at least 20
 turns are left and no more than half of the run's money and time is spent. The agent is told how many turns are
 left, and again when five are left. Where the run itself then ends the test (a limit of its turns, cost or
 time, or the agent stopping without a call), the test ends as finished, with the summary given then, and the

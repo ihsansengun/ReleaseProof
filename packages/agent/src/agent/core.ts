@@ -258,6 +258,7 @@ How to test
 - When an action does not do what you expected, do not repeat it blindly. Look again (the picture after it, read_page, find), work out why, and try another way. If a click says the target is covered, deal with what covers it. If a reference is stale, read the page again.
 - To check that a control works, use it and compare what the page shows before and after.
 - An item of kind "report" asks you to look for problems, and a real look covers what is within its reach. Unless the item or the instructions keep it to one page, that is every page the site's menu links to, and every form on them that only looks something up (a search, a sort, a filter), unless the instructions rule that out. Use each as a visitor would, in more than one way, and check that what it shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to.
+- Opening a page, or using a form once, is not yet a look at it. Do there what different visitors would do, not only the one thing that is sure to work, and check what comes back against what was asked for and against what the site itself says.
 - Call inspect once you have scrolled the whole page, and again after anything that loads more. It measures by code what eyes miss: pictures that failed to load, text printed over other text, text spilling out of its box, a page wider than the window, wording that reads like a failure, failed requests. It gives places to look, not conclusions: go to each place and look (scroll, zoom) before you report it.
 - A picture of the window is attached after the last action of each turn, so you need not ask for one after acting. Use zoom to read small things. You may send several calls in one turn when the later ones do not depend on seeing what the earlier ones did.
 
@@ -462,14 +463,16 @@ function keptInput(name: string, input: unknown, kept: (words: string) => string
 }
 
 /**
- * Why finish waits, once: what is within reach that the test has not looked at, in words for the agent. The addresses
+ * Why finish waits: what is within reach that the test has not looked at, or hardly, in words for the agent. The addresses
  * come from the page (its links and forms) and are given as the page's words.
  */
-function reachWords(brief: Brief, left: { pages: string[]; forms: { on: string; to: string }[] }, turnsLeft: number): string {
+function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsLeft: number): string {
   const items = brief.checks.filter((check) => check.kind === "report").map((check) => check.id).join(", ");
   const pages = left.pages.length > 0 ? ` Pages the site's menu links to that you have not opened: ${left.pages.map((page) => quoted(page, 200)).join(", ")}.` : "";
-  const forms = left.forms.length > 0 ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${left.forms.map((form) => `a form on ${quoted(form.on, 200)} that sends to ${quoted(form.to, 200)}`).join("; ")}.` : "";
-  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at. The addresses below are in quotes: they are the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. About ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.`;
+  const listed = (ways: 0 | 1) => left.forms.filter((form) => form.ways === ways).map((form) => `a form on ${quoted(form.on, 200)} that sends to ${quoted(form.to, 200)}${form.fields.length > 0 ? ` (what a visitor fills in or chooses there: ${form.fields.slice(0, 6).map((name) => quoted(name, 40)).join(", ")}${form.fields.length > 6 ? " and more" : ""})` : ""}`).join("; ");
+  const [unused, once] = [listed(0), listed(1)];
+  const forms = `${unused ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${unused}.` : ""}${once ? ` Forms that only look something up that you have used in one way at most: ${once}. One answer says little of whether it works.` : ""}`;
+  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. About ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.`;
 }
 
 /** Runs one test and gives back what the agent recorded. The browser is closed when this returns, whatever happened. */
@@ -677,9 +680,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
 
   let finished = false;
   let finishRefused = false;
-  /** Instructions that ask for problems to be looked for, on a test that may leave its start page, hold finish once for what is within reach and was not looked at. */
+  /** Instructions that ask for problems to be looked for, on a test that may leave its start page, hold finish for what is within reach and was not looked at. */
   const looksOver = brief.checks.some((check) => check.kind === "report") && !brief.stayOnStartPage;
-  let reachRefused = false;
+  /** How often finish waited for that: at most twice (`usedOnce`). */
+  let reachHeld = 0;
+  /** Forms that only look something up that finish waited for because they had been used in one way only. */
+  const usedOnce = new Set<string>();
+  const formKey = (form: { to: string; fields: string[] }): string => JSON.stringify([form.to, [...form.fields].sort()]);
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
   let warnedFew = false;
@@ -733,11 +740,14 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     try {
       const words = result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
       // What is written down of a step names no address with its query: a token or a visitor's data can ride there.
+      // A finish that code sent back to look further did not go wrong: what it wrote is what it saw so far, and the test goes on.
+      const failed = result.error && !result.held;
       const step: Step = { tool: name, input: keptInput(name, input, modelsWords), ok: !result.error, summary: keptWords(clean(words.split("\n")[0]!)).slice(0, 300), ...(result.failure ? { failure: result.failure } : {}) };
       session.steps.push(step);
       // A step a limit of the test refused is listed in the report with the other limits the run met.
       if (result.declined) outcome.declined.push({ step: session.steps.length, words: result.declined });
-      if (!live) return;
+      // A finish sent back for answers left nothing written down (its summary is not kept): it is in the run's record alone.
+      if (!live || result.held === "unnoted") return;
       // Where the element the step acted on lies is measured once the action is done, just before the picture is taken,
       // and kept only when the picture is, and when the element lies just there once it was taken: an element that
       // moved meanwhile is not where the box would say, and one on a page the window left went with that page, and is
@@ -759,7 +769,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       // whole, a "/" in it or not. A value read from a field that holds a secret reads "[not shown]": its space is
       // joined, as every space is, so that the rest of the part it stands in is still judged with it.
       const at = livePath(session.page.url(), session.baseUrl, (whole) => keptWords(clean(whole).replace(/\s+/g, "_")));
-      tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: liveToolOf(name), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !result.error, ...(result.error ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}) }, shown, box);
+      tellLive({ kind: "step", scenario: SCENARIO_ID, attempt: "first", step: session.steps.length, tool: result.held ? liveToolOf("update_checklist") : (result.told ?? liveToolOf(name)), ...(result.target ? { target: keptWords(clean(result.target)) } : {}), ok: !failed, ...(failed ? { note: step.summary } : {}), ...(result.failure ? { failure: result.failure } : {}), ...(at ? { path: at } : {}) }, shown, box);
     } finally {
       // Never waited on for long, and not at all on a page that stopped responding.
       const going = acted?.dispose().catch(() => undefined);
@@ -925,14 +935,18 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const left = checks.filter((check) => check.status === "not checked");
       if (left.length > 0 && !finishRefused) {
         finishRefused = true;
-        return { parts: [said(`Not finished: ${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, failure: "form" };
+        return { parts: [said(`Not finished: ${left.length === 1 ? "an item has" : "items have"} no answer yet: ${left.map((check) => `${check.id} (${check.text.slice(0, 80)})`).join("; ")}. Check ${left.length === 1 ? "it" : "them"}, or answer could_not_tell with what stopped you, then call finish again.`)], error: true, held: "unnoted" };
       }
       // Only once every item has an answer: a finish let through with items left is the end, as it always was.
-      const unseen = looksOver && !reachRefused && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
+      const within = looksOver && reachHeld < 2 && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
+      // The second time, only for a form first used since the first, and in one way only. What the agent was told of
+      // before, and left, it was asked to say why; a form first seen since, and not used, is not asked for.
+      const unseen = within && reachHeld === 1 ? { pages: [], forms: within.forms.filter((form) => form.ways === 1 && !usedOnce.has(formKey(form))) } : within;
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
-        reachRefused = true;
+        reachHeld += 1;
+        for (const form of unseen.forms) if (form.ways === 1) usedOnce.add(formKey(form));
         heldSummary = modelsWords(parsed.data.summary.trim());
-        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns))], error: true, failure: "form" };
+        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns))], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
