@@ -185,10 +185,13 @@ const FINDING_WHERE_MS = 2_000;
 /** How long a view may take that is taken between two steps of one turn: past it, the view has no picture. Never more than a third of a step's time. */
 const VIEW_MS = 6_000;
 /**
- * How long the views taken between two steps may take in one test, all together: past it they have their page and no
- * picture. A page can make each of its pictures slow, and a turn has as many steps as the agent gives it. Never more than one step's time.
+ * How long the views taken between two steps may take in one test, all together. A page can make each of its pictures
+ * slow, and a turn has as many steps as the agent gives it. Never more than one step's time. Past it such a view may
+ * still take `VIEW_LEAST_MS`, which a page that answers needs less than: one slow page does not take the pictures of the pages after it.
  */
 const VIEWS_MS = 30_000;
+/** Never more than a sixth of a step's time. */
+const VIEW_LEAST_MS = 500;
 /** How long the picture that closes a test may take (`lookLive`): past it, the test ends without one. */
 const CLOSING_PICTURE_MS = 3_000;
 
@@ -911,29 +914,30 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     shown = undefined;
     return told;
   };
-  /** How long the views taken by `endView` have taken so far. */
+  /** How long the views taken between two steps have taken so far. */
   let viewsTook = 0;
   /**
    * Ends the view the agent was last told of, where there is one: before a step that may change the window, and at the
    * end of a turn. Where the window went to another page by itself meanwhile, what was told is of the page before, which
-   * cannot be pictured any more: the view has that page, and no picture.
+   * cannot be pictured any more: the view has that page, and no picture. `between`: between two steps of a turn, of
+   * which there can be many. The one that ends a turn is alone in it, and takes what the picture of any other turn may.
    */
-  const endView = async (): Promise<void> => {
+  const endView = async (between: boolean): Promise<void> => {
     if (!shown) return;
     const { where } = shown;
     const step = options.stepDeadlineMs ?? STEP_DEADLINE_MS;
-    const most = Math.min(VIEW_MS, step / 3, Math.min(VIEWS_MS, step) - viewsTook);
+    const left = between ? Math.max(Math.min(VIEW_LEAST_MS, step / 6), Math.min(VIEWS_MS, step) - viewsTook) : VIEW_MS;
     const began = Date.now();
-    const now = shown.stayed() && most > 0 ? await inTime(shortly(lookNow(), most), "taking a picture") : undefined;
-    viewsTook += Date.now() - began;
+    const now = shown.stayed() ? await inTime(shortly(lookNow(), Math.min(VIEW_MS, step / 3, left)), "taking a picture") : undefined;
+    if (between) viewsTook += Date.now() - began;
     addView(now ?? { where });
   };
 
   /**
    * The window as a turn left it, or as the test begins with it: where it is, in words for the agent, with a view of it. The words, the picture the
-   * agent is given and the view are of one page. Where the window goes on to another by itself meanwhile, what was told
-   * before is a view of the page before, and the window is looked at once more; which page a picture shows of one that
-   * goes on again is not known, and the view says so.
+   * agent is given and the view are of one page. Where the window goes on to another by itself meanwhile, also to one
+   * whose address a record writes alike, what was told before is a view of the page before, and the window is looked at
+   * once more; which page a picture shows of one that goes on again is not known, and the view says so.
    */
   const lookAtEnd = async (): Promise<{ told: string; window: Awaited<ReturnType<typeof lookNow>> }> => {
     for (let again = false; ; again = true) {
@@ -941,8 +945,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const told = await inTime(browser.where(), "reading the page");
       if (shown && !shown.stayed()) addView({ where: shown.where });
       const window = await inTime(lookNow(), "taking a picture");
-      // An address that changed only in what a record leaves out (its query) still names the page.
-      if (at.stayed() || !browser.onSite() || whereNow() === at.where) return { told, window };
+      if (at.stayed() || !browser.onSite()) return { told, window };
       if (again) return { told, window: { part: window.part, where: UNKNOWN_PAGE } };
     }
   };
@@ -1204,7 +1207,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
     else {
       const notes = browser.takeNotes();
-      const { window } = await lookAtEnd();
+      const { told, window } = await lookAtEnd();
       const first: Anthropic.Beta.BetaContentBlockParam[] = [
         said(
           [
@@ -1228,7 +1231,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             newlyRefused() ?? "",
             // What the page did as it loaded that the run stopped or answered (a move it made by itself, a dialog).
             ...notes.map((note) => `[${note}]`),
-            `The window as it is now: ${addView(window)}`,
+            `The window as it is now: ${told} ${addView(window)}`,
           ].join("\n"),
         ),
         window.part,
@@ -1307,7 +1310,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             continue;
           }
           // The window is about to change: what the agent was told of it so far is kept as a view first.
-          if (!LEAVES_AS_IS.has(call.name)) await endView();
+          if (!LEAVES_AS_IS.has(call.name)) await endView(true);
           budget.toolCall();
           const asked = Date.now();
           // A wait is as long as it was asked to be, and opening a fresh browser takes what opening the first took.
@@ -1325,8 +1328,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             if (!toolset || OWN_NAMES.has(call.name)) browser.beginStep();
             result = await inTime(toolset && !OWN_NAMES.has(call.name) ? browser.run(call.name, call.input) : own(call.name, call.input), call.name, deadline);
             // Asked as the result comes back, before the step is written down: the page may go on by itself meanwhile.
-            const stayed = before === undefined || before.stayed();
-            if (SHOWS.has(call.name) && (stayed || whereNow() === before?.where)) at = placeNow();
+            // Two addresses that a record writes alike are two pages all the same.
+            if (SHOWS.has(call.name) && (before === undefined || before.stayed())) at = placeNow();
           } catch (error) {
             // The step that was abandoned is in the record as that, with no word of the page's.
             if (error instanceof StepAbandoned) session.steps.push({ tool: call.name, input: keptInput(call.name, call.input, modelsWords), ok: false, summary: "The step did not end: the page stopped responding, or the run's time ran out.", failure: "timeout" });
@@ -1374,7 +1377,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
               extra.push(said(`[The window now. ${told}]${number}`), window.part);
               pictures += 1;
             } else extra.push(said(`[${told} No picture is attached from here on: take a screenshot when you need one.]${number}`));
-          } else await endView();
+          } else await endView(false);
         }
         shown = undefined;
         // A result marked as an error takes text only (the model API refuses a picture in one), so what the run adds to

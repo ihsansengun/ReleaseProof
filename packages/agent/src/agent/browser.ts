@@ -726,6 +726,14 @@ export class Held {
     return this.values.has(value);
   }
 
+  /**
+   * Whether a field that hides what it holds held this before, and it is not kept. For pictures alone: a field that
+   * holds it is covered in them, also while it shows it. Nothing is taken out of any words for it.
+   */
+  passedOver(value: string): boolean {
+    return this.notKept.has(value.slice(0, MOST_OF_A_VALUE));
+  }
+
   /** Every value kept, longest first. */
   all(): readonly string[] {
     return this.ordered;
@@ -2951,7 +2959,7 @@ export class AgentBrowser {
     this.held.add(read.filter(({ facts }) => facts.secret).flatMap(({ facts }) => facts.values));
     await Promise.all(
       read.map(async ({ facts, scope, under }) => {
-        const secret = facts.secret || facts.values.some((value) => this.held.found(value));
+        const secret = facts.secret || facts.values.some((value) => this.held.found(value) || this.held.passedOver(value));
         const drawn = facts.box[2] > 0 && facts.box[3] > 0;
         if (!places || !secret || !drawn) return void found.push({ secret, values: facts.values });
         // In the page's own document a field is where it says it is; in a frame, somewhere in the frame's box.
