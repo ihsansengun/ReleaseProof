@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, stat } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -1905,6 +1906,261 @@ describe("the agent core", () => {
     assert.equal(measured().formPostsReceived, 0, "the write never reached the site");
     assert.equal(outcome.stopped, undefined, "a refused step is told to the agent and the test goes on");
     assert.equal(stepOf(outcome, "finish")?.ok, true);
+  });
+});
+
+/** An address longer than a record gives: two that begin with it and differ after it read the same there. */
+const LONG_ADDRESS = "/long/" + "stretch-of-road-".repeat(40);
+
+describe("a finding, and the page its picture shows", () => {
+  let site: Server;
+  let origin = "";
+  before(async () => {
+    site = createServer((request, response) => {
+      const at = (request.url ?? "/").split("?")[0]!;
+      if (at === "/sent-on") return void response.writeHead(302, { location: "/led-to?from=sent-on" }).end();
+      const named = at === "/" ? "First" : at === "/second" ? "Second" : at === "/led-to" ? "Led to" : at.startsWith("//") ? "Doubled" : at.startsWith("/long/") ? "Long" : undefined;
+      response.writeHead(named ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${named ?? "Not found"}</title></head><body><h1>${named ?? "Not found"}</h1></body></html>`);
+    });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  });
+  after(async () => { site.closeAllConnections(); await new Promise<void>((resolve) => site.close(() => resolve())); });
+
+  const run = async (script: Line[], options: { stepDeadlineMs?: number } = {}) => {
+    const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: "/" });
+    const outDir = await mkdtemp(path.join(tmpdir(), "agent-findings-"));
+    const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
+    const driver = new Scripted(briefOf({ stayOnStartPage: false, checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The heading is visible.", kind: "verify" }] }), script);
+    const outcome = await runAgent({ instructions: "Smoke test the website.", manifest, driver, budget, outDir, ...options });
+    const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
+    const kept = async () => (await readdir(path.join(outDir, EVIDENCE_DIR))).filter((file) => file.startsWith("finding-")).sort();
+    return { outcome, text: renderAgentReport(report), driver, kept };
+  };
+  const answered = () => [use("update_checklist", { items: [{ id: "c1", status: "could_not_tell", note: "Not looked at." }, { id: "c2", status: "could_not_tell", note: "Not looked at." }] }), use("finish", { summary: "Done." })];
+  const finding = (title = "A line is cut off") => use("report_finding", { title, what_was_seen: `${title}.`, kind: "layout" });
+  /** What the report says of one finding. */
+  const saidOf = (text: string, id = 1): string => text.slice(text.indexOf(`### ${id}. `)).split(/\n(?=##)/)[0]!;
+  /** Has the page do something as the next picture for a finding is begun: `script` is run in the page once, and `then`, where given, with the browser's page. */
+  const asPictured = async (work: () => Promise<void>, script: string, then?: (page: { close: () => Promise<void> }) => Promise<void>): Promise<void> => {
+    const kind = (await browserKinds()).page;
+    const screenshot = kind.screenshot;
+    let armed = true;
+    kind.screenshot = async function (this: { evaluate: (script: string) => Promise<unknown>; close: () => Promise<void> }, ...given: unknown[]) {
+      // The picture a finding rests on, told from the model's by its quality.
+      if (armed && (given[0] as { quality?: number }).quality === 70) {
+        armed = false;
+        if (script !== "") await this.evaluate(script).catch(() => undefined);
+        await then?.(this);
+      }
+      return screenshot.apply(this, given);
+    };
+    try {
+      await work();
+    } finally {
+      kind.screenshot = screenshot;
+    }
+  };
+
+  test("recorded late, with the window on another page: the page named is the one the picture shows", async () => {
+    const { outcome, text, kept } = await run([() => [use("navigate", { url: "/second" })], () => [finding()], () => answered()]);
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+    assert.match(outcome.findings[0]!.where, /^Page: \/second \(the page's own title: "Second"\)\. Showing 0–\d+ of \d+px down the page\.$/);
+    assert.match(saidOf(text), /^- Where: Page: \/second \(the page's own title: "Second"\)/m);
+    assert.match(saidOf(text), /^- Picture, as the browser showed it at step 3: !\[finding 1\]\(scenarios\/agent\/finding-1\.jpg\)$/m);
+    assert.deepEqual(await kept(), ["finding-1.jpg"]);
+  });
+
+  test("recorded in the turn that also left the page: the finding is kept, with the page the picture shows", async () => {
+    const { outcome } = await run([() => [use("navigate", { url: "/second" }), finding()], () => answered()]);
+    assert.equal(outcome.findings.length, 1);
+    assert.match(outcome.findings[0]!.where, /^Page: \/second /);
+    assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+  });
+
+  test("on a page the site led on to, the picture is kept and the page named is the one it led to", async () => {
+    const { outcome, text } = await run([() => [use("navigate", { url: "/sent-on" })], () => [finding()], () => answered()]);
+    assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+    assert.match(outcome.findings[0]!.where, /^Page: \/led-to \(the page's own title: "Led to"\)/);
+    assert.equal(text.includes("sent-on"), false);
+  });
+
+  test("an address with a doubled slash, at its start or within it, ends nothing: every finding and picture is kept", async () => {
+    const { outcome, text } = await run([
+      () => [finding("One")],
+      () => [use("navigate", { url: `${origin}//second//part` })],
+      () => [finding("Two")],
+      () => [use("navigate", { url: `${origin}//` })],
+      () => [finding("Three")],
+      () => answered(),
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.findings.map((one) => [one.title, one.picture, one.where.split(" (")[0]]), [["One", "finding-1.jpg", "Page: /"], ["Two", "finding-2.jpg", "Page: //second//part"], ["Three", "finding-3.jpg", "Page: //"]]);
+    assert.match(saidOf(text, 2), /^- Where: Page: \/\/second\/\/part /m);
+  });
+
+  test("two very long addresses that differ only at their end are not taken for one: a picture taken as the window goes from the one to the other is not kept", async () => {
+    await asPictured(async () => {
+      const { outcome, kept } = await run([
+        () => [use("navigate", { url: `${LONG_ADDRESS}one` })],
+        () => [finding("One")],
+        () => [finding("Two")],
+        () => answered(),
+      ]);
+      assert.equal(outcome.stopped, undefined);
+      assert.deepEqual(outcome.findings.map((one) => [one.title, one.picture]), [["One", undefined], ["Two", "finding-2.jpg"]]);
+      assert.match(outcome.findings[1]!.where, /^Page: \/long\/\S+ \(the page's own title: "Long"\)\. Showing /);
+      assert.deepEqual(await kept(), ["finding-2.jpg"]);
+    }, `history.pushState(null, "", ${JSON.stringify(`${LONG_ADDRESS}two`)})`);
+  });
+
+  for (const [name, script] of [
+    ["to another page", `history.pushState(null, "", "/second")`],
+    ["to another page and back", `history.pushState(null, "", "/second"); history.pushState(null, "", "/")`],
+  ] as const) {
+    test(`a window that goes ${name} as the picture is taken: the finding is kept, with the page it was recorded on, and no picture whose page is not known`, async () => {
+      await asPictured(async () => {
+        const { outcome, text, kept } = await run([() => [finding()], () => answered()]);
+        assert.equal(outcome.stopped, undefined);
+        assert.equal(outcome.findings.length, 1);
+        assert.equal(outcome.findings[0]!.where, "Page: /");
+        assert.equal(outcome.findings[0]!.picture, undefined);
+        assert.match(saidOf(text), /^- Picture: not collected$/m);
+        assert.deepEqual(await kept(), []);
+      }, script);
+    });
+  }
+
+  test("a page that freezes as the picture is taken: the finding is kept, with the page it was recorded on and no picture", async () => {
+    await asPictured(async () => {
+      const began = Date.now();
+      const { outcome, text, kept } = await run([() => [finding()], () => answered()], { stepDeadlineMs: 6_000 });
+      assert.ok(Date.now() - began < 45_000, `it returned in ${Date.now() - began} ms`);
+      assert.equal(outcome.findings.length, 1);
+      assert.equal(outcome.findings[0]!.title, "A line is cut off");
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.match(outcome.findings[0]!.where, /^Page: \/(?: |$)/);
+      // It is the page that ended the test, at the first thing read of it after the finding, and not the picture.
+      assert.match(outcome.stopped ?? "", /^The page stopped responding during a step \(reading the page\)/);
+      assert.match(saidOf(text), /^- Picture: not collected$/m);
+      assert.deepEqual(await kept(), []);
+    }, "for (;;) {}");
+  });
+
+  test("a page that does not answer where it is: the finding is kept, by the window's address alone, with its picture", async () => {
+    let unanswered = false;
+    const where = AgentBrowser.prototype.where;
+    AgentBrowser.prototype.where = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["where"]>) {
+      if (given[0] === true && !unanswered) {
+        unanswered = true;
+        return new Promise<string>(() => undefined);
+      }
+      return where.apply(this, given);
+    };
+    try {
+      const { outcome } = await run([() => [finding()], () => answered()], { stepDeadlineMs: 6_000 });
+      assert.equal(unanswered, true);
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(outcome.findings.length, 1);
+      assert.equal(outcome.findings[0]!.where, "Page: /");
+      assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+    } finally {
+      AgentBrowser.prototype.where = where;
+    }
+  });
+
+  test("a picture that takes too long is done without: the finding is kept and the test goes on to its end", async () => {
+    await asPictured(async () => {
+      const { outcome, text, driver } = await run([() => [finding("One")], () => [finding("Two")], () => answered()], { stepDeadlineMs: 9_000 });
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(outcome.summary, "Done.");
+      assert.deepEqual(outcome.findings.map((one) => [one.title, one.picture]), [["One", undefined], ["Two", "finding-2.jpg"]]);
+      assert.match(wordsOf(driver.turns[1]!), /^Finding 1 recorded; no picture could be kept\.$/m);
+      assert.match(saidOf(text, 1), /^- Picture: not collected$/m);
+    }, `{ const until = Date.now() + 5_000; while (Date.now() < until); }`);
+  });
+
+  test("a page that is closed as the picture is taken: the finding is kept, with no picture, and the run does not fail", async () => {
+    await asPictured(async () => {
+      const { outcome, text } = await run([() => [finding()], () => answered()], { stepDeadlineMs: 6_000 });
+      assert.equal(outcome.findings.length, 1);
+      assert.equal(outcome.findings[0]!.where.startsWith("Page: /"), true);
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.match(saidOf(text), /^- Picture: not collected$/m);
+    }, "", (page) => page.close());
+  });
+
+  test("a window found on another website: the finding is kept, with no picture and nothing of that website named", async () => {
+    const onSite = AgentBrowser.prototype.onSite;
+    let away = false;
+    AgentBrowser.prototype.onSite = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["onSite"]>) {
+      return away && given.length === 0 ? false : onSite.apply(this, given);
+    };
+    const home = AgentBrowser.prototype.home;
+    AgentBrowser.prototype.home = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["home"]>) {
+      if (!away) return home.apply(this, given);
+      away = false;
+      return "The site sent the browser to another website.";
+    };
+    try {
+      const { outcome, text, driver, kept } = await run([() => { away = true; return [finding()]; }, () => answered()]);
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(outcome.findings.length, 1);
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.equal(outcome.findings[0]!.where, "not collected");
+      assert.match(wordsOf(driver.turns[1]!), /Finding 1 recorded; no picture could be kept\. The site sent the browser to another website\./);
+      assert.match(saidOf(text), /^- Where: not collected$/m);
+      assert.deepEqual(await kept(), []);
+    } finally {
+      AgentBrowser.prototype.onSite = onSite;
+      AgentBrowser.prototype.home = home;
+    }
+  });
+
+  test("a window that goes to another website as the picture is taken: no picture is kept of it", async () => {
+    const onSite = AgentBrowser.prototype.onSite;
+    let away = false;
+    AgentBrowser.prototype.onSite = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["onSite"]>) {
+      return away && given.length === 0 ? false : onSite.apply(this, given);
+    };
+    try {
+      await asPictured(async () => {
+        const { outcome, kept } = await run([() => [finding()], () => { away = false; return answered(); }]);
+        assert.equal(outcome.findings.length, 1);
+        assert.equal(outcome.findings[0]!.picture, undefined);
+        assert.equal(outcome.findings[0]!.where, "Page: /");
+        assert.deepEqual(await kept(), []);
+      }, "", async () => { away = true; });
+    } finally {
+      AgentBrowser.prototype.onSite = onSite;
+    }
+  });
+
+  test("a second look is kept before its picture as well", async () => {
+    const again = () => use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still cut off." });
+    const script = (): Line[] => [() => [finding()], () => [use("fresh_session", { reason: "To look again." })], () => [use("navigate", { url: "/second" })], () => [again()], () => answered()];
+    const { outcome, text } = await run(script());
+    assert.match(outcome.findings[0]!.again!.where, /^Page: \/second /);
+    assert.match(saidOf(text), /Still cut off\. Picture, as the fresh browser showed it at step 5: !\[finding 1, second look\]\(scenarios\/agent\/finding-1-again\.jpg\)$/m);
+
+    let nth = 0;
+    const kind = (await browserKinds()).page;
+    const screenshot = kind.screenshot;
+    kind.screenshot = async function (this: { evaluate: (script: string) => Promise<unknown> }, ...given: unknown[]) {
+      if ((given[0] as { quality?: number }).quality === 70 && ++nth === 2) await this.evaluate("for (;;) {}").catch(() => undefined);
+      return screenshot.apply(this, given);
+    };
+    try {
+      const frozen = await run(script(), { stepDeadlineMs: 6_000 });
+      assert.match(frozen.outcome.stopped ?? "", /^The page stopped responding during a step/);
+      assert.equal(frozen.outcome.findings[0]!.picture, "finding-1.jpg");
+      assert.equal(frozen.outcome.findings[0]!.again?.seen, true);
+      assert.equal(frozen.outcome.findings[0]!.again?.picture, undefined);
+      assert.match(saidOf(frozen.text), /Picture of the second look: not collected\.$/m);
+    } finally {
+      kind.screenshot = screenshot;
+    }
   });
 });
 
