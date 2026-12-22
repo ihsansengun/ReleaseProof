@@ -351,6 +351,11 @@ const fieldsOf = (elements: Element[]): [string, number, number, number, number]
 const changingView = (): boolean =>
   Boolean((document as unknown as { activeViewTransition?: unknown }).activeViewTransition) ||
   document.getAnimations().some((animation) => String((animation.effect as { pseudoElement?: string | null } | null)?.pseudoElement ?? "").startsWith("::view-transition"));
+/** Waits for the page to be done changing from one view into another (`changingView`), and no longer than `most` milliseconds. */
+export async function viewSettled(page: Page, most: number): Promise<void> {
+  const until = Date.now() + most;
+  while ((await page.evaluate(changingView)) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+}
 const rectsOf = (elements: Element[]): Area[] =>
   elements.map((element) => {
     const box = element.getBoundingClientRect();
@@ -363,11 +368,12 @@ const rectsOf = (elements: Element[]): Area[] =>
  * frame that holds such a field. Only read: the page is asked where things
  * are and nothing in it is changed.
  */
-async function secretAreas(session: Session, collector: Collector): Promise<Area[]> {
-  return within(findSecretAreas(session, collector), COVER_TIMEOUT_MS);
+async function secretAreas(session: Session, collector: Collector, settled = false): Promise<Area[]> {
+  return within(findSecretAreas(session, collector, settled), COVER_TIMEOUT_MS);
 }
 
-async function findSecretAreas(session: Session, collector: Collector): Promise<Area[]> {
+/** `settled`: fails as well while the page changes from one view into another, a secret typed or not (`evidencePicture`). */
+async function findSecretAreas(session: Session, collector: Collector, settled: boolean): Promise<Area[]> {
   const page = session.page;
   if (page.frames().length > MOST_FRAMES + 1) throw new Error("too many frames to look into");
   const areas: Area[] = await page.locator(SECRET_FIELDS).evaluateAll(rectsOf);
@@ -379,7 +385,7 @@ async function findSecretAreas(session: Session, collector: Collector): Promise<
   // While one view is changing into another the browser may still show the view before, with a field in it that
   // no document holds any more. Once a secret has been typed, no picture is kept of such a moment.
   const secretTyped = collector.typed.length > 0 || collector.secretFields.length > 0;
-  if (secretTyped && (await page.evaluate(changingView))) throw new Error("the view before may still be showing");
+  if ((secretTyped || settled) && (await page.evaluate(changingView))) throw new Error("the view before may still be showing");
   const gone = new Set<ElementHandle>();
   for (const { handle, document } of [...collector.secretFields]) {
     if (document !== undefined && collector.documents !== undefined && document !== collector.documents) {
@@ -481,17 +487,18 @@ export class NoPicture extends Error {}
  * every field that holds a secret covered as in a step picture, and `mark`, where the page says what was read is,
  * framed. The frame is drawn in the engine's own page, as the cover is: nothing is added to the page under test.
  * A scenario's pictures together are held to the limits of its step pictures. Throws a `NoPicture`, with the
- * reason, when none is kept: no picture is better than one that shows a secret.
+ * reason, when none is kept: no picture is better than one that shows a secret. `settled`: none is kept either while
+ * the browser changes from one view into another, when it may still show the view before, another page's included.
  */
-export async function evidencePicture(session: Session, mark?: Area): Promise<Buffer> {
+export async function evidencePicture(session: Session, mark?: Area, settled = false): Promise<Buffer> {
   const collector = collectors.get(session);
   if (!collector) throw new NoPicture("The picture could not be taken.");
   if (collector.screenshotBytes >= CAPTURE_LIMITS.screenshotBytesPerScenario) throw new NoPicture("The limit on pictures for one scenario was reached.");
   let picture: Buffer;
   try {
-    const before = await secretAreas(session, collector);
+    const before = await secretAreas(session, collector, settled);
     const raw = await session.page.screenshot({ type: "jpeg", quality: EVIDENCE_QUALITY * 100, caret: "initial", scale: "css", timeout: 5_000 });
-    const areas = [...before, ...(await secretAreas(session, collector))];
+    const areas = [...before, ...(await secretAreas(session, collector, settled))];
     // A place that is not four finite numbers is not drawn: the picture is kept without its frame.
     const marks = mark !== undefined && mark.every((side) => Number.isFinite(side) && Math.abs(side) < 1_000_000) && mark[2] > 0 && mark[3] > 0 ? [mark] : [];
     picture = areas.length === 0 && marks.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", marks, EVIDENCE_QUALITY)).picture;

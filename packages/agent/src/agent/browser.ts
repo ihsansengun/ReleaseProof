@@ -1630,13 +1630,39 @@ export class AgentBrowser {
     const place = await this.page
       .evaluate(() => ({ title: document.title, top: Math.round(window.scrollY), height: Math.round(document.documentElement.scrollHeight), tall: window.innerHeight }))
       .catch(() => undefined);
-    const shown = this.shown(this.page.url());
-    const address = shown === "" ? "a page that is not a web address" : kept ? pageWords(keptWords(shown), 300) : quoted(shown, 300);
+    const address = this.address(kept);
     if (!place) return `Page: ${address}`;
     const words = typeof place.title === "string" ? place.title : "";
     const title = pageWords(this.session.vault.scrub(kept ? keptWords(words) : words), 120);
     const showing = [place.top, place.height, place.tall].every((one) => Number.isFinite(one)) ? ` Showing ${place.top}–${Math.min(place.height, place.top + place.tall)} of ${place.height}px down the page.` : "";
     return `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}${showing ? `.${showing}` : ""}`;
+  }
+
+  /**
+   * The window's address in the words of `where`. Asks the page nothing, so it waits on nothing: a page that froze, or
+   * was closed, has the address it had.
+   */
+  address(kept = false): string {
+    const shown = this.shown(this.page.url());
+    return shown === "" ? "a page that is not a web address" : kept ? pageWords(keptWords(shown), 300) : quoted(shown, 300);
+  }
+
+  /**
+   * Watches the window's address from now until what this gives back is called, which says whether it stayed the same.
+   * Every address the browser tells of meanwhile counts, so a window that went to another page and back did not stay.
+   * Addresses are held against each other as the browser gives them, whole: none is read, cut or judged.
+   */
+  watchAddress(): () => boolean {
+    const from = this.page.url();
+    let stayed = true;
+    const moved = (frame: Frame): void => {
+      if (frame === this.page.mainFrame() && frame.url() !== from) stayed = false;
+    };
+    this.page.on("framenavigated", moved);
+    return () => {
+      this.page.off("framenavigated", moved);
+      return stayed && this.page.url() === from;
+    };
   }
 
   /** Waits until what an action started has calmed: the document is there, requests have stopped, and the page reads the same twice. */

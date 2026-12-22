@@ -153,7 +153,17 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    cause), text drawn over other text, text cut off by its container, a page wider than the window, wording that
    reads like a failure, errors on the console. They give places to look, not conclusions. A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries a picture that
-   code took as it was recorded.
+   code took as it was recorded. The finding is kept first, before anything waits on the page, and the picture is
+   added to it within a time of its own: a page that freezes, closes or leaves the website takes no finding with
+   it, and a picture that cannot be had is done without. The page named with a picture is the page
+   pictured: where the window's address changed at any moment from just before the picture until just after it,
+   the picture is not kept, and neither is one taken while the browser still fades from the view before.
+   Addresses are only held against each other for that, whole, as the browser gives them, and none decides
+   whether a finding is kept. What this leaves: a problem the agent records late, with another page open by then,
+   is given that page and its picture, and code cannot tell that it was late; addresses are given without their
+   query, and cut where they are very long, so two pages that differ only there read as one; a page that changes
+   its content and its address one after the other, without loading anew, may be pictured between the two, with
+   the content of one page and the address of the other.
 5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
    item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
    themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a

@@ -20,7 +20,7 @@ import type { ElementHandle, Page } from "playwright";
 import { z } from "zod";
 import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
-import { endCapture, evidencePicture, liveFrame, type Area } from "../execute/capture.ts";
+import { endCapture, evidencePicture, liveFrame, viewSettled, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
 import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards } from "../execute/safeguards.ts";
 import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
@@ -44,7 +44,10 @@ export type Finding = {
   seen: string;
   kind: (typeof FINDING_KINDS)[number];
   checkId?: string;
-  /** Where the window was when it was recorded: the page, and how far down. */
+  /**
+   * Where the window was when it was recorded: the page, and how far down where the page answered. With a picture, the
+   * page the picture shows. The agent may have seen the problem on an earlier page.
+   */
   where: string;
   /** The picture code took as it was recorded, by its file name in the test's evidence directory (`EVIDENCE_DIR` under the run's). Absent when none could be kept. */
   picture?: string;
@@ -169,6 +172,12 @@ const OPEN_DEADLINE_MS = 150_000;
 const BOX_DEADLINE_MS = 1_000;
 /** A step as the live log tells it. */
 type LiveStep = Extract<LiveEvent, { kind: "step" }>;
+/**
+ * How long the picture of a finding may take, and how long reading where the window is may: past it, the finding stands
+ * without. Never more than a third and a sixth of a step's time, so that neither can end the step, and with it the test.
+ */
+const FINDING_PICTURE_MS = 15_000;
+const FINDING_WHERE_MS = 2_000;
 /** How long the picture that closes a test may take (`lookLive`): past it, the test ends without one. */
 const CLOSING_PICTURE_MS = 3_000;
 
@@ -777,10 +786,41 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     }
   };
 
+  /** Where in the window the agent said something shows, to be framed in a picture. */
+  const markOf = (region: [number, number, number, number] | null | undefined): Area | undefined => {
+    if (!region) return undefined;
+    const [left, top, right, bottom] = region;
+    return right > left && bottom > top ? [Math.max(0, left), Math.max(0, top), Math.min(VIEWPORT.width, right) - Math.max(0, left), Math.min(VIEWPORT.height, bottom) - Math.max(0, top)] : undefined;
+  };
+  /** Where the window is, as a finding keeps it, asking the page nothing. Never the address of a page of another website. */
+  const whereNow = (): string => (browser.onSite() ? clean(`Page: ${browser.address(true)}`) : "not collected");
+  /**
+   * Pictures the window for a finding that is already kept, and adds to it what came of it: the picture, and where the
+   * window was. Whatever the page does, nothing here fails, and nothing outlasts its own time: a finding never waits
+   * on its picture, and is never lost for want of one. The page named is the page pictured: where the window's address
+   * did not stay the same from before the picture until after it, which page the picture shows is not known, and it is
+   * not kept.
+   */
+  const addPicture = async (kept: { where: string; picture?: string }, file: string, mark: Area | undefined): Promise<void> => {
+    if (!browser.onSite()) return;
+    const step = options.stepDeadlineMs ?? STEP_DEADLINE_MS;
+    const stayed = browser.watchAddress();
+    const soon = Math.min(FINDING_WHERE_MS, step / 6);
+    // The browser may still be fading from the page before into this one, under this one's address: a fade that ends
+    // soon is waited for, and no picture is kept of one that goes on.
+    const [where] = await Promise.all([shortly(browser.where(true), soon), shortly(viewSettled(session.page, soon), soon)]);
+    const taken = await shortly(evidencePicture(session, mark, true), Math.min(FINDING_PICTURE_MS, step / 3));
+    // Nothing of a window that went to another website is kept, and nothing is added once the test is over.
+    if (!stayed() || !browser.onSite() || abandoned || over) return;
+    if (where !== undefined) kept.where = clean(where);
+    if (taken && (await writeFile(path.join(evidenceDir, file), taken).then(() => true, () => false))) kept.picture = file;
+  };
+
   /** One of the agent's own tools. */
   const own = async (name: string, input: unknown): Promise<Outcome> => {
-    // Nothing is measured, pictured or recorded on a page of another website: the window is brought back first.
-    if (name === "inspect" || name === "report_finding" || name === "recheck_finding") {
+    // Nothing is measured, pictured or looked at again on a page of another website: the window is brought back first.
+    // A finding is what the agent saw before: it is kept at once, wherever the window is by then (below).
+    if (name === "inspect" || name === "recheck_finding") {
       const away = await browser.home();
       if (away) return { parts: [said(`Not done. ${away}`)], error: true, failure: "refused" };
     }
@@ -811,19 +851,6 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (!parsed.success) return { parts: [said(`Invalid input for report_finding: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
       const given = parsed.data;
       const id = findings.length + 1;
-      let mark: Area | undefined;
-      if (given.region) {
-        const [left, top, right, bottom] = given.region;
-        if (right > left && bottom > top) mark = [Math.max(0, left), Math.max(0, top), Math.min(VIEWPORT.width, right) - Math.max(0, left), Math.min(VIEWPORT.height, bottom) - Math.max(0, top)];
-      }
-      let picture: string | undefined;
-      try {
-        const taken = await evidencePicture(session, mark);
-        picture = `finding-${id}.jpg`;
-        await writeFile(path.join(evidenceDir, picture), taken);
-      } catch {
-        picture = undefined;
-      }
       // Whose doing it was is decided here, by code, from the run's own record of what it refused. A finding is the
       // run's own doing only when every request for the resource that failed was one the run refused, and the page
       // may have needed it. A refusal the page cannot read the answer of explains nothing the page shows, and a
@@ -834,7 +861,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (given.resource) {
         let named = given.resource.trim();
         try {
-          named = new URL(named, session.page.url()).toString();
+          // By a path, it is one of the website under test, also where the window has left it.
+          named = new URL(named, browser.onSite() ? session.page.url() : start).toString();
         } catch {
           // Kept as given.
         }
@@ -851,14 +879,18 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         tied = ownRefusal && picture;
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
-      if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
-      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
+      // Kept before anything waits on the page: a page that froze, was closed or left the website takes no finding with it.
+      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: whereNow(), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
-      const notes = [`Finding ${id} recorded${picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
+      await addPicture(finding, `finding-${id}.jpg`, markOf(given.region));
+      const notes = [`Finding ${id} recorded${finding.picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
+      // The window is brought back only now, with the finding kept.
+      const away = await browser.home();
+      if (away) notes.push(away);
       if (tied) notes.push("Code checked the resource you named: it is a picture whose own request THIS RUN refused. That is the run's doing and not a fault of the site; it is recorded as such and does not count against a checklist item.");
       else if (ownRefusal) notes.push("Code checked the resource you named: THIS RUN refused that request. That this explains what you saw is your reading, and the report says so: the finding is listed apart from those about the website, and does not count against a checklist item.");
       if (refusedButNotWhy) notes.push("Code checked the resource you named: this run did refuse a request to that address, but not one that can explain this finding (it is not a kind of finding a refused request explains, the page cannot read the request's answer, or the site failed the same address itself). The finding is recorded as one about the website.");
-      return { parts: [said(notes.join(" "))], error: false };
+      return { parts: [said(notes.join(" "))], error: false, ...(away ? { changed: true } : {}) };
     }
     if (name === "fresh_session") {
       const parsed = FreshInput.safeParse(input);
@@ -912,22 +944,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (!freshOpened) return { parts: [said(`Not recorded: the page under test did not open in the fresh browser, so nothing of finding ${finding.id} could be seen there. Say so in your summary.`)], error: true, failure: "form" };
       // Held by code as well: an answer given in the turn that opened the fresh browser was given before anything of it was seen.
       if (outcome.turns <= openedAtTurn) return { parts: [said(`Not recorded: the fresh browser has only just opened, and you have not seen it yet. Look at it first (the picture that comes back with this turn, then whatever it takes to get to where finding ${finding.id} was), and record what you see in a later turn.`)], error: true, failure: "form" };
-      let mark: Area | undefined;
-      if (given.region) {
-        const [left, top, right, bottom] = given.region;
-        if (right > left && bottom > top) mark = [Math.max(0, left), Math.max(0, top), Math.min(VIEWPORT.width, right) - Math.max(0, left), Math.min(VIEWPORT.height, bottom) - Math.max(0, top)];
-      }
-      let picture: string | undefined;
-      try {
-        const taken = await evidencePicture(session, mark);
-        picture = `finding-${finding.id}-again.jpg`;
-        await writeFile(path.join(evidenceDir, picture), taken);
-      } catch {
-        picture = undefined;
-      }
       if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
-      finding.again = { seen: given.seen_again, note: modelsWords(given.note.trim()), where: clean(await browser.where(true)), ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions };
-      return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${picture ? ", with a picture of the window as it is now" : "; no picture could be kept"}.`)], error: false };
+      // Kept first, as the finding was, and pictured after.
+      const again: NonNullable<Finding["again"]> = { seen: given.seen_again, note: modelsWords(given.note.trim()), where: whereNow(), step: session.steps.length + 1, session: outcome.sessions };
+      finding.again = again;
+      await addPicture(again, `finding-${finding.id}-again.jpg`, markOf(given.region));
+      return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${again.picture ? ", with a picture of the window as it is now" : "; no picture could be kept"}.`)], error: false };
     }
     if (name === "finish") {
       const parsed = FinishInput.safeParse(input);
