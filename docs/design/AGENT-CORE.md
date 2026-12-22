@@ -160,8 +160,9 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    the picture is not kept. Addresses are only held against each other for that, whole, as the browser gives them,
    and none decides whether a finding is kept. What this leaves: a problem the agent records late, with another
    page open by then, is given that page and its picture, and code cannot tell that it was late; addresses are
-   given without their query, so two pages that differ only there read as one; a page that changes its address
-   before its content may be pictured with the content it had.
+   given without their query, so two pages that differ only there read as one; a page that changes its content
+   and its address one after the other, without loading anew, may be pictured between the two, with the content
+   of one page and the address of the other.
 5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
    item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
    themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a

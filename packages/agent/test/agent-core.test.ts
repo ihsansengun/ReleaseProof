@@ -1927,12 +1927,12 @@ describe("a finding, and the page its picture shows", () => {
   });
   after(async () => { site.closeAllConnections(); await new Promise<void>((resolve) => site.close(() => resolve())); });
 
-  const run = async (script: Line[], options: { stepDeadlineMs?: number } = {}) => {
+  /** `budget`: the run's, for a test that ends the run's time itself (`endsSoon`). */
+  const run = async (script: Line[], { access, budget = new Budget({ ...DEFAULT_LIMITS }, DEFAULT_PRICES), ...options }: { stepDeadlineMs?: number; access?: Record<string, string>; budget?: Budget } = {}) => {
     const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: "/" });
     const outDir = await mkdtemp(path.join(tmpdir(), "agent-findings-"));
-    const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
     const driver = new Scripted(briefOf({ stayOnStartPage: false, checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The heading is visible.", kind: "verify" }] }), script);
-    const outcome = await runAgent({ instructions: "Smoke test the website.", manifest, driver, budget, outDir, ...options });
+    const outcome = await runAgent({ instructions: "Smoke test the website.", manifest, driver, budget, outDir, ...(access ? { app: { access: { origin, headers: access } } } : {}), ...options });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
     const kept = async () => (await readdir(path.join(outDir, EVIDENCE_DIR))).filter((file) => file.startsWith("finding-")).sort();
     return { outcome, text: renderAgentReport(report), driver, kept };
@@ -2048,6 +2048,69 @@ describe("a finding, and the page its picture shows", () => {
     }, "for (;;) {}");
   });
 
+  /** Has the pictures for findings answer only once `answers` says so, the first being 1: a picture that never answers stays so when its browser is closed. */
+  const picturesThatAnswer = async (answers: (nth: number) => boolean, work: () => Promise<void>): Promise<void> => {
+    const kind = (await browserKinds()).page;
+    const screenshot = kind.screenshot;
+    let nth = 0;
+    kind.screenshot = function (this: unknown, ...given: unknown[]) {
+      if ((given[0] as { quality?: number }).quality === 70 && !answers(++nth)) return new Promise<Buffer>(() => undefined);
+      return screenshot.apply(this, given);
+    };
+    try {
+      await work();
+    } finally {
+      kind.screenshot = screenshot;
+    }
+  };
+  /** Leaves the run about three seconds: less than the picture of a finding may take. */
+  const endsSoon = (budget: Budget): void => { (budget.limits as { maxMinutes: number }).maxMinutes = budget.minutes() + 0.05; };
+
+  test("a run whose time ends while the picture is still being taken has the finding: it was kept before", async () => {
+    await picturesThatAnswer(() => false, async () => {
+      const budget = new Budget({ ...DEFAULT_LIMITS }, DEFAULT_PRICES);
+      const { outcome } = await run([() => { endsSoon(budget); return [finding()]; }], { budget });
+      // As the run gave it back, with the picture still not answered.
+      assert.deepEqual(outcome.findings.map((one) => [one.title, one.where, one.picture]), [["A line is cut off", "Page: /", undefined]]);
+      assert.match(outcome.stopped ?? "", /minutes reached while a step was under way \(report_finding\)/);
+    });
+  });
+
+  test("a run whose time ends while the picture of a second look is still being taken has the second look: it was kept before", async () => {
+    await picturesThatAnswer((nth) => nth === 1, async () => {
+      const budget = new Budget({ ...DEFAULT_LIMITS }, DEFAULT_PRICES);
+      const { outcome } = await run([
+        () => [finding()],
+        () => [use("fresh_session", { reason: "To look again." })],
+        () => { endsSoon(budget); return [use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still cut off." })]; },
+      ], { budget });
+      assert.equal(outcome.findings[0]!.picture, "finding-1.jpg");
+      assert.deepEqual(outcome.findings[0]!.again, { seen: true, note: "Still cut off.", where: "Page: /", step: 4, session: 2 });
+      assert.match(outcome.stopped ?? "", /minutes reached while a step was under way \(recheck_finding\)/);
+    });
+  });
+
+  test("an address that holds the access given for the run is kept without it, also where the address is all that is known of the window", async () => {
+    const where = AgentBrowser.prototype.where;
+    let asked = 0;
+    AgentBrowser.prototype.where = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["where"]>) {
+      // Where the window was for the second finding is never answered: what is kept is what was known before asking.
+      return given[0] === true && ++asked === 2 ? new Promise<string>(() => undefined) : where.apply(this, given);
+    };
+    try {
+      await asPictured(async () => {
+        const { outcome, text } = await run([() => [finding("One")], () => [finding("Two")], () => answered()], { access: { "x-vercel-protection-bypass": "blue-zebra-lane" } });
+        assert.equal(asked, 2);
+        // The window went to that address as the first picture was taken.
+        assert.match(outcome.findings[1]!.where, /^Page: \/share\/.+\/view$/);
+        assert.equal(JSON.stringify(outcome.findings).includes("blue-zebra-lane"), false);
+        assert.equal(text.includes("blue-zebra-lane"), false);
+      }, `history.pushState(null, "", "/share/blue-zebra-lane/view")`);
+    } finally {
+      AgentBrowser.prototype.where = where;
+    }
+  });
+
   test("a page that does not answer where it is: the finding is kept, by the window's address alone, with its picture", async () => {
     let unanswered = false;
     const where = AgentBrowser.prototype.where;
@@ -2059,7 +2122,7 @@ describe("a finding, and the page its picture shows", () => {
       return where.apply(this, given);
     };
     try {
-      const { outcome } = await run([() => [finding()], () => answered()], { stepDeadlineMs: 6_000 });
+      const { outcome } = await run([() => [finding()], () => answered()]);
       assert.equal(unanswered, true);
       assert.equal(outcome.stopped, undefined);
       assert.equal(outcome.findings.length, 1);
