@@ -153,10 +153,15 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    cause), text drawn over other text, text cut off by its container, a page wider than the window, wording that
    reads like a failure, errors on the console. They give places to look, not conclusions. A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries a picture that
-   code took as it was recorded. The agent names the page it saw the problem on; where the window is on another
-   page of the site, it is sent back there once, so that the picture shows the problem. Called again from
-   elsewhere, the finding is recorded with no picture and with the page as the agent named it, and the report
-   says both: never with a picture of another page.
+   code took as it was recorded, and is recorded whatever the window shows. The agent names the page it saw the
+   problem on. Where the window's address is another one, the finding has no picture: the report gives the page as
+   the agent named it and the one the window showed, and the agent is told to go back and add the picture
+   (`picture_finding`), which code refuses to take anywhere else or in a later session. The address is looked at
+   before the picture and after it. Addresses are told apart by path, by the query and the route where the one
+   named has them, and as the agent is shown them; one the site led on from is the page it led to. A name that is
+   no page this test opened is not held against the window: the picture is taken, and the report says where. A
+   second look is held to the finding's page in the same way. What code cannot tell is whether the picture shows
+   the problem: that is the agent's reading.
 5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
    item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
    themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a
@@ -384,8 +389,12 @@ Where the instructions ask for problems to be looked for (an item of kind "repor
 its start page, finish waits for a look over the rest of the site within reach. Code notes, in a world of
 script of the run's own, the pages the site's menu links to (from the first page that shows a menu) and the
 forms that only look something up, and which of them the window has opened or sent. A form counts as looked at
-once it was used in two ways: one answer of a search or a sorted list says little of whether it works. A way is
-what the form's own fields were sent with, so another page of the same answer is not a second one. A page the window shows
+once it was used in two ways: one answer of a search or a sorted list says little of whether it works. That is
+one of its own fields sent with one value and then with another, so another page of the same answer is not a
+second way. Of a form that combines several (a search and an order), one field used in two ways is enough. Where a
+page's script sends other names than the fields have, the form counts as used once at most, and finish may wait
+for it although it was used. At most six forms are noted, three of them sent to one address, and 500 addresses,
+a very long one without its query: a page writes its own address, and may make it any length. A page the window shows
 counts as opened however it came there, so a single-page site that moves by its own script is counted too.
 An address of the menu that acts when it is opened, deletes, clears what a visitor holds, or ends a visit
 (signing out, in some of the languages sites are written in), is not listed. A form is listed only where it
@@ -396,8 +405,9 @@ model's reading, see "Submit no form"), no form is listed.
 When the agent first calls finish with every item answered and anything of that left, it is told what, in
 quotes as the page's words, and asked to look where an item covers it. Finish waits a second time, and never a
 third, for a form the agent first used after that, and in one way only. The live log tells such a finish as the
-agent writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. The run's
-own record keeps it as a finish that was not carried out. This happens only while at least 20
+agent writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. A finish sent
+back because an item has no answer writes nothing down, and the live log is not told of it. The run's own record
+keeps both as a finish that was not carried out. This happens only while at least 20
 turns are left and no more than half of the run's money and time is spent. The agent is told how many turns are
 left, and again when five are left. Where the run itself then ends the test (a limit of its turns, cost or
 time, or the agent stopping without a call), the test ends as finished, with the summary given then, and the

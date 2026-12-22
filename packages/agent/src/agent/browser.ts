@@ -54,7 +54,7 @@ export type Part = Anthropic.Beta.BetaTextBlockParam | Anthropic.Beta.BetaImageB
  * words for the report that name no address. `told`: what the live log tells the step as, where the tool's name does
  * not say it. `held`: the step asked for the end of the test and the test goes on; nothing in it went wrong.
  */
-export type Outcome = { parts: Part[]; error: boolean; failure?: StepFailure; changed?: boolean; target?: string; declined?: string; told?: "select" | "click"; held?: true };
+export type Outcome = { parts: Part[]; error: boolean; failure?: StepFailure; changed?: boolean; target?: string; declined?: string; told?: "select" | "click"; held?: "noted" | "unnoted" };
 
 const text = (words: string): Part => ({ type: "text", text: words });
 export const picturePart = (picture: Buffer): Part => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: picture.toString("base64") } });
@@ -206,6 +206,11 @@ const MOST_LISTED = 30;
 /** The most addresses the site's menu links to, and the most forms that only look something up, that a test keeps to look over (`Reach`). */
 const MOST_MENU = 12;
 const MOST_LOOKUP_FORMS = 6;
+/** Of those, how many that send to one address: a page whose forms change their fields as it loads leaves room for the others. */
+const MOST_FORMS_TO_ONE = 3;
+/** How many addresses the window opened are kept (`Reach.opens`), and how long one may be to be kept with its query. */
+const MOST_OPENED = 500;
+const MOST_OF_AN_ADDRESS = 2_000;
 /** How long reading the page for `Reach` may take. */
 const SURVEY_MS = 4_000;
 /** What a field asks for that a person would be, by the purpose a page gives it (`autocomplete`): a form with such a field does more than look something up (`looksUpOnly`). */
@@ -821,17 +826,24 @@ export class Reach {
   /** Notes a form that only looks something up. The same form on another page is the one already noted. */
   sees(form: LookupForm): void {
     const key = JSON.stringify([form.to, [...form.fields].sort()]);
-    if (!this.lookupForms.has(key) && this.lookupForms.size < MOST_LOOKUP_FORMS) this.lookupForms.set(key, form);
+    const there = [...this.lookupForms.values()].filter((one) => one.to === form.to).length;
+    if (!this.lookupForms.has(key) && this.lookupForms.size < MOST_LOOKUP_FORMS && there < MOST_FORMS_TO_ONE) this.lookupForms.set(key, form);
+  }
+
+  /** Notes an address the window opened. A page writes its own address and may make it any length, any number of times: one that is very long is kept without its query, and no more than `MOST_OPENED` are kept. */
+  opens(address: URL): void {
+    const whole = `${address.pathname}${address.search}`;
+    if (this.opened.size < MOST_OPENED) this.opened.add(whole.length <= MOST_OF_AN_ADDRESS ? whole : address.pathname.slice(0, MOST_OF_AN_ADDRESS));
   }
 
   /**
    * What is within reach and was not looked at, or was hardly looked at: pages the menu links to that the window never
-   * opened, and forms that only look something up that were not yet used in two ways (`ways`: 0 or 1). One answer of
-   * a search or a sorted list says little of whether it works, whatever it shows. A page counts as opened at its path
-   * with any query, unless the menu's own link to it has a query: then with that one. A path is the same with or
-   * without a slash at its end.
+   * opened, and forms that only look something up that are not known to have been used in two ways. `ways`: 0 where
+   * nothing says the form was used, 1 where it was used in one way at most. One answer of a search or a sorted list
+   * says little of whether it works, whatever it shows. A page counts as opened at its path with any query, unless
+   * the menu's own link to it has a query: then with that one. A path is the same with or without a slash at its end.
    */
-  left(): { pages: string[]; forms: { on: string; to: string; ways: 0 | 1 }[] } {
+  left(): { pages: string[]; forms: (LookupForm & { ways: 0 | 1 })[] } {
     const split = (address: string): [string, string] => {
       const at = address.indexOf("?");
       const path = at < 0 ? address : address.slice(0, at);
@@ -843,15 +855,24 @@ export class Reach {
       return !opened.some(([was, asked]) => was === path && (query === "" || asked === query));
     });
     const sent = new Set([...this.formsSent].map((path) => split(path)[0]));
-    const forms = [...this.lookupForms.values()].flatMap(({ on, to, fields }) => {
-      const [path] = split(to);
-      const asked = opened.filter(([was, query]) => was === path && query.length > 1).map(([, query]) => query);
-      // A way of using it is what its own fields were sent with: another page of the same answer is not a second way.
-      // Where the page's script sends other names than the fields have, each query is a way of its own.
-      const own = asked.map((query) => new URLSearchParams(query)).filter((query) => fields.some((name) => query.has(name)));
-      const used = new Set(own.length > 0 ? own.map((query) => JSON.stringify(fields.map((name) => query.getAll(name)))) : asked).size;
-      const ways = used === 0 && sent.has(path) ? 1 : used;
-      return ways > 1 ? [] : [{ on, to, ways: ways as 0 | 1 }];
+    const known = [...this.lookupForms.values()].map((form) => ({ form, path: split(form.to)[0] }));
+    // Each query once, as what each of its names was sent with.
+    const queries = opened.filter(([was, query]) => query.length > 1 && known.some(({ path }) => path === was)).map(([was, query]) => {
+      const sentWith = new Map<string, string[]>();
+      for (const [name, value] of new URLSearchParams(query)) sentWith.set(name, [...(sentWith.get(name) ?? []), value]);
+      return { was, sentWith };
+    });
+    const forms = known.flatMap(({ form, path }) => {
+      const asked = queries.filter(({ was }) => was === path).map(({ sentWith }) => sentWith);
+      // Two ways of using it: one of its own fields sent with one value, and then with another. Another page of the
+      // same answer, or what the site adds to an address of its own, is no second way.
+      const values = form.fields.map((name) => new Set(asked.filter((query) => query.has(name)).map((query) => JSON.stringify(query.get(name)))).size);
+      if (values.some((many) => many > 1)) return [];
+      // A query that holds no field of any form known to send there, or a form sent there that left none, may be this
+      // one's: a page's script may send other names than the fields have. Which form it was, and how, is not known.
+      const names = new Set(known.filter((one) => one.path === path).flatMap((one) => one.form.fields));
+      const unexplained = asked.some((query) => ![...query.keys()].some((name) => names.has(name))) || (asked.length === 0 && sent.has(path));
+      return [{ ...form, ways: (values.includes(1) || unexplained ? 1 : 0) as 0 | 1 }];
     });
     return { pages, forms };
   }
@@ -1032,6 +1053,8 @@ const middle = (box: readonly [number, number, number, number]): string => {
   return `(${Math.round((left + right) / 2)}, ${Math.round((top + bottom) / 2)})`;
 };
 
+/** How long an address may be to be shown with its query and its fragment (`shownAddress`). */
+const MOST_SHOWN_WHOLE = 8_000;
 /** Query keys whose values are taken out of an address before the model is shown it. */
 const SECRET_KEYS = /^(.*(token|secret|passw|signature|session|auth|apikey|api_key|otp|credential).*|key|sig|code|jwt|sid)$/i;
 
@@ -1039,6 +1062,9 @@ const SECRET_KEYS = /^(.*(token|secret|passw|signature|session|auth|apikey|api_k
 export function shownAddress(address: string): string {
   try {
     const url = new URL(address);
+    // A page writes its own address, and each value taken out of a query reads the whole of it again: one longer than
+    // any page needs is shown by its path alone.
+    if (address.length > MOST_SHOWN_WHOLE) return `${url.origin}${url.pathname.slice(0, MOST_OF_AN_ADDRESS)}`;
     let changed = false;
     for (const key of [...url.searchParams.keys()]) {
       const value = url.searchParams.get(key) ?? "";
@@ -1229,6 +1255,13 @@ const routeOf = (url: URL): string => (/^#!?\//.test(url.hash) ? url.hash.replac
  * the window loaded it. An address that acts when it is opened is refused before this is asked (`open`).
  */
 const samePage = (one: URL, other: URL): boolean => one.origin === other.origin && one.pathname === other.pathname && routeOf(one) === routeOf(other);
+
+/** A path, the same with or without a slash at its end. */
+const pathOf = (url: URL): string => (url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") || "/" : url.pathname);
+/** A page of the site by its path and its route. */
+const placeOnSite = (url: URL): string => `${pathOf(url)}#${routeOf(url)}`;
+/** How many addresses that led to another page are kept (`AgentBrowser.ledTo`). */
+const MOST_LED = 200;
 
 /**
  * Runs the toolset's members in a session. One per test: the element references it hands out are its own, and it
@@ -1611,25 +1644,74 @@ export class AgentBrowser {
   }
 
   /**
-   * Where the window is not on the page of this website that the agent names (`named`, an address or a path): what the
-   * window shows and the page named, as the model is shown addresses, and the page as a record keeps it. Pages are
-   * told apart by their path alone. Undefined where they are the same page, and where what is named is no address of
-   * this website: there is then nothing to hold the window to.
+   * The page of this website that the agent names (`given`), read as `navigate` reads an address, with or without
+   * quotes around it. Undefined for a page this test never opened, for words that are no address, and for another
+   * website: nothing can have been seen there, so there is nothing to hold the window to.
    */
-  elsewhere(named: string): { shows: string; page: string; kept: string } | undefined {
-    if (named.trim() === "" || !this.onSite()) return undefined;
-    let to: URL;
-    let here: URL;
+  private pageNamed(given: string): URL | undefined {
+    const [word = ""] = given.trim().replace(/^["'`<(]+/, "").split(/[\s"'`<>]/);
+    if (word === "") return undefined;
     try {
-      here = new URL(this.page.url());
-      to = new URL(named.trim(), here);
+      const host = new URL(this.origin).host;
+      const to = /^https?:\/\//i.test(word) ? new URL(word) : word === host || word.startsWith(`${host}/`) ? new URL(`${this.origin}${word.slice(host.length)}`) : new URL(word, this.page.url());
+      if (to.origin !== this.origin) return undefined;
+      const path = this.pathShown(to);
+      return [...this.reach.opened].some((address) => this.pathShown(new URL(address, this.origin)) === path) ? to : undefined;
     } catch {
       return undefined;
     }
-    const path = (one: URL) => (one.pathname.length > 1 ? one.pathname.replace(/\/+$/, "") : one.pathname);
-    if (to.origin !== this.origin || path(to) === path(here)) return undefined;
-    const address = to.toString();
-    return { shows: this.shown(here.toString()), page: this.shown(address), kept: `Page: ${pageWords(keptWords(this.shown(address)), 300)}` };
+  }
+
+  /** The path of a page of this website as a record keeps it, the same with or without a slash at its end. */
+  private pathShown(url: URL): string {
+    return pageWords(keptWords(pathOf(url)), 200);
+  }
+
+  /** Where addresses the window was sent to led, by path and route: a site may send the browser on to another page of its own. */
+  private readonly ledTo = new Map<string, string>();
+  /** The first page of this website the window asked for in the step under way. */
+  private askedFor?: URL;
+  /** Notes where the page the step asked for led, once the step is done. */
+  private noteLed(): void {
+    const asked = this.askedFor;
+    this.askedFor = undefined;
+    if (!asked || !this.onSite() || !/^https?:/.test(this.page.url())) return;
+    const here = new URL(this.page.url());
+    this.reach.opens(here);
+    const [from, to] = [placeOnSite(asked), placeOnSite(here)];
+    if (from === to) this.ledTo.delete(from);
+    else if (this.ledTo.size < MOST_LED) this.ledTo.set(from, to);
+  }
+
+  /** The page in the window, as `elsewhere` takes one: its path, and its route where the site keeps one in the fragment. Never its query. */
+  place(): string {
+    try {
+      const here = new URL(this.page.url());
+      return `${here.pathname}${routeOf(here) === "" ? "" : here.hash.split("?")[0]}`;
+    } catch {
+      return "/";
+    }
+  }
+
+  /**
+   * Where the window's address is not that of the page the agent names (`named`): what the window shows and the page
+   * named, as the model is shown addresses, and both as a record keeps them. Undefined where it is, where the site
+   * led to the window's page from the one named, where nothing named is a page this test opened, and where the test
+   * stays on one page. Told apart by path; by the query as well where the one named has one (each value it names is
+   * in the window's), and by the route where it has one. Compared as the model is shown them, so that what it was
+   * never shown tells no two pages apart.
+   */
+  elsewhere(named: string): { shows: string; page: string; kept: { shows: string; page: string } } | undefined {
+    if (this.limits.stay || !this.onSite()) return undefined;
+    const to = this.pageNamed(named);
+    if (!to) return undefined;
+    const here = new URL(this.page.url());
+    if (this.ledTo.get(placeOnSite(to)) === placeOnSite(here)) return undefined;
+    const asShown = (one: URL) => new URL(pageWords(this.shown(one.toString()), MOST_OF_AN_ADDRESS), this.origin);
+    const [asked, has] = [asShown(to).searchParams, asShown(here).searchParams];
+    const query = [...asked].every(([name, value]) => has.getAll(name).includes(value));
+    if (this.pathShown(to) === this.pathShown(here) && query && (routeOf(to) === "" || routeOf(to) === routeOf(here))) return undefined;
+    return { shows: this.shown(here.toString()), page: this.shown(to.toString()), kept: { shows: this.pathShown(here), page: this.pathShown(to) } };
   }
 
   /** Waits until what an action started has calmed: the document is there, requests have stopped, and the page reads the same twice. */
@@ -1758,7 +1840,10 @@ export class AgentBrowser {
         this.stopped(`The page tried to go to ${quoted(where)} (in quotes: the page's words). The instructions for this test are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`, DECLINED.otherPage);
         return route.abort("aborted").catch(() => undefined);
       }
-      if (own && to !== undefined && to.origin === this.origin) this.reach.opened.add(`${to.pathname}${to.search}`);
+      if (own && to !== undefined && to.origin === this.origin) {
+        this.reach.opens(to);
+        this.askedFor ??= to;
+      }
       if (to !== undefined && to.origin === this.origin && sentWithGet && formSent) this.reach.formsSent.add(to.pathname);
       // Counted once nothing else stopped it.
       if (lookup) this.reach.lookups += 1;
@@ -1777,11 +1862,22 @@ export class AgentBrowser {
       return { parts: [text(`Invalid input for ${member}: ${issue ? `${issue.path.join(".") || "input"}: ${issue.message}` : "it could not be read"}.`)], error: true, failure: "form" };
     }
     this.beginStep();
+    this.askedFor = undefined;
+    this.setAs = undefined;
+    const outcome = await this.attempt(member, parsed.data);
+    this.noteLed();
+    return this.setAs ? { ...outcome, told: this.setAs } : outcome;
+  }
+
+  /** What setting a value is told as, once the kind of field is known (`form_input`): whether or not it could then be set. */
+  private setAs?: "select" | "click";
+
+  private async attempt(member: Member, input: unknown): Promise<Outcome> {
     try {
       // Nothing is read or done on a page of another website: the window is brought back first, and the model looks again.
       const away = this.landed ? await this.home(false) : undefined;
       if (away) return { parts: [text(`Not done. ${away}`)], error: true, failure: "refused", declined: DECLINED.away, changed: true };
-      return await this.member(member, parsed.data as never);
+      return await this.member(member, input as never);
     } catch (error) {
       if (error instanceof ActionRefused) return { parts: [text(error.message)], error: true, failure: "refused" };
       if (error instanceof SafeguardStopped) return { parts: [text(`${error.message.split("\n")[0]} The test ends here.`)], error: true, failure: "refused" };
@@ -1957,6 +2053,7 @@ export class AgentBrowser {
         const element = await field.elementHandle({ timeout: 4_000 });
         if (!element) throw new Failed(this.stale(target.ref), "not-found");
         const kind = await element.evaluate((node) => (node instanceof HTMLSelectElement ? "select" : node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio") ? "tick" : "text"));
+        if (kind !== "text") this.setAs = kind === "select" ? "select" : "click";
         if (kind === "select") {
           const option = String(value);
           await this.mayLeave(element);
@@ -1976,7 +2073,7 @@ export class AgentBrowser {
               if (index < 0) throw error;
               await field.selectOption({ index }, { timeout: 3_000 });
             });
-          return { ...(await this.acted("select", `Chose ${quoted(option, 80)} in ${target.ref}.`, await this.describe(element))), told: "select" };
+          return this.acted("select", `Chose ${quoted(option, 80)} in ${target.ref}.`, await this.describe(element));
         }
         if (kind === "tick") {
           await this.mayLeave(element);
@@ -1985,7 +2082,7 @@ export class AgentBrowser {
           this.hold(element);
           this.session.acting = "click";
           await field.setChecked(value === true || value === "true" || value === 1, { timeout: 4_000 });
-          return { ...(await this.acted("click", `Set ${target.ref}.`, await this.describe(element))), told: "click" };
+          return this.acted("click", `Set ${target.ref}.`, await this.describe(element));
         }
         await this.maySend(element, false);
         await guard?.before("fill", { element, text: String(value) });
@@ -2291,7 +2388,7 @@ export class AgentBrowser {
     const page = `${here.pathname}${here.search}`;
     // The page in the window was opened, however it came there: a single-page site moves by its own script, and asks
     // the server for no page.
-    this.reach.opened.add(page);
+    this.reach.opens(here);
     let found: { menu: string[]; forms: unknown[] } | undefined;
     const control = await this.session.context.newCDPSession(this.page).catch(() => undefined);
     if (!control) return;
@@ -2322,7 +2419,7 @@ export class AgentBrowser {
   }
 
   /** What is within reach and was not looked at, or hardly (`Reach.left`), each address as the model is shown one. */
-  left(): { pages: string[]; forms: { on: string; to: string; ways: 0 | 1 }[] } {
+  left(): ReturnType<Reach["left"]> {
     const { pages, forms } = this.reach.left();
     return { pages: pages.map((address) => this.shown(`${this.origin}${address}`)), forms: forms.map((form) => ({ ...form, on: this.shown(`${this.origin}${form.on}`), to: this.shown(`${this.origin}${form.to}`) })) };
   }

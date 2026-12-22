@@ -436,7 +436,7 @@ describe("the agent core", () => {
     assert.match(String(first[0]!.text), /- c1 \[verify\] The logo is visible\.\n- c2 \[report\] Report any broken images\./);
     assert.equal(first.some((block) => block.type === "image"), true);
     // The tools: the browser toolset, and the test's own.
-    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "fresh_session", "recheck_finding", "finish"]);
+    assert.deepEqual(driver.turns[0]!.tools.map((tool) => ("name" in tool ? tool.name : tool.type)), ["browser_toolset_20260801", "inspect", "update_checklist", "report_finding", "picture_finding", "fresh_session", "recheck_finding", "finish"]);
     assert.equal(outcome.sessions, 1);
     assert.match(renderAgentReport(report), /One browser session, kept open for the whole test\./);
     assert.equal(report.results.length, 1);
@@ -1828,6 +1828,32 @@ describe("the agent core", () => {
       assert.equal(other.outcome.sessions, 0);
       assert.deepEqual(other.mount.seen, [], "the website was never asked for anything");
       assert.equal(other.driver.turns.length, 0);
+    }
+  });
+
+  test("a finding is not pictured when the page moves on by itself while its picture is taken", async () => {
+    const restless: Site = {
+      id: "restless",
+      name: "Restless",
+      respond: (at) => (at === "/" ? { status: 200, type: "text/html; charset=utf-8", body: `<!doctype html><title>Restless</title><h1 style="margin:0;height:40px">Restless</h1><button style="position:absolute;left:20px;top:60px;width:120px;height:30px" onclick="window.afterPicture = () => history.replaceState(null, '', 'moved')">Go on</button>` } : null),
+      truth: locked.truth,
+    };
+    const hook = pictureHook((await browserKinds()).page);
+    try {
+      let at = "";
+      const { outcome } = await run(briefOf({ stayOnStartPage: false }), [
+        () => [use("navigate", { url: "reload" })],
+        (turn) => {
+          at = /Page: "([^"]+)"/.exec(wordsOf(turn))![1]!;
+          return [use("left_click", { target: { type: "coordinate", x: 60, y: 75 } }), use("report_finding", { title: "Odd heading", what_was_seen: "It reads Restless.", kind: "other", page: at })];
+        },
+        () => answered(),
+      ], { site: restless });
+      const [finding] = outcome.findings;
+      assert.equal(finding!.picture, undefined);
+      assert.match(finding!.where, /^Seen on \S+, as the agent named it\. The window showed \S*\/moved when this was recorded, so no picture was taken\.$/);
+    } finally {
+      hook.undo();
     }
   });
 

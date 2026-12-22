@@ -209,7 +209,7 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
     `### ${finding.id}. ${line(finding.title, 200)}`,
     "",
     `- Kind: ${finding.kind}`,
-    `- Where: ${line(finding.where, 300)}${finding.placeNamed ? " (as the agent named it: the window was on another page when this was recorded)" : ""}`,
+    `- Where: ${line(finding.where, 300)}`,
     ...(check ? [`- For: ${line(check.text, 300)}`] : []),
     `- Seen: ${line(finding.seen, 1200)}`,
     finding.picture ? `- Picture, as the browser showed it at step ${finding.step}: ![finding ${finding.id}](${pictureAt(finding.picture)})` : `- Picture: not collected`,
