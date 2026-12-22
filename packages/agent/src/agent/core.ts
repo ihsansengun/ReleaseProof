@@ -13,7 +13,7 @@
 // the page under test, under the same limits. What it sees there of an earlier finding is recorded on that finding,
 // as seen again or not seen again. That is a second observation by the same agent, not a verification.
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import type { ElementHandle, Page } from "playwright";
@@ -44,11 +44,11 @@ export type Finding = {
   seen: string;
   kind: (typeof FINDING_KINDS)[number];
   checkId?: string;
-  /** Where the window was when it was recorded: the page, and how far down. */
+  /** Where the window was when its picture was taken: the page, and how far down. */
   where: string;
-  /** The picture code took as it was recorded, by its file name in the test's evidence directory (`EVIDENCE_DIR` under the run's). Absent when none could be kept. */
+  /** The picture code took as it was recorded, or as the agent went back to where it showed (`picture_finding`), by its file name in the test's evidence directory (`EVIDENCE_DIR` under the run's). Absent when none could be kept. */
   picture?: string;
-  /** The step it was recorded at. */
+  /** The step its picture was taken at: the one it was recorded at, unless the agent went back. */
   step: number;
   /** Which of the test's browser sessions it was recorded in, counted from 1. */
   session: number;
@@ -258,12 +258,12 @@ How to test
 - When an action does not do what you expected, do not repeat it blindly. Look again (the picture after it, read_page, find), work out why, and try another way. If a click says the target is covered, deal with what covers it. If a reference is stale, read the page again.
 - To check that a control works, use it and compare what the page shows before and after.
 - An item of kind "report" asks you to look for problems, and a real look covers what is within its reach. Unless the item or the instructions keep it to one page, that is every page the site's menu links to, and every form on them that only looks something up (a search, a sort, a filter), unless the instructions rule that out. Use each as a visitor would, in more than one way, and check that what it shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to.
-- Opening a page, or using a form once, is not yet a look at it. People do not copy what they search for from the page: where the instructions allow a search, type it as they do, loosely and in part, and something that is not there, and compare what comes back each time. Read a sorted or filtered list to its end, or as far as is reasonable (then say how far), and check every entry against what was asked for. Where a page says how a figure comes about (a rate, a sum, a reduction, a count), work each figure it shows out for yourself from what it says, and compare.
+- Opening a page, or using a form once, is not yet a look at it. Do there what different visitors would do, not only the one thing that is sure to work, and check what comes back against what was asked for and against what the site itself says.
 - Call inspect once you have scrolled the whole page, and again after anything that loads more. It measures by code what eyes miss: pictures that failed to load, text printed over other text, text spilling out of its box, a page wider than the window, wording that reads like a failure, failed requests. It gives places to look, not conclusions: go to each place and look (scroll, zoom) before you report it.
 - A picture of the window is attached after the last action of each turn, so you need not ask for one after acting. Use zoom to read small things. You may send several calls in one turn when the later ones do not depend on seeing what the earlier ones did.
 
 What to record
-- report_finding for each separate problem you have seen, as soon as you see it and while it is in the window: code takes the picture at that moment. Say plainly what you saw and where. One finding per problem, not one per symptom. One you report once the window is on another page is recorded without a picture: go back to where it shows and call picture_finding.
+- report_finding for each separate problem you have seen, as soon as you see it and while it is in the window: code takes the picture at that moment. Say plainly what you saw and where. One finding per problem, not one per symptom. You are told which page the picture shows: when that is not where the problem is, go back to it and call picture_finding.
 - update_checklist as you go. "holds": you saw it hold. "does_not_hold": you saw it fail, and recorded the finding. "could_not_tell": you could not establish either; say what stopped you. Change an earlier answer when later evidence changes it.
 - "holds" means all of what the item asks is so. When part of it is not (a part the item names is missing, a section it covers stays empty or never loads), the answer is "does_not_hold", with the finding, even when the rest is fine.
 - Only what you observed. No guesses, nothing assumed from how such sites usually are. If you did not look, the answer is could_not_tell.
@@ -327,15 +327,14 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
         check_id: { type: "string", description: "The checklist item it bears on, if one." },
         region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "Where in the window it shows, as [left, top, right, bottom], to be framed in the picture." },
         resource: { type: "string", description: "For something that did not load: its address, as inspect gave it." },
-        page: { type: "string", description: "The address of the page you saw it on, as you were given it (its path is enough)." },
       },
-      required: ["title", "what_was_seen", "kind", "page"],
+      required: ["title", "what_was_seen", "kind"],
       additionalProperties: false,
     },
   },
   {
     name: "picture_finding",
-    description: "Takes the picture of a finding that was recorded without one because the window was on another page. Go back to where the problem shows first, and call this only if it still shows there, with the problem in the window.",
+    description: "Takes the picture of a finding again, in place of the one it has: for a finding you reported when the window no longer showed the problem. Go back to where the problem shows first, and call this only if it still shows there, with the problem in the window.",
     input_schema: {
       type: "object",
       properties: {
@@ -391,7 +390,7 @@ for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${n
 
 // A model may send null where a field is optional: it is read as left out.
 const ChecklistInput = z.object({ items: z.array(z.object({ id: z.string(), status: z.enum(["holds", "does_not_hold", "could_not_tell"]), note: z.string().max(2_000), finding_ids: z.array(z.number().int()).nullish() })).min(1).max(40) });
-const FindingInput = z.object({ title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish(), page: z.string().max(2_000).nullish() });
+const FindingInput = z.object({ title: z.string().min(1).max(200), what_was_seen: z.string().min(1).max(2_000), kind: z.enum(FINDING_KINDS), check_id: z.string().max(10).nullish(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish(), resource: z.string().max(600).nullish() });
 const FreshInput = z.object({ reason: z.string().max(1_000) });
 const PictureInput = z.object({ finding_id: z.number().int(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish() });
 const RecheckInput = z.object({ finding_id: z.number().int(), seen_again: z.boolean(), note: z.string().min(1).max(2_000), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).nullish() });
@@ -703,10 +702,6 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** Forms that only look something up that finish waited for because they had been used in one way only. */
   const usedOnce = new Set<string>();
   const formKey = (form: { to: string; fields: string[] }): string => JSON.stringify([form.to, [...form.fields].sort()]);
-  /** The page each finding was seen on, by its number, for a picture taken later (`AgentBrowser.elsewhere`): as the agent named it, or the window's own. */
-  const seenOn = new Map<number, string>();
-  /** The findings recorded without a picture because the window was on another page. */
-  const unpictured = new Set<number>();
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
   let warnedFew = false;
@@ -805,17 +800,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   };
 
   /**
-   * Takes the picture of a finding, or of a second look at one, unless the window is not on the page it was seen on
-   * (`on`): then it says so (`elsewhere`), and nothing is kept. Asked before the picture and after it, since a page
-   * may move on by itself meanwhile. `where`: the window as it was between the two.
+   * Takes the picture of a finding, or of a second look at one, and says where the window was, for the record and for
+   * the agent (`shows`). No picture where none could be taken or kept, or the test is over: one there already under that name then stays.
    */
-  const pictureOf = async (file: string, region: [number, number, number, number] | null | undefined, on: string | undefined): Promise<{ picture?: string; where: string; elsewhere?: NonNullable<ReturnType<AgentBrowser["elsewhere"]>> }> => {
-    const before = on === undefined ? undefined : browser.elsewhere(on);
-    const taken = before ? undefined : await evidencePicture(session, markOf(region)).catch(() => undefined);
-    const where = clean(await browser.where(true));
-    const elsewhere = before ?? (on === undefined ? undefined : browser.elsewhere(on));
-    if (elsewhere || !taken) return { where, ...(elsewhere ? { elsewhere } : {}) };
-    return writeFile(path.join(evidenceDir, file), taken).then(() => ({ picture: file, where }), () => ({ where }));
+  const pictureOf = async (file: string, region: [number, number, number, number] | null | undefined): Promise<{ picture?: string; where: string; shows: string }> => {
+    const kept = path.join(evidenceDir, file);
+    const picture = await evidencePicture(session, markOf(region)).then((taken) => writeFile(`${kept}.part`, taken)).then(() => (over ? undefined : rename(`${kept}.part`, kept).then(() => file))).catch(() => undefined);
+    return { where: clean(await browser.where(true)), shows: await browser.where(), ...(picture ? { picture } : {}) };
   };
 
   /** One of the agent's own tools. */
@@ -851,11 +842,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const parsed = FindingInput.safeParse(input);
       if (!parsed.success) return { parts: [said(`Invalid input for report_finding: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
       const given = parsed.data;
-      // The picture is the finding's evidence, and one of another page than the problem was seen on shows something
-      // else. A finding is recorded whatever the window shows, so that none is ever lost; with the window on another
-      // page than the agent names it has no picture, and the agent is told how to add one (picture_finding).
       const id = findings.length + 1;
-      const { picture, where, elsewhere } = await pictureOf(`finding-${id}.jpg`, given.region, given.page ?? undefined);
+      const { picture, where, shows } = await pictureOf(`finding-${id}.jpg`, given.region);
       // Whose doing it was is decided here, by code, from the run's own record of what it refused. A finding is the
       // run's own doing only when every request for the resource that failed was one the run refused, and the page
       // may have needed it. A refusal the page cannot read the answer of explains nothing the page shows, and a
@@ -884,11 +872,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
       if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
-      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: elsewhere ? clean(`Seen on ${elsewhere.kept.page}, as the agent named it. The window showed ${elsewhere.kept.shows} when this was recorded, so no picture was taken.`) : where, ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
+      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where, ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
-      seenOn.set(id, elsewhere ? given.page! : browser.place());
-      if (elsewhere) unpictured.add(id);
-      const notes = [elsewhere ? `Finding ${id} recorded without a picture: the window shows ${quoted(elsewhere.shows, 300)}, and you saw this on ${quoted(elsewhere.page, 300)}. If it still shows there, go back to it and call picture_finding with finding_id ${id}. Do not report it again.` : `Finding ${id} recorded${picture ? " with a picture of the window as it is now" : "; no picture could be kept"}.`];
+      // Told what the picture shows: code cannot tell whether the problem is in it, and the agent can.
+      const notes = [picture ? `Finding ${id} recorded, with a picture of the window as it is now.\n${shows} If that is not where the problem shows, go back to where it does and call picture_finding with finding_id ${id}: do not report it again.` : `Finding ${id} recorded; no picture could be kept.`];
       if (tied) notes.push("Code checked the resource you named: it is a picture whose own request THIS RUN refused. That is the run's doing and not a fault of the site; it is recorded as such and does not count against a checklist item.");
       else if (ownRefusal) notes.push("Code checked the resource you named: THIS RUN refused that request. That this explains what you saw is your reading, and the report says so: the finding is listed apart from those about the website, and does not count against a checklist item.");
       if (refusedButNotWhy) notes.push("Code checked the resource you named: this run did refuse a request to that address, but not one that can explain this finding (it is not a kind of finding a refused request explains, the page cannot read the request's answer, or the site failed the same address itself). The finding is recorded as one about the website.");
@@ -900,18 +887,14 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const given = parsed.data;
       const finding = findings.find((one) => one.id === given.finding_id);
       if (!finding) return { parts: [said(`No such finding: ${given.finding_id}.`)], error: true, failure: "form" };
-      if (finding.picture) return { parts: [said(`Finding ${finding.id} has a picture already.`)], error: true, failure: "form" };
-      if (!unpictured.has(finding.id)) return { parts: [said(`No picture was taken: finding ${finding.id} was recorded where it was seen, and no picture could be kept of it then.`)], error: true, failure: "form" };
       // A picture of a later session is a second look, and is recorded as one.
       if (finding.session !== outcome.sessions) return { parts: [said(`No picture was taken: finding ${finding.id} is from an earlier browser session. Record what you see of it now with recheck_finding, which takes a picture.`)], error: true, failure: "form" };
-      const { picture, where, elsewhere } = await pictureOf(`finding-${finding.id}.jpg`, given.region, seenOn.get(finding.id));
-      if (elsewhere) return { parts: [said(`No picture was taken: the window shows ${quoted(elsewhere.shows, 300)}, and finding ${finding.id} was seen on ${quoted(elsewhere.page, 300)}. Go back there first. If the problem does not show there any more, leave the finding as it is.`)], error: true, failure: "form" };
-      if (!picture) return { parts: [said(`No picture could be kept of finding ${finding.id}. It stays recorded without one.`)], error: true, failure: "browser" };
+      const { picture, where, shows } = await pictureOf(`finding-${finding.id}.jpg`, given.region);
+      if (!picture) return { parts: [said(`No picture could be kept: finding ${finding.id} stays as it was recorded.`)], error: true, failure: "browser" };
       if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
       // Where the window was, the picture and the step are of one look: this one.
       Object.assign(finding, { where, picture, step: session.steps.length + 1 });
-      unpictured.delete(finding.id);
-      return { parts: [said(`Finding ${finding.id} now has a picture of the window as it is now.`)], error: false };
+      return { parts: [said(`Finding ${finding.id} now has a picture of the window as it is now.\n${shows}`)], error: false };
     }
     if (name === "fresh_session") {
       const parsed = FreshInput.safeParse(input);
@@ -965,11 +948,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (!freshOpened) return { parts: [said(`Not recorded: the page under test did not open in the fresh browser, so nothing of finding ${finding.id} could be seen there. Say so in your summary.`)], error: true, failure: "form" };
       // Held by code as well: an answer given in the turn that opened the fresh browser was given before anything of it was seen.
       if (outcome.turns <= openedAtTurn) return { parts: [said(`Not recorded: the fresh browser has only just opened, and you have not seen it yet. Look at it first (the picture that comes back with this turn, then whatever it takes to get to where finding ${finding.id} was), and record what you see in a later turn.`)], error: true, failure: "form" };
-      // As for the first look: a picture of another page than the finding's shows nothing of it.
-      const { picture, where, elsewhere } = await pictureOf(`finding-${finding.id}-again.jpg`, given.region, seenOn.get(finding.id));
+      const { picture, where, shows } = await pictureOf(`finding-${finding.id}-again.jpg`, given.region);
       if (over) return { parts: [said("The test has ended.")], error: true, failure: "form" };
       finding.again = { seen: given.seen_again, note: modelsWords(given.note.trim()), where, ...(picture ? { picture } : {}), step: session.steps.length + 1, session: outcome.sessions };
-      return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${elsewhere ? `; no picture was taken, since the window shows ${quoted(elsewhere.shows, 300)} and the finding was seen on ${quoted(elsewhere.page, 300)}. If you can still get there, go there, look, and call recheck_finding again: that look then takes the place of this one` : picture ? ", with a picture of the window as it is now" : "; no picture could be kept"}.`)], error: false };
+      return { parts: [said(`Recorded for finding ${finding.id}: ${given.seen_again ? "seen again" : "not seen again"} from a clean start${picture ? `, with a picture of the window as it is now.\n${shows} If that is not where the problem was, go there, look, and call recheck_finding again: that look then takes the place of this one.` : "; no picture could be kept."}`)], error: false };
     }
     if (name === "finish") {
       const parsed = FinishInput.safeParse(input);

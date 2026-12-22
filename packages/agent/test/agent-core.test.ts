@@ -1831,32 +1831,6 @@ describe("the agent core", () => {
     }
   });
 
-  test("a finding is not pictured when the page moves on by itself while its picture is taken", async () => {
-    const restless: Site = {
-      id: "restless",
-      name: "Restless",
-      respond: (at) => (at === "/" ? { status: 200, type: "text/html; charset=utf-8", body: `<!doctype html><title>Restless</title><h1 style="margin:0;height:40px">Restless</h1><button style="position:absolute;left:20px;top:60px;width:120px;height:30px" onclick="window.afterPicture = () => history.replaceState(null, '', 'moved')">Go on</button>` } : null),
-      truth: locked.truth,
-    };
-    const hook = pictureHook((await browserKinds()).page);
-    try {
-      let at = "";
-      const { outcome } = await run(briefOf({ stayOnStartPage: false }), [
-        () => [use("navigate", { url: "reload" })],
-        (turn) => {
-          at = /Page: "([^"]+)"/.exec(wordsOf(turn))![1]!;
-          return [use("left_click", { target: { type: "coordinate", x: 60, y: 75 } }), use("report_finding", { title: "Odd heading", what_was_seen: "It reads Restless.", kind: "other", page: at })];
-        },
-        () => answered(),
-      ], { site: restless });
-      const [finding] = outcome.findings;
-      assert.equal(finding!.picture, undefined);
-      assert.match(finding!.where, /^Seen on \S+, as the agent named it\. The window showed \S*\/moved when this was recorded, so no picture was taken\.$/);
-    } finally {
-      hook.undo();
-    }
-  });
-
   test("a second look is recorded only after the fresh browser has been seen, never in the turn that opened it", async () => {
     const said: string[] = [];
     const { outcome } = await run(briefOf(), [

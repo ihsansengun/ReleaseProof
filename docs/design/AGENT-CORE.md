@@ -153,15 +153,11 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    cause), text drawn over other text, text cut off by its container, a page wider than the window, wording that
    reads like a failure, errors on the console. They give places to look, not conclusions. A place given as
    "in the window" is a point of the part that shows, so it can be pointed at. A finding carries a picture that
-   code took as it was recorded, and is recorded whatever the window shows. The agent names the page it saw the
-   problem on. Where the window's address is another one, the finding has no picture: the report gives the page as
-   the agent named it and the one the window showed, and the agent is told to go back and add the picture
-   (`picture_finding`), which code refuses to take anywhere else or in a later session. The address is looked at
-   before the picture and after it. Addresses are told apart by path, by the query and the route where the one
-   named has them, and as the agent is shown them; one the site led on from is the page it led to. A name that is
-   no page this test opened is not held against the window: the picture is taken, and the report says where. A
-   second look is held to the finding's page in the same way. What code cannot tell is whether the picture shows
-   the problem: that is the agent's reading.
+   code took as it was recorded. The report says where the window was, and so does the answer the agent gets:
+   where that is not where the problem shows, it goes back and has the picture taken again (`picture_finding`),
+   in place of the first and in the same session only. Code does not judge which page a problem belongs to, and
+   holds no finding back for it: an address says too little (a site leads on, rewrites and shortens them), and a
+   finding lost is worse than a picture that shows another page and says so.
 5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
    item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
    themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a

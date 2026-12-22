@@ -225,7 +225,7 @@ function findingLines(finding: Finding, checks: Check[]): string[] {
 function againLines(finding: Finding): string[] {
   const again = finding.again;
   if (!again) return [`- Second look: ${SEEN_ONCE}.`];
-  const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
+  const picture = again.picture ? ` The window then: ${line(again.where, 300)} Picture, as the fresh browser showed it at step ${again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
   if (again.seen) return [`- Second look: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
   return [`- Second look: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }

@@ -2,7 +2,7 @@
 // made-up websites served from this machine. Every case here was first a way through that an independent review found.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import type { Site } from "../bench/contract.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import type { BriefDraft } from "../src/agent/brief.ts";
 import { keptWords, MEMBERS, Reach, shownAddress } from "../src/agent/browser.ts";
-import { runAgent, type AgentOutcome } from "../src/agent/core.ts";
+import { EVIDENCE_DIR, runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
@@ -290,7 +290,8 @@ const menus: Site = {
   respond(at, ctx) {
     const menu = `<header><nav><a href="./">Home</a> <a href="alpha">Alpha</a> <a href="beta?x=1">Beta</a> <a href="unsubscribe?u=1">Leave the list</a> <a href="${ctx.thirdParty}/away">Away</a> <a href="#top">Top</a> <a href="users/sign_out">Sign out</a> <a href="wp-login.php?action=logout">Log out</a></nav></header>`;
     if (at === "/") return titled("Menus", `${menu}<main><h1 id="top">Menus</h1><form method="get" action="search"><label>Find <input name="q"></label> <button>Search</button></form></main>`);
-    if (at === "/a[1]" || at === "/a%5B1%5D") return titled("One", "<h1>One</h1>");
+    // An address a page may give itself that no address can be read from when it stands alone.
+    if (at === "/odd") return titled("Odd", `<h1>Odd</h1><script>history.replaceState(null, "", location.origin + "//a:b/c")</script>`);
     if (at === "/alpha" || at === "/beta" || at === "/search") return titled(at.slice(1), `${menu}<main><h1>${at.slice(1)}</h1></main>`);
     return null;
   },
@@ -503,7 +504,7 @@ describe("the agent's limits, held where they take effect", () => {
     const outcome = await runAgent({ instructions, manifest, driver, budget, outDir, ...(live ? { live: new LiveLog(liveDir) } : {}), ...(maxTurns ? { maxTurns } : {}) });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
     const liveText = () => readFile(path.join(liveDir, "events.jsonl"), "utf8");
-    return { outcome, report, text: renderAgentReport(report), driver, mount, liveText };
+    return { outcome, report, text: renderAgentReport(report), driver, mount, liveText, dir: outDir };
   };
   const asked = (mount: { seen: { method: string; path: string }[] }, at: string) => mount.seen.filter((entry) => entry.path === at).length;
   const H1 = { type: "coordinate", x: 700, y: 20 };
@@ -672,7 +673,7 @@ describe("the agent's limits, held where they take effect", () => {
     assert.deepEqual(used(["q"], "/find?q=a"), [1]);
     // The same again, another page of the same answer, and a slash at the end are no second way.
     assert.deepEqual(used(["q"], "/find?q=a", "/find?q=a&page=2", "/find/?q=a"), [1]);
-    assert.deepEqual(used(["q"], "/find?q=a", "/find?q=A"), []);
+    assert.deepEqual(used(["q"], "/find?q=a", "/find?q=b"), []);
     assert.deepEqual(used(["q", "in"], "/find?q=a&in=x", "/find?q=a&in=y"), []);
     // What the site adds of its own to an address is no choice of the visitor's.
     assert.deepEqual(used(["q", "in"], "/find?q=a", "/find?q=a&in=x"), [1]);
@@ -725,123 +726,59 @@ describe("the agent's limits, held where they take effect", () => {
 
   // ---- what a finding's picture shows ----
   const ODD = { title: "Odd heading", what_was_seen: "The heading reads alpha.", kind: "other" };
-  test("a finding reported with the window on another page is recorded at once with no picture, and gets one where it was seen", async () => {
+  test("the agent is told which page a finding's picture shows, and can take it again where the problem is", async () => {
     const told: string[] = [];
-    const { outcome, text } = await run(briefOf(VERIFY_ONLY), [
+    const { outcome, text, dir } = await run(briefOf(VERIFY_ONLY), [
       () => [use("navigate", { url: "alpha" })],
       () => [use("navigate", { url: "beta?x=1" })],
-      () => [use("report_finding", { ...ODD, page: "alpha" })],
-      (turn) => { told.push(wordsOf(turn)); return [use("picture_finding", { finding_id: 1 })]; },
+      () => [use("report_finding", ODD)],
       (turn) => { told.push(wordsOf(turn)); return [use("navigate", { url: "alpha" })]; },
       () => [use("picture_finding", { finding_id: 1, region: [0, 0, 400, 200] })],
-      (turn) => { told.push(wordsOf(turn)); return [use("picture_finding", { finding_id: 1 })]; },
       (turn) => { told.push(wordsOf(turn)); return [use("picture_finding", { finding_id: 7 })]; },
       (turn) => { told.push(wordsOf(turn)); return answered(); },
     ], { site: menus });
-    assert.match(told[0]!, /Finding 1 recorded without a picture: the window shows "[^"]*\/beta\?x=1", and you saw this on "[^"]*\/alpha"\./);
-    assert.match(told[0]!, /picture_finding/);
-    assert.match(told[1]!, /No picture was taken: the window shows "[^"]*\/beta\?x=1", and finding 1 was seen on "[^"]*\/alpha"\./);
-    assert.match(told[2]!, /Finding 1 now has a picture/);
-    assert.match(told[3]!, /Finding 1 has a picture already/);
-    assert.match(told[4]!, /No such finding: 7/);
+    assert.match(told[0]!, /Finding 1 recorded, with a picture of the window as it is now\.\nPage: "[^"]*\/beta\?x=1" \(the page's own title: "beta"\)\. .* call picture_finding with finding_id 1/);
+    assert.match(told[1]!, /Finding 1 now has a picture of the window as it is now\.\nPage: "[^"]*\/alpha"/);
+    assert.match(told[2]!, /No such finding: 7/);
     const [finding] = outcome.findings;
     assert.equal(outcome.findings.length, 1);
-    assert.equal(finding!.picture, "finding-1.jpg");
     assert.match(finding!.where, /^Page: \S*\/alpha \(the page's own title: "alpha"\)/);
-    // The step named is the one the picture was taken at.
+    // The step named is the one the picture was taken at, and no other picture of it is left.
     assert.equal(outcome.steps[finding!.step - 1]!.tool, "picture_finding");
     assert.match(text, new RegExp(`Picture, as the browser showed it at step ${finding!.step}: `));
+    assert.deepEqual((await readdir(path.join(dir, EVIDENCE_DIR))).filter((name) => name.startsWith("finding-")), ["finding-1.jpg"]);
+    // What the page writes (its address with its query, its title) is in no step's summary.
+    assert.doesNotMatch(JSON.stringify(outcome.steps.filter((step) => step.tool.endsWith("_finding"))), /beta|x=1/);
   });
 
-  test("a finding is never lost: one recorded from another page stays recorded when the test ends before it has a picture", async () => {
-    const report = () => [use("report_finding", { ...ODD, page: "alpha?token=tok_98765" })];
-    for (const [end, maxTurns] of [[() => answered(), undefined], [undefined, 4]] as const) {
-      const { outcome, text } = await run(briefOf(VERIFY_ONLY), [
-        () => [use("navigate", { url: "alpha" })],
-        () => [use("navigate", { url: "beta?x=1" })],
-        report,
-        ...(end ? [end] : [() => [use("wait", { duration: 0 })]]),
-      ], { site: menus, ...(maxTurns ? { maxTurns } : {}) });
-      assert.equal(outcome.findings.length, 1);
-      assert.equal(outcome.findings[0]!.picture, undefined);
-      assert.match(outcome.findings[0]!.where, /^Seen on \S*\/alpha, as the agent named it\. The window showed \S*\/beta when this was recorded, so no picture was taken\.$/);
-      assert.match(text, /- Where: Seen on \S*alpha, as the agent named it\./);
-      assert.match(text, /- Picture: not collected/);
-      assert.doesNotMatch(JSON.stringify(outcome) + text, /tok_98765/);
-    }
-  });
-
-  test("a finding is recorded with its picture where the page is the one in the window, is left out, or is no address of this website", async () => {
-    // What a model may write for the page: an address in any form, or words for it.
-    for (const page of ["alpha", "alpha/", "alpha#top", "alpha?x=1", "\"HERE\"", "HERE", "HERE (the alpha page)", "HOST/alpha", null, "https://elsewhere.example/a", "http://[", "", "the alpha page", "Home", "index", "Page: alpha"]) {
-      const { outcome } = await run(briefOf(VERIFY_ONLY), [
-        () => [use("navigate", { url: "alpha?x=1" })],
-        (turn) => {
-          const at = /Page: "([^"?]+)/.exec(wordsOf(turn))![1]!;
-          return [use("report_finding", { ...ODD, page: page && page.replace("HERE", at).replace("HOST/alpha", `127.0.0.1${at}`) })];
-        },
-        () => answered(),
-      ], { site: menus });
-      assert.equal(outcome.findings[0]!.picture, "finding-1.jpg", JSON.stringify(page));
-      assert.match(outcome.findings[0]!.where, /^Page: \S*\/alpha /, JSON.stringify(page));
-    }
-  });
-
-  test("an address the page wrote with marks the agent is shown otherwise, or one never opened, does not cost a finding its picture", async () => {
-    const picture = async (brief: BriefDraft, window: string, page: string) => (await run(brief, [
-      () => [use("navigate", { url: window })],
-      () => [use("report_finding", { ...ODD, page })],
+  test("a finding is recorded with its picture whatever address a page has given itself", async () => {
+    const { outcome } = await run(briefOf(VERIFY_ONLY), [
+      () => [use("navigate", { url: "alpha" })],
+      () => [use("report_finding", ODD)],
+      () => [use("navigate", { url: "odd" })],
+      () => [use("report_finding", ODD)],
+      () => [use("picture_finding", { finding_id: 1 })],
       () => answered(),
-    ], { site: menus })).outcome.findings[0]!;
-    // Shown to the agent, a "[" in an address reads "(".
-    assert.equal((await picture(briefOf(VERIFY_ONLY), "a[1]?in[x]=2", "a(1)?in(x)=2")).picture, "finding-1.jpg");
-    const never = await picture(briefOf(VERIFY_ONLY), "alpha", "/offers/claim?id=7");
-    assert.equal(never.picture, "finding-1.jpg");
-    assert.match(never.where, /^Page: \S*\/alpha /);
+    ], { site: menus });
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.findings.map((finding) => finding.picture), ["finding-1.jpg", "finding-2.jpg"]);
   });
 
-  test("a finding seen with one query is not pictured with another, where the agent names the query", async () => {
-    const seen = async (page: string) => (await run(briefOf(VERIFY_ONLY), [
-      () => [use("navigate", { url: "search?q=cup" })],
-      () => [use("navigate", { url: "search?q=mug&page=2" })],
-      () => [use("report_finding", { ...ODD, page })],
-      () => answered(),
-    ], { site: menus })).outcome.findings[0]!.picture;
-    assert.equal(await seen("search?q=cup"), undefined);
-    assert.equal(await seen("search?q=mug"), "finding-1.jpg");
-    assert.equal(await seen("search"), "finding-1.jpg");
-  });
-
-  test("a second look is not pictured on another page than the finding's, and can be made again there", async () => {
+  test("a second look says where the window was, and a picture of a later session is only ever a second look", async () => {
     const told: string[] = [];
     const recheck = () => use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still there." });
-    const { outcome } = await run(briefOf(VERIFY_ONLY), [
+    const { outcome, text } = await run(briefOf(VERIFY_ONLY), [
       () => [use("navigate", { url: "alpha" })],
-      () => [use("report_finding", { ...ODD, page: "alpha" })],
+      () => [use("report_finding", ODD)],
       () => [use("fresh_session", { reason: "A clean start." })],
-      () => [recheck()],
-      (turn) => { told.push(wordsOf(turn)); return [use("navigate", { url: "alpha" })]; },
-      () => [recheck()],
+      () => [use("picture_finding", { finding_id: 1 })],
+      (turn) => { told.push(wordsOf(turn)); return [recheck()]; },
       (turn) => { told.push(wordsOf(turn)); return answered(); },
     ], { site: menus });
-    assert.match(told[0]!, /Recorded for finding 1: seen again from a clean start; no picture was taken, since the window shows "[^"]*\/" and the finding was seen on "[^"]*\/alpha"\./);
-    assert.match(told[1]!, /seen again from a clean start, with a picture of the window as it is now/);
-    assert.equal(outcome.findings[0]!.again?.picture, "finding-1-again.jpg");
-  });
-
-  test("a finding from an earlier session gets its picture by a second look, not as if it were of the first", async () => {
-    let told = "";
-    const { outcome } = await run(briefOf(VERIFY_ONLY), [
-      () => [use("navigate", { url: "alpha" })],
-      () => [use("navigate", { url: "beta?x=1" })],
-      () => [use("report_finding", { ...ODD, page: "alpha" })],
-      () => [use("fresh_session", { reason: "A clean start." })],
-      () => [use("navigate", { url: "alpha" })],
-      () => [use("picture_finding", { finding_id: 1 })],
-      (turn) => { told = wordsOf(turn); return answered(); },
-    ], { site: menus });
-    assert.match(told, /No picture was taken: finding 1 is from an earlier browser session\. Record what you see of it now with recheck_finding/);
-    assert.equal(outcome.findings[0]!.picture, undefined);
+    assert.match(told[0]!, /No picture was taken: finding 1 is from an earlier browser session\. Record what you see of it now with recheck_finding/);
+    assert.match(told[1]!, /seen again from a clean start, with a picture of the window as it is now\.\nPage: "[^"]*\/" .* call recheck_finding again/);
+    assert.match(outcome.findings[0]!.where, /\/alpha /);
+    assert.match(text, /- Second look: Seen again[^\n]* The window then: Page: \S*\/ \(the page's own title: .Menus.\)[^\n]* Picture, as the fresh browser showed it/);
   });
 
   // ---- what the live log says of it ----
@@ -1453,9 +1390,6 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
       if (url.pathname === "/") return page(html("Hop", `<h1 style="margin:0;height:40px">Hop</h1><a href="/go" style="position:absolute;left:20px;top:60px;display:block;width:120px;height:30px">Offers</a>`));
       if (url.pathname === "/go") return void response.writeHead(302, { location: "/go2" }).end();
       if (url.pathname === "/go2") return void response.writeHead(302, { location: `http://127.0.0.1:${otherPort}/landing` }).end();
-      if (url.pathname === "/old") return void response.writeHead(302, { location: "/new/" }).end();
-      if (url.pathname === "/older") return page(html("Older", `<script>location.replace("/new/");</script>`));
-      if (url.pathname === "/new/") return page(html("New", `<h1 style="margin:0;height:40px">New</h1><a href="/old" style="position:absolute;left:20px;top:60px;display:block;width:120px;height:30px">Again</a>`));
       if (url.pathname === "/jump") return page(html("Jump", `<h1 style="margin:0;height:40px">Jump</h1><button onclick="location.href='http://127.0.0.1:${otherPort}/direct'" style="position:absolute;left:20px;top:60px;width:160px;height:30px">Partner offers</button>`));
       if (url.pathname === "/poll") return page(html("Poll", `<h1 style="margin:0;height:40px">Poll</h1><p id="p">polling</p><script>setInterval(() => fetch("/status").catch(() => {}), 400);</script>`));
       if (url.pathname === "/asks") return page(html("Asks", `<h1 style="margin:0;height:40px">Asks</h1><button onclick="fetch('/status').catch(() => {})" style="position:absolute;left:20px;top:60px;width:200px;height:30px">Refresh</button>`));
@@ -1507,23 +1441,6 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
     assert.deepEqual(outcome.declined, [{ step: 2, words: OTHER_SITE }]);
     assert.equal(text.includes("internal-key-7781"), false);
     assert.equal(outcome.stopped, undefined);
-  });
-
-  test("a page the site leads on to is the page that was asked for: a finding named by either address has its picture", async () => {
-    const report = (page: string) => [use("report_finding", { title: "Odd heading", what_was_seen: "The heading reads New.", kind: "other", page })];
-    for (const start of ["/old", "/older"]) {
-      const { outcome } = await run(start, [
-        () => report(start),
-        () => report("/new"),
-        () => [use("navigate", { url: "/poll" })],
-        () => report(start),
-        () => [use("navigate", { url: start })],
-        () => report(start),
-        () => answered(),
-      ]);
-      assert.deepEqual(outcome.findings.map((finding) => finding.picture !== undefined), [true, true, false, true], start);
-      for (const at of [0, 1, 3]) assert.match(outcome.findings[at]!.where, /^Page: \/new\/ /);
-    }
   });
 
   test("a page's own script does not take a window to another website: the other site's page is never asked for", async () => {
