@@ -20,7 +20,7 @@ import type { ElementHandle, Page } from "playwright";
 import { z } from "zod";
 import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
-import { endCapture, evidencePicture, liveFrame, type Area } from "../execute/capture.ts";
+import { endCapture, evidencePicture, liveFrame, viewSettled, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
 import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards } from "../execute/safeguards.ts";
 import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
@@ -805,8 +805,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     if (!browser.onSite()) return;
     const step = options.stepDeadlineMs ?? STEP_DEADLINE_MS;
     const stayed = browser.watchAddress();
-    const where = await shortly(browser.where(true), Math.min(FINDING_WHERE_MS, step / 6));
-    const taken = await shortly(evidencePicture(session, mark), Math.min(FINDING_PICTURE_MS, step / 3));
+    const soon = Math.min(FINDING_WHERE_MS, step / 6);
+    // The browser may still be fading from the page before into this one, under this one's address: a fade that ends
+    // soon is waited for, and no picture is kept of one that goes on.
+    const [where] = await Promise.all([shortly(browser.where(true), soon), shortly(viewSettled(session.page, soon), soon)]);
+    const taken = await shortly(evidencePicture(session, mark, true), Math.min(FINDING_PICTURE_MS, step / 3));
     // Nothing of a window that went to another website is kept, and nothing is added once the test is over.
     if (!stayed() || !browser.onSite() || abandoned || over) return;
     if (where !== undefined) kept.where = clean(where);
@@ -858,7 +861,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (given.resource) {
         let named = given.resource.trim();
         try {
-          named = new URL(named, session.page.url()).toString();
+          // By a path, it is one of the website under test, also where the window has left it.
+          named = new URL(named, browser.onSite() ? session.page.url() : start).toString();
         } catch {
           // Kept as given.
         }

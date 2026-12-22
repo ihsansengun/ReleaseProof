@@ -1919,6 +1919,11 @@ describe("a finding, and the page its picture shows", () => {
     site = createServer((request, response) => {
       const at = (request.url ?? "/").split("?")[0]!;
       if (at === "/sent-on") return void response.writeHead(302, { location: "/led-to?from=sent-on" }).end();
+      // Two pages the browser fades between, for as long as the address says: "/fades/250" and, by its link, "/faded/250".
+      const fade = /^\/fade[sd]\/(\d+)$/.exec(at)?.[1];
+      if (fade) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${at.startsWith("/fades") ? "Before" : "After"}</title><style>@view-transition { navigation: auto } ::view-transition-old(root), ::view-transition-new(root) { animation-duration: ${fade}ms } a { position: absolute; left: 20px; top: 100px; width: 200px; height: 40px }</style></head><body><h1>Page</h1><a href="/faded/${fade}">Go on</a></body></html>`);
+      // Asks for something this run refuses: it is a write.
+      if (at === "/saves") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html><head><title>Saves</title></head><body><h1>Saves</h1><script>fetch("/save", { method: "POST" }).catch(() => undefined)</script></body></html>`);
       const named = at === "/" ? "First" : at === "/second" ? "Second" : at === "/led-to" ? "Led to" : at.startsWith("//") ? "Doubled" : at.startsWith("/long/") ? "Long" : undefined;
       response.writeHead(named ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${named ?? "Not found"}</title></head><body><h1>${named ?? "Not found"}</h1></body></html>`);
     });
@@ -2154,6 +2159,50 @@ describe("a finding, and the page its picture shows", () => {
     }, "", (page) => page.close());
   });
 
+  test("a view the browser still fades from the page before is not pictured under the new page's name, and one that ends soon is waited for", async () => {
+    const goOn = () => [use("left_click", { target: { type: "coordinate", x: 60, y: 115 } }), finding()];
+    for (const [fade, picture] of [[8_000, undefined], [1_500, "finding-1.jpg"]] as const) {
+      const { outcome, kept } = await run([() => [use("navigate", { url: `/fades/${fade}` })], goOn, () => answered()]);
+      assert.equal(outcome.stopped, undefined);
+      assert.equal(outcome.findings.length, 1);
+      assert.match(outcome.findings[0]!.where, new RegExp(`^Page: /faded/${fade} \\(the page's own title: "After"\\)`));
+      assert.equal(outcome.findings[0]!.picture, picture, `a fade of ${fade} ms`);
+      assert.deepEqual(await kept(), picture ? [picture] : []);
+    }
+  });
+
+  test("a view that begins to fade as the picture is taken is not kept either", async () => {
+    await asPictured(async () => {
+      const { outcome, kept } = await run([() => [use("navigate", { url: "/fades/8000" })], () => [finding()], () => answered()]);
+      assert.equal(outcome.findings.length, 1);
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.deepEqual(await kept(), []);
+    }, `document.startViewTransition(() => { document.querySelector("h1").textContent = "Changed"; }).ready`);
+  });
+
+  test("with the window on another website, a resource named by its path is still the one of the website under test", async () => {
+    const kind = (await browserKinds()).page as unknown as { url: () => string };
+    const url = kind.url;
+    const home = AgentBrowser.prototype.home;
+    let away = false;
+    kind.url = function (this: unknown) {
+      return away ? "https://elsewhere.example/" : url.apply(this as never);
+    };
+    AgentBrowser.prototype.home = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["home"]>) {
+      if (!away) return home.apply(this, given);
+      away = false;
+      return "The site sent the browser to another website.";
+    };
+    const missing = () => use("report_finding", { title: "Nothing was saved", what_was_seen: "Nothing was saved.", kind: "content not loading", resource: "/save" });
+    try {
+      const { outcome } = await run([() => [use("navigate", { url: "/saves" })], () => [missing()], () => { away = true; return [missing()]; }, () => answered()]);
+      assert.deepEqual(outcome.findings.map((one) => [one.where.split(" (")[0], one.ownRefusal]), [["Page: /saves", true], ["not collected", true]]);
+    } finally {
+      kind.url = url;
+      AgentBrowser.prototype.home = home;
+    }
+  });
+
   test("a window found on another website: the finding is kept, with no picture and nothing of that website named", async () => {
     const onSite = AgentBrowser.prototype.onSite;
     let away = false;
@@ -2166,15 +2215,19 @@ describe("a finding, and the page its picture shows", () => {
       away = false;
       return "The site sent the browser to another website.";
     };
+    let pictured = 0;
     try {
-      const { outcome, text, driver, kept } = await run([() => { away = true; return [finding()]; }, () => answered()]);
-      assert.equal(outcome.stopped, undefined);
-      assert.equal(outcome.findings.length, 1);
-      assert.equal(outcome.findings[0]!.picture, undefined);
-      assert.equal(outcome.findings[0]!.where, "not collected");
-      assert.match(wordsOf(driver.turns[1]!), /Finding 1 recorded; no picture could be kept\. The site sent the browser to another website\./);
-      assert.match(saidOf(text), /^- Where: not collected$/m);
-      assert.deepEqual(await kept(), []);
+      await picturesThatAnswer((nth) => { pictured = nth; return true; }, async () => {
+        const { outcome, text, driver, kept } = await run([() => { away = true; return [finding()]; }, () => answered()]);
+        assert.equal(outcome.stopped, undefined);
+        assert.equal(outcome.findings.length, 1);
+        assert.equal(outcome.findings[0]!.picture, undefined);
+        assert.equal(outcome.findings[0]!.where, "not collected");
+        assert.match(wordsOf(driver.turns[1]!), /Finding 1 recorded; no picture could be kept\. The site sent the browser to another website\./);
+        assert.match(saidOf(text), /^- Where: not collected$/m);
+        assert.deepEqual(await kept(), []);
+      });
+      assert.equal(pictured, 0, "none is even taken of it");
     } finally {
       AgentBrowser.prototype.onSite = onSite;
       AgentBrowser.prototype.home = home;
