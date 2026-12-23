@@ -425,8 +425,7 @@ field of the page, so one inside a closed component or a frame is found as one i
   script writes JSON and as the browser's reading of a page writes it (with a backslash before a quote and a
   backslash, and a letter or a number for a character that draws nothing), and as a script, a form of a page in
   UTF-8 and the browser itself write it into an address (one of more than 2,000 characters, only as
-  `encodeURIComponent` does). Written in a mixture of these, it is not found, but for one in JSON that a page
-  shows and the browser reads out.
+  `encodeURIComponent` does). A value in JSON that a page shows is found as well, where the browser reads it out.
   A long value is kept too, up to its first 20,000 characters: a key pasted into a text area. Of a value of 32
   characters or more, any piece of 16 characters or more is taken out as well, since a page, or a record that
   is cut to a length, may show only part of it. If the fields of a page cannot be read, nothing of the page

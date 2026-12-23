@@ -703,8 +703,7 @@ const readOut = (words: string): string =>
  * out of a page: a text on one line and an attribute as it is, with a backslash before a quote and a backslash, a letter
  * or a number for a character that draws nothing, and a single quote twice where the line stands in single quotes. And as an address carries it: as a script
  * writes it there (`encodeURIComponent`, `encodeURI`), as a form sends it from a page in UTF-8, and as the browser writes
- * what a page puts into a path, a query or a fragment. A value written in a mixture of these is not found, but for one in
- * JSON that a page shows and the browser reads out.
+ * what a page puts into a path, a query or a fragment. And in JSON that a page shows, as the browser reads that out.
  * A way in which it is one of the run's own words is left out, as such a value is (`ofTheRun`): in an address the browser
  * drops a tab, a step up, and the sign that opens a query or a fragment.
  */
