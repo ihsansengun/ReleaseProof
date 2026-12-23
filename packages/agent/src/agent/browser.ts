@@ -589,16 +589,29 @@ const PIECE = 16;
 /** The most pieces kept for all values together. A value past this is still taken out where it stands whole. */
 const MOST_PIECES = 200_000;
 
-/** A value as a pattern: written as it is, with any run of whitespace where it has one (a page draws a line break as a space). */
-const patternOf = (form: string): RegExp =>
-  new RegExp(
-    form
-      .trim()
-      .split(/\s+/)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-      .join("\\s+"),
-    "g",
-  );
+/**
+ * A text with a single space for each run of whitespace in it, and where each of its characters stands in the text as
+ * given: a page draws a line break as a space, so a value is looked for in this form. Compared as text, and not with a
+ * pattern made of the value: a value of some thousand words is too long for one.
+ */
+const singleSpaced = (words: string): { words: string; at: (index: number) => number } => {
+  const at = new Uint32Array(words.length);
+  const parts: string[] = [];
+  let length = 0;
+  let from = 0;
+  const upTo = (end: number): void => {
+    parts.push(words.slice(from, end));
+    for (; from < end; from++) at[length++] = from;
+  };
+  for (const run of words.matchAll(/\s+/g)) {
+    upTo(run.index);
+    parts.push(" ");
+    at[length++] = run.index;
+    from = run.index + run[0].length;
+  }
+  upTo(words.length);
+  return { words: parts.join(""), at: (index) => at[index]! };
+};
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const LETTER = /\p{L}/u;
 
@@ -672,6 +685,35 @@ const ofTheRun = (text: string): boolean => {
   return false;
 };
 
+/** A value longer than this is looked for in an address as `encodeURIComponent` writes it, and in no other way: a page may fill many fields with long texts, and each way is kept whole. */
+const MOST_IN_AN_ADDRESS = 2_000;
+/**
+ * The ways a value stands in what the run reads. As it is. As JSON and the browser's own reading of a page write it: a
+ * backslash before a quote and before a backslash, and a single quote twice where the line it is in stands in single
+ * quotes. And as an address carries it: as a script writes it there (`encodeURIComponent`, `encodeURI`), as a form sends it,
+ * and as the browser writes what a page puts into a path, a query or a fragment. A value written in a mixture of these is not found.
+ * A way in which it is one of the run's own words is left out, as such a value is (`ofTheRun`): in an address the browser
+ * drops a tab, a step up, and the sign that opens a query or a fragment.
+ */
+const formsOf = (value: string): string[] => {
+  const forms = new Set([value, JSON.stringify(value).slice(1, -1)]);
+  for (const form of [...forms]) forms.add(form.replaceAll("'", "''"));
+  try {
+    forms.add(encodeURIComponent(value));
+    if (value.length <= MOST_IN_AN_ADDRESS) forms.add(encodeURI(value));
+  } catch {
+    // Half of a character that is written in two: neither takes one.
+  }
+  if (value.length <= MOST_IN_AN_ADDRESS) {
+    const address = new URL("http://a.invalid/");
+    address.pathname = `/${value}`;
+    address.search = value;
+    address.hash = value;
+    forms.add(new URLSearchParams([["v", value]]).toString().slice(2)).add(address.pathname.slice(1)).add(address.search.slice(1)).add(address.hash.slice(1));
+  }
+  return [...forms].filter((form) => form === value || (form.trim().length >= 3 && !ofTheRun(form.trim())));
+};
+
 /**
  * The secret values a test has read out of fields, kept for the whole test: a value stays covered after its field is
  * gone or has changed its kind, and in a fresh session. Everything that leaves for the model, and everything that is
@@ -688,7 +730,10 @@ const ofTheRun = (text: string): boolean => {
 export class Held {
   private readonly values = new Set<string>();
   private ordered: string[] = [];
-  private patterns: { pattern: RegExp; anywhere: boolean }[] = [];
+  /** Each value kept in each way it is written (`formsOf`), as `singleSpaced` gives it. */
+  private forms: { form: string; anywhere: boolean }[] = [];
+  /** The same by value, made once. */
+  private readonly written = new Map<string, { form: string; anywhere: boolean }[]>();
   private readonly pieces = new Set<string>();
   /** What has been looked up in the run's own words, so that a place met again is not looked up again. */
   private readonly looked = new Map<string, boolean>();
@@ -732,15 +777,11 @@ export class Held {
       return;
     }
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
-    this.patterns = this.ordered.flatMap((value) => {
-      const forms = new Set([value]);
-      try {
-        forms.add(encodeURIComponent(value));
-      } catch {
-        // A value that no address can carry has one form only.
-      }
-      return [...forms].map((form) => ({ pattern: patternOf(form), anywhere: form.length >= WHOLE_FROM }));
-    });
+    for (const value of fresh) {
+      const forms = formsOf(value).map((form) => ({ form: singleSpaced(form.trim()).words, anywhere: form.length >= WHOLE_FROM }));
+      this.written.set(value, forms.filter(({ form }) => form !== ""));
+    }
+    this.forms = this.ordered.flatMap((value) => this.written.get(value) ?? []);
     this.learned(fresh);
   }
 
@@ -769,19 +810,17 @@ export class Held {
   spans(words: string, edge: (index: number) => boolean = () => false): [number, number][] {
     if (this.ordered.length === 0 || words.length < 3) return [];
     const found: [number, number][] = [];
-    for (const { pattern, anywhere } of this.patterns) {
-      pattern.lastIndex = 0;
-      for (let match = pattern.exec(words); match; match = pattern.exec(words)) {
-        const start = match.index;
-        const end = start + match[0].length;
-        if (end === start) {
-          pattern.lastIndex = start + 1;
-          continue;
-        }
+    const text = singleSpaced(words);
+    for (const { form, anywhere } of this.forms) {
+      let next = 0;
+      for (let index = text.words.indexOf(form); index >= 0; index = text.words.indexOf(form, next)) {
+        const start = text.at(index);
+        const end = text.at(index + form.length - 1) + 1;
         const before = start === 0 || edge(start) ? undefined : Array.from(words.slice(Math.max(0, start - 2), start)).pop();
         const after = end >= words.length || edge(end) ? undefined : Array.from(words.slice(end, end + 2))[0];
-        if (anywhere || ((before === undefined || !LETTER_OR_DIGIT.test(before)) && (after === undefined || !LETTER_OR_DIGIT.test(after)))) found.push([start, end]);
-        else pattern.lastIndex = start + 1;
+        const stands = anywhere || ((before === undefined || !LETTER_OR_DIGIT.test(before)) && (after === undefined || !LETTER_OR_DIGIT.test(after)));
+        if (stands) found.push([start, end]);
+        next = stands ? index + form.length : index + 1;
       }
     }
     if (this.pieces.size > 0) {

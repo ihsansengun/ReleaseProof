@@ -421,6 +421,10 @@ field of the page, so one inside a closed component or a frame is found as one i
   markup of what covers a control, a console line, the model's own words in a finding or a note. A value of
   eight characters or more is taken out wherever it stands; a shorter one where it stands as a word of its
   own. A run of whitespace in a value matches any run of whitespace (a page draws a line break as a space).
+  A value is looked for as it is, and in the other ways it is written in what the run reads (`formsOf`): with a
+  backslash before a quote and a backslash, as the browser's reading of a page writes it, and as a script, a form
+  and the browser itself write it into an address (one of more than 2,000 characters, only as
+  `encodeURIComponent` does). Written in a mixture of these, it is not found.
   A long value is kept too, up to its first 20,000 characters: a key pasted into a text area. Of a value of 32
   characters or more, any piece of 16 characters or more is taken out as well, since a page, or a record that
   is cut to a length, may show only part of it. If the fields of a page cannot be read, nothing of the page
@@ -441,8 +445,8 @@ field of the page, so one inside a closed component or a frame is found as one i
   the run's own words (the mark the page's text opens with, a label, the sentence of a refusal) and have them
   taken out of everything the model is told and everything that is written down. Two rules keep that from
   happening. A value that stands in the run's own fixed words is not kept at all: eight characters or more
-  anywhere in them, a shorter one as a word of its own. A value without a letter in it (a code of digits) is
-  always kept. And where a kept value is found, any run of twelve
+  anywhere in them, a shorter one as a word of its own. The same goes for each way a value is written. A value
+  without a letter in it (a code of digits) is always kept. And where a kept value is found, any run of twelve
   characters or more inside it that stands in those words is left standing, and only the rest is taken out.
   The run's fixed words are read from its own source (the agent's files and those of the steps it takes), so
   a sentence that is added later is covered without a list to keep. If the source cannot be read, every

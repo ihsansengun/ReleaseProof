@@ -1515,6 +1515,46 @@ describe("the agent's limits, second part", () => {
     assert.ok(performance.now() - from < 1_000);
   });
 
+  test("what a password field holds is taken out also where a reading of the page or an address writes its characters another way", async () => {
+    // A quote and a backslash are written with a backslash before them by what reads the page, a single quote twice in some of its lines; an address writes most signs as numbers, and a form, a script and the browser do not write the same ones so.
+    const values = ['Quokka1"77Wombat', "Quokka2\\\\77Wombat", "Quokka3(77)Wombat!", "Quokka4'77~Wombat", "Quokka5'77: \"Wombat", "Quokka6 77+Wombat&x=1", "Quokka7\u00e977%Wombat/9", "Quokka8'%{\"77Wombat"];
+    const put = (script: string) => `(() => { const values = ${JSON.stringify(values)}; ${script} })()`;
+    const { driver, json, text, liveText } = await asked("/cut/plain", (page) => [
+      async () => {
+        await page().evaluate(put(`for (const value of values) { const add = (kind, words, more = {}) => document.body.append(Object.assign(document.createElement(kind), { textContent: words, ...more })); add("p", "Held: " + value); add("button", "Under " + value); add("input", "", { type: "password", value }); add("input", "", { value, ariaLabel: "Query" }); }`));
+        return [use("read_page", { filter: "all" }), use("find", { query: "Under" }), use("get_page_text"), use("inspect")];
+      },
+      ...values.flatMap((_, index) => [`"/cut/plain?" + new URLSearchParams({ q: value })`, `"/cut/plain?q=" + value`, `"/cut/plain/" + encodeURI(value)`, `"/cut/plain/" + encodeURIComponent(value)`, `"/cut/plain/" + value`, `"/cut/plain#/" + value`].map((address) => async () => {
+        await page().evaluate(put(`const value = values[${index}]; history.replaceState(null, "", ${address}); document.title = JSON.stringify({ said: value });`));
+        return [use("screenshot")];
+      })),
+      () => [click(60, 115), use("report_finding", { title: `The text says ${values[0]}`, what_was_seen: `It reads "${values[1]}".`, kind: "other" })],
+      () => answered(),
+    ], { live: true });
+    const words = allText(driver);
+    assert.match(words, /Held: /);
+    assert.match(words, /"\/cut\/plain\?q=/);
+    for (const [where, told] of Object.entries({ words, json, text, live: await liveText() })) assert.deepEqual(told.match(/.{0,40}(?:Quokka|Wombat).{0,20}/g) ?? [], [], where);
+  });
+
+  test("a field that holds a text of thousands of words does not end the test, and the text is taken out however its spaces are drawn", async () => {
+    const value = `${Array.from({ length: 6_000 }, (_, index) => `q${index % 10}`).join(" ")} Wombat`.slice(-19_000);
+    const { outcome, driver, json, text } = await asked("/cut/plain", (page) => [
+      async () => {
+        await page().evaluate(`(() => { const field = document.createElement("textarea"); field.setAttribute("autocomplete", "current-password"); field.value = ${JSON.stringify(value)}; document.body.append(field); document.getElementById("p").textContent = "Held: " + field.value + " and no more"; })()`);
+        return [use("get_page_text")];
+      },
+      () => answered(),
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    assert.match(allText(driver), /Held: \[not shown\] and no more/);
+    for (const [where, told] of Object.entries({ words: allText(driver), json, text })) assert.doesNotMatch(told, /q1 q2|Wombat/, where);
+    const held = new Held();
+    held.add([value, "tab\tand  two", "abc", "   "]);
+    assert.equal(held.scrub(`A ${value.replaceAll(" ", " \n\t ")}. B`), "A [not shown]. B");
+    assert.equal(held.scrub("a  tab and\u00a0 two  b,  abc  xabc abc"), "a  [not shown]  b,  [not shown]  xabc [not shown]");
+  });
+
   test("a line break in the address a test was stopped for does not cut the step's own line short", async () => {
     const { outcome, json } = await asked("/cut/plain", (page) => [
       async () => { await page().evaluate(`document.querySelector("button").onclick = () => { fetch("/api/much/a%0Ab/c"); }`); return [click(60, 115)]; },
@@ -2329,6 +2369,15 @@ describe("the agent's limits, second part", () => {
     held.add([header]);
     assert.equal(held.scrub(`${header} The text the page shows:`), `[not shown] (the page's own title: "[not shown]px down the page. The text the page shows:`);
     assert.equal(held.scrub(`Echo: ${KEPT} and hunter2-Zq.`), "Echo: [not shown] and [not shown].");
+    // Nor may a value that is none of the run's words become one as an address writes it: the browser leaves out what
+    // opens a query or a fragment, a tab, and a step up in a path.
+    for (const value of ["?title", "#title", "ti\ttle", "../title", "x/../title", "?Page", "./NOT", "?the page's own title", "#[not shown]"]) {
+      const one = new Held();
+      one.add([value]);
+      const line = `Page: "/ledger" (the page's own title: "Ledger"). It is NOT the site's. [not shown]`;
+      assert.equal(one.scrub(line), line, value);
+      assert.equal(one.scrub(`Echo: ${value}.`).includes(value), false, value);
+    }
   });
 
   test("a place inspect gives for something partly in the window lies in the window", async () => {
