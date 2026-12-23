@@ -1274,9 +1274,10 @@ const REFUSED_ADDRESS = 2_000;
  * so they are cut only as the sentence leaves the run, with what the page's fields hold read and taken out
  * (`AgentBrowser.leaving`). A sentence that never went through there holds them whole, and the last pass over the
  * records still finds a value in it. `stand`: words that are the page's to choose are told in quotes ("quoted"), or
- * stand between quotes the sentence itself has ("within"); others stand as they are ("bare"). All on one line: a step's record is the first line of what it said.
+ * stand between quotes the sentence itself has ("within"); others stand as they are ("bare"). All on one line, for a step's record is the first line
+ * of what it said, and with single spaces: that is one of the two forms a part of a long value is known in (`Held`).
  */
-export const whole = (words: string, most: number, stand: Stand = "quoted"): string => `\u0001${most}${STANDS[stand]}\u0002${words.replace(MARKS, " ").replace(/[\r\n]+/g, " ")}\u0003`;
+export const whole = (words: string, most: number, stand: Stand = "quoted"): string => `\u0001${most}${STANDS[stand]}\u0002${words.replace(MARKS, " ").replace(/\s+/g, " ")}\u0003`;
 /** The marks. A page can write them too: they are taken out of any text of a page's that goes into a sentence without `whole`. */
 export const MARKS = /[\u0001-\u0003]+/g;
 export type Stand = "quoted" | "within" | "bare";
