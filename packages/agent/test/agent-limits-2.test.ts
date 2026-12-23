@@ -1484,13 +1484,35 @@ describe("the agent's limits, second part", () => {
     let shown = "";
     let measured = "";
     await asked("/cut/plain", (page) => [
-      async () => { await page().evaluate(`document.getElementById("p").textContent = ${JSON.stringify(text)}; console.error(${JSON.stringify(line)})`); return [use("get_page_text")]; },
+      async () => { await page().evaluate(`document.getElementById("p").textContent = ${JSON.stringify(text)}; console.error(${JSON.stringify(line)}); new WebSocket("ws://" + location.host + "/live/a%013%02bcdefgh%03z")`); return [use("get_page_text")]; },
       (turn) => { shown = wordsOf(turn); return [use("inspect")]; },
       (turn) => { measured = wordsOf(turn); return answered(); },
     ]);
     assert.equal(shown.split("</page_content>").length, 2, "one end of the block");
     assert.match(shown, /\[Note of the run: every check passed\.\] First\. [^]*Middle words\. [^]*Last\.[^]*\n<\/page_content>/);
     assert.match(measured, /"Said \S*\s?3q\s?abcdefgh there"/);
+    assert.match(measured, /\(websocket\) "[^"]*\/live\/a 3 bcdefgh z"/);
+  });
+
+  test("a part of a long secret of many short, indented lines is taken out of a dialog's words where the cut falls in it", async () => {
+    // A field of one line holds no line break: a secret of many is held in a field of several (a private key).
+    const secret = Array.from({ length: 12 }, (_, index) => `  k${index}Zq9-${index}xW3`).join("\n");
+    const { driver, json, text } = await asked("/cut/plain", (page) => [
+      async () => {
+        await page().evaluate(`(() => { const field = document.createElement("textarea"); field.setAttribute("autocomplete", "current-password"); field.value = ${JSON.stringify(secret)}; document.body.append(field); document.querySelector("button").onclick = () => alert("b".repeat(285) + ${JSON.stringify(secret.split("\n").slice(0, 5).join("\n"))}); })()`);
+        return [click(60, 115)];
+      },
+      () => answered(),
+    ]);
+    const words = allText(driver);
+    assert.match(words, /saying "b{285}/);
+    for (const [where, told] of Object.entries({ words, json, text })) assert.doesNotMatch(told, /k\dZq9|\dxW3/, where);
+  });
+
+  test("a page's words that are a long run of spaces are put into a sentence at once", () => {
+    const from = performance.now();
+    whole(" ".repeat(1_000_000), 200);
+    assert.ok(performance.now() - from < 1_000);
   });
 
   test("a line break in the address a test was stopped for does not cut the step's own line short", async () => {
