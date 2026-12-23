@@ -15,6 +15,8 @@ import { measure } from "../bench/measure.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import { MOST_CHECKS, type BriefDraft } from "../src/agent/brief.ts";
 import { AgentBrowser, HALTED, MEMBERS } from "../src/agent/browser.ts";
+import { liveFrame, modelPicture } from "../src/execute/capture.ts";
+import type { Session } from "../src/execute/tools.ts";
 import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
 import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -2005,6 +2007,7 @@ describe("a finding, and the page its picture shows", () => {
       // Two pages the browser fades between, for as long as the address says: "/fades/250" and, by its link, "/faded/250".
       const fade = /^\/fade[sd]\/(\d+)$/.exec(at)?.[1];
       if (fade) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${at.startsWith("/fades") ? "Before" : "After"}</title><style>@view-transition { navigation: auto } ::view-transition-old(root), ::view-transition-new(root) { animation-duration: ${fade}ms } a { position: absolute; left: 20px; top: 100px; width: 200px; height: 40px }</style></head><body><h1>Page</h1><a href="/faded/${fade}">Go on</a></body></html>`);
+      if (at === "/fades-within") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html><head><title>Within</title></head><body><h1>Within</h1><iframe src="/fades/8000" width="500" height="300"></iframe></body></html>`);
       // Asks for something this run refuses: it is a write.
       if (at === "/saves") return void response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html><head><title>Saves</title></head><body><h1>Saves</h1><script>fetch("/save", { method: "POST" }).catch(() => undefined)</script></body></html>`);
       // A page of one colour, named by it: which page a picture shows can be read off the picture.
@@ -3080,6 +3083,50 @@ describe("a finding, and the page its picture shows", () => {
       assert.deepEqual(pictures, [given], `a fade of ${fade} ms`);
       if (!given) assert.match(words[0]!, /No picture could be taken of the window as it is now\. Read the page instead\./);
     }
+  });
+
+  test("a picture asked for as the browser begins to fade waits for the end of a short fade, and shows nothing of a long one, in the page or in a frame of it", async () => {
+    const own = AgentBrowser.prototype.run;
+    const seen: Record<string, boolean> = {};
+    const begins = "void document.startViewTransition(() => { document.querySelector('h1').textContent = 'Changed'; })";
+    AgentBrowser.prototype.run = async function (this: AgentBrowser, name: string, input: unknown) {
+      const { session } = this as unknown as { session: Session };
+      const { page } = session;
+      const long = page.url().endsWith("/8000");
+      if (name === "screenshot" || name === "zoom") {
+        await page.evaluate(begins);
+        const made = await own.call(this, name, input);
+        seen[`${name}, ${long ? "long" : "short"}`] = made.parts.some((part) => part.type === "image");
+        return made;
+      }
+      if (name === "wait") {
+        const frame = page.frames()[1];
+        if (frame) await frame.evaluate(begins);
+        else await page.evaluate(begins);
+        const which = frame ? "in a frame" : long ? "long" : "short";
+        seen[`live, ${which}`] = (await liveFrame(session)) !== undefined;
+        if (long || frame) seen[`model, ${which}`] = await modelPicture(session).then(() => true, () => false);
+      }
+      return own.call(this, name, input);
+    };
+    try {
+      const { outcome } = await run([
+        () => [use("navigate", { url: "/fades/400" }), use("screenshot"), use("zoom", { region: [0, 0, 400, 300] }), use("wait", { duration: 0 })],
+        () => [use("navigate", { url: "/fades/8000" }), use("screenshot")],
+        () => [use("navigate", { url: "/fades/8000" }), use("zoom", { region: [0, 0, 400, 300] })],
+        () => [use("navigate", { url: "/fades/8000" }), use("wait", { duration: 0 })],
+        () => [use("navigate", { url: "/fades-within" }), use("wait", { duration: 0 })],
+        () => answered(),
+      ]);
+      assert.equal(outcome.stopped, undefined);
+    } finally {
+      AgentBrowser.prototype.run = own;
+    }
+    assert.deepEqual(seen, {
+      "screenshot, short": true, "zoom, short": true, "live, short": true,
+      "screenshot, long": false, "zoom, long": false, "live, long": false, "model, long": false,
+      "live, in a frame": false, "model, in a frame": false,
+    });
   });
 
   test("a view the browser begins to fade away from as it is pictured keeps no picture", async () => {

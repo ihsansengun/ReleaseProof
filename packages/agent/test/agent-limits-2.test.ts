@@ -346,7 +346,7 @@ describe("the agent's limits, second part", () => {
       if (at === "/cut/shut") return page(html("Shut", `<h1>Shut</h1>${field}<script>fetch("/api/shut/${"p".repeat(before)}/${`${KEPT}/`.repeat(12)}").catch(() => {});</script>`));
       if (at === "/cut/says") return page(html("Says", `<h1>Says</h1>${field}<script>console.error("${`${KEPT} `.repeat(before)}");</script>`));
       if (at === "/cut/menu") {
-        return page(html("Menu", `<header><nav><a href="/held/${far}">Held</a></nav></header><h1>Menu</h1>${field}<form method="get" action="/find/${far}"><input type="search" name="${held.slice(before - 25)}" aria-label="Find"><button>Search</button></form>`));
+        return page(html("Menu", `<header><nav><a href="/held/${far}">Held</a></nav></header><h1>Menu</h1>${field}<form method="get" action="/find/${far}"><input type="search" name="${held.slice(before - 25)}" aria-label="Find"><button>Search</button></form>${url.searchParams.has("moves") ? `<script>history.replaceState({}, "", "/cut/moved/${far}");</script>` : ""}`));
       }
       if (at === "/cut/measured") {
         return page(html("Measured", `<h1>Measured</h1>${field}
@@ -1161,21 +1161,25 @@ describe("the agent's limits, second part", () => {
     assert.match(words, /that sends to "\/find\/pq/);
     assert.match(words, /fills in or chooses there: "b+/);
     nothingHeld({ words, json, text });
+    // The same form on a page that writes what the field holds in its own address.
+    const moved = await run("/cut/menu?before=60&moves", [() => answered(), (turn) => { words = wordsOf(turn); return [use("finish", { summary: "Done." })]; }], { brief: { noLookups: false } });
+    assert.match(words, /a form on "\/cut\/moved\/pq/);
+    nothingHeld({ words, json: moved.json, text: moved.text });
   });
 
-  test("what a field holds that the page filled while the agent was being asked is taken out of what a click that is refused at once says", async () => {
+  test("what a field holds that the page filled while the agent was being asked is taken out of what a click, or a key, that is refused at once says", async () => {
     const own = AgentBrowser.prototype.run;
-    const value = fresh(1)[0]!;
+    const values = fresh(2);
     AgentBrowser.prototype.run = async function (this: AgentBrowser, name: string, input: unknown) {
       const { page } = this as unknown as { page: { evaluate: (script: string) => Promise<unknown> } };
-      if (name === "left_click") await page.evaluate(`(() => { const field = document.createElement("input"); field.type = "password"; field.value = "${value}"; document.body.append(field); document.querySelector("a").href = "/away/" + "pq/".repeat(60) + field.value + "/end"; })()`);
+      if (name === "left_click" || name === "key") await page.evaluate(`(() => { const field = document.createElement("input"); field.type = "password"; field.value = "${values[name === "key" ? 0 : 1]}"; document.body.append(field); document.querySelector("a").href = "/away/" + "pq/".repeat(60) + field.value + "/end"; document.querySelector("a").focus(); })()`);
       return own.call(this, name, input);
     };
     try {
-      const { driver, json, text } = await run("/cut/stays", [() => [click(60, 75)], () => answered()], { brief: { stayOnStartPage: true } });
+      const { driver, json, text } = await run("/cut/stays", [() => [use("key", { text: "Enter" })], () => [click(60, 75)], () => answered()], { brief: { stayOnStartPage: true } });
       const words = allText(driver);
-      assert.match(words, /that link leads to another page \("\/away\/pq/);
-      nothingHeld({ words, json, text }, value);
+      assert.equal(words.match(/that link leads to another page \("\/away\/pq/g)?.length, 2);
+      for (const value of values) nothingHeld({ words, json, text }, value);
     } finally {
       AgentBrowser.prototype.run = own;
     }
