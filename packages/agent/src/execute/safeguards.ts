@@ -1213,6 +1213,8 @@ export type RefusedRequest = {
   ownSite: boolean;
   unread: boolean;
   why: "not allowed in this run" | "redirected to an address this run refuses" | "would delete or cancel" | "a limit on writes was reached";
+  /** The window's address as the request was refused, whole: for telling the agent which page that was. In no report. */
+  on: string;
 };
 
 /** How far a refused request may have changed what the page showed. */
@@ -1232,6 +1234,13 @@ const ANSWER_READ: ReadonlySet<string> = new Set(["fetch", "xhr", "document", "w
  */
 export const weightOf = (request: Pick<RefusedRequest, "unread" | "ownSite" | "method"> & { resourceType?: string }): RefusalWeight =>
   request.unread ? "harmless" : !request.ownSite && request.method !== "GET" && request.method !== "HEAD" && !ANSWER_READ.has(request.resourceType ?? "") ? "unlikely" : "may";
+
+/** The request a page made, of one the website sent on to another address: each such step is a request of its own to the browser. */
+export function firstOf(request: Request): Request {
+  let first = request;
+  for (let before = first.redirectedFrom(); before !== null; before = first.redirectedFrom()) first = before;
+  return first;
+}
 
 /**
  * A request by how it was sent and what it asked for (its method, origin and decoded path): for telling whether a
@@ -1585,15 +1594,17 @@ export class SessionGuard {
     return this.refusedAll.get(refusalKey(method, address));
   }
 
-  private readonly siteSaidNo: { step: number; what: string; byPage?: true }[] = [];
+  /** The window's address as each request was made (of one sent on, the first: `firstOf`): a page may be on another by the time the answer comes. */
+  private readonly askedOn = new WeakMap<Request, string>();
+  private readonly siteSaidNo: { step: number; what: string; on: string; byPage?: true }[] = [];
   private siteSaidNoMore = 0;
   /**
    * In a session that goes on (`continues`): the answers of 403 the website gave to a request for data that an action
    * of the run set off, or that the page sent a moment after one, and those it gave to a request for data of its own
    * origin that the page sent by itself (`byPage`). `kept`: the first of them, as the records name a request; `more`:
-   * how many came after. See `answer`.
+   * how many came after. `on`: the window's address as the request was made, whole, in no report. See `answer`.
    */
-  siteRefusals(): { kept: readonly { step: number; what: string; byPage?: true }[]; more: number } {
+  siteRefusals(): { kept: readonly { step: number; what: string; on: string; byPage?: true }[]; more: number } {
     return { kept: this.siteSaidNo, more: this.siteSaidNoMore };
   }
 
@@ -1604,7 +1615,7 @@ export class SessionGuard {
 
   private noteRefused(url: URL, method: string, resourceType: string, why: RefusedRequest["why"]): void {
     if (!this.options.continues) return;
-    const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why };
+    const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why, on: this.session.page.url() };
     const weight = weightOf(refused);
     const key = refusalKey(method, url.toString());
     const known = this.refusedAll.get(key);
@@ -1862,6 +1873,7 @@ export class SessionGuard {
    * acting, is the page's own.
    */
   private started(request: Request): void {
+    this.askedOn.set(request, this.session.page.url());
     if (this.session.acting === undefined || (this.loading && this.committed) || this.acted.has(request)) return;
     const settling = settlingSince.get(this.session.page);
     if (settling !== undefined && settling >= this.actionAt && Date.now() - settling > ACTION_GRACE_MS) return;
@@ -1936,7 +1948,7 @@ export class SessionGuard {
       if (!page && this.options.continues) {
         // One address answered so again and again is one.
         if (this.siteSaidNo.some((one) => one.what === what)) return;
-        if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what });
+        if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, on: this.askedOn.get(firstOf(request)) ?? this.session.page.url() });
         else this.siteSaidNoMore += 1;
       } else this.end(this.stopOf("page-refused", `it answered ${what} with 403 Forbidden`));
     } else if (status === 403 && data && url.origin === this.origin && this.options.continues) {
@@ -1944,7 +1956,7 @@ export class SessionGuard {
       // itself) is kept with the others it is told of and the report counts. What the page shows may rest on that
       // answer too. Nothing ends on it, here as above.
       if (this.siteSaidNo.some((one) => one.what === what)) return;
-      if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, byPage: true });
+      if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, on: this.askedOn.get(firstOf(request)) ?? this.session.page.url(), byPage: true });
       else this.siteSaidNoMore += 1;
     }
   }
