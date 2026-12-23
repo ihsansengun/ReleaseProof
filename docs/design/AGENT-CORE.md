@@ -439,9 +439,8 @@ field of the page, so one inside a closed component or a frame is found as one i
   reason a safeguard ended a test go through it; so do the texts a page is measured for, which are gathered
   inside the page, where no value is known. The functions that cut (`pageWords`, `quoted`) take only words
   `AgentBrowser.takenOut` gave (the type `TakenOut`), which finds a value also where the page writes characters
-  of the format class into it (a zero-width space); a filler character or a variation selector in it still
-  hides it. The type is a help to whoever adds a sentence, and no proof: words can still be cut by other means
-  before they come there. A page can write the marks as well. They are taken out of what it says before that
+  of the format class into it (a zero-width space). The type is a help to whoever adds a sentence, and no proof:
+  words can still be cut by other means before they come there. A page can write the marks as well. They are taken out of what it says before that
   goes into a sentence, also where its text is handed over at length (`fromPage`) or a line of its console is.
 - *Not the run's own words.* A page decides what its fields hold, so a field of a secret's purpose could hold
   the run's own words (the mark the page's text opens with, a label, the sentence of a refusal) and have them
