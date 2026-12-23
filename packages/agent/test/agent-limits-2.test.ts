@@ -12,7 +12,7 @@ import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
 import { limitsInWords, readBrief, type BriefDraft } from "../src/agent/brief.ts";
-import { type FormFacts, Held, keptKeys, keptWords, looksUpOnly, MEMBERS, pageWords, plain, shownAddress } from "../src/agent/browser.ts";
+import { AgentBrowser, type FormFacts, Held, keptKeys, keptWords, looksUpOnly, MEMBERS, pageWords, plain, shownAddress } from "../src/agent/browser.ts";
 import { ownWordsOnly, runAgent, tokensOf } from "../src/agent/core.ts";
 import { agentReport, COULD_NOT_CONFIRM, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -144,6 +144,8 @@ async function lightIn(picture: string, regions: [number, number, number, number
 
 /** A password and a long key, as fields hold them in the pages below. Marks that mean something in a pattern are part of the password. */
 const KEPT = "Tr0ub4dor+Zebra(9917)";
+/** What a page writes after that value in its own address, as a query or a fragment. */
+const AFTER_KEPT = "q7Lm2xV9tR4kZ8wN3bH6cJ5d";
 const LONG_KEY = `-----BEGIN PRIVATE KEY----- ${Array.from({ length: 60 }, (_, index) => `Kq${index}Zx9LmPw3`).join("")} -----END PRIVATE KEY-----`;
 
 /** Sentences, marks and labels of the run's own, as a page may put them into a field that holds a secret. */
@@ -288,6 +290,67 @@ describe("the agent's limits, second part", () => {
       </script><script>throw new Error("PriceList is undefined; see fetchLater polyfill notes");</script><script>throw new Error("fetchLater is not defined");</script><script>throw new TypeError("navigator.sendBeacon is not a function");</script>`));
     }
     if (at === "/collide") return page(html("Collide", `<h1 style="margin:0;height:40px">Collide</h1><img src="/media/hero?size=large" alt="Hero" width="80" height="40"><script>try { new WebSocket("ws://" + location.host + "/media/hero"); } catch (error) {}</script>`));
+    // Everything the run tells of by itself, done by one page a moment after it loads; the other page does none of it.
+    if (at === "/told/first") {
+      return page(html("First", `<h1>First</h1><script>setTimeout(() => {
+        console.error("Basket error"); console.error("Said on both");
+        alert("Your basket could not be loaded");
+        window.open("/leaflet");
+        fetch("/api/basket", { method: "POST", body: "x" }).catch(() => {});
+        fetch("/api/products").catch(() => {});
+        fetch("/api/none").catch(() => {});
+      }, 50);</script>`));
+    }
+    if (at === "/told/second") return page(html("Second", `<h1>Second</h1><script>console.error("Said on both");</script>`));
+    // Asks, and is on another address of the same page before the answers come.
+    if (at === "/told/app") {
+      return page(html("App", `<h1>App</h1><script>if (location.pathname === "/told/app") { fetch("/api/later/none").catch(() => {}); fetch("/api/later/refused").catch(() => {}); setTimeout(() => history.pushState({}, "", "/told/app/two"), 150); }</script>`));
+    }
+    if (at.startsWith("/api/later/")) return void setTimeout(() => response.writeHead(at.endsWith("none") ? 404 : 403, { "content-type": "application/json" }).end("{}"), 500);
+    // One page whose parts are told apart by the fragment alone.
+    if (at === "/told/routes") return page(html("Routes", `<h1>Routes</h1><script>setTimeout(() => { console.error("Route error"); }, 50);</script>`));
+    if (at === "/told/opens") return page(html("Opens", `<h1 style="margin:0;height:40px">Opens</h1><button onclick="window.open('/leaflet'); setTimeout(() => { location.href = '/told/second'; }, 30)" style="${box(60)}">Leaflet</button>`));
+    // An address of the page's own making that holds what its password field holds, with more and more before it.
+    if (at.startsWith("/told/field")) {
+      return page(html("Field", `<h1>Field</h1><input type="password" value="${KEPT}"><script>if (location.pathname === "/told/field") { const before = Number(new URLSearchParams(location.search).get("before")); history.replaceState({}, "", "/told/field/" + "a".repeat(before) + "/${KEPT}/end"); console.error("Field error " + before); }</script>`));
+    }
+    // The same value wherever a page can have the run tell of it at once, before its field was read: with so much before it.
+    if (at === "/told/holds") {
+      return page(html("Holds", `<h1>Holds</h1><input type="password" value="${KEPT}"><script>const before = Number(new URLSearchParams(location.search).get("before")); const held = "a".repeat(before) + "/${KEPT}/end";
+        history.replaceState({}, "", "/told/holds/" + held); alert("Held " + before); alert("b".repeat(before) + "${KEPT}"); window.open("/leaflet/" + held); console.error("c".repeat(before) + "${KEPT}"); fetch("/told/gone/" + held).catch(() => {});</script>`));
+    }
+    // The same value in the page's title, in its own address and in that of a request the site refuses, in words no record shortens.
+    if (at === "/told/long") {
+      return page(html("Long", `<h1>Long</h1><input type="password" value="${KEPT}"><script>const held = "pq/".repeat(Number(new URLSearchParams(location.search).get("times"))) + "${KEPT}/end";
+        document.title = held; history.replaceState({}, "", "/told/long/" + held); fetch("/api/shut/" + held).catch(() => {});</script>`));
+    }
+    if (at.startsWith("/api/shut/")) return void response.writeHead(403).end();
+    if (at === "/told/title") return page(html("Title", `<h1>Title</h1><script>document.title = "a".repeat(17_000_000);</script>`));
+    if (at === "/told/ends") {
+      return page(html("Ends", `<h1>Ends</h1><input type="password" value="${KEPT}"><script>history.replaceState({}, "", "/told/ends/${KEPT}" + (location.search === "?as=query" ? "?" : "#") + "${AFTER_KEPT}");</script>`));
+    }
+    // Loads the next page ahead, as a page may: the same address, asked for twice over.
+    if (at === "/told/ahead") return page(html("Ahead", `<h1>Ahead</h1><script>fetch("/told/none-ahead").catch(() => {});</script>`));
+    // Asks for what is sent on to another address, and is on another address itself by then.
+    if (at === "/told/sent-on") {
+      return page(html("Sent on", `<h1>Sent on</h1><script>fetch("/api/on/none").catch(() => {}); fetch("/api/on/refused").catch(() => {}); setTimeout(() => history.pushState({}, "", "/told/sent-on/two"), 100);</script>`));
+    }
+    if (at.startsWith("/api/on/")) return void setTimeout(() => response.writeHead(302, { location: at.replace("/on/", "/later/") }).end(), 250);
+    if (at === "/told/acts") {
+      return page(html("Acts", `<h1 style="margin:0;height:40px">Acts</h1><button onclick="fetch('/api/later/refused').catch(() => {}); setTimeout(() => history.pushState({}, '', '/told/acts/two'), 100)" style="${box(60)}">Show the offers</button>`));
+    }
+    if (at.startsWith("/told/same/")) return page(html("Same", `<h1>Same</h1><script>fetch("/api/none").catch(() => {});</script>`));
+    if (at === "/told/refused") return page(html("Refused", `<h1>Refused</h1><script>for (let i = 0; i < 18; i++) fetch("/api/basket/" + i, { method: "POST", body: "x" }).catch(() => {});</script>`));
+    // Two pages with names as long as a shop's, each with as many failures as are listed, and one error the run caused.
+    if (at.startsWith("/told/many/")) {
+      return page(html("Many", `<h1>Many</h1><script>for (let i = 0; i < 20; i++) { fetch("/told/gone/collections/spring-and-summer/item-" + i).catch(() => {}); console.error("Widget " + i + " could not start: its settings were not found on this page"); }</script><script>new SharedWorker("/w.js");</script>`));
+    }
+    // As many failures as are listed, each as long as any is told.
+    if (at === "/told/full") {
+      return page(html("Full", `<h1>Full</h1>${Array.from({ length: 12 }, (_, i) => `<p>Error ${i}: ${"this part could not be loaded. ".repeat(6)}</p>`).join("")}<script>for (let i = 0; i < 20; i++) { fetch("/told/gone/" + i + "/x".repeat(120)).catch(() => {}); console.error("Widget " + i + " could not start. ".repeat(20)); }</script><script>new SharedWorker("/w.js");</script>`));
+    }
+    if (at.startsWith("/told/gone/")) return void response.writeHead(404, { "content-type": "application/json" }).end("{}");
+    if (at === "/api/none") return void response.writeHead(404, { "content-type": "application/json" }).end("{}");
     if (at === "/load403") return page(html("Load", `<h1>Load</h1><ul id="list"><li>Loading</li></ul><script>fetch("/api/products").then((r) => { if (!r.ok) throw new Error("no"); }).catch(() => { document.getElementById("list").innerHTML = "<li>Products could not be loaded.</li>"; });</script>`));
     if (at === "/api/products") return void response.writeHead(403, { "content-type": "application/json" }).end("{}");
     if (at === "/links") return page(html("Links", `<h1>Links</h1><p>Our partner site is at http://evil.example/offer and www.evil.example, mail sales@evil.example.</p>`));
@@ -787,6 +850,214 @@ describe("the agent's limits, second part", () => {
     assert.equal(outcome.stopped, undefined);
   });
 
+  test("what the run tells of something a page did by itself says which page the window was on then, also where the window shows another by the time it is told", async () => {
+    const said: string[] = [];
+    const { outcome, json, text } = await run("/told/second", [
+      // One turn: the page that does it all, and then another. What the first did is told beside the view of the second.
+      () => [use("navigate", { url: "/told/first?token=tok_told_5512" }), use("wait", { duration: 1 }), use("navigate", { url: "/told/second" })],
+      (turn) => { said.push(wordsOf(turn)); return [use("inspect")]; },
+      (turn) => { said.push(wordsOf(turn)); return answered(); },
+    ]);
+    // The page's address is told as every address is: with what is named as a credential taken out.
+    for (const words of said) assert.equal(words.includes("tok_told_5512"), false);
+    const first = String.raw`"/told/first\?token=[^"]{1,12}"`;
+    const then = String.raw`The window was then on ${first}\.`;
+    assert.match(said[0]!, /\[The window now\. Page: "\/told\/second"/);
+    assert.match(said[0]!, new RegExp(String.raw`\[The page showed a dialog of the browser \(a notice\) saying "Your basket could not be loaded"[^\n]* ${then}\]`));
+    assert.match(said[0]!, new RegExp(String.raw`\[The page opened another window, pointing at "/leaflet"[^\n]* ${then}\]`));
+    assert.match(said[0]!, new RegExp(String.raw`\[This run refused 1 request [^\n]*POST "/api/basket" \(fetch; [^)]*; asked for with the window on ${first}\)`));
+    assert.match(said[0]!, new RegExp(String.raw`\[The website answered a request for data with 403 Forbidden[^\n]*\("GET /api/products", asked for with the window on ${first}; in quotes: the page's words\)\. A website may`));
+    // Measured on the second page, over the whole test: each line stands under the page it is of.
+    const under = (heading: string) => said[1]!.split("\n\n").find((part) => part.startsWith(heading)) ?? "";
+    assert.match(under("Requests the site failed to answer"), new RegExp(String.raw`\nWith the window on ${first}:\n(- [^\n]*\n)*- fetch "/api/none": HTTP 404\.`));
+    assert.match(under("Errors in the browser's console (since the test began):"), new RegExp(String.raw`\nWith the window on ${first}:\n(- [^\n]*\n)*- "Basket error"`));
+    assert.match(under("Errors in the browser's console (since the test began):"), new RegExp(String.raw`\nWith the window on "/told/second" and ${first}:\n- "Said on both" \(3 times\)`));
+    assert.match(under("Requests THIS RUN refused"), new RegExp(String.raw`\nWith the window on ${first}:\n(- [^\n]*\n)*- fetch "/api/basket"`));
+    // Told to the agent, and in no record: the report names what was refused as before.
+    for (const record of [json, text]) {
+      assert.equal(/window (was then )?on "/i.test(record), false);
+      assert.equal(record.includes("tok_told_5512"), false);
+    }
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("a page that does not open is not told as a failure of the page before it, nor of a page of another website where there was none before", async () => {
+    let inspected = "";
+    await run("/told/none-at-first", [
+      () => [use("navigate", { url: "/told/second" }), use("navigate", { url: "/told/none-later" }), use("inspect")],
+      (turn) => { inspected = wordsOf(turn); return answered(); },
+    ]);
+    const requests = inspected.split("\n\n").find((part) => part.startsWith("Requests the site failed to answer")) ?? "";
+    assert.equal(requests, 'Requests the site failed to answer (since the test began):\n- document "/told/none-at-first": HTTP 404, the page the window was sent to.\n- document "/told/none-later": HTTP 404, the page the window was sent to.');
+    assert.equal(inspected.includes("not of this website"), false);
+  });
+
+  test("a request is told with the page that asked, also where the page's address changed before the answer came", async () => {
+    const said: string[] = [];
+    await run("/told/app", [
+      (turn) => { said.push(wordsOf(turn)); return [use("wait", { duration: 1 }), use("inspect")]; },
+      (turn) => { said.push(wordsOf(turn)); return answered(); },
+    ]);
+    const all = said.join("\n");
+    assert.match(all, /With the window on "\/told\/app":\n(- [^\n]*\n)*- fetch "\/api\/later\/none": HTTP 404\./);
+    assert.match(all, /"GET \/api\/later\/refused", asked for with the window on "\/told\/app";/);
+  });
+
+  test("a request that was sent on to another address, or that an action set off, is told with the page that asked", async () => {
+    const said: string[] = [];
+    await run("/told/sent-on", [
+      (turn) => { said.push(wordsOf(turn)); return [use("wait", { duration: 1.5 }), use("inspect")]; },
+      (turn) => { said.push(wordsOf(turn)); return [use("navigate", { url: "/told/acts" }), use("left_click", { target: { type: "coordinate", x: 60, y: 75 } }), use("wait", { duration: 1 })]; },
+      (turn) => { said.push(wordsOf(turn)); return answered(); },
+    ]);
+    const all = said.join("\n");
+    assert.match(all, /With the window on "\/told\/sent-on":\n(- [^\n]*\n)*- fetch "\/api\/later\/none": HTTP 404\./);
+    assert.match(all, /sent by the page itself \("GET \/api\/later\/refused", asked for with the window on "\/told\/sent-on";/);
+  });
+
+  test("the website's 403 to a request an action set off is told with the page the action was on", async () => {
+    let said = "";
+    await run("/told/acts", [() => [use("left_click", { target: { type: "coordinate", x: 60, y: 75 } }), use("wait", { duration: 1 })], (turn) => { said = wordsOf(turn); return answered(); }]);
+    assert.match(said, /on or just after your last action \("GET \/api\/later\/refused", asked for with the window on "\/told\/acts";/);
+  });
+
+  test("the page the window was sent to is not told as the same request of the page before, which had asked for it ahead", async () => {
+    let inspected = "";
+    await run("/told/ahead", [() => [use("wait", { duration: 1 }), use("navigate", { url: "/told/none-ahead" }), use("inspect")], (turn) => { inspected = wordsOf(turn); return answered(); }]);
+    assert.match(inspected, /\n- document "\/told\/none-ahead": HTTP 404, the page the window was sent to\.\nWith the window on "\/told\/ahead":\n- fetch "\/told\/none-ahead": HTTP 404\.\n/);
+  });
+
+  test("a request that failed on more pages than are named says so, and more refused requests than are listed are counted", async () => {
+    let inspected = "";
+    await run("/told/same/1", [
+      () => [use("navigate", { url: "/told/same/2" }), use("navigate", { url: "/told/same/3" }), use("navigate", { url: "/told/refused" }), use("wait", { duration: 1 }), use("inspect")],
+      (turn) => { inspected = wordsOf(turn); return answered(); },
+    ]);
+    assert.match(inspected, /With the window on "\/told\/same\/1" and "\/told\/same\/2" and on other pages:\n- fetch "\/api\/none": HTTP 404, 3 times\./);
+    const refused = inspected.slice(inspected.indexOf("Requests THIS RUN refused"));
+    assert.equal((refused.match(/- fetch "\/api\/basket\/\d+"/g) ?? []).length, 15);
+    assert.match(refused, /\n- and 3 more\.\n/);
+  });
+
+  test("a page told apart by its fragment alone is named with it", async () => {
+    let inspected = "";
+    await run("/told/second", [() => [use("navigate", { url: "/told/routes#/basket" }), use("wait", { duration: 1 }), use("inspect")], (turn) => { inspected = wordsOf(turn); return answered(); }]);
+    assert.match(inspected, /With the window on "\/told\/routes#\/basket":\n- "Route error"/);
+  });
+
+  test("a window the agent's own click opened is told with the page it was opened from, once the window shows another", async () => {
+    let said = "";
+    await run("/told/opens", [() => [use("left_click", { target: { type: "coordinate", x: 60, y: 75 } })], (turn) => { said = wordsOf(turn); return answered(); }]);
+    assert.match(said, /The page opened another window, pointing at "\/leaflet"[^\n]* The window was then on "\/told\/opens"\./);
+    assert.match(said, /Page: "\/told\/second"/);
+  });
+
+  test("an address is cut only after what a password field holds is taken out of it, wherever the cut falls", async () => {
+    const lengths = [90, 97, 103, 270, 277, 283];
+    let words = "";
+    const { json, text } = await run("/told/second", [
+      ...lengths.map((before) => (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/told/field?before=${before}` }), use("inspect")]; }),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ]);
+    for (const before of lengths) assert.ok(words.includes(`Field error ${before}`), `${before}`);
+    for (let from = 0; from + 6 <= KEPT.length; from++) for (const told of [words, json, text]) assert.equal(told.includes(KEPT.slice(from, from + 6)), false, `told: ${KEPT.slice(from, from + 6)}`);
+  });
+
+  test("what a password field holds is taken out of a dialog, a window's address, a console line and a request's address before they are cut, also where the page did it before the field was read", async () => {
+    const lengths = [20, 183, 278, 290];
+    let words = "";
+    const { json, text } = await run("/told/second", [
+      ...lengths.map((before) => (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/told/holds?before=${before}` }), use("wait", { duration: 1 }), use("inspect")]; }),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ]);
+    for (const before of lengths) assert.ok(words.includes(`saying "Held ${before}"`), `${before}`);
+    assert.match(words, /pointing at "\/leaflet\/a+\/\[not shown\]/);
+    // Also of the page the test opens, whose fields nothing has read yet.
+    const opened = await run("/told/holds?before=278", [(turn) => { words += JSON.stringify(turn.messages); return answered(); }]);
+    assert.ok(words.includes("Opened the page. Page: "));
+    words += opened.json + opened.text;
+    for (let from = 0; from + 6 <= KEPT.length; from++) for (const told of [words, json, text]) assert.equal(told.includes(KEPT.slice(from, from + 6)), false, `told: ${KEPT.slice(from, from + 6)}`);
+  });
+
+  test("what a password field holds is taken out of a page's title, its address and a refused request's address before they are cut", async () => {
+    const lengths = [25, 30, 35, 38, 42, 47, 52, 57, 62, 67, 72, 77, 82, 87, 92, 97];
+    let words = "";
+    const { json, text } = await run("/told/second", [
+      ...lengths.map((times) => (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/told/long?times=${times}` }), use("wait", { duration: 0.3 }), use("report_finding", { title: `Cut ${times}`, what_was_seen: "The heading stops half way.", kind: "layout" })]; }),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ]);
+    assert.match(words, /the page's own title: "pq\/(pq\/)+/);
+    assert.match(words, /"GET \/api\/shut\/pq\/(pq\/)+/);
+    assert.match(text, /Page: \/told\/long\/pq\/(pq\/)+/);
+    for (let from = 0; from + 6 <= KEPT.length; from++) for (const [where, told] of Object.entries({ words, json, text })) assert.equal(told.includes(KEPT.slice(from, from + 6)), false, `${where}: ${KEPT.slice(from, from + 6)}`);
+  });
+
+  test("a title far longer than any page needs costs a finding nothing", async () => {
+    const { outcome } = await run("/told/title", [() => [use("report_finding", { title: "The heading is cut", what_was_seen: "It stops half way.", kind: "layout" })], () => answered()]);
+    assert.match(outcome.findings[0]!.where, /^Page: \/told\/title \(the page's own title: "a+/);
+  });
+
+  test("what the page did after the last step of a turn, in a field that was not there before, is told once the fields were read again", async () => {
+    // After the last step's own reading of the fields, and before the turn's result is put together.
+    const survey = AgentBrowser.prototype.survey;
+    let armed = false;
+    AgentBrowser.prototype.survey = async function (this: AgentBrowser) {
+      if (armed) {
+        armed = false;
+        const { page } = this as unknown as { page: { evaluate: (script: string) => Promise<unknown> } };
+        await page.evaluate(`(() => { const field = document.createElement("input"); field.type = "password"; field.value = "${KEPT}"; document.body.append(field); alert("b".repeat(290) + field.value); })()`);
+      }
+      return survey.apply(this);
+    };
+    let words = "";
+    try {
+      await run("/told/second", [
+        () => { armed = true; return [use("update_checklist", { items: [{ id: "c1", status: "holds", note: "Seen." }] })]; },
+        (turn) => { words = wordsOf(turn); return answered(); },
+      ]);
+    } finally {
+      AgentBrowser.prototype.survey = survey;
+    }
+    assert.match(words, /The page showed a dialog of the browser \(a notice\) saying "b+/);
+    for (let from = 0; from + 6 <= KEPT.length; from++) assert.equal(words.includes(KEPT.slice(from, from + 6)), false, `told: ${KEPT.slice(from, from + 6)}`);
+  });
+
+  test("a record keeps no query and no fragment of an address, also after a value that was taken out of it", async () => {
+    for (const as of ["query", "fragment"]) {
+      const { json, text } = await run("/told/second", [
+        () => [use("navigate", { url: `/told/ends?as=${as}` }), use("screenshot")],
+        () => [use("report_finding", { title: "The heading is cut", what_was_seen: "The heading stops half way.", kind: "layout" })],
+        () => answered(),
+      ]);
+      assert.ok(text.includes("/told/ends/"), as);
+      for (const told of [json, text]) assert.equal(told.includes(AFTER_KEPT), false, as);
+    }
+  });
+
+  test("what the run itself did to a page is told whole, however much the site's own failures take", async () => {
+    let inspected = "";
+    const long = (name: string) => `/told/many/${name}/collections/spring-and-summer-2027/linen-and-cotton/shirts-for-every-day/view`;
+    await run("/told/second", [
+      () => [use("navigate", { url: long("women") }), use("wait", { duration: 1 }), use("navigate", { url: long("men") }), use("wait", { duration: 1 }), use("inspect")],
+      (turn) => { inspected = wordsOf(turn); return answered(); },
+    ]);
+    assert.match(inspected, /- "Uncaught: SharedWorker is not defined"[^\n]* CAUSED BY THIS RUN, not a fault of the site/);
+    assert.match(inspected, /\(This run's browser is not quite a visitor's: [^\n]*\)/);
+    // And as many of the site's own as are ever listed: a page is named once for all that is of it.
+    assert.equal((inspected.match(/- fetch "\/told\/gone\/[^\n]*HTTP 404/g) ?? []).length, 20);
+    assert.equal((inspected.match(/- "(Widget \d+ could not start|Said on both)/g) ?? []).length, 12);
+    assert.equal(inspected.includes("[Cut.]"), false);
+    // Where there is too much for all of it, the site's own is cut, and what the run did is still told whole.
+    let full = "";
+    await run("/told/full", [() => [use("wait", { duration: 1 }), use("inspect")], (turn) => { full = wordsOf(turn); return answered(); }]);
+    const cut = full.indexOf("[Cut.]");
+    assert.ok(cut > 3_000, `cut at ${cut} of ${full.length}`);
+    // Cut at the end of a line: no quotation of the page's own words is left open before what the run says.
+    assert.equal((full.slice(0, cut).match(/"/g) ?? []).length % 2, 0);
+    assert.ok(full.indexOf('- "Uncaught: SharedWorker is not defined" CAUSED BY THIS RUN') > cut, "what the run caused is told, after the cut");
+    assert.ok(full.indexOf("(This run's browser is not quite a visitor's:") > cut, "and what its browser lacks");
+  });
+
   test("only the uncaught error a missing feature itself produces is the run's doing: marked by inspect, counted, and every report says what the browser lacks", async () => {
     let inspected = "";
     const removed = await run("/removed", [() => [use("inspect")], (turn) => { inspected = wordsOf(turn); return answered(); }]);
@@ -856,7 +1127,7 @@ describe("the agent's limits, second part", () => {
     const { outcome, report, text } = await run("/load403", [(turn) => { said = wordsOf(turn); return [use("wait", { duration: 1 })]; }, (turn) => { said += wordsOf(turn); return answered(); }]);
     assert.equal(outcome.siteRefused, 1);
     assert.equal(report.agent.evidenceMayBeAffected, true);
-    assert.match(said, /\[The website answered a request for data with 403 Forbidden, sent by the page itself \("GET \/api\/products"; in quotes: the page's words\)\./);
+    assert.match(said, /\[The website answered a request for data with 403 Forbidden, sent by the page itself \("GET \/api\/products", asked for with the window on "\/load403"; in quotes: the page's words\)\./);
     assert.match(text, /\*\*The website refused part of what the page asked for\.\*\*/);
     assert.equal(outcome.stopped, undefined);
   });

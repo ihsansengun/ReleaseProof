@@ -196,10 +196,14 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    leaves what was seen then without a page, and one that never stops doing so makes the picture that ends a turn
    take twice as long; a click is told with the name of what was clicked, and its view is of the page the click
    led to; `inspect` lists the errors in the browser's console and the requests that failed since the test began,
-   those of earlier pages too, and does not say which page each is of, while its view is of the page it measured;
-   what the run tells of something a page did by itself (a dialog, a window it closed, a form or a move it
-   stopped), or of a data request that was refused, comes with the last result of the turn and does not say which
-   page it was of, so what an earlier page of that turn did can stand beside the view of a later one; a page that
+   those of earlier pages too, while its view is of the page it measured, and what the run tells of something a page
+   did by itself (a dialog, a window it closed, a form or a move it stopped), or of a data request that was refused,
+   comes with the last result of the turn, beside the view of what may be a later page: each says which page the
+   window was on as it came, a request as it was asked for (of a line that came on several, the first two), and the
+   agent is told to record a problem with it from a view of that page, but which view it names is its own word. A page
+   that asks and changes its own address in one go may have the request told with the later address: the browser tells
+   of the change first; and the line the browser itself writes to the console about a request that failed is told with
+   the page of that moment, not of the request; a page that
    writes itself anew in place, with no load and at the same address, counts as the same page, so what was seen
    of it before may stand beside the title and the picture of what it shows after; a page whose secret fields
    hold the very words of a view's number has them taken out of what the agent is told, and its findings then

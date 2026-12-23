@@ -1565,12 +1565,12 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
     // The page's own poll is counted too: what the page shows may rest on that answer as on any other, so nothing is definite.
     assert.equal(quiet.outcome.siteRefused, 1, "a page's own poll, refused again and again, is one");
     assert.equal(quiet.report.agent.evidenceMayBeAffected, true);
-    assert.match(allText(quiet.driver), /\[The website answered a request for data with 403 Forbidden, sent by the page itself \(\\"GET \/status\\"; in quotes: the page's words\)\./);
+    assert.match(allText(quiet.driver), /\[The website answered a request for data with 403 Forbidden, sent by the page itself \(\\"GET \/status\\", asked for with the window on \\"\/poll\\"; in quotes: the page's words\)\./);
     let told = "";
     const acted = await run("/asks", [() => [use("left_click", { target: { type: "coordinate", x: 100, y: 75 } })], (turn) => { told = wordsOf(turn); return [use("left_click", { target: { type: "coordinate", x: 100, y: 75 } })]; }, () => answered()]);
     assert.equal(acted.outcome.stopped, undefined);
     assert.equal(acted.outcome.siteRefused, 1, "one address refused again and again is one");
-    assert.match(told, /\[The website answered a request for data with 403 Forbidden, on or just after your last action \("GET \/status"; in quotes: the page's words\)\./);
+    assert.match(told, /\[The website answered a request for data with 403 Forbidden, on or just after your last action \("GET \/status", asked for with the window on "\/asks"; in quotes: the page's words\)\./);
     assert.equal(acted.report.agent.evidenceMayBeAffected, true);
     assert.equal(acted.report.agent.siteRefused, 1);
     assert.match(acted.text, /\*\*The website refused part of what the page asked for\.\*\* It answered 1 request for data with 403 Forbidden/);
@@ -1586,7 +1586,7 @@ describe("the agent's limits, on a website that sends the browser elsewhere", ()
       (turn) => { inspected = wordsOf(turn); return answered(); },
     ]);
     assert.deepEqual(outcome.refused.map((request) => `${request.method} ${request.address} ${request.resourceType} ${request.weight}`), ["GET /ws websocket may"]);
-    assert.match(inspected, /Requests THIS RUN refused[^\n]*\n- a live connection \(websocket\) "http:\/\/127\.0\.0\.1:\d+\/ws": this run closes these as a page opens them/);
+    assert.match(inspected, /Requests THIS RUN refused[^\n]*\nWith the window on "\/live":\n- a live connection \(websocket\) "http:\/\/127\.0\.0\.1:\d+\/ws": this run closes these as a page opens them/);
     assert.equal(report.agent.evidenceMayBeAffected, true);
     assert.match(text, /- GET \/ws \(websocket\): not allowed in this run/);
   });

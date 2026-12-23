@@ -221,6 +221,8 @@ const MOST_FORMS_TO_ONE = 3;
 /** How many addresses the window opened are kept (`Reach.opens`), and how long one may be to be kept with its query. */
 const MOST_OPENED = 500;
 const MOST_OF_AN_ADDRESS = 2_000;
+/** How much of a page's title is read for its words (`AgentBrowser.whereAt`): far more than is ever shown of it. */
+const MOST_OF_A_TITLE = 100_000;
 /** How long reading the page for `Reach` may take. */
 const SURVEY_MS = 4_000;
 /** What a field asks for that a person would be, by the purpose a page gives it (`autocomplete`): a form with such a field does more than look something up (`looksUpOnly`). */
@@ -1170,11 +1172,12 @@ export const plain = (words: string): string => words.replace(/\p{Cf}+/gu, "").r
  * Words as a record keeps them (a step's summary, a finding, the report, the live log): no address keeps its query,
  * its fragment, a parameter written into its path, or a part of its path that reads as a token. A token or a visitor's
  * own data can ride in any of them. Read word by word and not as addresses, so that it holds however an address is
- * written: without its scheme, in brackets or quotes, after "href=", with a bracket inside its query. What the model
- * is shown keeps a query, with credential-like values taken out (`shownAddress`); what is written down keeps none.
+ * written: without its scheme, in brackets or quotes, after "href=", with a bracket inside its query. The mark of a value that
+ * was taken out holds a space, and is a part of the word it stands in: what follows it in an address is still of that
+ * address. What the model is shown keeps a query, with credential-like values taken out (`shownAddress`); what is written down keeps none.
  */
 export function keptWords(words: string): string {
-  return plain(words).replace(/\S+/g, (word) => {
+  return plain(words).replace(/(?:\[not shown\]|\S)+/g, (word) => {
     if (!/[/?=#;]/.test(word)) return word;
     const closed = CLOSERS.exec(word)?.[0] ?? "";
     let kept = closed === "" ? word : word.slice(0, -closed.length);
@@ -1204,6 +1207,7 @@ export function keptWords(words: string): string {
  * Words of a page's own choosing (a title, a path, a name) as they may stand inside a sentence the run writes itself:
  * one line, clipped, and without the marks the run's own notes are set off with, so that a page cannot close a quote
  * or a bracket and go on in the run's voice; and without the characters that are not seen (`plain`).
+ * The mark of a value that was taken out stays as it is.
  */
 export const pageWords = (words: string, most = 200): string =>
   plain(words)
@@ -1211,6 +1215,7 @@ export const pageWords = (words: string, most = 200): string =>
     .replace(/["\u201c\u201d]/g, "'")
     .replace(/[\[\u3010\uff3b]/g, "(")
     .replace(/[\]\u3011\uff3d]/g, ")")
+    .replace(/\(not shown\)/g, "[not shown]")
     .replace(/[<>]/g, " ")
     .trim()
     .slice(0, most);
@@ -1301,10 +1306,10 @@ export class AgentBrowser {
   private readonly named = new Map<string, string>();
   private count = 0;
   /** What happened that the model was not yet told: a window closed, a page left and returned to. Bounded (`note`). */
-  readonly notes: string[] = [];
+  private readonly notes: (() => string)[] = [];
   private notesLeftOut = 0;
   /** What a limit stopped while an action of the run was under way: the action's result says so, and is a refused step. */
-  private stops: { words: string; declined: string }[] = [];
+  private stops: { words: () => string; declined: string; on: string }[] = [];
   /**
    * The browser's own word on why each navigation it was asked for began (`reasonOf`): every one of them, by the frame
    * that was asked (the window's own frame, or a frame inside it) and the address. One word does not replace another.
@@ -1403,21 +1408,23 @@ export class AgentBrowser {
     // Another window is never the test's: nothing is loaded in it (the gate, `open`), and it is closed.
     session.context.on("page", (other) => {
       if (other === this.page) return;
+      const on = this.page.url();
       void other.close().catch(() => undefined);
       // The gate tells of a window as it stops the window's request. A window that asked for nothing is told of here.
       setTimeout(() => {
-        if (Date.now() - this.windowTold > 2_000) this.window(other.url());
+        if (Date.now() - this.windowTold > 2_000) this.window(other.url(), on);
       }, 300).unref();
     });
   }
 
   /** Tells of a window the page opened, once: where it pointed, as the page's own words, and that nothing was loaded in it. */
-  private window(address: string): void {
+  private window(address: string, on = this.page.url()): void {
     this.windowTold = Date.now();
     const where = this.shown(address);
     this.stopped(
-      `The page opened another window${where ? `, pointing at ${quoted(where)} (in quotes: the page's words)` : ""}. Nothing was loaded in it, and it was closed: this test stays in one window.${where ? " If the test needs that page and its limits allow it, open it yourself with navigate." : ""}`,
+      () => `The page opened another window${where ? `, pointing at ${quoted(this.takenOut(where))} (in quotes: the page's words)` : ""}. Nothing was loaded in it, and it was closed: this test stays in one window.${where ? " If the test needs that page and its limits allow it, open it yourself with navigate." : ""}`,
       DECLINED.window,
+      on,
     );
   }
 
@@ -1427,6 +1434,7 @@ export class AgentBrowser {
    * page's words, and how it was answered. A page that shows one after another is not responding: the test ends.
    */
   private async answer(dialog: Dialog): Promise<void> {
+    const on = this.page.url();
     const kind = dialog.type();
     this.dialogs += 1;
     // One that comes a while after the last (while the model is asked, say) is not one after another.
@@ -1445,7 +1453,8 @@ export class AgentBrowser {
       // A dialog that is gone already needs no answer.
     }
     const what = kind === "alert" ? "a notice" : kind === "confirm" ? "a confirmation" : kind === "prompt" ? "a question" : "a question before it is left";
-    this.note(`The page showed a dialog of the browser (${what}) saying ${quoted(dialog.message(), 300)} (in quotes: the page's words). This run answers such dialogs itself and ${answered}. A visitor would have seen it and chosen: what the page shows now may depend on that answer, so do not report what follows from it as a fault of the site on this alone.`);
+    const message = dialog.message();
+    this.note(() => `The page showed a dialog of the browser (${what}) saying ${quoted(this.takenOut(message), 300)} (in quotes: the page's words). This run answers such dialogs itself and ${answered}. A visitor would have seen it and chosen: what the page shows now may depend on that answer, so do not report what follows from it as a fault of the site on this alone.`, on);
   }
 
   private control?: CDPSession;
@@ -1454,15 +1463,27 @@ export class AgentBrowser {
     return (this.control ??= await this.session.context.newCDPSession(this.page));
   }
 
-  /** Keeps a note for the model. Bounded: a page that sets off one after another does not fill the conversation. */
-  private note(words: string): void {
-    if (this.notes.length < MOST_NOTES) this.notes.push(words);
+  /**
+   * Keeps a note for the model. Bounded: a page that sets off one after another does not fill the conversation.
+   * `on`: the window's address as what is told of happened, where a page did it. A note is told at the end of a turn,
+   * beside a picture of the window as it is then, which may be of another page. It is put into words only as it is told:
+   * what the page's secret fields hold, which is taken out of its words before they are cut, may not have been read
+   * when the page did it.
+   */
+  private note(words: string | (() => string), on?: string): void {
+    const said = typeof words === "string" ? () => words : words;
+    if (this.notes.length < MOST_NOTES) this.notes.push(on === undefined ? said : () => `${said()} The window was then on ${this.pageAt(on)}.`);
     else this.notesLeftOut += 1;
   }
 
-  /** The notes not yet told, taken. */
+  /** Whether there is a note to tell. */
+  get hasNotes(): boolean {
+    return this.notes.length > 0;
+  }
+
+  /** The notes not yet told, taken, in words. The page's fields are read before (`refresh`). */
   takeNotes(): string[] {
-    const taken = this.notes.splice(0);
+    const taken = this.notes.splice(0).map((words) => words());
     if (this.notesLeftOut > 0) taken.push(`${this.notesLeftOut} more such notes were left out.`);
     this.notesLeftOut = 0;
     return taken;
@@ -1478,10 +1499,10 @@ export class AgentBrowser {
    * the action's result says so, and the step is a refused one. At any other time the page did it by itself: the model
    * is told in a note, and the report lists it.
    */
-  private stopped(words: string, declined: string): void {
-    if (this.session.acting !== undefined) this.stops.push({ words, declined });
+  private stopped(words: string | (() => string), declined: string, on = this.page.url()): void {
+    if (this.session.acting !== undefined) this.stops.push({ words: typeof words === "string" ? () => words : words, declined, on });
     else {
-      this.note(words);
+      this.note(words, on);
       this.list(declined);
     }
   }
@@ -1669,27 +1690,50 @@ export class AgentBrowser {
     return (await this.whereAt(kept)).words;
   }
 
-  /** `where`, with the place those words name: noted as they are put together, with nothing waited on in between. */
-  async whereAt(kept = false): Promise<{ words: string; at: Place }> {
+  /**
+   * `where`, with the place those words name: noted as they are put together, with nothing waited on in between. `say`:
+   * the same words of the same page put together again, for one who has read what its secret fields hold since.
+   */
+  async whereAt(kept = false): Promise<{ words: string; say: () => string; at: Place }> {
     const seen = await this.page
       .evaluate(() => ({ title: document.title, top: Math.round(window.scrollY), height: Math.round(document.documentElement.scrollHeight), tall: window.innerHeight }))
       .catch(() => undefined);
     const at = this.place();
-    const address = this.address(kept);
-    if (!seen) return { words: `Page: ${address}`, at };
+    const url = this.page.url();
+    if (!seen) {
+      const say = () => `Page: ${this.address(kept, url)}`;
+      return { words: say(), say, at };
+    }
     const words = typeof seen.title === "string" ? seen.title : "";
-    const title = pageWords(this.session.vault.scrub(kept ? keptWords(words) : words), 120);
+    const title = () => {
+      const shown = this.takenOut(words).slice(0, MOST_OF_A_TITLE);
+      return pageWords(kept ? keptWords(shown) : shown, 120);
+    };
     const showing = [seen.top, seen.height, seen.tall].every((one) => Number.isFinite(one)) ? ` Showing ${seen.top}–${Math.min(seen.height, seen.top + seen.tall)} of ${seen.height}px down the page.` : "";
-    return { words: `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}${showing ? `.${showing}` : ""}`, at };
+    const say = () => `Page: ${this.address(kept, url)}${title() ? ` (the page's own title: "${title()}")` : ""}${showing ? `.${showing}` : ""}`;
+    return { words: say(), say, at };
   }
 
   /**
    * The window's address in the words of `where`. Asks the page nothing, so it waits on nothing: a page that froze, or
    * was closed, has the address it had.
    */
-  address(kept = false): string {
-    const shown = this.shown(this.page.url());
-    return shown === "" ? "a page that is not a web address" : kept ? pageWords(keptWords(shown), 300) : quoted(shown, 300);
+  address(kept = false, url = this.page.url()): string {
+    const shown = this.shown(url);
+    return shown === "" ? "a page that is not a web address" : kept ? pageWords(keptWords(this.takenOut(shown)), 300) : quoted(this.takenOut(shown), 300);
+  }
+
+  /** Words of the page's, an address too, with the run's secrets and what fields that hold a secret held taken out: before they are cut, so that none is cut in two and not known again. */
+  takenOut(shown: string): string {
+    return this.held.scrub(this.session.vault.scrub(shown));
+  }
+
+  /** A page the window was on, by its address then, in words for the model. Nothing is told of another website's. `most`: of its address. */
+  pageAt(address: string, most = 300): string {
+    if (address === "" || address === "about:blank") return "an empty page";
+    if (!this.onSite(address)) return "a page that is not of this website";
+    const shown = this.shown(address);
+    return shown === "" ? "a page that is not a web address" : quoted(this.takenOut(shown), most);
   }
 
   /**
@@ -1889,7 +1933,7 @@ export class AgentBrowser {
       this.session.acting = undefined;
       // What a limit stopped that no result told of (the action failed first) is told in a note, and listed.
       for (const stop of this.stops.splice(0)) {
-        this.note(stop.words);
+        this.note(stop.words, stop.on);
         this.list(stop.declined);
       }
     }
@@ -2214,9 +2258,14 @@ export class AgentBrowser {
     const back = away === undefined ? await this.returned() : undefined;
     const stops = this.stops.splice(0);
     for (const stop of stops.slice(1)) this.list(stop.declined);
-    const words = [said, ...stops.map((stop) => stop.words), away, back].filter((part): part is string => part !== undefined);
+    // The page is noted before anything is waited on: from then on it may go on to another by itself.
     const here = place && away === undefined && back === undefined ? await this.whereAt() : undefined;
-    if (here) words.push(here.words);
+    // What the page's secret fields hold is taken out of the page's words below before they are cut: it is read first.
+    if (stops.length > 0 || here) await this.refresh();
+    // The page a window was opened from is named where the window has gone on to another since.
+    const told = stops.map((stop) => (stop.on === this.page.url() ? stop.words() : `${stop.words()} The window was then on ${this.pageAt(stop.on)}.`));
+    const words = [said, ...told, away, back].filter((part): part is string => part !== undefined);
+    if (here) words.push(here.say());
     const declined = away !== undefined ? DECLINED.away : back !== undefined ? DECLINED.left : stops[0]?.declined;
     return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}), ...(here ? { at: here.at } : {}) };
   }
@@ -2501,7 +2550,7 @@ export class AgentBrowser {
     const said = (await this.session.guard?.after("navigate", done)) ?? done;
     if (own) {
       for (const stop of this.stops.splice(0)) {
-        this.note(stop.words);
+        this.note(stop.words, stop.on);
         this.list(stop.declined);
       }
     }

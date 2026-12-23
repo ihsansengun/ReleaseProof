@@ -287,7 +287,7 @@ How to test
 - Every result that shows you something of the window ends with the number of that view of it: [View 7.]. Code keeps each view: the page, how far down it was, and a picture of the window as it was. A view's number comes back with the result that shows it, so what you see in a view can be recorded from the next turn on, not in the same turn. The number is for the view field alone. Never write a view's number in a title, in what was seen, in a note or in the summary: whoever reads the report cannot see it. Say the page, and the place on it, in words.
 
 What to record
-- report_finding for each separate problem you have seen, with the number of the view you saw it in: the finding gets that view's page and picture, also when the window has moved on since. A picture shows the window only, so choose a view with the problem in the window; where you only read of it, or measured it, bring it into the window first, and record it in the turn after, with the number of that view. Say plainly what you saw and where. One finding per problem, not one per symptom.
+- report_finding for each separate problem you have seen, with the number of the view you saw it in: the finding gets that view's page and picture, also when the window has moved on since. A picture shows the window only, so choose a view with the problem in the window; where you only read of it, or measured it, bring it into the window first, and record it in the turn after, with the number of that view. Say plainly what you saw and where. What the run tells you of a dialog, a window, a request or a console error says which page the window was on then, and that may not be the page it shows now: record a problem with it from a view of that page. One finding per problem, not one per symptom.
 - update_checklist as you go. "holds": you saw it hold. "does_not_hold": you saw it fail, and recorded the finding. "could_not_tell": you could not establish either; say what stopped you. Change an earlier answer when later evidence changes it.
 - "holds" means all of what the item asks is so. When part of it is not (a part the item names is missing, a section it covers stays empty or never loads), the answer is "does_not_hold", with the finding, even when the rest is fine.
 - Only what you observed. No guesses, nothing assumed from how such sites usually are. If you did not look, the answer is could_not_tell.
@@ -955,7 +955,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     }
     if (name === "inspect") {
       const from = browser.place();
-      const measured = await inspect(session, watched);
+      const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words) });
       return { parts: [said(measured)], error: false, at: from.stayed() ? from : "went on" };
     }
     if (name === "update_checklist") {
@@ -1135,7 +1135,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     const lines = fresh.slice(0, 8).map((request) => {
       // The address and the kind are the page's own words: in quotes, and without the marks a note of the run's is set off with.
       const { weight, address: shown, method, resourceType } = listed(request);
-      return `${method} "${shown}" (${resourceType}; ${weight === "harmless" ? "the page cannot read its answer" : weight === "unlikely" ? "a write to another site, unlikely to change what the page shows" : request.ownSite || method === "GET" || method === "HEAD" ? "the page may have needed it" : "a write to another site that a script sent: the page may have waited on its answer"})`;
+      return `${method} "${shown}" (${resourceType}; ${weight === "harmless" ? "the page cannot read its answer" : weight === "unlikely" ? "a write to another site, unlikely to change what the page shows" : request.ownSite || method === "GET" || method === "HEAD" ? "the page may have needed it" : "a write to another site that a script sent: the page may have waited on its answer"}; asked for with the window on ${browser.pageAt(request.on)})`;
     });
     return `[This run refused ${fresh.length} request${fresh.length === 1 ? "" : "s"} (the page's own, or set off by your last action; addresses in quotes are the page's words): ${lines.join("; ")}${fresh.length > lines.length ? "; and more" : ""}. That is the run's own limit, not a fault of the site.]`;
   };
@@ -1146,7 +1146,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     const fresh = all.slice(toldSiteRefused);
     toldSiteRefused = all.length;
     if (fresh.length === 0) return undefined;
-    const named = fresh.slice(0, 4).map((one) => `"${pageWords(one.what, 160)}"`).join(", ");
+    const named = fresh.slice(0, 4).map((one) => `"${pageWords(browser.takenOut(one.what), 160)}", asked for with the window on ${browser.pageAt(one.on)}`).join("; ");
     return `[The website answered ${fresh.length === 1 ? "a request" : `${fresh.length} requests`} for data with 403 Forbidden, ${fresh.every((one) => one.byPage) ? "sent by the page itself" : "on or just after your last action"} (${named}; in quotes: the page's words). A website may answer an automated browser so, or the page may have asked for something it is not allowed. What rested on that answer may not be what a visitor sees: do not report it as a fault of the site on this alone. If what you did had no effect, answer "could not tell" for what you could not check, and say why.]`;
   };
 
@@ -1354,12 +1354,16 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const extra: Part[] = [];
         const refusedNow = newlyRefused();
         if (refusedNow) extra.push(said(refusedNow));
-        const saidNoNow = newlySiteRefused();
-        if (saidNoNow) extra.push(said(saidNoNow));
         // The window is never pictured on a page of another website.
         const away = sessionOpen && !finished ? await inTime(browser.home(), "returning to the website") : undefined;
+        if (sessionOpen && !finished) {
+          if (!away) await browser.survey();
+          // What the page's secret fields hold is taken out of what is told of it below before that is cut: it is read first.
+          if (browser.hasNotes || (session.guard?.siteRefusals().kept.length ?? 0) > toldSiteRefused) await inTime(browser.refresh(), "reading the page");
+        }
+        const saidNoNow = newlySiteRefused();
+        if (saidNoNow) extra.push(said(saidNoNow));
         if (away) extra.push(said(`[${away}]`));
-        else if (sessionOpen && !finished) await browser.survey();
         for (const note of browser.takeNotes()) extra.push(said(`[${note}]`));
         const turnsLeft = (options.maxTurns ?? MAX_TURNS) - outcome.turns;
         if (heldSummary !== undefined && !finished && !warnedFew && turnsLeft <= FEW_TURNS_LEFT) {
