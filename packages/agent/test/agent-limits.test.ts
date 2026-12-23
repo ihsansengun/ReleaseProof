@@ -637,8 +637,16 @@ describe("the agent's limits, held where they take effect", () => {
     assert.equal(outcome.stopped, undefined);
     // The record says in how many ways, and not in which. The report in words says nothing of it.
     assert.deepEqual(outcome.lookupWays, [2]);
-    assert.deepEqual(report.agent.lookupWays, [2]);
-    assert.doesNotMatch(text, /lookupWays/);
+    const { lookupWays, ...without } = report.agent;
+    assert.deepEqual(lookupWays, [2]);
+    assert.equal(renderAgentReport({ ...report, agent: without }), text);
+  });
+
+  test("a test that noted no form that only looks something up says nothing of ways", async () => {
+    const { outcome, report } = await run(briefOf(), [() => answered()], { site: links });
+    assert.equal(outcome.summary, "Done.");
+    assert.equal("lookupWays" in outcome, false);
+    assert.equal("lookupWays" in report.agent, false);
   });
 
   test("finish waits for a form that only looks something up and was used in one way at most, says which, and waits once more where the agent left it at that", async () => {
