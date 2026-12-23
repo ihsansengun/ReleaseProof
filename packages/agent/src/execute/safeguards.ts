@@ -1276,12 +1276,13 @@ const REFUSED_ADDRESS = 2_000;
  * records still finds a value in it. `stand`: words that are the page's to choose are told in quotes ("quoted"), or
  * stand between quotes the sentence itself has ("within"); others stand as they are ("bare").
  */
-export const whole = (words: string, most: number, stand: Stand = "quoted"): string => `\u0001${most}${stand[0]}\u0002${words.replace(/[\u0001-\u0003]+/g, " ")}\u0003`;
+export const whole = (words: string, most: number, stand: Stand = "quoted"): string => `\u0001${most}${STANDS[stand]}\u0002${words.replace(/[\u0001-\u0003]+/g, " ")}\u0003`;
 export type Stand = "quoted" | "within" | "bare";
-const STANDS: Record<string, Stand> = { q: "quoted", w: "within", b: "bare" };
+/** How a mark says it. One that says nothing is of bare words, as the texts measured inside a page are (`probes.ts`). */
+const STANDS: Record<Stand, string> = { quoted: "q", within: "w", bare: "" };
 /** A sentence with each passage of `whole` put into the words `told` makes of it. */
 export const unwrapped = (sentence: string, told: (words: string, most: number, stand: Stand) => string): string =>
-  sentence.replace(/\u0001(\d{1,4})([qwb])\u0002([^\u0001-\u0003]*)\u0003/g, (_, most: string, stand: string, words: string) => told(words, Number(most), STANDS[stand]!));
+  sentence.replace(/\u0001(\d{1,4})([qw]?)\u0002([^\u0001-\u0003]*)\u0003/g, (_, most: string, stand: string, words: string) => told(words, Number(most), stand === "q" ? "quoted" : stand === "w" ? "within" : "bare"));
 /** How many it keeps by key alone (`refusalKey`), so that what it refused can be told from a fault of the site well past what it lists. */
 export const REFUSED_KEYS = 5_000;
 
