@@ -47,7 +47,9 @@ const refOf = (turn: Turn, line: RegExp): string => {
   assert.ok(ref, `no line matching ${line} in:\n${wordsOf(turn).slice(0, 2500)}`);
   return ref;
 };
-type Line = (turn: Turn) => Block[] | Error;
+type Reply = Block[] | Error | "declined";
+/** What the scripted model answers a turn with; it may take its time, while the page goes on. */
+type Line = (turn: Turn) => Reply | Promise<Reply>;
 /** How many results marked as errors the scripted model was sent, over the whole file: the rule below is exercised. */
 let errorResultsSeen = 0;
 process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}`));
@@ -70,9 +72,10 @@ class Scripted implements Driver {
       }
     }
     const next = this.script.shift();
-    const content = next ? next(turn) : [says("Nothing more to do.")];
-    if (content instanceof Error) throw content;
-    return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: content.some((block) => block.type === "tool_use") ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
+    const reply = next ? await next(turn) : [says("Nothing more to do.")];
+    if (reply instanceof Error) throw reply;
+    const content = reply === "declined" ? [] : reply;
+    return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: reply === "declined" ? "refusal" : content.some((block) => block.type === "tool_use") ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
   }
   async close(): Promise<void> {}
 }
@@ -617,6 +620,9 @@ describe("the agent's limits, held where they take effect", () => {
     assert.doesNotMatch(told, /unsubscribe|away|#top|sign_out|logout/);
     assert.equal(outcome.summary, "Done again.");
     assert.equal(outcome.stopped, undefined);
+    // The second finish was the end: nothing it never opened or used is waited for again.
+    assert.equal(outcome.turns, 2);
+    assert.equal(outcome.reachCutShort, undefined);
   });
 
   test("finish is not held once every page in the menu was opened and the form that only looks something up was used in two ways", async () => {
@@ -631,18 +637,128 @@ describe("the agent's limits, held where they take effect", () => {
     assert.equal(outcome.stopped, undefined);
   });
 
-  test("finish waits once for a form that only looks something up and was used in one way at most, and says which", async () => {
-    let told = "";
+  test("finish waits for a form that only looks something up and was used in one way at most, says which, and waits once more where the agent left it at that", async () => {
+    const told: string[] = [];
     const { outcome } = await run(briefOf(), [
       () => [use("navigate", { url: "alpha" })],
       () => [use("navigate", { url: "beta?x=1" })],
       () => [use("navigate", { url: "search?q=a" })],
       () => answered(),
-      (turn) => { told = wordsOf(turn); return [use("finish", { summary: "Done again." })]; },
+      (turn) => { told.push(wordsOf(turn)); return [use("finish", { summary: "Done again." })]; },
+      (turn) => { told.push(wordsOf(turn)); return [use("finish", { summary: "Done at last." })]; },
+      (turn) => { told.push(wordsOf(turn)); return [use("finish", { summary: "Not asked for." })]; },
     ], { site: menus });
-    assert.match(told, /used in one way at most: a form on "[^"]*\/" that sends to "[^"]*\/search" \(what a visitor fills in or chooses there: "q"\)/);
-    assert.doesNotMatch(told, /have not opened|have not used/);
-    assert.equal(outcome.summary, "Done again.");
+    for (const words of told) {
+      assert.match(words, /used in one way at most: a form on "[^"]*\/" that sends to "[^"]*\/search" \(what a visitor fills in or chooses there: "q"\)/);
+      assert.doesNotMatch(words, /have not opened|have not used/);
+    }
+    // An agent that has said why is told what to do, the second time: code reads no reason.
+    assert.doesNotMatch(told[0]!, /already said why/);
+    assert.match(told[1]!, /already said why/);
+    // Twice, and never a third time: the summary given then is the test's.
+    assert.equal(told.length, 2);
+    assert.equal(outcome.summary, "Done at last.");
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  const usedOnce: Line[] = [
+    () => [use("navigate", { url: "alpha" })],
+    () => [use("navigate", { url: "beta?x=1" })],
+    () => [use("navigate", { url: "search?q=a" })],
+    () => answered(),
+    () => [use("finish", { summary: "Second summary." })],
+  ];
+  const looking: Line[] = Array.from({ length: 30 }, () => () => [use("find", { query: "Heading" })]);
+
+  test("where the run's limit ends the test after finish waited a second time, the summary given the second time is kept", async () => {
+    const { outcome } = await run(briefOf(), [...usedOnce, ...looking], { site: menus, maxTurns: 25 });
+    assert.equal(outcome.summary, "Second summary.");
+    assert.match(outcome.reachCutShort ?? "", /limit of 25 turns/);
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("finish does not wait a second time where too little of the run's turns is left for it", async () => {
+    const { outcome } = await run(briefOf(), [...usedOnce, ...looking], { site: menus, maxTurns: 24 });
+    assert.equal(outcome.summary, "Second summary.");
+    assert.equal(outcome.reachCutShort, undefined);
+    assert.equal(outcome.turns, 5);
+    assert.equal(outcome.stopped, undefined);
+  });
+
+  test("where the model cannot be asked after finish waited, the test ends as finished, with the summary it gave and that said", async () => {
+    const down: Line = () => new Error("The service is down");
+    const once = await run(briefOf(), [() => answered(), down], { site: menus });
+    const twice = await run(briefOf(), [...usedOnce, down], { site: menus });
+    assert.deepEqual([once.outcome.summary, twice.outcome.summary], ["Done.", "Second summary."]);
+    for (const { outcome, text } of [once, twice]) {
+      assert.equal(outcome.stopped, undefined);
+      assert.match(outcome.reachCutShort ?? "", /The model could not be asked/);
+      assert.match(text, /The agent had answered every item when finish was held for that look/);
+    }
+    // Before every item had an answer, and finish was called, it ends the test as one that could not finish.
+    const early = await run(briefOf(), [down], { site: menus });
+    assert.match(early.outcome.stopped ?? "", /The model could not be asked/);
+    assert.equal(early.outcome.reachCutShort, undefined);
+  });
+
+  test("where the model declines to go on after finish waited, the test ends as one that could not finish", async () => {
+    const { outcome } = await run(briefOf(), [() => answered(), () => "declined"], { site: menus });
+    assert.equal(outcome.stopped, "The model declined to continue.");
+    assert.equal(outcome.reachCutShort, undefined);
+  });
+
+  /**
+   * A page that asks for something the site refuses with 429 only once `refuse` was called, and then for something the
+   * site answers: the browser has the refusal by the time `refused` ends. Where the run lets nothing more through, the
+   * second request never comes, and ten seconds are waited instead.
+   */
+  const refusing = () => {
+    let open = false;
+    let after = false;
+    const site: Site = {
+      id: "refusing",
+      name: "Refusing",
+      respond(at) {
+        if (at === "/gate") return { type: "application/json", body: JSON.stringify(open) };
+        if (at === "/busy") return { type: "application/json", body: "{}", status: 429 };
+        if (at === "/after") { after = true; return { type: "application/json", body: "{}" }; }
+        if (at !== "/" && at !== "/search") return null;
+        return titled("Refusing", `<h1>Refusing</h1><form method="get" action="search"><label>Find <input name="q"></label> <button>Search</button></form>
+          <script>const ask = async () => { if (await (await fetch("gate")).json()) { await fetch("busy"); await fetch("after"); } else setTimeout(ask, 300); }; setTimeout(ask, 300);</script>`);
+      },
+      truth,
+    };
+    const refused = async () => {
+      open = true;
+      for (let n = 0; n < 200 && !after; n += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    return { site, refused };
+  };
+
+  for (const [name, last] of [["the model then cannot be asked", new Error("The service is down")], ["the agent then stops without a call", [says("I have looked enough.")]]] as const) {
+    test(`where a safeguard stops the test while the model is asked, after finish waited, and ${name}, the test ends for what the safeguard stopped it for`, async () => {
+      const { site, refused } = refusing();
+      const end: Line = async () => { await refused(); return last instanceof Error ? last : [...last]; };
+      const { mount, outcome } = await run(briefOf(), [() => [use("navigate", { url: "search?q=a" })], () => answered(), end, end], { site });
+      assert.equal(asked(mount, "/busy"), 1, "the site refused a request");
+      assert.match(outcome.stopped ?? "", /^the website refused a page or a request the run needed \(it answered GET \S*\/busy with 429 Too Many Requests\)/);
+      assert.equal(outcome.reachCutShort, undefined);
+    });
+  }
+
+  test("a form finish waited for is not asked for again once it was used in a second way", async () => {
+    let told = 0;
+    const { outcome } = await run(briefOf(), [
+      () => [use("navigate", { url: "alpha" })],
+      () => [use("navigate", { url: "beta?x=1" })],
+      () => [use("navigate", { url: "search?q=a" })],
+      () => answered(),
+      () => { told += 1; return [use("navigate", { url: "search?q=b" })]; },
+      () => [use("finish", { summary: "Used it twice." })],
+      () => { told += 1; return [use("finish", { summary: "Not asked for." })]; },
+    ], { site: menus });
+    assert.equal(told, 1);
+    assert.equal(outcome.summary, "Used it twice.");
     assert.equal(outcome.stopped, undefined);
   });
 
