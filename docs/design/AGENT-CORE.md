@@ -410,6 +410,9 @@ field of the page, so one inside a closed component or a frame is found as one i
   is not read at all: it is covered in a field that hides it, and stays in a picture taken while the field still
   showed it. On a page with very many secret values the pictures held so far may be let go at every reading, and
   its findings then have none. A picture during which the run learned a value is not kept as evidence at all.
+  While the browser fades from the view before into the one that is there now, in the page or in a frame of it, a
+  picture may show fields that no document holds any more. Such a fade is waited for, for a second at most, and
+  while it goes on no picture is given to the model, kept, or shown in the live record.
 - *In words.* The line of such a field in a listing says only that it holds a secret. What each holds is read
   before anything of the page is given out or written down, and kept for the rest of the test (a field that
   is removed, or switched to show its value, changes nothing). That text is then taken out of everything the
@@ -420,7 +423,12 @@ field of the page, so one inside a closed component or a frame is found as one i
   A long value is kept too, up to its first 20,000 characters: a key pasted into a text area. Of a value of 32
   characters or more, any piece of 16 characters or more is taken out as well, since a page, or a record that
   is cut to a length, may show only part of it. If the fields of a page cannot be read, nothing of the page
-  is given out.
+  is given out. What a page's words are told in is limited (a name to 80 characters, an address to 200 or 300),
+  and a value cut in two is not known again, so they are cut only once what the fields hold is taken out of
+  them. The two functions that cut them (`pageWords`, `quoted`) take no other words than those
+  `AgentBrowser.takenOut` gave (the type `TakenOut`): code that would cut first does not compile. What a page
+  is measured with runs inside it, where no value is known, so it hands over its texts with the length each is
+  told in, and they are cut outside it.
 - *Not the run's own words.* A page decides what its fields hold, so a field of a secret's purpose could hold
   the run's own words (the mark the page's text opens with, a label, the sentence of a refusal) and have them
   taken out of everything the model is told and everything that is written down. Two rules keep that from

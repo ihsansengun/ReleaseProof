@@ -12,7 +12,7 @@ import { after, before, describe, test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { chromium } from "playwright";
 import { limitsInWords, readBrief, type BriefDraft } from "../src/agent/brief.ts";
-import { AgentBrowser, type FormFacts, Held, keptKeys, keptWords, looksUpOnly, MEMBERS, pageWords, plain, shownAddress } from "../src/agent/browser.ts";
+import { AgentBrowser, type FormFacts, Held, keptKeys, keptWords, looksUpOnly, MEMBERS, pageWords, plain, shownAddress, type TakenOut } from "../src/agent/browser.ts";
 import { ownWordsOnly, runAgent, tokensOf } from "../src/agent/core.ts";
 import { agentReport, COULD_NOT_CONFIRM, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
@@ -146,6 +146,8 @@ async function lightIn(picture: string, regions: [number, number, number, number
 const KEPT = "Tr0ub4dor+Zebra(9917)";
 /** What a page writes after that value in its own address, as a query or a fragment. */
 const AFTER_KEPT = "q7Lm2xV9tR4kZ8wN3bH6cJ5d";
+/** Values no page showed before, each as long as `KEPT`: what the run once read of a field it knows for the rest of a test. */
+const freshValue = (nth: number) => `${String.fromCharCode(65 + nth).repeat(3)}ub4dor+Zebra(99${10 + nth})`;
 const LONG_KEY = `-----BEGIN PRIVATE KEY----- ${Array.from({ length: 60 }, (_, index) => `Kq${index}Zx9LmPw3`).join("")} -----END PRIVATE KEY-----`;
 
 /** Sentences, marks and labels of the run's own, as a page may put them into a field that holds a secret. */
@@ -323,6 +325,41 @@ describe("the agent's limits, second part", () => {
     if (at === "/told/long") {
       return page(html("Long", `<h1>Long</h1><input type="password" value="${KEPT}"><script>const held = "pq/".repeat(Number(new URLSearchParams(location.search).get("times"))) + "${KEPT}/end";
         document.title = held; history.replaceState({}, "", "/told/long/" + held); fetch("/api/shut/" + held).catch(() => {});</script>`));
+    }
+    // Pages that repeat what their password field holds, with so much before it, in each place a run words in a few characters.
+    if (at.startsWith("/cut/")) {
+      const before = Number(url.searchParams.get("before") ?? 0);
+      const nth = url.searchParams.get("nth");
+      const value = nth === null ? KEPT : freshValue(Number(nth));
+      const held = `${"b".repeat(before)}${value}`;
+      const field = `<input type="password" aria-label="Password" value="${KEPT}" style="${box(600)}">`;
+      const far = `${"pq/".repeat(before)}${value}/end`;
+      if (at === "/cut/names") return page(html("Names", `<h1>Names</h1>${field}<button aria-label="${held}" style="${box(60)}">Go</button><label style="${box(100)}">${held}<input type="checkbox"></label>`));
+      if (at === "/cut/scrolls") {
+        return page(html("Scrolls", `<h1>Scrolls</h1><div style="height:3000px"></div><button>Last one</button><script>addEventListener("scroll", () => {
+          const field = document.createElement("input"); field.type = "password"; field.value = "${value}"; document.body.append(field); document.title = "${held}"; history.replaceState({}, "", "/cut/scrolled/${far}"); }, { once: true });</script>`));
+      }
+      if (at === "/cut/stays") {
+        return page(html("Stays", `<h1>Stays</h1>${field}<a href="/away/${far}" style="${box(60)}">A link</a><button onclick="location.href = '/away/${far}'" style="${box(100)}">By script</button><button onclick="history.pushState({}, '', '/away/${far}')" style="${box(140)}">In place</button>`));
+      }
+      if (at === "/cut/refused") return page(html("Refused", `<h1>Refused</h1>${field}<script>fetch("/api/basket/${far}", { method: "POST", body: "x" }).catch(() => {}); new WebSocket("ws://" + location.host + "/live/${far}");</script>`));
+      if (at === "/cut/shut") return page(html("Shut", `<h1>Shut</h1>${field}<script>fetch("/api/shut/${"p".repeat(before)}/${`${KEPT}/`.repeat(12)}").catch(() => {});</script>`));
+      if (at === "/cut/says") return page(html("Says", `<h1>Says</h1>${field}<script>console.error("${`${KEPT} `.repeat(before)}");</script>`));
+      if (at === "/cut/menu") {
+        return page(html("Menu", `<header><nav><a href="/held/${far}">Held</a></nav></header><h1>Menu</h1>${field}<form method="get" action="/find/${far}"><input type="search" name="${held.slice(before - 25)}" aria-label="Find"><button>Search</button></form>`));
+      }
+      if (at === "/cut/measured") {
+        return page(html("Measured", `<h1>Measured</h1>${field}
+          <p>Error ${held}</p>
+          <img src="/none.png" alt="${held}">
+          <section><h2>${held}</h2><img src="/none-either.png" alt="x"></section>
+          <p style="position:absolute;left:20px;top:300px;margin:0;white-space:nowrap">${held}</p><p style="position:absolute;left:22px;top:302px;margin:0;white-space:nowrap">${held}</p>
+          <div style="${box(400, "border:1px solid;width:60px")}"><span style="white-space:nowrap">${held}</span></div>
+          <section style="margin-top:500px"><h2>${held}</h2></section>
+          <div><h3>${held}</h3><ul></ul></div>
+          <div aria-busy="true" aria-label="${held}" style="height:20px"></div>
+          <div title="${held}" style="width:2400px;height:10px"></div>`));
+      }
     }
     if (at.startsWith("/api/shut/")) return void response.writeHead(403).end();
     if (at === "/told/title") return page(html("Title", `<h1>Title</h1><script>document.title = "a".repeat(17_000_000);</script>`));
@@ -992,6 +1029,158 @@ describe("the agent's limits, second part", () => {
     for (let from = 0; from + 6 <= KEPT.length; from++) for (const [where, told] of Object.entries({ words, json, text })) assert.equal(told.includes(KEPT.slice(from, from + 6)), false, `${where}: ${KEPT.slice(from, from + 6)}`);
   });
 
+  /** No six characters of what the page's password field holds are in any of these. */
+  const nothingHeld = (told: Record<string, string>, value = KEPT) => {
+    for (let from = 0; from + 6 <= value.length; from++) for (const [where, words] of Object.entries(told)) assert.equal(words.includes(value.slice(from, from + 6)), false, `${where}: ${value.slice(from, from + 6)}`);
+  };
+  const fresh = (count: number) => Array.from({ length: count }, (_, index) => freshValue(index));
+  /** Every number of characters from `from` to `to` that a cut may fall after: the value is longer than the step between two. */
+  const lengths = (from: number, to: number, step = 10) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, index) => from + index * step);
+
+  test("what a password field holds is taken out of the name of a control before the name is cut", async () => {
+    let words = "";
+    const { json, text, liveText } = await run("/told/second", [
+      ...lengths(40, 80).map((before) => (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/cut/names?before=${before}` }), click(60, 75), click(60, 115), use("hover", { target: { type: "coordinate", x: 60, y: 75 } })]; }),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ], { live: true });
+    assert.match(json, /button \\"b+/);
+    nothingHeld({ words, json, text, live: await liveText() });
+  });
+
+  test("what a field holds that the page filled while the agent was being asked is taken out of the name of a control before the name is cut", async () => {
+    const own = AgentBrowser.prototype.run;
+    const values = fresh(5);
+    const befores = lengths(40, 80);
+    let next = 0;
+    AgentBrowser.prototype.run = async function (this: AgentBrowser, name: string, input: unknown) {
+      const { page } = this as unknown as { page: { evaluate: (script: string) => Promise<unknown> } };
+      if (name === "left_click") await page.evaluate(`(() => { const field = document.createElement("input"); field.type = "password"; field.value = "${values[next]}"; document.body.append(field); document.querySelector("button").setAttribute("aria-label", "b".repeat(${befores[next++]}) + field.value); })()`);
+      return own.call(this, name, input);
+    };
+    try {
+      const { driver, json, text, liveText } = await run("/cut/names", [...befores.map(() => () => [click(60, 75)]), () => answered()], { live: true });
+      const words = allText(driver);
+      assert.match(words, /\(as the page names it: button "b+/);
+      for (const value of values) nothingHeld({ words, json, text, live: await liveText() }, value);
+    } finally {
+      AgentBrowser.prototype.run = own;
+    }
+  });
+
+  test("what a password field holds is taken out of a page's name before it is cut, also where the page fills the field and takes its new name as it is scrolled", async () => {
+    const values = fresh(12);
+    let words = "";
+    const { json, text } = await run("/told/second", [
+      ...lengths(70, 120).flatMap((before, index) => [
+        (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/cut/scrolls?before=${before}&nth=${index}` }), use("scroll", { target: { type: "coordinate", x: 600, y: 400 }, scroll_direction: "down", scroll_amount: 3 })]; },
+        (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/cut/scrolls?before=${before}&nth=${index + 6}` }), use("find", { query: "Last one button" })]; },
+        (turn: Turn) => { words += wordsOf(turn); return [use("scroll_to", { target: { type: "ref", ref: refOf(turn, /button "Last one"/) } })]; },
+      ]),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ]);
+    assert.match(words, /Scrolled down\. Page: "\/cut\/scrolled\/pq/);
+    assert.match(words, /into view\. Page: "\/cut\/scrolled\/pq/);
+    for (const value of values) nothingHeld({ words, json, text }, value);
+  });
+
+  test("what a password field holds is taken out of the address of a page the instructions say not to go to before the address is cut", async () => {
+    const { driver, json, text } = await run("/cut/stays?before=60", [() => [click(60, 75)], () => [click(60, 115)], () => [click(60, 155)], () => answered()], { brief: { stayOnStartPage: true } });
+    const words = allText(driver);
+    assert.match(words, /that link leads to another page \("\/away\/pq/);
+    assert.match(words, /The page tried to go to "\/away\/pq/);
+    assert.match(words, /That left the page under test for "\/away\/pq/);
+    nothingHeld({ words, json, text });
+  });
+
+  test("what a password field holds is taken out of the address of a request the run refused before the address is cut, for the agent and in the report", async () => {
+    let words = "";
+    const { json, text } = await run("/told/second", [
+      ...lengths(46, 64, 3).map((before) => (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/cut/refused?before=${before}` }), use("wait", { duration: 0.3 }), use("inspect")]; }),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ]);
+    assert.match(words, /POST "\/api\/basket\/pq/);
+    assert.match(text, /POST \/api\/basket\/pq/);
+    assert.match(words, /a live connection \(websocket\) "[^"]*\/live\/pq/);
+    nothingHeld({ words, json, text });
+  });
+
+  test("what a password field holds is taken out of the address of a request the website refused before the address is cut, also where the address holds it over and over", async () => {
+    let words = "";
+    const { json, text } = await run("/told/second", [
+      ...lengths(2, 17, 5).map((before) => (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/cut/shut?before=${before}` }), use("wait", { duration: 0.3 })]; }),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ]);
+    assert.match(words, /403 Forbidden, sent by the page itself \("GET \/api\/shut\/pp/);
+    nothingHeld({ words, json, text });
+  });
+
+  test("what a password field holds is taken out of the browser's own words for a failure before they are cut", async () => {
+    // As the browser words it where a page goes on to an address of its own while another is being opened.
+    const own = AgentBrowser.prototype.run;
+    AgentBrowser.prototype.run = async function (this: AgentBrowser, name: string, input: unknown) {
+      const before = /^\/interrupted\/(\d+)$/.exec(String((input as { url?: unknown }).url ?? ""))?.[1];
+      const { page } = this as unknown as { page: { goto: unknown } };
+      if (before !== undefined) page.goto = () => Promise.reject(new Error(`page.goto: Navigation to "${origin}/told/second" is interrupted by another navigation to "${origin}/away/${"pq/".repeat(Number(before))}${KEPT}/end"\nCall log:\n  - navigating`));
+      try {
+        return await own.call(this, name, input);
+      } finally {
+        if (before !== undefined) delete page.goto;
+      }
+    };
+    try {
+      const { driver, json, text } = await run("/cut/names", [...lengths(55, 80, 3).map((before) => () => [use("navigate", { url: `/interrupted/${before}` })]), () => answered()]);
+      const words = allText(driver);
+      assert.match(words, /navigate did not work\. The browser's own words for it, which may quote the page: "[^"]*interrupted by another navigation to '\/away\/pq/);
+      nothingHeld({ words, json, text });
+    } finally {
+      AgentBrowser.prototype.run = own;
+    }
+  });
+
+  test("what a password field holds is taken out of a line of the console that holds it over and over", async () => {
+    const { driver, json, text } = await run("/told/second", [...lengths(8, 20, 1).map((before) => () => [use("navigate", { url: `/cut/says?before=${before}` }), use("inspect")]), () => answered()]);
+    const words = allText(driver);
+    assert.match(words, /- "\[not shown\] \[not shown\]/);
+    nothingHeld({ words, json, text });
+  });
+
+  test("what a password field holds is taken out of all that inspect says of a page before it is cut", async () => {
+    let words = "";
+    const { json, text } = await run("/told/second", [
+      ...lengths(20, 110).map((before) => (turn: Turn) => { words += wordsOf(turn); return [use("navigate", { url: `/cut/measured?before=${before}` }), use("inspect")]; }),
+      (turn) => { words += wordsOf(turn); return answered(); },
+    ]);
+    for (const part of [/img 'b+/, /in 'b+/, /'b+[^"]*" and "'b+[^"]*" share/, /'b+[^"]*" runs \d+px past/, /Widest: "div 'b+/, /"'Error b+/, /the section 'b+/, /a list under 'b+/, /still shows a loading state/]) assert.match(words, part);
+    nothingHeld({ words, json, text });
+  });
+
+  test("what a password field holds is taken out of the addresses and the field names finish waits for before they are cut", async () => {
+    let words = "";
+    const { json, text } = await run("/cut/menu?before=60", [() => answered(), (turn) => { words = wordsOf(turn); return [use("finish", { summary: "Done." })]; }], { brief: { noLookups: false } });
+    assert.match(words, /have not opened: "\/held\/pq/);
+    assert.match(words, /that sends to "\/find\/pq/);
+    assert.match(words, /fills in or chooses there: "b+/);
+    nothingHeld({ words, json, text });
+  });
+
+  test("what a field holds that the page filled while the agent was being asked is taken out of what a click that is refused at once says", async () => {
+    const own = AgentBrowser.prototype.run;
+    const value = fresh(1)[0]!;
+    AgentBrowser.prototype.run = async function (this: AgentBrowser, name: string, input: unknown) {
+      const { page } = this as unknown as { page: { evaluate: (script: string) => Promise<unknown> } };
+      if (name === "left_click") await page.evaluate(`(() => { const field = document.createElement("input"); field.type = "password"; field.value = "${value}"; document.body.append(field); document.querySelector("a").href = "/away/" + "pq/".repeat(60) + field.value + "/end"; })()`);
+      return own.call(this, name, input);
+    };
+    try {
+      const { driver, json, text } = await run("/cut/stays", [() => [click(60, 75)], () => answered()], { brief: { stayOnStartPage: true } });
+      const words = allText(driver);
+      assert.match(words, /that link leads to another page \("\/away\/pq/);
+      nothingHeld({ words, json, text }, value);
+    } finally {
+      AgentBrowser.prototype.run = own;
+    }
+  });
+
   test("a title far longer than any page needs costs a finding nothing", async () => {
     const { outcome } = await run("/told/title", [() => [use("report_finding", { title: "The heading is cut", what_was_seen: "It stops half way.", kind: "layout" })], () => answered()]);
     assert.match(outcome.findings[0]!.where, /^Page: \/told\/title \(the page's own title: "a+/);
@@ -1211,7 +1400,7 @@ describe("the agent's limits, second part", () => {
     assert.equal(plain("a\u2066b\u2069c\u200d\u200c\u200e\u200f\u2060\ufeff\u00ad\u061c\u{e0041}d"), "abcd");
     assert.equal(plain("one\ntwo\tthree\r\nfour"), "one\ntwo\tthree\r\nfour");
     assert.equal(plain("one\u0000two\u001b\u0085three\u2028four"), "one two three four");
-    assert.equal(pageWords("Pay \u202eecnac\u202c\n now\u200b"), "Pay ecnac now");
+    assert.equal(pageWords("Pay \u202eecnac\u202c\n now\u200b" as TakenOut), "Pay ecnac now");
     assert.equal(keptWords("see\u200b /a\u202e/b?token=1\u2069 now"), "see /a/b now");
     // A kept value is taken out of a cleaned line whether the page hid such a character in it or the value holds one.
     const held = new Held();

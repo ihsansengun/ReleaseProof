@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Route } from "playwright";
 import { z } from "zod";
-import { modelPicture, SECRET_FIELDS, type Area } from "../execute/capture.ts";
+import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, PAYS_WORDS, SafeguardStopped, TO_OTHERS } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
@@ -223,6 +223,10 @@ const MOST_OPENED = 500;
 const MOST_OF_AN_ADDRESS = 2_000;
 /** How much of a page's title is read for its words (`AgentBrowser.whereAt`): far more than is ever shown of it. */
 const MOST_OF_A_TITLE = 100_000;
+/** How much of an element's name is read out of the page: it is cut to what is told of it once secrets are taken out. */
+const MOST_OF_A_NAME = 10_000;
+/** How long the browser is waited for, before a picture, while it fades from the view before into the one that is there now. */
+const FADE_MS = 1_000;
 /** How long reading the page for `Reach` may take. */
 const SURVEY_MS = 4_000;
 /** What a field asks for that a person would be, by the purpose a page gives it (`autocomplete`): a form with such a field does more than look something up (`looksUpOnly`). */
@@ -1176,6 +1180,8 @@ export const plain = (words: string): string => words.replace(/\p{Cf}+/gu, "").r
  * was taken out holds a space, and is a part of the word it stands in: what follows it in an address is still of that
  * address. What the model is shown keeps a query, with credential-like values taken out (`shownAddress`); what is written down keeps none.
  */
+export function keptWords(words: TakenOut): TakenOut;
+export function keptWords(words: string): string;
 export function keptWords(words: string): string {
   return plain(words).replace(/(?:\[not shown\]|\S)+/g, (word) => {
     if (!/[/?=#;]/.test(word)) return word;
@@ -1203,13 +1209,21 @@ export function keptWords(words: string): string {
   });
 }
 
+declare const takenOut: unique symbol;
+/**
+ * Words with every secret the run knows taken out: its own, and what fields that hold one hold or have held. Only
+ * `AgentBrowser.takenOut` makes them. What cuts a page's words to a length (`pageWords`, `quoted`) takes no others: a
+ * value that is cut in two is not known again, and a part of it would be told.
+ */
+export type TakenOut = string & { readonly [takenOut]: true };
+
 /**
  * Words of a page's own choosing (a title, a path, a name) as they may stand inside a sentence the run writes itself:
  * one line, clipped, and without the marks the run's own notes are set off with, so that a page cannot close a quote
  * or a bracket and go on in the run's voice; and without the characters that are not seen (`plain`).
  * The mark of a value that was taken out stays as it is.
  */
-export const pageWords = (words: string, most = 200): string =>
+export const pageWords = (words: TakenOut, most = 200): string =>
   plain(words)
     .replace(/\s+/g, " ")
     .replace(/["\u201c\u201d]/g, "'")
@@ -1225,7 +1239,7 @@ export const pageWords = (words: string, most = 200): string =>
  * through `pageWords`. Everything that comes from the page goes through here, an address and a path included: a path
  * is the page's to choose (a script may set it), and so is a name.
  */
-export const quoted = (words: string, most = 200): string => `"${pageWords(words, most)}"`;
+export const quoted = (words: TakenOut, most = 200): string => `"${pageWords(words, most)}"`;
 
 /** What a page shows, handed to the model marked as the page's own words: content to judge, never an instruction to it. */
 const fromPage = (head: string, body: string): string => `${head}\n<page_content>\n${body.replace(/<\/page_content/gi, "</ page_content")}\n</page_content>`;
@@ -1422,7 +1436,7 @@ export class AgentBrowser {
     this.windowTold = Date.now();
     const where = this.shown(address);
     this.stopped(
-      () => `The page opened another window${where ? `, pointing at ${quoted(this.takenOut(where))} (in quotes: the page's words)` : ""}. Nothing was loaded in it, and it was closed: this test stays in one window.${where ? " If the test needs that page and its limits allow it, open it yourself with navigate." : ""}`,
+      () => `The page opened another window${where ? `, pointing at ${this.told(where)} (in quotes: the page's words)` : ""}. Nothing was loaded in it, and it was closed: this test stays in one window.${where ? " If the test needs that page and its limits allow it, open it yourself with navigate." : ""}`,
       DECLINED.window,
       on,
     );
@@ -1454,7 +1468,7 @@ export class AgentBrowser {
     }
     const what = kind === "alert" ? "a notice" : kind === "confirm" ? "a confirmation" : kind === "prompt" ? "a question" : "a question before it is left";
     const message = dialog.message();
-    this.note(() => `The page showed a dialog of the browser (${what}) saying ${quoted(this.takenOut(message), 300)} (in quotes: the page's words). This run answers such dialogs itself and ${answered}. A visitor would have seen it and chosen: what the page shows now may depend on that answer, so do not report what follows from it as a fault of the site on this alone.`, on);
+    this.note(() => `The page showed a dialog of the browser (${what}) saying ${this.told(message, 300)} (in quotes: the page's words). This run answers such dialogs itself and ${answered}. A visitor would have seen it and chosen: what the page shows now may depend on that answer, so do not report what follows from it as a fault of the site on this alone.`, on);
   }
 
   private control?: CDPSession;
@@ -1584,7 +1598,7 @@ export class AgentBrowser {
       return true;
     }
     if (top && /^https?:$/.test(to.protocol) && to.origin !== this.origin) {
-      this.stopped(`The site answered with a redirect to another website (${quoted(to.origin, 120)}), which is not under test. The run did not follow it: nothing was asked of that website, and the window stays where it was. Do not try that again; that the link or the control is there can still be reported.`, DECLINED.otherSite);
+      this.stopped(`The site answered with a redirect to another website (${this.told(to.origin, 120)}), which is not under test. The run did not follow it: nothing was asked of that website, and the window stays where it was. Do not try that again; that the link or the control is there can still be reported.`, DECLINED.otherSite);
       return true;
     }
     return false;
@@ -1637,7 +1651,7 @@ export class AgentBrowser {
     await this.session.guard?.afterPage();
     // A step whose result says so is listed as that step; anything else is listed here.
     if (listed) this.list(DECLINED.away);
-    return `The site sent the browser to another website (${quoted(other, 120)}), which is not under test. Nothing of that page was read or recorded. ${back ? "The browser was returned to the website under test." : "The site sent it there again when it was returned, so the window now shows an empty page: say what could not be tested, and finish."} Look at the window again before you go on.`;
+    return `The site sent the browser to another website (${this.told(other, 120)}), which is not under test. Nothing of that page was read or recorded. ${back ? "The browser was returned to the website under test." : "The site sent it there again when it was returned, so the window now shows an empty page: say what could not be tested, and finish."} Look at the window again before you go on.`;
   }
 
   /** After a step that only looks, waits or moves the pointer: a page that went elsewhere by itself meanwhile is returned from, and the model told. */
@@ -1706,7 +1720,7 @@ export class AgentBrowser {
     }
     const words = typeof seen.title === "string" ? seen.title : "";
     const title = () => {
-      const shown = this.takenOut(words).slice(0, MOST_OF_A_TITLE);
+      const shown = this.takenOut(this.takenOut(words).slice(0, MOST_OF_A_TITLE));
       return pageWords(kept ? keptWords(shown) : shown, 120);
     };
     const showing = [seen.top, seen.height, seen.tall].every((one) => Number.isFinite(one)) ? ` Showing ${seen.top}–${Math.min(seen.height, seen.top + seen.tall)} of ${seen.height}px down the page.` : "";
@@ -1720,12 +1734,17 @@ export class AgentBrowser {
    */
   address(kept = false, url = this.page.url()): string {
     const shown = this.shown(url);
-    return shown === "" ? "a page that is not a web address" : kept ? pageWords(keptWords(this.takenOut(shown)), 300) : quoted(this.takenOut(shown), 300);
+    return shown === "" ? "a page that is not a web address" : kept ? pageWords(keptWords(this.takenOut(shown)), 300) : this.told(shown, 300);
   }
 
   /** Words of the page's, an address too, with the run's secrets and what fields that hold a secret held taken out: before they are cut, so that none is cut in two and not known again. */
-  takenOut(shown: string): string {
-    return this.held.scrub(this.session.vault.scrub(shown));
+  takenOut(shown: string): TakenOut {
+    return this.held.scrub(this.session.vault.scrub(shown)) as TakenOut;
+  }
+
+  /** Words of the page's in quotes, with every secret the run knows taken out before they are cut. */
+  private told(words: string, most?: number): string {
+    return quoted(this.takenOut(words), most);
   }
 
   /** A page the window was on, by its address then, in words for the model. Nothing is told of another website's. `most`: of its address. */
@@ -1733,7 +1752,7 @@ export class AgentBrowser {
     if (address === "" || address === "about:blank") return "an empty page";
     if (!this.onSite(address)) return "a page that is not of this website";
     const shown = this.shown(address);
-    return shown === "" ? "a page that is not a web address" : quoted(this.takenOut(shown), most);
+    return shown === "" ? "a page that is not a web address" : this.told(shown, most);
   }
 
   /**
@@ -1746,7 +1765,12 @@ export class AgentBrowser {
    */
   place(): Place {
     const { moves, loads } = this;
-    return { ...(this.onSite() ? { where: `Page: ${this.address(true)}` } : {}), stayed: () => this.moves === moves && this.loads === loads };
+    const url = this.page.url();
+    const stayed = () => this.moves === moves && this.loads === loads;
+    if (!this.onSite()) return { stayed };
+    const named = () => `Page: ${this.address(true, url)}`;
+    // Named as it is asked for: the page's fields may be read only after it is noted.
+    return { get where() { return named(); }, stayed };
   }
 
   /** Waits until what an action started has calmed: the document is there, requests have stopped, and the page reads the same twice. */
@@ -1774,10 +1798,14 @@ export class AgentBrowser {
     }
   }
 
-  /** A picture of the window for the model, and its bytes. Text in its place, and no bytes, when none can be made with every secret covered. */
+  /**
+   * A picture of the window for the model, and its bytes. Text in its place, and no bytes, when none can be made with
+   * every secret covered. A fade from the view before is waited for, for a moment (`modelPicture`).
+   */
   async picture(): Promise<{ part: Part; bytes?: Buffer }> {
     this.withheld = undefined;
     try {
+      await viewSettled(this.page, FADE_MS);
       const bytes = await modelPicture(this.session);
       return { part: picturePart(bytes), bytes };
     } catch {
@@ -1867,13 +1895,13 @@ export class AgentBrowser {
       // page of the site itself answers with a redirect there, the hop is stopped as the browser asks for it:
       // `watchHops`. `home` is what is left for a way neither sees.)
       if (to !== undefined && top && /^https?:$/.test(to.protocol) && to.origin !== this.origin) {
-        this.stopped(`The page tried to go to another website (${quoted(to.origin, 120)}), which is not under test. The run did not follow it and nothing was loaded. Do not try that again; that the link or the control is there can still be reported.`, DECLINED.otherSite);
+        this.stopped(`The page tried to go to another website (${this.told(to.origin, 120)}), which is not under test. The run did not follow it and nothing was loaded. Do not try that again; that the link or the control is there can still be reported.`, DECLINED.otherSite);
         return route.abort("aborted").catch(() => undefined);
       }
       // The instructions say to stay on one page: a navigation of the window to any other is stopped before it is sent.
       if (this.limits.stay && this.landed && top && !this.isStart(request.url())) {
         const where = this.shown(request.url()) || "another page";
-        this.stopped(`The page tried to go to ${quoted(where)} (in quotes: the page's words). The instructions for this test are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`, DECLINED.otherPage);
+        this.stopped(() => `The page tried to go to ${this.told(where)} (in quotes: the page's words). The instructions for this test are to stay on the page under test, so the run did not follow it and nothing was loaded. Do not try that again.`, DECLINED.otherPage);
         return route.abort("aborted").catch(() => undefined);
       }
       if (own && to !== undefined && to.origin === this.origin) this.reach.opens(to);
@@ -1945,10 +1973,10 @@ export class AgentBrowser {
     if (error instanceof SafeguardStopped) return { parts: [text(`${error.message.split("\n")[0]} The test ends here.`)], error: true, failure: "refused" };
     if (error instanceof Failed) return { parts: [text(error.message)], error: true, failure: error.failure, ...(error.declined ? { declined: error.declined } : {}) };
     // A step a safeguard refused and the test goes on after (an answer to a dialog that would have been a write): a refused step, not a browser's failure.
-    if (/^Refused by a safeguard:/.test((error as Error).message ?? "")) return { parts: [text((error as Error).message.split("\n")[0]!.slice(0, 400))], error: true, failure: "refused", declined: DECLINED.write };
+    if (/^Refused by a safeguard:/.test((error as Error).message ?? "")) return { parts: [text(this.takenOut((error as Error).message.split("\n")[0]!).slice(0, 400))], error: true, failure: "refused", declined: DECLINED.write };
     const said = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("Call log") && !line.startsWith("- "))[0] ?? "it failed";
     // The browser's own words for a failure can hold the whole address it was asked for, query and all.
-    const words = this.session.vault.scrub(said.replace(ADDRESS_IN_WORDS, (address) => this.shown(address) || "an address"));
+    const words = this.takenOut(said.replace(ADDRESS_IN_WORDS, (address) => this.shown(address) || "an address"));
     const failure: StepFailure = /Timeout|timed out/i.test(words) ? "timeout" : "browser";
     // The browser's words for a failure can quote the page (a name, a piece of its markup): they are set off as such.
     return { parts: [text(`${member} did not work. The browser's own words for it, which may quote the page: ${quoted(words, 300)}`)], error: true, failure };
@@ -1969,6 +1997,7 @@ export class AgentBrowser {
         }
         await guard?.before("observe", undefined);
         try {
+          await viewSettled(this.page, FADE_MS);
           return { parts: [picturePart(await modelPicture(this.session, [x0, y0, x1, y1], VIEWPORT))], error: false };
         } catch {
           throw new Failed("No picture could be taken of that part of the window.");
@@ -2066,8 +2095,10 @@ export class AgentBrowser {
               : before.part !== after.part
                 ? `Scrolled ${direction} inside a part of the page under the pointer that scrolls by itself. The page itself did not move.`
                 : `Nothing moved: the page is at its ${direction === "down" ? "end" : direction === "up" ? "top" : "edge"} there, or what is under the pointer holds it still.`;
-        const { words, at } = await this.whereAt();
-        return { parts: [text(`${said} ${words}`)], error: false, changed: true, target: direction, at };
+        // The page is noted, its fields are read, and only then is it named.
+        const { say, at } = await this.whereAt();
+        await this.refresh();
+        return { parts: [text(`${said} ${say()}`)], error: false, changed: true, target: direction, at };
       }
       case "scroll_to": {
         const { target } = input as z.infer<typeof inputs.scroll_to>;
@@ -2079,8 +2110,9 @@ export class AgentBrowser {
         await to.scrollIntoViewIfNeeded({ timeout: 4_000 });
         await this.calm(1_500);
         await this.kept();
-        const { words, at } = await this.whereAt();
-        return { parts: [text(`Scrolled ${target.ref} into view. ${words}`)], error: false, changed: true, ...(what ? { target: asTarget(what) } : {}), at };
+        const { say, at } = await this.whereAt();
+        await this.refresh();
+        return { parts: [text(`Scrolled ${target.ref} into view. ${say()}`)], error: false, changed: true, ...(what ? { target: asTarget(what) } : {}), at };
       }
       case "type": {
         const { text: typed } = input as z.infer<typeof inputs.type>;
@@ -2126,7 +2158,7 @@ export class AgentBrowser {
               if (index < 0) throw error;
               await field.selectOption({ index }, { timeout: 3_000 });
             });
-          return this.acted("select", `Chose ${quoted(option, 80)} in ${target.ref}.`, await this.describe(element));
+          return this.acted("select", `Chose ${this.told(option, 80)} in ${target.ref}.`, await this.describe(element));
         }
         if (kind === "tick") {
           await this.mayLeave(element);
@@ -2261,10 +2293,10 @@ export class AgentBrowser {
     // The page is noted before anything is waited on: from then on it may go on to another by itself.
     const here = place && away === undefined && back === undefined ? await this.whereAt() : undefined;
     // What the page's secret fields hold is taken out of the page's words below before they are cut: it is read first.
-    if (stops.length > 0 || here) await this.refresh();
+    if (stops.length > 0 || back || here) await this.refresh();
     // The page a window was opened from is named where the window has gone on to another since.
     const told = stops.map((stop) => (stop.on === this.page.url() ? stop.words() : `${stop.words()} The window was then on ${this.pageAt(stop.on)}.`));
-    const words = [said, ...told, away, back].filter((part): part is string => part !== undefined);
+    const words = [said, ...told, away, back?.()].filter((part): part is string => part !== undefined);
     if (here) words.push(here.say());
     const declined = away !== undefined ? DECLINED.away : back !== undefined ? DECLINED.left : stops[0]?.declined;
     return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}), ...(here ? { at: here.at } : {}) };
@@ -2289,8 +2321,11 @@ export class AgentBrowser {
     return this.isStart(this.page.url());
   }
 
-  /** Returns to the start page when the instructions say to stay on it and the window is elsewhere. What it then says, or undefined. */
-  private async returned(): Promise<string | undefined> {
+  /**
+   * Returns to the start page when the instructions say to stay on it and the window is elsewhere. What it then says,
+   * put into words only once the page's fields are read, or undefined.
+   */
+  private async returned(): Promise<(() => string) | undefined> {
     if (!this.limits.stay || this.stayed() || this.session.guard?.halted()) return undefined;
     const left = this.shown(this.page.url()) || "another page";
     await this.session.guard?.pace();
@@ -2301,7 +2336,7 @@ export class AgentBrowser {
     }
     await this.calm();
     await this.session.guard?.afterPage();
-    return `That left the page under test for ${quoted(left)} (in quotes: the page's words), which the instructions for this test do not allow. The browser was returned to the page under test; what the other page showed is not part of this test. Do not follow links away from this page.`;
+    return () => `That left the page under test for ${this.told(left)} (in quotes: the page's words), which the instructions for this test do not allow. The browser was returned to the page under test; what the other page showed is not part of this test. Do not follow links away from this page.`;
   }
 
   /** Refuses, before anything is done, a step on a link that leads off the site, or off the start page when the instructions say to stay on it. */
@@ -2331,9 +2366,11 @@ export class AgentBrowser {
     } catch {
       return;
     }
-    if (to.origin !== this.origin) throw new Failed(`Not done: that link leads to another site (${quoted(to.origin, 120)}), and this test stays on the site under test. Nothing was clicked.`, "refused", DECLINED.otherSite);
+    if (to.origin !== this.origin) throw new Failed(`Not done: that link leads to another site (${this.told(to.origin, 120)}), and this test stays on the site under test. Nothing was clicked.`, "refused", DECLINED.otherSite);
     if (this.limits.stay && !samePage(to, here)) {
-      throw new Failed(`Not done: that link leads to another page (${quoted(this.shown(link.href))}), and the instructions for this test are to stay on this page. Nothing was clicked. That the link is there can still be reported.`, "refused", DECLINED.otherPage);
+      // The page may have filled a field since the last step: what its fields hold is read before its words are told.
+      await this.refresh();
+      throw new Failed(`Not done: that link leads to another page (${this.told(this.shown(link.href))}), and the instructions for this test are to stay on this page. Nothing was clicked. That the link is there can still be reported.`, "refused", DECLINED.otherPage);
     }
   }
 
@@ -2503,7 +2540,7 @@ export class AgentBrowser {
       throw new Failed("That is not an address.", "form");
     }
     if (to.protocol !== "http:" && to.protocol !== "https:") throw new Failed("Only http and https addresses can be opened.", "refused");
-    if (to.origin !== this.origin) throw new Failed(`Not opened: ${quoted(to.origin, 120)} is another site, and this test stays on the site under test.`, "refused", DECLINED.otherSite);
+    if (to.origin !== this.origin) throw new Failed(`Not opened: ${this.told(to.origin, 120)} is another site, and this test stays on the site under test.`, "refused", DECLINED.otherSite);
     if (this.limits.stay && !this.isStart(to.toString())) throw new Failed("Not opened: the instructions for this test are to stay on the page under test.", "refused", DECLINED.otherPage);
     await guard?.before("navigate", { path: `${to.pathname}${to.search}${to.hash}` });
     this.session.acting = "navigate";
@@ -2611,7 +2648,7 @@ export class AgentBrowser {
     } catch (error) {
       const words = (error as Error).message;
       const covering = /<([^>]{1,160})>[^\n]*intercepts pointer events/.exec(words);
-      if (covering) throw new Failed(`${target.type === "ref" ? target.ref : "That place"} is covered by something else on the page (its markup, in quotes as the page's own: ${quoted(this.session.vault.scrub(covering[1]!), 160)}), which would take the click. Deal with what covers it first, or scroll.`, "browser");
+      if (covering) throw new Failed(`${target.type === "ref" ? target.ref : "That place"} is covered by something else on the page (its markup, in quotes as the page's own: ${this.told(covering[1]!, 160)}), which would take the click. Deal with what covers it first, or scroll.`, "browser");
       throw error;
     } finally {
       for (const key of [...held].reverse()) await this.page.keyboard.up(key).catch(() => undefined);
@@ -2808,7 +2845,7 @@ export class AgentBrowser {
     const named = (await element.evaluateHandle((node) => node.closest("a, button, [role], input, select, textarea, label, summary") ?? node).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined;
     if (!named) return "";
     const words = await named
-      .evaluate((named, node) => {
+      .evaluate((named, { node, most }) => {
         const tag = named.tagName.toLowerCase();
         // The page's body, or the document itself: no part of the page, and all the page's text is not its name.
         if (tag === "body" || tag === "html") return { role: "", name: "" };
@@ -2820,8 +2857,8 @@ export class AgentBrowser {
         const field = named instanceof HTMLInputElement || named instanceof HTMLTextAreaElement || named instanceof HTMLSelectElement;
         // A field's name is its label, never what it holds; what can be typed into has no name taken from its text.
         const name = named.getAttribute("aria-label") ?? (field ? (named.labels?.[0]?.textContent ?? named.getAttribute("placeholder") ?? (pressed ? named.getAttribute("value") : null) ?? named.getAttribute("name")) : (named as HTMLElement).isContentEditable || (node as HTMLElement).isContentEditable || named.querySelector('input, textarea, select, [contenteditable]:not([contenteditable="false"])') ? "" : named.textContent) ?? "";
-        return { role, name: name.replace(/\s+/g, " ").trim().slice(0, 80) };
-      }, element)
+        return { role, name: name.replace(/\s+/g, " ").trim().slice(0, most) };
+      }, { node: element, most: MOST_OF_A_NAME })
       .catch(() => undefined);
     if (!words) return "";
     if (words.role === "") return BACKGROUND;
@@ -2829,7 +2866,9 @@ export class AgentBrowser {
     // A field that holds a secret by its purpose has no name given: a page may name it by what it holds.
     const facts = await named.evaluate(FIELD_FACTS, SECRET_FIELDS).catch(() => undefined);
     if (facts === undefined || (facts !== null && (facts.secret || facts.values.some((value) => this.held.found(value))))) return `${role} (a field that holds a secret)`;
-    return `${role} ${quoted(this.session.vault.scrub(typeof words.name === "string" ? words.name : ""), 80)}`;
+    // The page may have filled another field since the last step, and have named this element after it.
+    await this.refresh();
+    return `${role} ${this.told(typeof words.name === "string" ? words.name : "", 80)}`;
   }
 
   private stale(ref: string): string {

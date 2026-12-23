@@ -3066,6 +3066,22 @@ describe("a finding, and the page its picture shows", () => {
     assert.deepEqual(await kept(), []);
   });
 
+  test("the agent is given no picture of a page the browser still fades into, and one that is there soon is waited for", async () => {
+    for (const [fade, given] of [[8_000, false], [600, true]] as const) {
+      const pictures: boolean[] = [];
+      const words: string[] = [];
+      const look = (turn: Turn) => { pictures.push(JSON.stringify(turn.messages.at(-1)).includes('"image/jpeg"')); words.push(wordsOf(turn)); };
+      const { outcome } = await run([
+        () => [use("navigate", { url: `/fades/${fade}` })],
+        () => [use("left_click", { target: { type: "coordinate", x: 60, y: 115 } }), use("screenshot"), use("zoom", { region: [0, 0, 400, 300] })],
+        (turn) => { look(turn); return answered(); },
+      ]);
+      assert.equal(outcome.stopped, undefined);
+      assert.deepEqual(pictures, [given], `a fade of ${fade} ms`);
+      if (!given) assert.match(words[0]!, /No picture could be taken of the window as it is now\. Read the page instead\./);
+    }
+  });
+
   test("a view the browser begins to fade away from as it is pictured keeps no picture", async () => {
     await asViewed("void document.startViewTransition(() => undefined)", async (arm) => {
       const { outcome, kept } = await run([() => { arm(); return [use("navigate", { url: "/fades/8000" })]; }, (turn) => [seenIn(viewsIn(turn)[0]!.at(-1))], () => answered()]);
