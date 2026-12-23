@@ -421,11 +421,12 @@ field of the page, so one inside a closed component or a frame is found as one i
   markup of what covers a control, a console line, the model's own words in a finding or a note. A value of
   eight characters or more is taken out wherever it stands; a shorter one where it stands as a word of its
   own. A run of whitespace in a value matches any run of whitespace (a page draws a line break as a space).
-  A value is looked for as it is, and in the other ways it is written in what the run reads (`formsOf`): as JSON
-  and the browser's reading of a page write it (on one line, with a backslash before a quote and a backslash, and
-  the number of a character that draws nothing), and as a script, a form of a page in UTF-8 and the browser itself
-  write it into an address (one of more than 2,000 characters, only as `encodeURIComponent` does). Written in a
-  mixture of these, it is not found.
+  A value is looked for as it is, and in the other ways it is written in what the run reads (`formsOf`): as a
+  script writes JSON and as the browser's reading of a page writes it (with a backslash before a quote and a
+  backslash, and a letter or a number for a character that draws nothing), and as a script, a form of a page in
+  UTF-8 and the browser itself write it into an address (one of more than 2,000 characters, only as
+  `encodeURIComponent` does). Written in a mixture of these, it is not found, but for one in JSON that a page
+  shows and the browser reads out.
   A long value is kept too, up to its first 20,000 characters: a key pasted into a text area. Of a value of 32
   characters or more, any piece of 16 characters or more is taken out as well, since a page, or a record that
   is cut to a length, may show only part of it. If the fields of a page cannot be read, nothing of the page
@@ -646,8 +647,8 @@ for this.
     value shown that way is in the picture;
   - a value of fewer than three characters: it is not kept (it would take every "42" with it);
   - a value written another way than its field holds it: with a space between its letters, in another case,
-    reversed, encoded otherwise than JSON, the browser's reading of a page or an address in UTF-8 encodes it, or in
-    pieces that the layout draws in another order than the markup holds them;
+    reversed, encoded otherwise than a script's JSON, the browser's reading of a page or an address in UTF-8 encodes it,
+    or in pieces that the layout draws in another order than the markup holds them;
   - in a picture, a value with a character that is not seen (a zero-width one, a soft hyphen) inside it;
   - a value shorter than eight characters, except where it stands as a word of its own;
   - of a value of 32 characters or more, a cut piece shorter than 16 characters; of a shorter value, any cut

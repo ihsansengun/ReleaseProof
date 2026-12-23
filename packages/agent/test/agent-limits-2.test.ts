@@ -1557,13 +1557,14 @@ describe("the agent's limits, second part", () => {
 
   test("a secret of several lines is taken out where the browser writes its line breaks, tabs and quotes another way, also beside a shorter secret", async () => {
     // A key file as it is pasted, a password with a tab, one with characters that draw nothing, and a code that also stands in a longer value.
-    const values = [JSON.stringify({ project: "Quokka-7", key: "x9Kq2Lm4Wombat" }, null, 2), 'Quokka"9\t7Wombat', "Quokka\u0085\u0001'7Wombat", 'Quokka"1234"Wombat', "Quokka(9\n7)Wombat", "1234"];
+    const values = [JSON.stringify({ project: "Quokka-7", key: "x9Kq2Lm4Wombat" }, null, 2), 'Quokka"9\t7Wombat', "Quokka\u0085\u0001'7Wombat", "Quokka\u0001\n5Wombat", "Quokka\n\u00856\u000bWombat", 'Quokka"1234"Wombat', "Quokka(9\n7)Wombat", "1234"];
     const { driver, json, text, liveText } = await asked("/cut/plain", (page) => [
       async () => {
         await page().evaluate(`(() => { for (const value of ${JSON.stringify(values)}) {
           const add = (kind, words, more = {}) => document.body.append(Object.assign(document.createElement(kind), { textContent: words, ...more }));
           const field = Object.assign(document.createElement("textarea"), { value }); field.setAttribute("autocomplete", "current-password"); document.body.append(field);
           add("p", "Held: " + value); add("button", "Under " + value); add("a", "Sent", { href: "/told/second?" + new URLSearchParams({ q: value.replaceAll("\\n", "\\r\\n") }) });
+          add("a", "Asked", { href: "/told/second?" + new URLSearchParams({ q: value }) }); add("p", "As JSON: " + JSON.stringify([value])); document.body.append(Object.assign(document.createElement("textarea"), { placeholder: value }));
           } })()`);
         return [use("read_page", { filter: "all" }), use("find", { query: "Under" }), use("get_page_text"), use("inspect")];
       },
@@ -1574,8 +1575,19 @@ describe("the agent's limits, second part", () => {
     for (const [where, told] of Object.entries({ words, json, text, live: await liveText() })) assert.deepEqual(told.match(/.{0,40}(?:Quokka|Wombat|1234).{0,20}/g) ?? [], [], where);
   });
 
+  test("parts of the mark that stands for a value, held by fields, leave the mark whole wherever the page or the run writes it", async () => {
+    const { driver } = await asked("/cut/plain", (page) => [
+      async () => {
+        await page().evaluate(`(() => { ${adds("Quokka-77")} document.body.append(field); for (const value of ["[no", "ot s", "t sho", "hown", "wn]"]) { const part = document.createElement("input"); part.type = "password"; part.value = value; document.body.append(part); } document.getElementById("p").textContent = "Held: " + "[not shown] ".repeat(20) + "Quokka-77 end"; })()`);
+        return [use("get_page_text"), use("read_page", { filter: "all" })];
+      },
+      () => answered(),
+    ]);
+    assert.equal(allText(driver).match(/Held: (?:\[not shown\] ){21}end/g)?.length, 2);
+  });
+
   test("a secret of two lines is taken out of the markup of what covers a control, where the browser draws a line break as a sign of its own", async () => {
-    const values = ["Quokka9\n77Wombat", "Quokka8\t77Wombat"];
+    const values = ["Quokka9\n77Wombat", "Quokka8\t77Wombat\u21b5and \u21c6on"];
     const { driver, json, text, liveText } = await asked("/cut/plain", (page) => [
       async () => {
         await page().evaluate(`(() => { const values = ${JSON.stringify(values)}; for (const value of values) { const field = Object.assign(document.createElement("textarea"), { value }); field.setAttribute("autocomplete", "current-password"); document.body.append(field); }
