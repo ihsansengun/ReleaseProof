@@ -22,7 +22,7 @@ import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
 import { endCapture, evidencePicture, keptPicture, liveFrame, viewSettled, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
-import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards } from "../execute/safeguards.ts";
+import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards, type SafeguardStop } from "../execute/safeguards.ts";
 import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
@@ -946,17 +946,25 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** The place to frame in the picture of something recorded: none where it was given for a view that is not the one pictured. */
   const placeIn = (view: View | undefined, given: { view?: unknown; region?: Parameters<typeof markOf>[0] }): Area | undefined => (view || given.view == null ? markOf(given.region) : undefined);
 
+  /** Brings the window back to the website under test (`home`). What is then said, in words, the page's fields read before: undefined where it was there. */
+  const broughtHome = async (): Promise<string | undefined> => {
+    const away = await browser.home();
+    if (away === undefined) return undefined;
+    await browser.refresh();
+    return browser.leaving(away);
+  };
+
   /** One of the agent's own tools. */
   const own = async (name: string, input: unknown): Promise<Outcome> => {
     // Nothing is measured, pictured or looked at again on a page of another website: the window is brought back first.
     // A finding is what the agent saw before: it is kept at once, wherever the window is by then (below).
     if (name === "inspect" || name === "recheck_finding") {
-      const away = await browser.home();
+      const away = await broughtHome();
       if (away) return { parts: [said(`Not done. ${away}`)], error: true, failure: "refused" };
     }
     if (name === "inspect") {
       const from = browser.place();
-      const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words) });
+      const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words), readFields: () => browser.refresh() });
       return { parts: [said(measured)], error: false, at: from.stayed() ? from : "went on" };
     }
     if (name === "update_checklist") {
@@ -1026,7 +1034,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       else await addPicture(finding, `finding-${id}.jpg`, place);
       const notes = [`Finding ${id} recorded${pictureWords(finding, view)}.`];
       // The window is brought back only now, with the finding kept.
-      const away = await browser.home();
+      const away = await broughtHome();
       if (away) notes.push(away);
       if (tied) notes.push("Code checked the resource you named: it is a picture whose own request THIS RUN refused. That is the run's doing and not a fault of the site; it is recorded as such and does not count against a checklist item.");
       else if (ownRefusal) notes.push("Code checked the resource you named: THIS RUN refused that request. That this explains what you saw is your reading, and the report says so: the finding is listed apart from those about the website, and does not count against a checklist item.");
@@ -1195,6 +1203,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       clearTimeout(timer);
     }
   };
+  /** Why a safeguard ended the test. An address in it is put into words only here, once what the page's fields hold is read; that is not waited on for long. */
+  const stoppedFor = async (stop: SafeguardStop): Promise<string> => {
+    if (!abandoned) await shortly(browser.refresh(), CLOSING_PICTURE_MS);
+    return browser.leaving(`${stop.words} (${stop.detail})`);
+  };
   const firstText = (result: Outcome): string => result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
   try {
     const opened = await inTime(browser.open(), "opening the page", Math.max(OPEN_DEADLINE_MS, options.stepDeadlineMs ?? 0));
@@ -1203,7 +1216,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await inTime(record("navigate", { url: outcome.startPath }, opened, true), "recording the first step");
     await browser.survey();
     const stopped = session.guard?.halted();
-    if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
+    if (stopped) outcome.stopped = await stoppedFor(stopped);
     else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
     else {
       const notes = browser.takeNotes();
@@ -1356,7 +1369,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const refusedNow = newlyRefused();
         if (refusedNow) extra.push(said(refusedNow));
         // The window is never pictured on a page of another website.
-        const away = sessionOpen && !finished ? await inTime(browser.home(), "returning to the website") : undefined;
+        const away = sessionOpen && !finished ? await inTime(broughtHome(), "returning to the website") : undefined;
         if (sessionOpen && !finished) {
           if (!away) await browser.survey();
           // What the page's secret fields hold is taken out of what is told of it below before that is cut: it is read first.
@@ -1398,7 +1411,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         // window back once the safeguards have stopped the test.
         await lookLive((picture) => inTime(picture, "taking a picture"));
         lookedAtEnd = true;
-        if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
+        if (stopped) outcome.stopped = await stoppedFor(stopped);
       }
     }
   } catch (error) {
@@ -1416,7 +1429,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // the page meets while that is taken came after the end.
     const halted = stoppedByRun && !finished ? session.guard?.halted() : undefined;
     if (halted) {
-      outcome.stopped = `${halted.words} (${halted.detail})`;
+      outcome.stopped = await stoppedFor(halted);
       stoppedByRun = false;
     }
     // A test that ended between turns, without its last turn's look at the window (on a reply with no step, a refusal,

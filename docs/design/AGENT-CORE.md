@@ -411,11 +411,12 @@ field of the page, so one inside a closed component or a frame is found as one i
   showed it. On a page with very many secret values the pictures held so far may be let go at every reading, and
   its findings then have none. A picture during which the run learned a value is not kept as evidence at all.
   While the browser fades from the view before into the one that is there now, in the page or in a frame of it, a
-  picture may show fields that no document holds any more. Such a fade is waited for, for a second at most, and
-  while it goes on no picture is given to the model, kept, or shown in the live record.
-- *In words.* The line of such a field in a listing says only that it holds a secret. What each holds is read
-  before anything of the page is given out or written down, and kept for the rest of the test (a field that
-  is removed, or switched to show its value, changes nothing). That text is then taken out of everything the
+  picture may show fields that no document holds any more. While such a fade is seen to go on, no picture is given
+  to the model, kept, or shown in the live record. One of the page itself is waited for first: a second at most for
+  a picture of the test's, half a second for one of the live record.
+- *In words.* The line of such a field in a listing says only that it holds a secret. What each holds is read at
+  every step, once the step has looked or acted and before its words are made, and kept for the rest of the test (a
+  field that is removed, or switched to show its value, changes nothing). That text is then taken out of everything the
   model is given and everything the records keep, wherever the page repeats it: a title, a name, an error, the
   markup of what covers a control, a console line, the model's own words in a finding or a note. A value of
   eight characters or more is taken out wherever it stands; a shorter one where it stands as a word of its
@@ -423,12 +424,17 @@ field of the page, so one inside a closed component or a frame is found as one i
   A long value is kept too, up to its first 20,000 characters: a key pasted into a text area. Of a value of 32
   characters or more, any piece of 16 characters or more is taken out as well, since a page, or a record that
   is cut to a length, may show only part of it. If the fields of a page cannot be read, nothing of the page
-  is given out. What a page's words are told in is limited (a name to 80 characters, an address to 200 or 300),
-  and a value cut in two is not known again, so they are cut only once what the fields hold is taken out of
-  them. The two functions that cut them (`pageWords`, `quoted`) take no other words than those
-  `AgentBrowser.takenOut` gave (the type `TakenOut`): code that would cut first does not compile. What a page
-  is measured with runs inside it, where no value is known, so it hands over its texts with the length each is
-  told in, and they are cut outside it.
+  is given out.
+- *Cut last.* What a page's words are told in is limited (a name to 80 characters, an address to 200 or 300),
+  and a value cut in two is not known again. So the page's words stand in a sentence of the run's own whole,
+  between marks and with their length beside them (`whole`), until the sentence leaves the run. There
+  (`AgentBrowser.leaving`), the fields having been read after the words were gathered, the values are taken out,
+  the words are cut, and they are set in quotes. The result of every step in the browser, every note, and the
+  reason a safeguard ended a test go through it; so do the texts a page is measured for, which are gathered
+  inside the page, where no value is known. The functions that cut (`pageWords`, `quoted`) take only words
+  `AgentBrowser.takenOut` gave (the type `TakenOut`), which finds a value also where the page writes characters
+  into it that are not seen. The type is a help to whoever adds a sentence, and no proof: words can still be cut
+  by other means before they come there.
 - *Not the run's own words.* A page decides what its fields hold, so a field of a secret's purpose could hold
   the run's own words (the mark the page's text opens with, a label, the sentence of a refusal) and have them
   taken out of everything the model is told and everything that is written down. Two rules keep that from
@@ -629,9 +635,9 @@ for this.
     value shown that way is in the picture;
   - a value of fewer than three characters: it is not kept (it would take every "42" with it);
   - a value written another way than its field holds it: with a space between its letters, in another case,
-    reversed, encoded otherwise than an address encodes it, with a character that is not seen (a zero-width
-    one, a soft hyphen) inside it, or in pieces that the layout draws in another order than the markup
+    reversed, encoded otherwise than an address encodes it, or in pieces that the layout draws in another order than the markup
     holds them;
+  - in a picture, a value with a character that is not seen (a zero-width one, a soft hyphen) inside it;
   - a value shorter than eight characters, except where it stands as a word of its own;
   - of a value of 32 characters or more, a cut piece shorter than 16 characters; of a shorter value, any cut
     piece;

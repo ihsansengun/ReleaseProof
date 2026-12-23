@@ -1267,6 +1267,21 @@ const ACTION_STOPS: ReadonlySet<string> = new Set(["human-check", "real-payment"
 export const REFUSED_KEPT = 200;
 /** How much of such a request's address is kept. Far more than is told of it: the agent core cuts it to that once it has taken out what it knows for a secret. */
 const REFUSED_ADDRESS = 2_000;
+
+/**
+ * A page's words inside a sentence of the run's own: whole, with the length they are to be told in beside them, between
+ * marks no page's words hold. What of them is a secret may not be known yet, and a value cut in two is not known again:
+ * so they are cut only as the sentence leaves the run, with what the page's fields hold read and taken out
+ * (`AgentBrowser.leaving`). A sentence that never went through there holds them whole, and the last pass over the
+ * records still finds a value in it. `stand`: words that are the page's to choose are told in quotes ("quoted"), or
+ * stand between quotes the sentence itself has ("within"); others stand as they are ("bare").
+ */
+export const whole = (words: string, most: number, stand: Stand = "quoted"): string => `\u0001${most}${stand[0]}\u0002${words.replace(/[\u0001-\u0003]+/g, " ")}\u0003`;
+export type Stand = "quoted" | "within" | "bare";
+const STANDS: Record<string, Stand> = { q: "quoted", w: "within", b: "bare" };
+/** A sentence with each passage of `whole` put into the words `told` makes of it. */
+export const unwrapped = (sentence: string, told: (words: string, most: number, stand: Stand) => string): string =>
+  sentence.replace(/\u0001(\d{1,4})([qwb])\u0002([^\u0001-\u0003]*)\u0003/g, (_, most: string, stand: string, words: string) => told(words, Number(most), STANDS[stand]!));
 /** How many it keeps by key alone (`refusalKey`), so that what it refused can be told from a fault of the site well past what it lists. */
 export const REFUSED_KEYS = 5_000;
 
@@ -1712,6 +1727,13 @@ export class SessionGuard {
     return { method, ...(path === undefined ? {} : { path }) };
   }
 
+  /** A request in the reason a session is stopped for: in an agent's session with its path whole (`whole`), for that session's page may hold a secret that is in it. */
+  private inReason(url: URL, method: string): string {
+    if (!this.options.continues) return this.named(this.sentOf(url, method));
+    const { path } = this.sentOf(url, method, REFUSED_ADDRESS);
+    return this.named({ method, ...(path === undefined ? {} : { path: whole(path, 200, "bare") }) });
+  }
+
   /** The same, in words: "POST /saved", or "POST to another website". */
   private named(sent: { method: string; path?: string }): string {
     return `${sent.method}${sent.path === undefined ? " to another website" : ` ${sent.path}`}`;
@@ -1934,7 +1956,7 @@ export class SessionGuard {
     const data = type === "xhr" || type === "fetch";
     const acted = this.acted.has(request);
     const method = request.method().toUpperCase();
-    const what = page ? "a page load" : this.named(this.sentOf(url, method));
+    const what = page ? "a page load" : this.inReason(url, method);
     const headers = response.headers();
     if (challengeHeader(headers)) return this.blocked(page, used, what, "a bot challenge", "challenge-header");
     const firewall = firewallBlock(status, headers);

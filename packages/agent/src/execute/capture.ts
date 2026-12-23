@@ -351,10 +351,14 @@ const fieldsOf = (elements: Element[]): [string, number, number, number, number]
 const changingView = (): boolean =>
   Boolean((document as unknown as { activeViewTransition?: unknown }).activeViewTransition) ||
   document.getAnimations().some((animation) => String((animation.effect as { pseudoElement?: string | null } | null)?.pseudoElement ?? "").startsWith("::view-transition"));
-/** Waits for the page to be done changing from one view into another (`changingView`), and no longer than `most` milliseconds. Gives whether it was. */
+/**
+ * Waits for the page to be done changing from one view into another (`changingView`), and no longer than `most`
+ * milliseconds. Gives whether it was. A page that does not answer is waited for as long as one is for a picture, and
+ * then this fails.
+ */
 export async function viewSettled(page: Page, most: number): Promise<boolean> {
   const until = Date.now() + most;
-  while (await page.evaluate(changingView)) {
+  while (await within(page.evaluate(changingView), COVER_TIMEOUT_MS)) {
     if (Date.now() >= until) return false;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }

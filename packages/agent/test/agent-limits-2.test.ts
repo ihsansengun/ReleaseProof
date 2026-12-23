@@ -17,6 +17,9 @@ import { ownWordsOnly, runAgent, tokensOf } from "../src/agent/core.ts";
 import { agentReport, COULD_NOT_CONFIRM, renderAgentReport } from "../src/agent/report.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
+import { liveFrame } from "../src/execute/capture.ts";
+import { unwrapped, whole } from "../src/execute/safeguards.ts";
+import type { Session } from "../src/execute/tools.ts";
 import { LiveLog } from "../src/live.ts";
 import { loadSites } from "../bench/sites.ts";
 import { promptOf, SMOKE_PROMPT } from "../bench/tasks.ts";
@@ -44,7 +47,7 @@ const refOf = (turn: Turn, line: RegExp): string => {
   assert.ok(ref, `no line matching ${line} in:\n${wordsOf(turn).slice(0, 2500)}`);
   return ref;
 };
-type Line = (turn: Turn) => Block[] | Error;
+type Line = (turn: Turn) => Block[] | Error | Promise<Block[]>;
 /** How many results marked as errors the scripted model was sent, over the whole file: the rule below is exercised. */
 let errorResultsSeen = 0;
 process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}`));
@@ -78,7 +81,7 @@ class Scripted implements Driver {
       assert.equal(kinds.lastIndexOf("tool_result"), calls.length - 1, "the answers come first");
     }
     const next = this.script.shift();
-    const content = next ? next(turn) : [says("Nothing more to do.")];
+    const content = next ? await next(turn) : [says("Nothing more to do.")];
     if (content instanceof Error) throw content;
     return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: content.some((block) => block.type === "tool_use") ? "tool_use" : "end_turn", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
   }
@@ -148,6 +151,9 @@ const KEPT = "Tr0ub4dor+Zebra(9917)";
 const AFTER_KEPT = "q7Lm2xV9tR4kZ8wN3bH6cJ5d";
 /** Values no page showed before, each as long as `KEPT`: what the run once read of a field it knows for the rest of a test. */
 const freshValue = (nth: number) => `${String.fromCharCode(65 + nth).repeat(3)}ub4dor+Zebra(99${10 + nth})`;
+/** Values in small letters and digits, as a name of an element or of a website can hold one. */
+const LOWER = "zq7wk4mb9xv2ht6np3";
+const LOWER_TOO = "yr8xl5nc0yw3ju7oq4";
 const LONG_KEY = `-----BEGIN PRIVATE KEY----- ${Array.from({ length: 60 }, (_, index) => `Kq${index}Zx9LmPw3`).join("")} -----END PRIVATE KEY-----`;
 
 /** Sentences, marks and labels of the run's own, as a page may put them into a field that holds a secret. */
@@ -344,6 +350,9 @@ describe("the agent's limits, second part", () => {
       }
       if (at === "/cut/refused") return page(html("Refused", `<h1>Refused</h1>${field}<script>fetch("/api/basket/${far}", { method: "POST", body: "x" }).catch(() => {}); new WebSocket("ws://" + location.host + "/live/${far}");</script>`));
       if (at === "/cut/shut") return page(html("Shut", `<h1>Shut</h1>${field}<script>fetch("/api/shut/${"p".repeat(before)}/${`${KEPT}/`.repeat(12)}").catch(() => {});</script>`));
+      if (at === "/cut/plain") return page(html("Plain", `<h1>Plain</h1><p id="p">Some words.</p><a href="/cut/plain" style="${box(60)}">A link</a><button style="${box(100)}">Under</button>`));
+      if (at === "/cut/limit") return page(html("Limit", `<h1>Limit</h1>${url.searchParams.has("late") ? "" : field}<button style="${box(60)}" onclick="${url.searchParams.has("late") ? "const field = document.createElement('input'); field.type = 'password'; field.value = '" + KEPT + "'; document.body.append(field); " : ""}fetch('/api/${url.searchParams.get("to") ?? "much"}/${far}')">Go</button>`));
+      if (at === "/cut/tags") return page(html("Tags", `<h1>Tags</h1><input type="password" value="${LOWER}" style="${box(600)}"><x-${"b".repeat(28)}${LOWER} title="wide" style="display:block;width:2400px;height:10px"></x-${"b".repeat(28)}${LOWER}>`));
       if (at === "/cut/says") return page(html("Says", `<h1>Says</h1>${field}<script>console.error("${`${KEPT} `.repeat(before)}");</script>`));
       if (at === "/cut/menu") {
         return page(html("Menu", `<header><nav><a href="/held/${far}">Held</a></nav></header><h1>Menu</h1>${field}<form method="get" action="/find/${far}"><input type="search" name="${held.slice(before - 25)}" aria-label="Find"><button>Search</button></form>${url.searchParams.has("moves") ? `<script>history.replaceState({}, "", "/cut/moved/${far}");</script>` : ""}`));
@@ -362,6 +371,8 @@ describe("the agent's limits, second part", () => {
       }
     }
     if (at.startsWith("/api/shut/")) return void response.writeHead(403).end();
+    if (at.startsWith("/api/much/")) return void response.writeHead(429).end();
+    if (at.startsWith("/api/challenged/")) return void response.writeHead(403, { "cf-mitigated": "challenge" }).end();
     if (at === "/told/title") return page(html("Title", `<h1>Title</h1><script>document.title = "a".repeat(17_000_000);</script>`));
     if (at === "/told/ends") {
       return page(html("Ends", `<h1>Ends</h1><input type="password" value="${KEPT}"><script>history.replaceState({}, "", "/told/ends/${KEPT}" + (location.search === "?as=query" ? "?" : "#") + "${AFTER_KEPT}");</script>`));
@@ -556,6 +567,8 @@ describe("the agent's limits, second part", () => {
     const outcome = await runAgent({ instructions: options.instructions ?? "Smoke test the homepage.", manifest, driver, budget, outDir, ...(options.live ? { live: new LiveLog(liveDir) } : {}), ...(options.stepDeadlineMs ? { stepDeadlineMs: options.stepDeadlineMs } : {}) });
     const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir, ...(outcome.safeguards ? { safeguards: outcome.safeguards } : {}) });
     const liveText = () => readFile(path.join(liveDir, "events.jsonl"), "utf8").catch(() => "");
+    // The marks a page's words stand between until they leave the run (`whole`) are in nothing that is told or kept.
+    for (const [where, words] of Object.entries({ told: JSON.stringify(driver.turns.at(-1)?.messages ?? []), report: JSON.stringify(report), text: renderAgentReport(report), record: JSON.stringify(outcome.safeguards ?? {}), live: await liveText() })) assert.doesNotMatch(words, /[\u0001-\u0003]|\\u000[123]/, `marks in what is ${where}`);
     return { outcome, report, json: JSON.stringify(report), text: renderAgentReport(report), driver, liveText, outDir };
   };
   const since = (from: number, part: string) => seen.slice(from).filter((entry) => entry.includes(part));
@@ -1183,6 +1196,210 @@ describe("the agent's limits, second part", () => {
     } finally {
       AgentBrowser.prototype.run = own;
     }
+  });
+
+  /** Fills a password field of the page and puts what it holds into the page's address or its title, where it is cut as it is told. */
+  const fills = (value: string, as: "address" | "title") => `(() => { const field = document.createElement("input"); field.type = "password"; field.value = "${value}"; document.body.append(field); ${as === "address" ? 'history.replaceState(null, "", "/cut/stays/" + "pq/".repeat(91) + field.value + "/end")' : 'document.title = "pq ".repeat(34) + field.value + " end"'}; })()`;
+  type Driven = { page: { evaluate: (script: string) => Promise<unknown>; goto: (address: string) => Promise<unknown>; url: () => string } };
+
+  test("what a field holds that the page filled while the agent was being asked is taken out of the page's name in each step that looks at it, refused or not, also where the page then goes on", async () => {
+    const own = AgentBrowser.prototype.run;
+    const looks: [string, unknown][] = [["screenshot", {}], ["zoom", { region: [0, 0, 400, 400] }], ["zoom", { region: [0, 0, 4, 4] }], ["read_page", { filter: "all" }], ["find", { query: "nothing like it" }], ["get_page_text", {}]];
+    try {
+      for (const [index, [look, input]] of looks.entries()) for (const as of ["address", "title"] as const) {
+        const value = freshValue(index);
+        let filled = false;
+        AgentBrowser.prototype.run = async function (this: AgentBrowser, name: string, given: unknown) {
+          const { page } = this as unknown as Driven;
+          if (name !== look || filled) return own.call(this, name, given);
+          filled = true;
+          await page.evaluate(fills(value, as));
+          const outcome = await own.call(this, name, given);
+          // The page goes on by itself once the step has ended, before anything more is read of it.
+          await page.goto(new URL("/told/second", page.url()).href);
+          return outcome;
+        };
+        const { driver, json, text } = await run("/cut/stays", [() => [use(look, input)], () => [use("report_finding", { title: "The heading is cut", what_was_seen: "It stops half way.", kind: "layout", view: 2 })], () => answered()]);
+        const words = allText(driver);
+        assert.ok(filled);
+        assert.match(`${words}${json}`, as === "address" ? /\/cut\/stays\/pq/ : /\/cut\/stays/);
+        nothingHeld({ words, json, text }, value);
+      }
+    } finally {
+      AgentBrowser.prototype.run = own;
+    }
+  });
+
+  test("what a field holds that the page filled just before it is named is taken out of its name, wherever the run names it", async () => {
+    // What the page answers of itself, which every naming of it is made of.
+    const names = AgentBrowser.prototype as unknown as { standing: (this: AgentBrowser) => Promise<unknown> };
+    const own = names.standing;
+    try {
+      // The first page the run names, the second, and so on, as it tells the agent of the window and keeps a finding.
+      for (const as of ["address", "title"] as const) for (let nth = 1; nth <= 5; nth++) {
+        const value = freshValue(nth);
+        let named = 0;
+        names.standing = async function (this: AgentBrowser) {
+          named += 1;
+          if (named === nth) await (this as unknown as Driven).page.evaluate(fills(value, as));
+          return own.call(this);
+        };
+        const { driver, json, text } = await run("/cut/stays", [() => [use("screenshot", {})], () => [use("wait", { duration: 0.1 })], () => [use("report_finding", { title: "The heading is cut", what_was_seen: "It stops half way.", kind: "layout" })], () => answered()]);
+        const words = allText(driver);
+        assert.ok(named >= 5, `named ${named} times`);
+        assert.match(words, as === "address" ? /\/cut\/stays\/pq/ : /title: "pq/);
+        nothingHeld({ words, json, text }, value);
+      }
+    } finally {
+      names.standing = own;
+    }
+  });
+
+  /** A script of turns that may change the page while the agent is being asked: `page` is the window as it is then. */
+  const asked = async (start: string, script: (page: () => Driven["page"]) => Line[], options: Parameters<typeof run>[2] = {}) => {
+    const own = AgentBrowser.prototype.refresh;
+    let page: Driven["page"] | undefined;
+    AgentBrowser.prototype.refresh = function (this: AgentBrowser, strict?: boolean) {
+      page = (this as unknown as Driven).page;
+      return own.call(this, strict);
+    };
+    try {
+      return await run(start, script(() => page!), options);
+    } finally {
+      AgentBrowser.prototype.refresh = own;
+    }
+  };
+  const adds = (value: string) => `const field = document.createElement("input"); field.type = "password"; field.value = ${JSON.stringify(value)}; document.body.append(field);`;
+
+  test("what a field holds that the page filled while the agent was being asked is taken out of what inspect measures", async () => {
+    const value = freshValue(0);
+    const { driver, json, text } = await asked("/cut/plain", (page) => [async () => { await page().evaluate(`(() => { ${adds(value)} document.getElementById("p").textContent = "Error " + "b".repeat(92) + field.value; })()`); return [use("inspect")]; }, () => answered()]);
+    const words = allText(driver);
+    assert.match(words, /'Error b+/);
+    nothingHeld({ words, json, text }, value);
+  });
+
+  test("what a password field holds is taken out of the reason a test was stopped for before the address in it is cut, also where the page fills the field as it asks", async () => {
+    for (const start of ["/cut/limit?before=57", "/cut/limit?before=59", "/cut/limit?before=57&late"]) {
+      const { outcome, json, text, liveText } = await run(start, [() => [click(60, 75)], () => answered()], { live: true });
+      assert.match(outcome.stopped ?? "", /it answered GET \/api\/much\/pq\/.{150,220} with 429 Too Many Requests/, start);
+      nothingHeld({ stopped: outcome.stopped!, record: JSON.stringify(outcome.safeguards), json, text, live: await liveText() });
+    }
+  });
+
+  test("what a password field holds is taken out of the reason a bot challenge ended a test before the address in it is cut", async () => {
+    for (const before of [57, 59]) {
+      const { outcome, json, text, liveText } = await run(`/cut/limit?to=challenged&before=${before}`, [() => [click(60, 75)], () => answered()], { live: true });
+      assert.match(outcome.stopped ?? "", /it answered GET \/api\/challenged\/pq\/.{150,220} with a bot challenge/);
+      nothingHeld({ stopped: outcome.stopped!, record: JSON.stringify(outcome.safeguards), json, text, live: await liveText() });
+    }
+  });
+
+  test("what a password field holds is taken out of the name of an element's kind", async () => {
+    const { driver, json, text } = await run("/cut/tags", [() => [use("inspect")], () => answered()]);
+    const words = allText(driver);
+    assert.match(words, /Widest: "x-b/);
+    nothingHeld({ words, json, text }, LOWER);
+  });
+
+  test("what a password field holds is taken out of the markup of what covers a control, whatever characters it has, also where the page filled the field while the agent was being asked", async () => {
+    const value = "Tr0ub4dor>Zebra(9917)";
+    const { driver, json, text } = await asked("/cut/plain", (page) => [
+      () => [use("read_page", { filter: "all" })],
+      async (turn) => {
+        await page().evaluate(`(() => { ${adds(value)} const over = document.createElement("div"); over.title = field.value; over.style = "position:absolute;left:0;top:90px;width:900px;height:60px;background:#eee"; document.body.append(over); })()`);
+        return [use("left_click", { target: { type: "ref", ref: refOf(turn, /button "Under"/) } })];
+      },
+      () => answered(),
+    ]);
+    const words = allText(driver);
+    assert.match(words, /is covered by something else on the page/);
+    nothingHeld({ words, json, text }, value);
+  });
+
+  test("what a field holds that the page filled while the agent was being asked, or as it was clicked, is taken out of the name of another website", async () => {
+    const other = (value: string) => `"https://${"a".repeat(63)}.${"b".repeat(38)}.${value}.example.test/"`;
+    const { driver, json, text } = await asked("/cut/plain", (page) => [
+      async () => { await page().evaluate(`(() => { ${adds(LOWER)} const link = document.querySelector("a"); link.href = ${other(LOWER)}; link.focus(); })()`); return [use("key", { text: "Enter" })]; },
+      async () => { await page().evaluate(`document.querySelector("button").onclick = () => { ${adds(LOWER_TOO)} location.href = ${other(LOWER_TOO)}; }`); return [click(60, 115)]; },
+      () => answered(),
+    ]);
+    const words = allText(driver);
+    assert.match(words, /leads to another site \("https:\/\/a+/);
+    assert.match(words, /tried to go to another website \("https:\/\/a+/);
+    nothingHeld({ words, json, text }, LOWER);
+    nothingHeld({ words, json, text }, LOWER_TOO);
+  });
+
+  test("what a field holds that the page filled while the agent was being asked is taken out of the name of a control that leaves that page", async () => {
+    const values = fresh(5);
+    const { driver, json, text } = await asked("/cut/plain", (page) => [
+      ...values.flatMap((value, nth) => [
+        async () => {
+          await page().evaluate(`(() => { ${adds(value)} const button = document.querySelector("button"); button.setAttribute("aria-label", "b".repeat(${40 + nth * 10}) + field.value); button.onclick = () => { location.href = "/told/second"; }; })()`);
+          return [click(60, 115)];
+        },
+        () => [use("navigate", { url: "/cut/plain" })],
+      ]),
+      () => answered(),
+    ]);
+    const words = allText(driver);
+    assert.equal(words.match(/\(as the page names it: button "b+/g)?.length, 5);
+    assert.match(words, /\/told\/second/);
+    for (const value of values) nothingHeld({ words, json, text }, value);
+  });
+
+  test("what a field holds that the page filled while the agent was being asked is taken out of the browser's own words for a failure", async () => {
+    const value = freshValue(0);
+    const { driver, json, text } = await asked("/cut/plain", (page) => [
+      async () => {
+        await page().evaluate(`(() => { ${adds(value)} })()`);
+        const window = page();
+        const open = window.goto;
+        window.goto = async () => { window.goto = open; throw new Error(`it broke at ${"b".repeat(280)}${value}`); };
+        return [use("navigate", { url: "/told/second" })];
+      },
+      () => answered(),
+    ]);
+    const words = allText(driver);
+    assert.match(words, /did not work\. The browser's own words for it[^"]*"it broke at b+/);
+    nothingHeld({ words, json, text }, value);
+  });
+
+  test("what a password field holds is taken out of a page's words before they are cut, also with characters in it that are not seen", async () => {
+    const { driver, json, text } = await asked("/cut/plain", (page) => [async () => { await page().evaluate(`(() => { ${adds(KEPT)} document.title = "b".repeat(105) + field.value.slice(0, 4) + "\\u200b" + field.value.slice(4); })()`); return [use("screenshot")]; }, () => answered()]);
+    const words = allText(driver);
+    assert.match(words, /own title: "b+/);
+    nothingHeld({ words, json, text });
+  });
+
+  test("a page that writes the marks its words are set off with takes no word of the run's own into them", () => {
+    const told = (sentence: string) => unwrapped(sentence, (words, most, stand) => (stand === "quoted" ? `"${words.slice(0, most)}"` : words.slice(0, most)));
+    assert.equal(told(`Clicked ${whole("a\u00039\u0001200q\u0002b", 200)}. ${whole("/x/y", 2, "bare")} is over.`), 'Clicked "a 9 200q b". /x is over.');
+    assert.equal(told(`Text \u00013q\u0002 of the page. The run stopped it: ${whole("Buy", 80)}.`), 'Text \u00013q\u0002 of the page. The run stopped it: "Buy".');
+  });
+
+  test("a page that does not answer holds no picture up for longer than one is waited for", async () => {
+    const waited: number[] = [];
+    const own = AgentBrowser.prototype.run;
+    AgentBrowser.prototype.run = async function (this: AgentBrowser, name: string, input: unknown) {
+      if (name === "wait") {
+        const { page, session } = this as unknown as Driven & { session: Session };
+        await page.evaluate("void setTimeout(() => { const from = Date.now(); while (Date.now() - from < 9000); }, 0)");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const from = Date.now();
+        await Promise.all([this.picture(), liveFrame(session)].map((picture) => picture.then(() => waited.push(Date.now() - from))));
+        await page.evaluate("1");
+      }
+      return own.call(this, name, input);
+    };
+    try {
+      await run("/cut/plain", [() => [use("wait", { duration: 0 })], () => answered()]);
+    } finally {
+      AgentBrowser.prototype.run = own;
+    }
+    assert.equal(waited.length, 2);
+    for (const ms of waited) assert.ok(ms < 6_500, `${ms} ms`);
   });
 
   test("a title far longer than any page needs costs a finding nothing", async () => {
