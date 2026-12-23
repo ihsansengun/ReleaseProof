@@ -22,12 +22,12 @@ import { BudgetExceeded, type Budget } from "../budget.ts";
 import { describeApiError, type Driver } from "../drivers/driver.ts";
 import { endCapture, evidencePicture, keptPicture, liveFrame, viewSettled, type Area } from "../execute/capture.ts";
 import { manifestPolicy, openSession, type AppAccess } from "../execute/run.ts";
-import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards } from "../execute/safeguards.ts";
+import { refusalKey, Safeguards, STOP_WORDS, weightOf, type RefusalWeight, type RefusedRequest, type RunSafeguards, type SafeguardStop } from "../execute/safeguards.ts";
 import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { limitsInWords, readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part, type Place } from "./browser.ts";
+import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 import { Views, type View } from "./views.ts";
 
@@ -500,11 +500,12 @@ function keptInput(name: string, input: unknown, kept: (words: string) => string
 /**
  * Why finish waits: what is within reach that the test has not looked at, or hardly, in words for the agent. The addresses
  * come from the page (its links and forms) and are given as the page's words. `again`: finish waits a second time.
+ * `takenOut`: words with every secret known to the run taken out, before they are cut.
  */
-function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsLeft: number, again: boolean): string {
+function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsLeft: number, again: boolean, takenOut: (words: string) => TakenOut): string {
   const items = brief.checks.filter((check) => check.kind === "report").map((check) => check.id).join(", ");
-  const pages = left.pages.length > 0 ? ` Pages the site's menu links to that you have not opened: ${left.pages.map((page) => quoted(page, 200)).join(", ")}.` : "";
-  const listed = (ways: 0 | 1) => left.forms.filter((form) => form.ways === ways).map((form) => `a form on ${quoted(form.on, 200)} that sends to ${quoted(form.to, 200)}${form.fields.length > 0 ? ` (what a visitor fills in or chooses there: ${form.fields.slice(0, 6).map((name) => quoted(name, 40)).join(", ")}${form.fields.length > 6 ? " and more" : ""})` : ""}`).join("; ");
+  const pages = left.pages.length > 0 ? ` Pages the site's menu links to that you have not opened: ${left.pages.map((page) => quoted(takenOut(page), 200)).join(", ")}.` : "";
+  const listed = (ways: 0 | 1) => left.forms.filter((form) => form.ways === ways).map((form) => `a form on ${quoted(takenOut(form.on), 200)} that sends to ${quoted(takenOut(form.to), 200)}${form.fields.length > 0 ? ` (what a visitor fills in or chooses there: ${form.fields.slice(0, 6).map((name) => quoted(takenOut(name), 40)).join(", ")}${form.fields.length > 6 ? " and more" : ""})` : ""}`).join("; ");
   const [unused, once] = [listed(0), listed(1)];
   const forms = `${unused ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${unused}.` : ""}${once ? ` Forms that only look something up that, as far as this run can tell, you have used in one way at most: ${once}. One answer says little of whether it works.` : ""}`;
   return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. About ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.${again ? " If you have already said why, or have used it in a second way this run did not see, call finish again with the same summary: it is not held a third time." : ""}`;
@@ -671,7 +672,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     const method = /^[A-Z]{1,12}$/.test(request.method) ? request.method : "OTHER";
     const resourceType = /^[a-z_]{1,24}$/.test(request.resourceType) ? request.resourceType : "other";
     // As every address a record keeps: nothing in its path that reads as a token (`keptWords`). The model is told of it in the same form.
-    return { weight: weightOf(request), method, address: pageWords(keptWords(shown), 200), resourceType, why: request.why, step: request.step };
+    return { weight: weightOf(request), method, address: pageWords(keptWords(browser.takenOut(shown)), 200), resourceType, why: request.why, step: request.step };
   };
   /**
    * Every word that is written down or told passes through here: no character that is not seen stays in it (`plain`),
@@ -945,17 +946,25 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** The place to frame in the picture of something recorded: none where it was given for a view that is not the one pictured. */
   const placeIn = (view: View | undefined, given: { view?: unknown; region?: Parameters<typeof markOf>[0] }): Area | undefined => (view || given.view == null ? markOf(given.region) : undefined);
 
+  /** Brings the window back to the website under test (`home`). What is then said, in words, the page's fields read before: undefined where it was there. */
+  const broughtHome = async (): Promise<string | undefined> => {
+    const away = await browser.home();
+    if (away === undefined) return undefined;
+    await browser.refresh();
+    return browser.leaving(away);
+  };
+
   /** One of the agent's own tools. */
   const own = async (name: string, input: unknown): Promise<Outcome> => {
     // Nothing is measured, pictured or looked at again on a page of another website: the window is brought back first.
     // A finding is what the agent saw before: it is kept at once, wherever the window is by then (below).
     if (name === "inspect" || name === "recheck_finding") {
-      const away = await browser.home();
+      const away = await broughtHome();
       if (away) return { parts: [said(`Not done. ${away}`)], error: true, failure: "refused" };
     }
     if (name === "inspect") {
       const from = browser.place();
-      const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words) });
+      const measured = await inspect(session, watched, { pageAt: (address) => browser.pageAt(address, 120), takenOut: (words) => browser.takenOut(words), readFields: () => browser.refresh() });
       return { parts: [said(measured)], error: false, at: from.stayed() ? from : "went on" };
     }
     if (name === "update_checklist") {
@@ -1025,7 +1034,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       else await addPicture(finding, `finding-${id}.jpg`, place);
       const notes = [`Finding ${id} recorded${pictureWords(finding, view)}.`];
       // The window is brought back only now, with the finding kept.
-      const away = await browser.home();
+      const away = await broughtHome();
       if (away) notes.push(away);
       if (tied) notes.push("Code checked the resource you named: it is a picture whose own request THIS RUN refused. That is the run's doing and not a fault of the site; it is recorded as such and does not count against a checklist item.");
       else if (ownRefusal) notes.push("Code checked the resource you named: THIS RUN refused that request. That this explains what you saw is your reading, and the report says so: the finding is listed apart from those about the website, and does not count against a checklist item.");
@@ -1066,7 +1075,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       await browser.survey();
       const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
       freshOpened = !opened.error;
-      if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${words.slice(0, 300)}`)], error: true, failure: "browser", changed: true, at: opened.at };
+      if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${clean(words).slice(0, 300)}`)], error: true, failure: "browser", changed: true, at: opened.at };
       return {
         parts: [said(`A fresh browser has opened the page under test (session ${outcome.sessions} of this test): no cookies, no storage, nothing the earlier session did. Notices you closed are back, and element references from before no longer work. ${words}`)],
         error: false,
@@ -1117,7 +1126,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
         reachHeld += 1;
         heldSummary = modelsWords(parsed.data.summary.trim());
-        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns, reachHeld > 1))], error: true, held: "noted" };
+        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns, reachHeld > 1, (words) => browser.takenOut(words)))], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -1194,6 +1203,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       clearTimeout(timer);
     }
   };
+  /** Why a safeguard ended the test. An address in it is put into words only here, once what the page's fields hold is read; that is not waited on for long. */
+  const stoppedFor = async (stop: SafeguardStop): Promise<string> => {
+    if (!abandoned) await shortly(browser.refresh(), CLOSING_PICTURE_MS);
+    return browser.leaving(`${stop.words} (${stop.detail})`);
+  };
   const firstText = (result: Outcome): string => result.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
   try {
     const opened = await inTime(browser.open(), "opening the page", Math.max(OPEN_DEADLINE_MS, options.stepDeadlineMs ?? 0));
@@ -1202,7 +1216,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await inTime(record("navigate", { url: outcome.startPath }, opened, true), "recording the first step");
     await browser.survey();
     const stopped = session.guard?.halted();
-    if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
+    if (stopped) outcome.stopped = await stoppedFor(stopped);
     else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
     else {
       const notes = browser.takeNotes();
@@ -1355,7 +1369,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         const refusedNow = newlyRefused();
         if (refusedNow) extra.push(said(refusedNow));
         // The window is never pictured on a page of another website.
-        const away = sessionOpen && !finished ? await inTime(browser.home(), "returning to the website") : undefined;
+        const away = sessionOpen && !finished ? await inTime(broughtHome(), "returning to the website") : undefined;
         if (sessionOpen && !finished) {
           if (!away) await browser.survey();
           // What the page's secret fields hold is taken out of what is told of it below before that is cut: it is read first.
@@ -1397,7 +1411,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         // window back once the safeguards have stopped the test.
         await lookLive((picture) => inTime(picture, "taking a picture"));
         lookedAtEnd = true;
-        if (stopped) outcome.stopped = `${stopped.words} (${stopped.detail})`;
+        if (stopped) outcome.stopped = await stoppedFor(stopped);
       }
     }
   } catch (error) {
@@ -1415,7 +1429,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // the page meets while that is taken came after the end.
     const halted = stoppedByRun && !finished ? session.guard?.halted() : undefined;
     if (halted) {
-      outcome.stopped = `${halted.words} (${halted.detail})`;
+      outcome.stopped = await stoppedFor(halted);
       stoppedByRun = false;
     }
     // A test that ended between turns, without its last turn's look at the window (on a reply with no step, a refusal,
