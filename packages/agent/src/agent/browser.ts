@@ -889,16 +889,34 @@ export class Reach {
    * the menu's own link to it has a query: then with that one. A path is the same with or without a slash at its end.
    */
   left(): { pages: string[]; forms: (LookupForm & { ways: 0 | 1 })[] } {
-    const split = (address: string): [string, string] => {
-      const at = address.indexOf("?");
-      const path = at < 0 ? address : address.slice(0, at);
-      return [path.length > 1 ? path.replace(/\/+$/, "") : path, at < 0 ? "" : address.slice(at)];
-    };
-    const opened = [...this.opened].map(split);
+    const opened = [...this.opened].map((address) => this.split(address));
     const pages = (this.menu ?? []).filter((address) => {
-      const [path, query] = split(address);
+      const [path, query] = this.split(address);
       return !opened.some(([was, asked]) => was === path && (query === "" || asked === query));
     });
+    const forms = this.used().flatMap(({ form, ways }) => (ways > 1 ? [] : [{ ...form, ways: ways as 0 | 1 }]));
+    return { pages, forms };
+  }
+
+  /**
+   * In how many different ways each form that only looks something up was used, as far as code can tell: for the
+   * record, as numbers alone. Which form it was, and what it was used with, may hold what somebody typed.
+   */
+  ways(): number[] {
+    return this.used().map(({ ways }) => ways);
+  }
+
+  /** An address as its path, without a slash at its end, and its query. */
+  private split(address: string): [string, string] {
+    const at = address.indexOf("?");
+    const path = at < 0 ? address : address.slice(0, at);
+    return [path.length > 1 ? path.replace(/\/+$/, "") : path, at < 0 ? "" : address.slice(at)];
+  }
+
+  /** Each form that only looks something up, with the number of different ways it was used in: 1 where it was used and how is not known. */
+  private used(): { form: LookupForm; ways: number }[] {
+    const split = (address: string) => this.split(address);
+    const opened = [...this.opened].map(split);
     const sent = new Set([...this.formsSent].map((path) => split(path)[0]));
     const known = [...this.lookupForms.values()].map((form) => ({ form, path: split(form.to)[0] }));
     // Each query once, as what each of its names was sent with.
@@ -907,19 +925,20 @@ export class Reach {
       for (const [name, value] of new URLSearchParams(query)) sentWith.set(name, [...(sentWith.get(name) ?? []), value]);
       return { was, sentWith };
     });
-    const forms = known.flatMap(({ form, path }) => {
+    return known.map(({ form, path }) => {
       const asked = queries.filter(({ was }) => was === path).map(({ sentWith }) => sentWith);
       // Two ways of using it: one of its own fields sent with one value, and then with another. Another page of the
-      // same answer, or what the site adds to an address of its own, is no second way.
+      // same answer, or what the site adds to an address of its own, is no second way. Of several fields, the one that
+      // was sent with the most.
       const values = form.fields.map((name) => new Set(asked.filter((query) => query.has(name)).map((query) => JSON.stringify(query.get(name)))).size);
-      if (values.some((many) => many > 1)) return [];
+      const most = Math.max(0, ...values);
+      if (most > 0) return { form, ways: most };
       // A query that holds no field of any form known to send there, or a form sent there that left none, may be this
       // one's: a page's script may send other names than the fields have. Which form it was, and how, is not known.
       const names = new Set(known.filter((one) => one.path === path).flatMap((one) => one.form.fields));
       const unexplained = asked.some((query) => ![...query.keys()].some((name) => names.has(name))) || (asked.length === 0 && sent.has(path));
-      return [{ ...form, ways: (values.includes(1) || unexplained ? 1 : 0) as 0 | 1 }];
+      return { form, ways: unexplained ? 1 : 0 };
     });
-    return { pages, forms };
   }
 }
 

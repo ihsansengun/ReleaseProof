@@ -114,6 +114,8 @@ export type AgentOutcome = {
   lookups?: number;
   /** How many forms that look something up were held back because the instructions were read as ruling that out: absent when none were. */
   lookupsHeld?: number;
+  /** In how many different ways each form that only looks something up was used, as far as code can tell (`Reach.ways`): numbers alone, never which form or with what. Absent when the run noted no such form. */
+  lookupWays?: number[];
   /** Which commit the website said it runs, and what the run was told to expect, where either is known. */
   environment?: { deployedSha?: string; expectedSha?: string; commitEstablished?: string };
   startedAt: string;
@@ -1466,6 +1468,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     if (safeguards) outcome.safeguards = safeguards.record;
     if (reach.lookups > 0) outcome.lookups = reach.lookups;
     if (reach.lookupsHeld > 0) outcome.lookupsHeld = reach.lookupsHeld;
+    const ways = reach.ways();
+    if (ways.length > 0) outcome.lookupWays = ways;
     outcome.durationMs = Date.now() - startedAt.getTime();
     live?.emit({ kind: "scenario", state: "ended", scenario: SCENARIO_ID, attempt: "first", verdict: outcome.stopped === undefined ? "unverified" : "blocked", reason: (outcome.stopped ?? outcome.summary ?? "").slice(0, 300) });
     live?.emit({ kind: "stage", stage: "execute", state: "ended", seconds: (Date.now() - began) / 1000 });

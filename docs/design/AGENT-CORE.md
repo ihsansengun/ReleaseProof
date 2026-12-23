@@ -477,6 +477,10 @@ would be let through as one that only looks something up (see "Submit no form"),
 out. Where the instructions, as read before the test began, rule out searching, sorting or filtering (the
 model's reading, see "Submit no form"), no form is listed.
 
+The machine-readable report keeps, for each form noted, in how many different ways it was used, as far as code can
+tell (`lookupWays`). They are numbers alone: which form it was and what it was used with are not kept, since an
+address with its query may hold what somebody typed. The report in words says nothing of them.
+
 When the agent first calls finish with every item answered and anything of that left, it is told what, in
 quotes as the page's words, and asked to look where an item covers it. Finish waits a second time, and never a
 third, for a form that was used in one way at most, as far as code can tell, whether the agent was told of it the first

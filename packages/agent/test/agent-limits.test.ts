@@ -626,7 +626,7 @@ describe("the agent's limits, held where they take effect", () => {
   });
 
   test("finish is not held once every page in the menu was opened and the form that only looks something up was used in two ways", async () => {
-    const { outcome } = await run(briefOf(), [
+    const { outcome, report, text } = await run(briefOf(), [
       () => [use("navigate", { url: "alpha" })],
       () => [use("navigate", { url: "beta?x=1" })],
       () => [use("navigate", { url: "search?q=a" })],
@@ -635,6 +635,10 @@ describe("the agent's limits, held where they take effect", () => {
     ], { site: menus });
     assert.equal(outcome.summary, "Done.");
     assert.equal(outcome.stopped, undefined);
+    // The record says in how many ways, and not in which. The report in words says nothing of it.
+    assert.deepEqual(outcome.lookupWays, [2]);
+    assert.deepEqual(report.agent.lookupWays, [2]);
+    assert.doesNotMatch(text, /lookupWays/);
   });
 
   test("finish waits for a form that only looks something up and was used in one way at most, says which, and waits once more where the agent left it at that", async () => {
@@ -658,6 +662,7 @@ describe("the agent's limits, held where they take effect", () => {
     // Twice, and never a third time: the summary given then is the test's.
     assert.equal(told.length, 2);
     assert.equal(outcome.summary, "Done at last.");
+    assert.deepEqual(outcome.lookupWays, [1]);
     assert.equal(outcome.stopped, undefined);
   });
 
@@ -803,6 +808,22 @@ describe("the agent's limits, held where they take effect", () => {
     bare.sees({ to: "/find", on: "/", fields: ["q"] });
     bare.formsSent.add("/find");
     assert.deepEqual(bare.left().forms, [{ on: "/", to: "/find", fields: ["q"], ways: 1 }]);
+  });
+
+  test("in how many different ways each form was used is counted, as numbers alone", () => {
+    const reach = new Reach();
+    reach.sees({ to: "/find", on: "/", fields: ["q", "in"] });
+    reach.sees({ to: "/list", on: "/", fields: ["sort"] });
+    reach.sees({ to: "/plain", on: "/", fields: ["q"] });
+    reach.sees({ to: "/other", on: "/", fields: ["q"] });
+    assert.deepEqual(reach.ways(), [0, 0, 0, 0]);
+    // Three of one field, two of the other: three. The same again, and another page of an answer, count for nothing.
+    for (const address of ["/find?q=a&in=x", "/find?q=b&in=x", "/find?q=c&in=y", "/find?q=c&in=y&page=2", "/list?sort=up"]) reach.opened.add(address);
+    // Used, but not known how: once.
+    reach.formsSent.add("/plain");
+    reach.opened.add("/other?text=a").add("/other?text=b");
+    assert.deepEqual(reach.ways(), [3, 1, 1, 1]);
+    assert.deepEqual(new Reach().ways(), []);
   });
 
   test("two forms that send to one address are two forms: using one says nothing of the other", () => {
