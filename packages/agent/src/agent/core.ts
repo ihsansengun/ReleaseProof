@@ -27,7 +27,7 @@ import { livePath, type LiveEvent, type LiveLog } from "../live.ts";
 import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { limitsInWords, readBrief, type Brief } from "./brief.ts";
-import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part } from "./browser.ts";
+import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, VIEWPORT, type Outcome, type Part, type Place } from "./browser.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 import { Views, type View } from "./views.ts";
 
@@ -284,7 +284,7 @@ How to test
 - Opening a page, or using a form once, is not yet a look at it. Do there what different visitors would do, not only the one thing that is sure to work, and check what comes back against what was asked for and against what the site itself says.
 - Call inspect once you have scrolled the whole page, and again after anything that loads more. It measures by code what eyes miss: pictures that failed to load, text printed over other text, text spilling out of its box, a page wider than the window, wording that reads like a failure, failed requests. It gives places to look, not conclusions: go to each place and look (scroll, zoom) before you report it.
 - A picture of the window is attached after the last action of each turn, so you need not ask for one after acting. Use zoom to read small things. You may send several calls in one turn when the later ones do not depend on seeing what the earlier ones did.
-- Every result that shows you something of the window ends with the number of that view of it: [View 7.]. Code keeps each view: the page, how far down it was, and a picture of the window as it was. A view's number comes back with the result that shows it, so what you see in a view can be recorded from the next turn on, not in the same turn.
+- Every result that shows you something of the window ends with the number of that view of it: [View 7.]. Code keeps each view: the page, how far down it was, and a picture of the window as it was. A view's number comes back with the result that shows it, so what you see in a view can be recorded from the next turn on, not in the same turn. The number is for the view field alone. Never write a view's number in a title, in what was seen, in a note or in the summary: whoever reads the report cannot see it. Say the page, and the place on it, in words.
 
 What to record
 - report_finding for each separate problem you have seen, with the number of the view you saw it in: the finding gets that view's page and picture, also when the window has moved on since. A picture shows the window only, so choose a view with the problem in the window; where you only read of it, or measured it, bring it into the window first, and record it in the turn after, with the number of that view. Say plainly what you saw and where. One finding per problem, not one per symptom.
@@ -402,7 +402,9 @@ const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.n
 /** Steps that show the agent something of the window: the browser's own, and these of the run's. */
 const SHOWS: ReadonlySet<string> = new Set([...MEMBERS, "inspect", "fresh_session"]);
 /** Steps that leave the window as it is: they only look, or only write down. Any other ends the view that was open (`endView`). */
-const LEAVES_AS_IS: ReadonlySet<string> = new Set(["screenshot", "zoom", "read_page", "find", "get_page_text", ...[...OWN_NAMES].filter((name) => name !== "fresh_session")]);
+const LEAVES_AS_IS: ReadonlySet<string> = new Set([...LOOKS, ...[...OWN_NAMES].filter((name) => name !== "fresh_session")]);
+/** What the agent is told where which page it was given something of is not known: the words and the picture may be of two. */
+const WENT_ON = "The window went to another address, or loaded its page anew, meanwhile, or may have. What is given here may be of the page before or of the page after, so code keeps neither page nor picture for this view. Look again before you record what you saw in it. If this comes each time, record it all the same: the finding is kept without them.";
 for (const name of TOOLSET_NAMES) if (OWN_NAMES.has(name)) throw new Error(`"${name}" names both a tool of the run's own and a member of the browser toolset.`);
 
 // A model may send null where a field is optional: it is read as left out.
@@ -831,19 +833,22 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /** What came of the picture of something recorded, in words for the agent. */
   const pictureWords = (kept: { picture?: string }, view: View | undefined): string =>
     kept.picture ? ` with ${view ? `the picture of view ${view.number}` : "a picture of the window as it is now"}` : `; no picture ${view ? `of view ${view.number} ` : ""}could be kept`;
-  /** Where the window is, as a finding keeps it, asking the page nothing. Never the address of a page of another website. */
-  const whereNow = (): string => (browser.onSite() ? clean(`Page: ${browser.address(true)}`) : "not collected");
+  /** What is kept for the page where it is not known: the window was on another website, or went from one page to another while it was looked at. */
+  const UNKNOWN_PAGE = "not collected";
+  /** A page the window was on (`Place`), as a finding keeps it. Never the address of a page of another website. */
+  const pageOf = (at: Place): string => (at.where === undefined ? UNKNOWN_PAGE : clean(at.where));
+  /** Where the window is, as a finding keeps it, asking the page nothing. */
+  const whereNow = (): string => pageOf(browser.place());
   /**
    * Pictures the window for a finding that is already kept, and adds to it what came of it: the picture, and where the
    * window was. Whatever the page does, nothing here fails, and nothing outlasts its own time: a finding never waits
-   * on its picture, and is never lost for want of one. The page named is the page pictured: where the window's address
-   * did not stay the same from before the picture until after it, which page the picture shows is not known, and it is
-   * not kept.
+   * on its picture, and is never lost for want of one. The page named is the page pictured: where the window did not stay
+   * on one page from before the picture until after it, which page the picture shows is not known, and it is not kept.
    */
   const addPicture = async (kept: { where: string; picture?: string }, file: string, mark: Area | undefined): Promise<void> => {
     if (!browser.onSite()) return;
     const step = options.stepDeadlineMs ?? STEP_DEADLINE_MS;
-    const stayed = browser.watchAddress();
+    const from = browser.place();
     const known = learned;
     const soon = Math.min(FINDING_WHERE_MS, step / 6);
     // The browser may still be fading from the page before into this one, under this one's address: a fade that ends
@@ -851,7 +856,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     const [where] = await Promise.all([shortly(browser.where(true), soon), shortly(viewSettled(session.page, soon), soon)]);
     const taken = await shortly(evidencePicture(session, mark, true), Math.min(FINDING_PICTURE_MS, step / 3));
     // Nothing of a window that went to another website is kept, and nothing is added once the test is over.
-    if (!stayed() || !browser.onSite() || abandoned || over) return;
+    if (!from.stayed() || !browser.onSite() || abandoned || over) return;
     if (where !== undefined) kept.where = clean(where);
     if (taken && learned === known && (await writeFile(path.join(evidenceDir, file), taken).then(() => true, () => false))) kept.picture = file;
   };
@@ -865,46 +870,36 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   };
 
   /**
-   * Where the window is, and whether it stays there from now until that is asked. Taken before anything is asked of
-   * the page, so that what comes back is held against it: a page may go on to another by itself at any moment. Asked a
-   * second time, only the address the window has by then is held against the one it had.
-   */
-  type Place = { where: string; stayed: () => boolean };
-  const placeNow = (): Place => ({ where: whereNow(), stayed: browser.watchAddress() });
-  /** What a view has for its page where the window went from one to another while it was looked at: which of them was seen is not known. */
-  const UNKNOWN_PAGE = "not collected";
-  /**
    * What the agent was told of the window since the last view was taken, all of it of one page: the results that told
-   * it, the last step of them, and where the window was then. Absent when nothing was.
+   * it, the last step of them, the page, as a view keeps it, and whether the window is on it still. Absent when nothing was.
    */
-  let shown: (Place & { step: number; results: Anthropic.Beta.BetaToolResultBlockParam[] }) | undefined;
+  let shown: { where: string; stayed: () => boolean; step: number; results: Anthropic.Beta.BetaToolResultBlockParam[] } | undefined;
   /**
-   * Notes a result that tells the agent something of the window: `at` is where the window was as it came back, or
-   * absent where it went from one page to another during the look. None is noted of a page of another website.
+   * Notes a result that tells the agent something of the window: `at` is the page it is of, noted as its words were made
+   * (`Outcome.at`), however long ago that is by now. None is noted of a page of another website.
    */
-  const noteShown = (result: Anthropic.Beta.BetaToolResultBlockParam, at: Place | undefined): void => {
-    if (!browser.onSite()) return void at?.stayed();
+  const noteShown = (result: Anthropic.Beta.BetaToolResultBlockParam, at: Place | "went on"): void => {
+    if (at !== "went on" && at.where === undefined) return;
     // The window has left the page of the looks before by itself: they are a view of that page, apart from this one.
     if (shown && !shown.stayed()) addView({ where: shown.where });
-    shown = { ...(at ?? { where: UNKNOWN_PAGE, stayed: () => false }), step: session.steps.length, results: [...(shown?.results ?? []), result] };
+    shown = { ...(at === "went on" ? { where: UNKNOWN_PAGE, stayed: () => false } : { where: pageOf(at), stayed: at.stayed }), step: session.steps.length, results: [...(shown?.results ?? []), result] };
   };
   /**
    * The window as it is now, for a view: the picture for the model, and where the window is with the same picture to
-   * keep. The two belong together: where the window's address did not stay the same from before the picture until after
-   * it, or the browser was still fading from the view before, the picture is not sure to be of this page, and only
-   * the model is given it. The same holds where the run learned of a secret meanwhile.
+   * keep. The two belong together: where the window did not stay on one page from before the picture until after it, or
+   * the browser was still fading from the view before, the picture is not sure to be of this page, and only the model is
+   * given it. The same holds where the run learned of a secret meanwhile.
    */
   const lookNow = async (): Promise<{ part: Part; where: string; picture?: Buffer }> => {
     const [at, page] = [browser, session.page];
-    const from = whereNow();
+    const from = at.place();
     const known = learned;
-    const stayed = at.watchAddress();
     const soon = Math.min(FINDING_WHERE_MS, (options.stepDeadlineMs ?? STEP_DEADLINE_MS) / 6);
     const [where, settled] = await Promise.all([shortly(at.where(true), soon), shortly(viewSettled(page, soon), soon)]);
     const { part, bytes } = await at.picture();
     const still = await shortly(viewSettled(page, 0), soon);
-    const same = stayed() && at.onSite();
-    return { part, where: same && where !== undefined ? clean(where) : from, ...(same && settled && still && learned === known && bytes ? { picture: bytes } : {}) };
+    const same = from.stayed() && at.onSite();
+    return { part, where: same && where !== undefined ? clean(where) : pageOf(from), ...(same && settled && still && learned === known && bytes ? { picture: bytes } : {}) };
   };
   /** Keeps a view, and gives every result that belongs to it its number. Gives the number as the agent is told it. */
   const addView = (view: { where: string; picture?: Buffer }): string => {
@@ -936,17 +931,17 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   /**
    * The window as a turn left it, or as the test begins with it: where it is, in words for the agent, with a view of it. The words, the picture the
    * agent is given and the view are of one page. Where the window goes on to another by itself meanwhile, also to one
-   * whose address a record writes alike, what was told before is a view of the page before, and the window is looked at
-   * once more; which page a picture shows of one that goes on again is not known, and the view says so.
+   * whose address a record writes alike or by loading the same one again, what was told before is a view of the page
+   * before, and the window is looked at once more; which page a picture shows of one that goes on again is not known: the
+   * view says so, and the agent is told.
    */
   const lookAtEnd = async (): Promise<{ told: string; window: Awaited<ReturnType<typeof lookNow>> }> => {
     for (let again = false; ; again = true) {
-      const at = placeNow();
-      const told = await inTime(browser.where(), "reading the page");
+      const { words: told, at } = await inTime(browser.whereAt(), "reading the page");
       if (shown && !shown.stayed()) addView({ where: shown.where });
       const window = await inTime(lookNow(), "taking a picture");
       if (at.stayed() || !browser.onSite()) return { told, window };
-      if (again) return { told, window: { part: window.part, where: UNKNOWN_PAGE } };
+      if (again) return { told: `${told} ${WENT_ON}`, window: { part: window.part, where: UNKNOWN_PAGE } };
     }
   };
 
@@ -961,7 +956,11 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const away = await browser.home();
       if (away) return { parts: [said(`Not done. ${away}`)], error: true, failure: "refused" };
     }
-    if (name === "inspect") return { parts: [said(await inspect(session, watched))], error: false };
+    if (name === "inspect") {
+      const from = browser.place();
+      const measured = await inspect(session, watched);
+      return { parts: [said(measured)], error: false, at: from.stayed() ? from : "went on" };
+    }
     if (name === "update_checklist") {
       const parsed = ChecklistInput.safeParse(input);
       if (!parsed.success) return { parts: [said(`Invalid input for update_checklist: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
@@ -1070,11 +1069,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       await browser.survey();
       const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
       freshOpened = !opened.error;
-      if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${words.slice(0, 300)}`)], error: true, failure: "browser", changed: true };
+      if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${words.slice(0, 300)}`)], error: true, failure: "browser", changed: true, at: opened.at };
       return {
         parts: [said(`A fresh browser has opened the page under test (session ${outcome.sessions} of this test): no cookies, no storage, nothing the earlier session did. Notices you closed are back, and element references from before no longer work. ${words}`)],
         error: false,
         changed: true,
+        // Its words are those of the opening, and what was waited on since may have taken a while.
+        at: opened.at,
       };
     }
     if (name === "recheck_finding") {
@@ -1227,7 +1228,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             ...brief.otherLimits.map((limit) => `- ${limit}`),
             ...(brief.unclear.length > 0 ? ["", "Read with care:", ...brief.unclear.map((point) => `- ${point}`)] : []),
             "",
-            `The browser has opened the page under test. ${firstText(opened)}`,
+            // What the opening said of its page is told only where that is still the page in the window: it has no view of its own.
+            `The browser has opened the page under test. ${opened.at !== undefined && opened.at !== "went on" && opened.at.stayed() ? firstText(opened) : "It has since gone to another address, or loaded anew, by itself."}`,
             newlyRefused() ?? "",
             // What the page did as it loaded that the run stopped or answered (a move it made by itself, a dialog).
             ...notes.map((note) => `[${note}]`),
@@ -1317,9 +1319,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           const waits = call.name === "wait" && typeof (call.input as { duration?: unknown } | null)?.duration === "number" ? Math.min(30, Math.max(0, (call.input as { duration: number }).duration)) * 1000 : 0;
           const deadline = call.name === "fresh_session" ? Math.max(OPEN_DEADLINE_MS, options.stepDeadlineMs ?? 0) : (options.stepDeadlineMs ?? STEP_DEADLINE_MS) + waits;
           let result: Outcome;
-          // A step that only looks is of the page the window is on before it, as long as the window stays there.
-          const before = SHOWS.has(call.name) && LEAVES_AS_IS.has(call.name) && browser.onSite() ? placeNow() : undefined;
-          let at: Place | undefined;
+          let at: Place | "went on";
           try {
             // A tool of the run's own is run as one even when the model's call names the browser toolset for it (a model
             // does: "inspect" was sent that way in real tests, and was answered as not available). No name is in both
@@ -1327,9 +1327,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
             // A step of the run's own tools begins as one in the browser does: with no dialog counted against it yet.
             if (!toolset || OWN_NAMES.has(call.name)) browser.beginStep();
             result = await inTime(toolset && !OWN_NAMES.has(call.name) ? browser.run(call.name, call.input) : own(call.name, call.input), call.name, deadline);
-            // Asked as the result comes back, before the step is written down: the page may go on by itself meanwhile.
-            // Two addresses that a record writes alike are two pages all the same.
-            if (SHOWS.has(call.name) && (before === undefined || before.stayed())) at = placeNow();
+            // The page the result is of, as the step noted it. One that names none says nothing of the page: it is of the window as it is.
+            at = result.at ?? browser.place();
           } catch (error) {
             // The step that was abandoned is in the record as that, with no word of the page's.
             if (error instanceof StepAbandoned) session.steps.push({ tool: call.name, input: keptInput(call.name, call.input, modelsWords), ok: false, summary: "The step did not end: the page stopped responding, or the run's time ran out.", failure: "timeout" });
@@ -1347,7 +1346,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           if (call.name === "screenshot" && !result.error) changed = false;
           // A picture in a result that is an error is not sent (`tell`), so it is not counted either.
           if (!result.error) pictures += result.parts.filter((part) => part.type === "image").length;
-          results.push({ type: "tool_result", tool_use_id: call.id, content: result.parts, is_error: result.error, ...echo });
+          results.push({ type: "tool_result", tool_use_id: call.id, content: at === "went on" ? [...result.parts, said(`[${WENT_ON}]`)] : result.parts, is_error: result.error, ...echo });
           if (sessionOpen && SHOWS.has(call.name)) noteShown(results[results.length - 1]!, at);
           last = result;
         }

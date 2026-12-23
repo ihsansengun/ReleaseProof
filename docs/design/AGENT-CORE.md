@@ -163,31 +163,51 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    the window as it is when it is recorded, and a place to frame that was given for a view there is not is not
    framed in it. The finding is kept first in either case, before anything waits on the page or on a picture, so
    a page that freezes, closes or leaves the website takes no finding with it, and a picture that cannot be had
-   is done without. The page named with a picture is the page pictured: where the window's address changed at
-   any moment from just before the picture until just after it, the picture is not kept, and neither is one
-   taken while the browser still fades from the view before. A page can also go on to another by itself between
-   two steps, or during one. Where the window is, is therefore noted before a step that only looks, and as any
-   other comes back: what was told of the page before is a view of that page, without a picture; a window that
-   goes on while a turn's last picture is taken is looked at once more, so that the words, the picture and the
-   view are of one page; and where it went on during a look, which page was seen is not known, and the view says
-   "not collected" for it. Addresses are only held against each other for that, whole and as the browser gives
-   them: two that a record writes alike are two pages all the same, and a page that goes to another and comes
-   back has moved. None decides whether a finding is kept or which view it is of. What this leaves: which view a
-   problem was seen in is the agent's word, and it can name the wrong one, or one with the problem outside the
-   window (a view's number comes back with the result that shows it, so a finding recorded in the turn of that
-   very step can only name an earlier one, and the agent is told to record it in a later turn); a result says
-   what the page held as the step looked at it, and its view is pictured a moment later, so what showed only in
-   between is not in the picture; a view past the memory kept for pictures (30 MB, the oldest first), one taken
-   between two steps that takes longer than half a second once such views have taken 30 seconds of the test, and
-   every view taken before the run learned what a field that holds a secret holds, has its page and no picture,
-   so a page with a secret that keeps changing leaves the findings without; a page that changes its address
-   while it is looked at, if only in its query, leaves what was seen in that look without a page, and one that
-   never stops doing so makes the picture that ends a turn take twice as long; a page whose secret fields hold
-   the very words of a view's number has them taken out of what the agent is told, and its findings then have
-   the window as it is; addresses are given without their query, and cut where they are very long, so two pages
-   that differ only there read as one; a page that changes its content and its address one after the other,
+   is done without. The page named with a picture is the page pictured: where the window went to another address,
+   or loaded a page, at any moment from just before the picture until just after it, the picture is not kept, and
+   neither is one taken while the browser still fades from the view before. A page can also go on to another by
+   itself between two steps, or during one. So every result carries the page it is of (`Outcome.at`), noted in
+   the browser as its words are made and never later: a step that names the page it opened or scrolled is of the
+   page it names, a step that only looks is of the page it began on, where the window stayed there until it had
+   looked, and any other is of the page it left the window on. Only then is what the page's fields hold read, and
+   the page is named only where it is still there after that. What the step or the run waits on from then on (an
+   answer of the site that failed, the menu, the record of the step) cannot change it. What was told of a page
+   the window has left since is a view of that page, without a picture. A window that goes on while a turn's last
+   picture is taken is looked at once more, so that the words, the picture and the view are of one page. Where it
+   went on during a look, while the fields were read, during a step that failed (whose words may quote the page
+   it was tried on), or at that second look too, which page was seen is not known. The same holds for a page that
+   did not open: it is neither the page before nor the one the browser then shows in its place. The view then
+   says "not collected", and the agent is told beside it that the words and the picture may be of two pages, and
+   to look again. Of the page the test begins on, the first message says nothing if it is gone by the time the
+   message is sent. A page is known by two counts and not by its address: how often the address in the window has
+   changed, and how many pages the window has loaded. A page that goes to another and comes back has therefore
+   moved, and so has one that loads itself again at the same address. Addresses are only held against each other
+   for that, whole and as the browser gives them: two that a record writes alike are two pages all the same.
+   Neither count decides whether a finding is kept or which view it is of. What this leaves, in the main: which
+   view a problem was seen in is the agent's word, and it can name the wrong one, or one with the problem outside
+   the window (a view's number comes back with the result that shows it, so a finding recorded in the turn of
+   that very step can only name an earlier one, and the agent is told to record it in a later turn); a result
+   says what the page held as the step looked at it, and its view is pictured a moment later, so what showed only
+   in between is not in the picture; a view past the memory kept for pictures (30 MB, the oldest first), one
+   taken between two steps that takes longer than half a second once such views have taken 30 seconds of the
+   test, and every view taken before the run learned what a field that holds a secret holds, has its page and no
+   picture, so a page with a secret that keeps changing leaves the findings without; a page that changes its
+   address (if only in its query) or loads itself again while it is looked at, or while its fields were read,
+   leaves what was seen then without a page, and one that never stops doing so makes the picture that ends a turn
+   take twice as long; a click is told with the name of what was clicked, and its view is of the page the click
+   led to; `inspect` lists the errors in the browser's console and the requests that failed since the test began,
+   those of earlier pages too, and does not say which page each is of, while its view is of the page it measured;
+   what the run tells of something a page did by itself (a dialog, a window it closed, a form or a move it
+   stopped), or of a data request that was refused, comes with the last result of the turn and does not say which
+   page it was of, so what an earlier page of that turn did can stand beside the view of a later one; a page that
+   writes itself anew in place, with no load and at the same address, counts as the same page, so what was seen
+   of it before may stand beside the title and the picture of what it shows after; a page whose secret fields
+   hold the very words of a view's number has them taken out of what the agent is told, and its findings then
+   have the window as it is; addresses are given without their query, and cut where they are very long, so two
+   pages that differ only there read as one; a page that changes its content and its address one after the other,
    without loading anew, may be pictured between the two, with the content of one page and the address of the
-   other.
+   other. A view's number means nothing to whoever reads the report, so the agent is told to write none in its
+   words. Code takes none out: a page can hold the same words itself, and then they are what was seen.
 5. **It can revisit.** The checklist is the customer's asks, and the answers are the agent's own: it answers an
    item, and may change the answer after scrolling, after closing a dialog, after something loads. The items
    themselves are fixed when the instructions are read. What it comes across beyond them is recorded as a
@@ -198,11 +218,12 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    closed and a clean one opens at the page under test, with no cookies and no storage, under the same limits
    and the run's one set of safeguards. What it sees there of an earlier finding is recorded on that finding as
    "seen again from a clean start" or "not seen again", with the page and the picture of the view it was seen in
-   there: a view of an earlier session is not taken for one. Code refuses to record a second look made in the
-   session the finding was recorded in, also where the view it names is of an earlier one, or in the turn that
-   opened the fresh one (before anything of it was seen), and a test may open two fresh sessions at most. A
-   finding seen twice by the same agent is still an observation, and the report says so; one not seen again is
-   still reported, with both looks.
+   there: a view of an earlier session is not taken for one. What the agent is told of the opening is of the page
+   that opened, also where that page has gone on to another by the time it is told. Code refuses to record a
+   second look made in the session the finding was recorded in, also where the view it names is of an earlier
+   one, or in the turn that opened the fresh one (before anything of it was seen), and a test may open two fresh
+   sessions at most. A finding seen twice by the same agent is still an observation, and the report says so; one
+   not seen again is still reported, with both looks.
 7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not

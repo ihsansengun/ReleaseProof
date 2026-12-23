@@ -1929,6 +1929,23 @@ const SPECIAL_PAGES: Record<string, string> = {
   /** More fields than are asked one by one whether they hold a secret, none of which does, and one with a word in it that a secret field held elsewhere. */
   "/many-fields": Array.from({ length: 200 }, (_, index) => `<input aria-label="Line ${index}" value="${index === 0 ? "password" : `item${index}x`}">`).join(""),
   "/signs-in": `<input type="password" value="walrus-9-lantern" aria-label="Password">`,
+  // A sign-in page whose requests keep failing slowly.
+  "/signs-in/walrus-9-lantern": `<form method="post" action="/sign-in"><input type="password" value="walrus-9-lantern" aria-label="Password"><input autofocus aria-label="Name"></form><script>const asks = () => void fetch("/fails-slowly").catch(() => undefined); setInterval(asks, 300); addEventListener("keydown", asks, { once: true })</script>`,
+  "/to-sign-in": `<a href="/signs-in/walrus-9-lantern" style="position:absolute;left:0;top:0;width:200px;height:50px">Sign in</a>`,
+  "/opens-once": `<p>Opens</p>`,
+  // Writes the address it already has once more, again and again.
+  "/same-address": `<style>html { background: #c00000 }</style><script>setInterval(() => history.replaceState(null, "", location.href), 60)</script>`,
+  // Goes on to another page by itself a moment after it is first asked for its title, while requests of its own keep failing slowly: the step that opened it has said where it is by then, and is still under way.
+  "/goes-on": `<style>html { background: #c00000 }</style><p>Alpha</p><script>let asked = false; Object.defineProperty(document, "title", { get: () => { if (!asked) setTimeout(() => location.replace("/shade/0000c0"), 300); asked = true; return "Alpha"; } }); setInterval(() => void fetch("/fails-slowly").catch(() => undefined), 300)</script>`,
+  // Goes to another address in the very moment it is first asked where it is: its title and the height of its window, read in one go.
+  "/asked": `<style>html { background: #c00000 }</style><script>
+    let title = false, moved = false;
+    const tall = innerHeight;
+    Object.defineProperty(document, "title", { get: () => { title = true; void Promise.resolve().then(() => { title = false; }); return "Alpha"; } });
+    Object.defineProperty(window, "innerHeight", { get: () => { if (title && !moved) { moved = true; history.pushState(null, "", "/shade/by-itself"); } return tall; } });
+  </script>`,
+  // A button under something that would take the click, on a page that goes on to another by itself while the click is still being tried.
+  "/covered": `<button style="position:absolute;left:0;top:0;width:200px;height:50px">Under</button><div class="alpha-cover" style="position:absolute;left:0;top:0;width:200px;height:50px;background:#c00000" onmousemove="0"></div><script>setTimeout(() => location.replace("/shade/0000c0"), 2500)</script>`,
 };
 
 /** The colour of a picture at each place given, as red, green and blue. */
@@ -1979,6 +1996,8 @@ const shownIn = (turn: Turn): Buffer[] => {
 describe("a finding, and the page its picture shows", () => {
   let site: Server;
   let origin = "";
+  /** How often "/opens-once" is still answered. */
+  let opensLeft = Infinity;
   before(async () => {
     site = createServer((request, response) => {
       const at = (request.url ?? "/").split("?")[0]!;
@@ -1994,6 +2013,19 @@ describe("a finding, and the page its picture shows", () => {
       // A field that shows what it holds until a button makes it one that hides it.
       const hides = /^\/hides-later\/([\w-]+)$/.exec(at)?.[1];
       if (hides) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>Hides</title></head><body><button style="position:absolute;left:0;top:0;width:200px;height:50px" onclick="document.getElementById('f').type = 'password'">Hide</button><input id="f" aria-label="Note" value="${hides}" style="position:absolute;left:0;top:300px"></body></html>`);
+      // No answer at all.
+      if (at === "/breaks") return void request.socket.destroy();
+      // An answer with no page in it: the browser stays where it is.
+      if (at === "/no-page") return void response.writeHead(204).end();
+      // The same as "/breaks", once it was answered as often as the test says.
+      if (at === "/opens-once" && opensLeft-- <= 0) return void request.socket.destroy();
+      // An answer that is an error at once, with a body that never ends.
+      if (at === "/fails-slowly") return void response.writeHead(500, { "content-type": "text/plain" }).write("Something went wrong.");
+      // One address that is another page, of another colour, each time it is loaded: red, then blue.
+      if (at === "/anew") {
+        const again = (request.headers.cookie ?? "").includes("anew=1");
+        return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": "anew=1" }).end(`<!doctype html><html><head><title>${again ? "Second load" : "First load"}</title><style>html { background: #${again ? "0000c0" : "c00000"} }</style></head><body><p>${again ? "Second load" : "First load"}</p></body></html>`);
+      }
       const special = SPECIAL_PAGES[at];
       if (special) return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><html><head><title>${at.slice(1)}</title><style>body { margin: 0 }</style></head><body>${special}</body></html>`);
       const named = at === "/" ? "First" : at === "/second" ? "Second" : at === "/led-to" ? "Led to" : at.startsWith("//") ? "Doubled" : at.startsWith("/long/") ? "Long" : undefined;
@@ -2005,8 +2037,8 @@ describe("a finding, and the page its picture shows", () => {
   after(async () => { site.closeAllConnections(); await new Promise<void>((resolve) => site.close(() => resolve())); });
 
   /** `budget`: the run's, for a test that ends the run's time itself (`endsSoon`). */
-  const run = async (script: Line[], { access, budget = new Budget({ ...DEFAULT_LIMITS }, DEFAULT_PRICES), ...options }: { stepDeadlineMs?: number; access?: Record<string, string>; budget?: Budget } = {}) => {
-    const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath: "/" });
+  const run = async (script: Line[], { startPath = "/", access, budget = new Budget({ ...DEFAULT_LIMITS }, DEFAULT_PRICES), ...options }: { startPath?: string; stepDeadlineMs?: number; access?: Record<string, string>; budget?: Budget } = {}) => {
+    const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath });
     const outDir = await mkdtemp(path.join(tmpdir(), "agent-findings-"));
     const driver = new Scripted(briefOf({ stayOnStartPage: false, checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The heading is visible.", kind: "verify" }] }), script);
     const outcome = await runAgent({ instructions: "Smoke test the website.", manifest, driver, budget, outDir, ...(access ? { app: { access: { origin, headers: access } } } : {}), ...options });
@@ -2453,6 +2485,15 @@ describe("a finding, and the page its picture shows", () => {
     assert.match(wordsOf(driver.turns[3]!), /Finding 1 recorded with the picture of view 2\./);
   });
 
+  test("the agent is told to write no view's number for the reader, and what a page itself has in that form is left as it was written", async () => {
+    const quoted = `The link "[View 2.]" does nothing`;
+    const { outcome, driver, text } = await run([() => [shade(RED)], (turn) => [seenIn(viewsIn(turn)[0]![0], quoted)], () => answered()]);
+    const system = driver.turns[0]!.system;
+    assert.match(typeof system === "string" ? system : JSON.stringify(system), /Never write a view's number in a title, in what was seen, in a note or in the summary: whoever reads the report cannot see it\./);
+    assert.deepEqual([outcome.findings[0]!.title, outcome.findings[0]!.seen], [quoted, `${quoted}.`]);
+    assert.match(saidOf(text), /View 2\./);
+  });
+
   test("a problem seen before a fresh session and recorded in it is of the session it was seen in, and a second look at it takes another fresh session", async () => {
     let view: number | undefined;
     const again = () => use("recheck_finding", { finding_id: 1, seen_again: true, note: "Still so.", view, region: [200, 200, 600, 400] });
@@ -2538,21 +2579,36 @@ describe("a finding, and the page its picture shows", () => {
     });
   });
 
+  /** Has something happen within a look at the page (`find`), just before it reads the page and just after. Gives back what ends that. */
+  const aroundReading = ({ before, after }: { before?: (browser: AgentBrowser) => Promise<unknown>; after: (browser: AgentBrowser) => Promise<unknown> }): (() => void) => {
+    const reads = AgentBrowser.prototype as unknown as { tree: (this: AgentBrowser, ...given: unknown[]) => Promise<unknown> };
+    const { tree } = reads;
+    reads.tree = async function (...given) {
+      await before?.(this);
+      const read = await tree.apply(this, given);
+      await after(this);
+      return read;
+    };
+    return () => { reads.tree = tree; };
+  };
   /**
    * Has the page go on to `to` by itself, with no step of the run, around a look at it (`find`): just "after" what
-   * the look saw came back, while the step is still being written down, or "within" the look. `when` is asked at each.
+   * the look saw came back, while the step is still being written down, or "within" the look, once it has read the page
+   * and before it is done. `when` is asked at each.
    */
   const goingOn = async (when: (nth: number) => "within" | "after" | undefined, work: () => Promise<void>, to = "/second"): Promise<void> => {
     const { run: looks, refresh } = AgentBrowser.prototype;
     let nth = 0;
+    const goes = (browser: AgentBrowser) => (browser as unknown as { page: { evaluate: (script: string) => Promise<unknown> } }).page.evaluate(`history.pushState(null, "", ${JSON.stringify(to)}); document.documentElement.style.background = "#${BLUE}"`).catch(() => undefined);
+    let within = false;
     AgentBrowser.prototype.run = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["run"]>) {
-      const result = await looks.apply(this, given);
       const moment = given[0] === "find" ? when(++nth) : undefined;
-      const goes = () => (this as unknown as { page: { evaluate: (script: string) => Promise<unknown> } }).page.evaluate(`history.pushState(null, "", ${JSON.stringify(to)}); document.documentElement.style.background = "#${BLUE}"`).catch(() => undefined);
-      if (moment === "within") await goes();
-      if (moment === "after") setTimeout(() => void goes(), 0);
+      within = moment === "within";
+      const result = await looks.apply(this, given);
+      if (moment === "after") setTimeout(() => void goes(this), 0);
       return result;
     };
+    const restore = aroundReading({ after: async (browser) => { if (within) await goes(browser); within = false; } });
     AgentBrowser.prototype.refresh = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["refresh"]>) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       return refresh.apply(this, given);
@@ -2560,6 +2616,7 @@ describe("a finding, and the page its picture shows", () => {
     try {
       await work();
     } finally {
+      restore();
       AgentBrowser.prototype.run = looks;
       AgentBrowser.prototype.refresh = refresh;
     }
@@ -2619,22 +2676,19 @@ describe("a finding, and the page its picture shows", () => {
   });
 
   test("a page that goes to another and is back by the end of a look: which of the two was seen is not known", async () => {
-    const looks = AgentBrowser.prototype.run;
-    AgentBrowser.prototype.run = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["run"]>) {
-      const { page } = this as unknown as { page: { evaluate: (script: string) => Promise<unknown>; waitForURL: (address: RegExp) => Promise<void> } };
-      if (given[0] === "find") await page.evaluate(`history.pushState(null, "", "/second")`);
-      const result = await looks.apply(this, given);
-      if (given[0] === "find") {
-        await page.evaluate("history.back()");
-        await page.waitForURL(/\/shade\//);
-      }
-      return result;
-    };
+    const pageOf = (browser: AgentBrowser) => (browser as unknown as { page: { evaluate: (script: string) => Promise<unknown>; waitForURL: (address: RegExp) => Promise<void> } }).page;
+    const restore = aroundReading({
+      before: (browser) => pageOf(browser).evaluate(`history.pushState(null, "", "/second")`),
+      after: async (browser) => {
+        await pageOf(browser).evaluate("history.back()");
+        await pageOf(browser).waitForURL(/\/shade\//);
+      },
+    });
     try {
       const { outcome } = await run([() => [shade(RED)], () => [find()], (turn) => [seenIn(viewsIn(turn)[0]![0], "Read")], () => answered()]);
       assert.deepEqual(pagesOf(outcome), [["Read", "not collected", undefined]]);
     } finally {
-      AgentBrowser.prototype.run = looks;
+      restore();
     }
   });
 
@@ -2697,6 +2751,306 @@ describe("a finding, and the page its picture shows", () => {
       assert.equal(outcome.stopped, undefined);
       assert.deepEqual(pagesOf(outcome), [["Pictured", "not collected", undefined]]);
     }, { times: 2 });
+  });
+
+  test("a page that goes on to another once a step has said where the window is, with the step still under way: what the step said is of the page it named, and has no picture of the next", async () => {
+    let views: number[][] = [];
+    let words: string[] = [];
+    let within: number[][] = [];
+    const { outcome, picture } = await run([
+      () => [use("navigate", { url: "/goes-on" })],
+      (turn) => { views = viewsIn(turn); words = resultsOf(turn).map((block) => JSON.stringify(block.content)); return [use("navigate", { url: "/goes-on" }), shade(GREEN)]; },
+      (turn) => { within = viewsIn(turn); return [seenIn(views[0]![0], "Opened"), seenIn(views[0]!.at(-1), "Shown"), seenIn(within[0]![0], "Opened within")]; },
+      () => answered(),
+    ]);
+    assert.match(words[0]!, /Opened the page\. Page: .{0,3}\/goes-on.{0,60}Alpha.*The window now\. Page: .{0,3}\/shade\/0000c0/s);
+    assert.notEqual(views[0]![0], views[0]!.at(-1), "two views");
+    assert.deepEqual(pagesOf(outcome), [["Opened", "Page: /goes-on", undefined], ["Shown", `Page: /shade/${BLUE}`, "finding-2.jpg"], ["Opened within", "Page: /goes-on", undefined]]);
+    assert.ok(near(await middle(await picture("finding-2.jpg")), BLUE));
+  });
+
+  test("the page a fresh session opens goes on to another before the agent is told: what is said of the opening is of the page it names", async () => {
+    let views: number[] = [];
+    const { outcome } = await run([
+      () => [use("fresh_session", { reason: "A clean start." })],
+      (turn) => { views = viewsIn(turn)[0]!; return [seenIn(views[0], "Opened"), seenIn(views.at(-1), "Shown")]; },
+      () => answered(),
+    ], { startPath: "/goes-on" });
+    assert.deepEqual(pagesOf(outcome), [["Opened", "Page: /goes-on", undefined], ["Shown", `Page: /shade/${BLUE}`, "finding-2.jpg"]]);
+    assert.deepEqual(outcome.findings.map((one) => one.session), [2, 2]);
+  });
+
+  test("the page the test begins on goes on to another before the agent is told: the agent is told that, and nothing of the page before stands beside the view of the next", async () => {
+    let words = "";
+    const { outcome } = await run([(turn) => { words = wordsOf(turn); return [seenIn(1, "First")]; }, () => answered()], { startPath: "/goes-on" });
+    assert.doesNotMatch(words, /Alpha/);
+    assert.match(words, /The browser has opened the page under test\. It has since gone to another address, or loaded anew, by itself\./);
+    assert.deepEqual(pagesOf(outcome), [["First", `Page: /shade/${BLUE}`, "finding-1.jpg"]]);
+  });
+
+  /** Has the page in the window load itself again at the same address, and waits until it has. */
+  const LOADS_ANEW = "location.reload(); new Promise(() => undefined)";
+
+  test("a page that loads itself again at the same address once it was read: what was read is of the load it was read on, and has no picture and no title of the next", async () => {
+    const { refresh } = AgentBrowser.prototype;
+    let armed = false;
+    // Between the look and the view of it, by a timer of the page's own: as the step is about to be written down, and not as the look itself reads the page's fields.
+    AgentBrowser.prototype.refresh = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["refresh"]>) {
+      if (armed && given.length === 0) {
+        armed = false;
+        await (this as unknown as { page: { evaluate: (script: string) => Promise<unknown> } }).page.evaluate(`setTimeout(() => location.reload(), 0); new Promise(() => undefined)`).catch(() => undefined);
+      }
+      return refresh.apply(this, given);
+    };
+    try {
+      let words = "";
+      let views: number[][] = [];
+      const { outcome, picture } = await run([
+        () => [use("navigate", { url: "/anew" })],
+        () => { armed = true; return [read(), read()]; },
+        (turn) => { words = wordsOf(turn); views = viewsIn(turn); return [seenIn(views[0]![0], "First"), seenIn(views[1]![0], "Second")]; },
+        () => answered(),
+      ]);
+      assert.match(words, /First load[^]*Second load/);
+      assert.equal(outcome.findings[0]!.where, "Page: /anew");
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.match(outcome.findings[1]!.where, /^Page: \/anew \(the page's own title: "Second load"\)/);
+      assert.ok(near(await middle(await picture(outcome.findings[1]!.picture)), BLUE));
+    } finally {
+      AgentBrowser.prototype.refresh = refresh;
+    }
+  });
+
+  for (const [how, script, address] of [
+    ["goes on to another", `(() => { history.pushState(null, "", "/second"); document.documentElement.style.background = "#0000c0"; })()`, `/shade/${RED}`],
+    ["loads itself again at the same address", LOADS_ANEW, "/anew"],
+  ] as const) {
+    test(`a page that ${how} as the picture asked for is taken: the agent is told that the two may be of two pages, and the view has neither`, async () => {
+      await asViewed(script, async (arm) => {
+        let words = "";
+        let shown: Buffer | undefined;
+        const { outcome, kept } = await run([
+          () => [use("navigate", { url: address })],
+          () => { arm(); return [use("screenshot")]; },
+          (turn) => { words = wordsOf(turn); shown = shownIn(turn)[0]; return [seenIn(viewsIn(turn)[0]![0], "Pictured")]; },
+          () => answered(),
+        ]);
+        assert.ok(near(await middle(shown!), BLUE), "the agent was given the picture of the page after");
+        assert.match(words, /\[The window went to another address, or loaded its page anew, meanwhile/);
+        assert.deepEqual(pagesOf(outcome), [["Pictured", "not collected", undefined]]);
+        assert.deepEqual(await kept(), []);
+      });
+    });
+  }
+
+  test("a look at a page that stays has no such words", async () => {
+    let words = "";
+    await run([() => [shade(RED)], () => [use("screenshot"), read(), find(), use("inspect")], (turn) => { words = wordsOf(turn); return answered(); }]);
+    assert.doesNotMatch(words, /The window went to another address/);
+  });
+
+  test("a page that writes the address it already has once more has not moved: a look at it has its page and its picture", async () => {
+    let words = "";
+    const { outcome } = await run([
+      () => [use("navigate", { url: "/same-address" })],
+      () => [use("wait", { duration: 1 }), use("screenshot"), read(), use("inspect")],
+      (turn) => { words = wordsOf(turn); return [seenIn(viewsIn(turn)[1]![0], "Looked at")]; },
+      () => answered(),
+    ]);
+    assert.doesNotMatch(words, /The window went to another address/);
+    assert.deepEqual(pagesOf(outcome), [["Looked at", "Page: /same-address", "finding-1.jpg"]]);
+  });
+
+  test("a page that loads itself again at the same address as the picture that ends a turn is taken is looked at once more: the words, the picture and the view are of one load", async () => {
+    await asViewed(LOADS_ANEW, async (arm) => {
+      let words = "";
+      let shown: Buffer | undefined;
+      let views: number[] = [];
+      const { outcome, picture } = await run([
+        () => { arm(); return [use("navigate", { url: "/anew" })]; },
+        (turn) => { words = wordsOf(turn); shown = shownIn(turn)[0]; views = viewsIn(turn)[0]!; return [seenIn(views[0], "Opened"), seenIn(views.at(-1), "Pictured")]; },
+        () => answered(),
+      ]);
+      assert.ok(near(await middle(shown!), BLUE), "the agent was given the picture of the second load");
+      assert.match(words, /\[The window now\. Page: "\/anew" \(the page's own title: "Second load"\)/);
+      assert.equal(outcome.findings[0]!.where, "Page: /anew");
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.match(outcome.findings[1]!.where, /Second load/);
+      assert.ok(near(await middle(await picture(outcome.findings[1]!.picture)), BLUE));
+    });
+  });
+
+  test("a window that goes on each time the picture that ends a turn is taken: the agent is told that the words and the picture may be of two pages", async () => {
+    await asViewed(`history.pushState(null, "", "/moved/" + Math.random().toString(36).slice(2))`, async (arm) => {
+      let words = "";
+      await run([() => { arm(); return [shade(RED)]; }, (turn) => { words = wordsOf(turn); return answered(); }]);
+      assert.match(words, /\[The window now\. Page: [^]*The window went to another address, or loaded its page anew, meanwhile[^]*\[View \d+\.\]/);
+    }, { times: 2 });
+  });
+
+  test("a page that loads itself again at the same address as the picture of a finding that names no view is taken: the finding is kept, with no picture and no title of either load", async () => {
+    await asPictured(async () => {
+      const { outcome, kept } = await run([() => [use("navigate", { url: "/anew" })], () => [finding()], () => answered()]);
+      assert.equal(outcome.findings[0]!.where, "Page: /anew");
+      assert.equal(outcome.findings[0]!.picture, undefined);
+      assert.deepEqual(await kept(), []);
+    }, LOADS_ANEW);
+  });
+
+  test("a step that fails on a page that goes on to another while it is tried: what its words quote of the page before is not given the next page's name and picture", async () => {
+    let words = "";
+    let views: number[] = [];
+    const { outcome } = await run([
+      () => [use("navigate", { url: "/covered" }), use("read_page", { filter: "all" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: /button "Under" \[(ref_\d+)\]/.exec(wordsOf(turn))![1]! } })],
+      (turn) => { words = wordsOf(turn); views = viewsIn(turn)[0]!; return [seenIn(views[0], "Covered"), seenIn(viewsIn(turn).flat().at(-1), "Shown")]; },
+      () => answered(),
+    ]);
+    assert.match(words, /alpha-cover/);
+    assert.deepEqual(pagesOf(outcome), [["Covered", "not collected", undefined], ["Shown", `Page: /shade/${BLUE}`, "finding-2.jpg"]]);
+  });
+
+  test("a page that moves just as it is asked where it is: the words and the view name the same page, and the two are one view", async () => {
+    let words = "";
+    let views: number[] = [];
+    const { outcome } = await run([() => [use("navigate", { url: "/asked" })], (turn) => { words = wordsOf(turn); views = viewsIn(turn)[0]!; return [seenIn(views[0], "Opened")]; }, () => answered()]);
+    assert.match(words, /^Opened the page\. Page: "\/shade\/by-itself"/);
+    assert.equal(views.length, 1);
+    assert.deepEqual(pagesOf(outcome), [["Opened", "Page: /shade/by-itself", "finding-1.jpg"]]);
+  });
+
+  for (const [how, steps] of [["opened", [use("navigate", { url: "/signs-in/walrus-9-lantern" })]], ["clicked to", [use("navigate", { url: "/to-sign-in" }), use("left_click", { target: { type: "coordinate", x: 100, y: 25 } })]]] as const) {
+    test(`what the fields of a page hold is read before anything slow is waited on, where the page is ${how}`, async () => {
+      const place = AgentBrowser.prototype.place;
+      AgentBrowser.prototype.place = function (this: AgentBrowser) {
+        const { page } = this as unknown as { page: { url: () => string; evaluate: (script: string) => Promise<unknown> } };
+        if (page.url().includes("/signs-in/")) void page.evaluate(`setTimeout(() => location.replace("/shade/${BLUE}"), 300)`).catch(() => undefined);
+        return place.call(this);
+      };
+      try {
+        const { outcome, driver, text } = await run([() => [...steps], (turn) => [seenIn(viewsIn(turn)[steps.length - 1]![0], "Opened")], () => answered()]);
+        assert.match(outcome.findings[0]!.where, /^Page: \/signs-in\/(?!walrus)/);
+        assert.equal(JSON.stringify([outcome, driver.turns.slice(1).map((turn) => wordsOf(turn)), text]).includes("walrus-9"), false);
+      } finally {
+        AgentBrowser.prototype.place = place;
+      }
+    });
+  }
+
+  test("what the fields of a page hold is read before anything slow is waited on, where a step fails half way", async () => {
+    type Inside = { page: { evaluate: (script: string) => Promise<unknown>; waitForURL: (url: RegExp) => Promise<void> }; failed: (...given: unknown[]) => unknown };
+    const browser = AgentBrowser.prototype as unknown as Inside & { place: () => unknown };
+    const { failed, place } = browser;
+    let page!: Inside["page"];
+    browser.place = function (this: Inside) { page = this.page; return place.call(this); };
+    browser.failed = function (this: Inside, ...given: unknown[]) {
+      void this.page.evaluate(`setTimeout(() => location.replace("/shade/${BLUE}"), 300)`).catch(() => undefined);
+      return failed.apply(this, given);
+    };
+    try {
+      const { outcome, driver, text } = await run([
+        () => [shade(RED)],
+        // The page comes by itself while the agent is asked, so nothing of it was read before the step.
+        async () => { await page.evaluate(`void setTimeout(() => location.replace("/signs-in/walrus-9-lantern"), 0)`); await page.waitForURL(/signs-in/); return [use("type", { text: `${"a".repeat(30)}\nb` })]; },
+        (turn) => [seenIn(viewsIn(turn)[0]![0], "Typed")],
+        () => answered(),
+      ]);
+      assert.equal(outcome.steps.find((step) => step.tool === "type")!.ok, false);
+      assert.match(outcome.findings[0]!.where, /^Page: \/signs-in\/(?!walrus)/);
+      assert.equal(JSON.stringify([outcome, driver.turns.slice(1).map((turn) => wordsOf(turn)), text]).includes("walrus-9"), false);
+    } finally {
+      Object.assign(browser, { failed, place });
+    }
+  });
+
+  const inTheRead: [string, () => Block[]][] = [
+    ["is opened", () => [shade(RED)]],
+    ["is clicked", () => [use("left_click", { target: { type: "coordinate", x: 100, y: 100 } })]],
+    ["is waited on", () => [use("wait", { duration: 1 })]],
+    ["was to be left for a page that is refused", () => [use("navigate", { url: "https://elsewhere.test/" })]],
+    ["was to be clicked at an element that is gone", () => [use("left_click", { target: { type: "ref", ref: "ref_999" } })]],
+  ];
+  for (const [how, step] of inTheRead) {
+    test(`a page that ${how}, and that goes on to another while its fields are read: which page it was is not said, and never that it was the next`, async () => {
+      type Inside = { page: { evaluate: (script: string) => Promise<unknown>; waitForURL: (url: string) => Promise<void> } };
+      const refresh = AgentBrowser.prototype.refresh;
+      let armed = false;
+      AgentBrowser.prototype.refresh = async function (this: AgentBrowser, ...given: Parameters<AgentBrowser["refresh"]>) {
+        const { page } = this as unknown as Inside;
+        if (armed) {
+          armed = false;
+          await page.evaluate(`void setTimeout(() => location.replace("/shade/${BLUE}"), 0)`);
+          await page.waitForURL(`**/shade/${BLUE}`);
+        }
+        return refresh.apply(this, given);
+      };
+      try {
+        let words = "";
+        const { outcome } = await run([
+          () => [shade(RED)],
+          () => { armed = true; return step(); },
+          (turn) => { words = wordsOf(turn); return [seenIn(viewsIn(turn)[0]![0], "Before"), seenIn(viewsIn(turn).flat().at(-1), "Shown")]; },
+          () => answered(),
+        ]);
+        assert.match(words, /\[The window went to another address/);
+        assert.deepEqual(pagesOf(outcome), [["Before", "not collected", undefined], ["Shown", `Page: /shade/${BLUE}`, "finding-2.jpg"]]);
+      } finally {
+        AgentBrowser.prototype.refresh = refresh;
+      }
+    });
+  }
+
+  test("a page whose address changes while it is measured: which page was measured is not known, and the agent is told", async () => {
+    const looks = AgentBrowser.prototype.run;
+    let page: { evaluate: (script: string) => Promise<unknown> } | undefined;
+    AgentBrowser.prototype.run = function (this: AgentBrowser, ...given: Parameters<AgentBrowser["run"]>) {
+      page = (this as unknown as { page: typeof page }).page;
+      return looks.apply(this, given);
+    };
+    try {
+      let words = "";
+      const { outcome } = await run([
+        () => [shade(RED)],
+        async () => { await page!.evaluate(`let n = 0; void setInterval(() => history.replaceState(null, "", "?n=" + n++), 1)`); return [use("inspect")]; },
+        (turn) => { words = wordsOf(turn); return [seenIn(viewsIn(turn)[0]![0], "Measured")]; },
+        () => answered(),
+      ]);
+      assert.match(words, /Measured by code[^]*\[The window went to another address, or loaded its page anew, meanwhile/);
+      assert.deepEqual(pagesOf(outcome), [["Measured", "not collected", undefined]]);
+    } finally {
+      AgentBrowser.prototype.run = looks;
+    }
+  });
+
+  test("a page that does not open: what is said of that is not given the name of the page before, and the window it left is a view of its own, with its picture", async () => {
+    let words = "";
+    let views: number[] = [];
+    const { outcome } = await run([() => [shade(RED)], () => [use("navigate", { url: "/breaks" })], (turn) => { words = wordsOf(turn); views = viewsIn(turn).flat(); return [seenIn(views[0], "Does not open"), seenIn(views.at(-1), "Shown")]; }, () => answered()]);
+    assert.match(words, /navigate did not work[^]*\[The window went to another address, or loaded its page anew, meanwhile, or may have/);
+    assert.deepEqual(pagesOf(outcome).map(([title, where]) => [title, where]), [["Does not open", "not collected"], ["Shown", "Page: a page that is not a web address. Showing 0–800 of 800px down the page."]]);
+    assert.deepEqual(outcome.findings.map((one) => one.picture), [undefined, "finding-2.jpg"]);
+  });
+
+  test("a navigation that brings no page, and leaves the window where it was: what is said of that is of no known page, and the window has its view", async () => {
+    const { outcome } = await run([() => [shade(RED)], () => [use("navigate", { url: "/no-page" })], (turn) => [seenIn(viewsIn(turn)[0]![0], "Brings none"), seenIn(viewsIn(turn).flat().at(-1), "Shown")], () => answered()]);
+    assert.deepEqual(pagesOf(outcome), [["Brings none", "not collected", undefined], ["Shown", `Page: /shade/${RED}`, "finding-2.jpg"]]);
+  });
+
+  test("a fresh session whose page does not open: what is said of that is of no known page, and the agent is told", async () => {
+    let words = "";
+    const { outcome } = await run([
+      // The run asks for the page itself first, before its browser opens it.
+      () => { opensLeft = 1; return [use("fresh_session", { reason: "A clean start." })]; },
+      (turn) => { words = wordsOf(turn); return [seenIn(viewsIn(turn)[0]![0], "Does not open")]; },
+      () => answered(),
+    ], { startPath: "/opens-once" });
+    assert.match(words, /the page under test could not be opened in it[^]*\[The window went to another address, or loaded its page anew, meanwhile, or may have/);
+    assert.deepEqual(pagesOf(outcome), [["Does not open", "not collected", undefined]]);
+  });
+
+  test("a navigation that a limit refuses before it is asked for leaves the window as it is: what is said of it is of that page", async () => {
+    const { outcome } = await run([() => [shade(RED)], () => [use("navigate", { url: "https://elsewhere.example/" })], (turn) => { assert.doesNotMatch(wordsOf(turn), /The window went to another address/); return [seenIn(viewsIn(turn)[0]![0], "Refused")]; }, () => answered()]);
+    assert.deepEqual(pagesOf(outcome), [["Refused", `Page: /shade/${RED}`, "finding-1.jpg"]]);
   });
 
   test("a view the browser still fades into from the page before keeps no picture", async () => {

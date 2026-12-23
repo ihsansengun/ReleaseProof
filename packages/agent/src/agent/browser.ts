@@ -36,6 +36,8 @@ const MEMBERS_OFF = ["right_click", "middle_click", "left_mouse_down", "left_mou
 /** The members that are offered. Script in the page, file upload and the raw console and network are off by default and stay off. */
 export const MEMBERS = ["navigate", "screenshot", "zoom", "left_click", "double_click", "triple_click", "hover", "left_click_drag", "scroll", "scroll_to", "type", "key", "wait", "read_page", "find", "get_page_text", "form_input"] as const;
 export type Member = (typeof MEMBERS)[number];
+/** The members that only look: they leave the window as it is. */
+export const LOOKS: ReadonlySet<Member> = new Set<Member>(["screenshot", "zoom", "read_page", "find", "get_page_text"]);
 /** Every member's name, offered or switched off. */
 export const TOOLSET_NAMES: readonly string[] = [...MEMBERS, ...MEMBERS_OFF];
 
@@ -53,8 +55,16 @@ export type Part = Anthropic.Beta.BetaTextBlockParam | Anthropic.Beta.BetaImageB
  * (`role link "Learn more"`), never what was typed. `declined`: the step was refused by a limit of this test, in fixed
  * words for the report that name no address. `told`: what the live log tells the step as, where the tool's name does
  * not say it. `held`: the step asked for the end of the test and the test goes on; nothing in it went wrong.
+ * `at`: the page its words and its picture are of, noted as they were made, or "went on" where that is not known: the
+ * window went from one page to another meanwhile, or may have.
  */
-export type Outcome = { parts: Part[]; error: boolean; failure?: StepFailure; changed?: boolean; target?: string; declined?: string; told?: "select" | "click"; held?: "noted" | "unnoted" };
+export type Outcome = { parts: Part[]; error: boolean; failure?: StepFailure; changed?: boolean; target?: string; declined?: string; told?: "select" | "click"; held?: "noted" | "unnoted"; at?: Place | "went on" };
+
+/**
+ * The page the window was on at one moment (`AgentBrowser.place`). `where`: its address, as a record keeps it; absent
+ * for a page of another website. `stayed`: whether the window has been on it ever since, whenever that is asked.
+ */
+export type Place = { readonly where?: string; readonly stayed: () => boolean };
 
 const text = (words: string): Part => ({ type: "text", text: words });
 export const picturePart = (picture: Buffer): Part => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: picture.toString("base64") } });
@@ -1374,6 +1384,7 @@ export class AgentBrowser {
     this.page = session.page;
     this.origin = new URL(session.baseUrl).origin;
     this.lastOwn = start.toString();
+    this.lastAddress = this.page.url();
     // Every picture of this session (for the model, for a finding, for the live view) also covers what this finds.
     session.moreSecretAreas = () => this.secretAreas();
     // A dialog of the browser is answered by the run itself, at once: a page waits on it and nothing else moves.
@@ -1384,6 +1395,8 @@ export class AgentBrowser {
         void this.listenApart(frame);
         return;
       }
+      if (frame.url() !== this.lastAddress) this.moves += 1;
+      this.lastAddress = frame.url();
       if (!this.sameDocument(frame.url())) this.forget();
       if (this.onSite(frame.url())) this.lastOwn = frame.url();
     });
@@ -1495,7 +1508,7 @@ export class AgentBrowser {
     await control.send("Page.enable");
     this.mainId = (await control.send("Page.getFrameTree")).frameTree.frame.id;
     control.on("Page.frameRequestedNavigation", (event) => this.wasAsked(event.frameId === this.mainId, event.url, event.reason));
-    // A load of a new document in the window is counted (`navigate`).
+    // A load of a new document in the window is counted (`navigate`, `place`).
     control.on("Page.frameNavigated", (event) => {
       if (event.frame.id !== this.mainId || event.frame.parentId !== undefined) return;
       this.loads += 1;
@@ -1619,6 +1632,9 @@ export class AgentBrowser {
 
   /** How many documents the window has loaded, by the browser's own count. */
   private loads = 0;
+  /** How often the window's address has changed, by a load or by the page's own script, and the last one the browser told of. */
+  private moves = 0;
+  private lastAddress: string;
   private lastDocument = "";
   private sameDocument(address: string): boolean {
     const document = address.split("#")[0]!;
@@ -1650,15 +1666,21 @@ export class AgentBrowser {
    * in for what it is asked with: a title that is no text is none, and measures that are no numbers are left out.
    */
   async where(kept = false): Promise<string> {
-    const place = await this.page
+    return (await this.whereAt(kept)).words;
+  }
+
+  /** `where`, with the place those words name: noted as they are put together, with nothing waited on in between. */
+  async whereAt(kept = false): Promise<{ words: string; at: Place }> {
+    const seen = await this.page
       .evaluate(() => ({ title: document.title, top: Math.round(window.scrollY), height: Math.round(document.documentElement.scrollHeight), tall: window.innerHeight }))
       .catch(() => undefined);
+    const at = this.place();
     const address = this.address(kept);
-    if (!place) return `Page: ${address}`;
-    const words = typeof place.title === "string" ? place.title : "";
+    if (!seen) return { words: `Page: ${address}`, at };
+    const words = typeof seen.title === "string" ? seen.title : "";
     const title = pageWords(this.session.vault.scrub(kept ? keptWords(words) : words), 120);
-    const showing = [place.top, place.height, place.tall].every((one) => Number.isFinite(one)) ? ` Showing ${place.top}–${Math.min(place.height, place.top + place.tall)} of ${place.height}px down the page.` : "";
-    return `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}${showing ? `.${showing}` : ""}`;
+    const showing = [seen.top, seen.height, seen.tall].every((one) => Number.isFinite(one)) ? ` Showing ${seen.top}–${Math.min(seen.height, seen.top + seen.tall)} of ${seen.height}px down the page.` : "";
+    return { words: `Page: ${address}${title ? ` (the page's own title: "${title}")` : ""}${showing ? `.${showing}` : ""}`, at };
   }
 
   /**
@@ -1671,21 +1693,16 @@ export class AgentBrowser {
   }
 
   /**
-   * Watches the window's address from now until what this gives back is called, which says whether it stayed the same.
-   * Every address the browser tells of meanwhile counts, so a window that went to another page and back did not stay.
-   * Addresses are held against each other as the browser gives them, whole: none is read, cut or judged.
+   * The page the window is on at this moment. Asks the page nothing. Whoever tells something of the window notes this as
+   * the words or the picture are made, and never later: a page may go on to another by itself at any moment, also while
+   * the step that looked at it is still being written down. Every address the browser tells of counts, so a window that
+   * went to another page and back did not stay, and so does every document it loads: a page that loaded itself again at
+   * the same address did not stay either. Addresses are held against each other as the browser gives them, whole: none
+   * is read, cut or judged.
    */
-  watchAddress(): () => boolean {
-    const from = this.page.url();
-    let stayed = true;
-    const moved = (frame: Frame): void => {
-      if (frame === this.page.mainFrame() && frame.url() !== from) stayed = false;
-    };
-    this.page.on("framenavigated", moved);
-    return () => {
-      this.page.off("framenavigated", moved);
-      return stayed && this.page.url() === from;
-    };
+  place(): Place {
+    const { moves, loads } = this;
+    return { ...(this.onSite() ? { where: `Page: ${this.address(true)}` } : {}), stayed: () => this.moves === moves && this.loads === loads };
   }
 
   /** Waits until what an action started has calmed: the document is there, requests have stopped, and the page reads the same twice. */
@@ -1843,23 +1860,28 @@ export class AgentBrowser {
   private setAs?: "select" | "click";
 
   private async attempt(member: Member, input: unknown): Promise<Outcome> {
+    const from = this.place();
+    let made: Outcome & { at: Place | "went on" };
     try {
-      // Nothing is read or done on a page of another website: the window is brought back first, and the model looks again.
-      const away = this.landed ? await this.home(false) : undefined;
-      if (away) return { parts: [text(`Not done. ${away}`)], error: true, failure: "refused", declined: DECLINED.away, changed: true };
-      return await this.member(member, input as never);
-    } catch (error) {
-      if (error instanceof ActionRefused) return { parts: [text(error.message)], error: true, failure: "refused" };
-      if (error instanceof SafeguardStopped) return { parts: [text(`${error.message.split("\n")[0]} The test ends here.`)], error: true, failure: "refused" };
-      if (error instanceof Failed) return { parts: [text(error.message)], error: true, failure: error.failure, ...(error.declined ? { declined: error.declined } : {}) };
-      // A step a safeguard refused and the test goes on after (an answer to a dialog that would have been a write): a refused step, not a browser's failure.
-      if (/^Refused by a safeguard:/.test((error as Error).message ?? "")) return { parts: [text((error as Error).message.split("\n")[0]!.slice(0, 400))], error: true, failure: "refused", declined: DECLINED.write };
-      const said = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("Call log") && !line.startsWith("- "))[0] ?? "it failed";
-      // The browser's own words for a failure can hold the whole address it was asked for, query and all.
-      const words = this.session.vault.scrub(said.replace(ADDRESS_IN_WORDS, (address) => this.shown(address) || "an address"));
-      const failure: StepFailure = /Timeout|timed out/i.test(words) ? "timeout" : "browser";
-      // The browser's words for a failure can quote the page (a name, a piece of its markup): they are set off as such.
-      return { parts: [text(`${member} did not work. The browser's own words for it, which may quote the page: ${quoted(words, 300)}`)], error: true, failure };
+      try {
+        // Nothing is read or done on a page of another website: the window is brought back first, and the model looks again.
+        const away = this.landed ? await this.home(false) : undefined;
+        if (away) made = { parts: [text(`Not done. ${away}`)], error: true, failure: "refused", declined: DECLINED.away, changed: true, at: this.place() };
+        else {
+          const done = await this.member(member, input as never);
+          // A step that only looks is of the page it began on; any other is of the page it left the window on, or the one it names.
+          made = { ...done, at: done.at ?? (LOOKS.has(member) ? from : this.place()) };
+        }
+      } catch (error) {
+        // What is said of a step that failed may quote the page it was tried on. A navigation that failed once it was asked
+        // for is of no known page: that one did not open, and the browser may be about to show a page of its own in its place.
+        made = { ...this.failed(member, error), at: this.session.acting === "navigate" ? "went on" : from };
+      }
+      // One after the other: the words are made, the page they are of is noted, and only then is anything waited on. What the
+      // page's fields hold is read first (a step that only looks has read them itself), and the page is named only where it
+      // is still there after that: from then on it may go on to another by itself, and that changes nothing here.
+      if (!LOOKS.has(member)) await this.refresh();
+      return { ...made, at: made.at !== "went on" && made.at.stayed() ? made.at : "went on" };
     } finally {
       // As every step of the engine ends (`runTool`): what the action's answers left to read is read, and no action is under way.
       await Promise.all(this.session.pendingErrors ?? []);
@@ -1871,6 +1893,21 @@ export class AgentBrowser {
         this.list(stop.declined);
       }
     }
+  }
+
+  /** What a step that failed came to, in words for the model. */
+  private failed(member: Member, error: unknown): Outcome {
+    if (error instanceof ActionRefused) return { parts: [text(error.message)], error: true, failure: "refused" };
+    if (error instanceof SafeguardStopped) return { parts: [text(`${error.message.split("\n")[0]} The test ends here.`)], error: true, failure: "refused" };
+    if (error instanceof Failed) return { parts: [text(error.message)], error: true, failure: error.failure, ...(error.declined ? { declined: error.declined } : {}) };
+    // A step a safeguard refused and the test goes on after (an answer to a dialog that would have been a write): a refused step, not a browser's failure.
+    if (/^Refused by a safeguard:/.test((error as Error).message ?? "")) return { parts: [text((error as Error).message.split("\n")[0]!.slice(0, 400))], error: true, failure: "refused", declined: DECLINED.write };
+    const said = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("Call log") && !line.startsWith("- "))[0] ?? "it failed";
+    // The browser's own words for a failure can hold the whole address it was asked for, query and all.
+    const words = this.session.vault.scrub(said.replace(ADDRESS_IN_WORDS, (address) => this.shown(address) || "an address"));
+    const failure: StepFailure = /Timeout|timed out/i.test(words) ? "timeout" : "browser";
+    // The browser's words for a failure can quote the page (a name, a piece of its markup): they are set off as such.
+    return { parts: [text(`${member} did not work. The browser's own words for it, which may quote the page: ${quoted(words, 300)}`)], error: true, failure };
   }
 
   private async member(member: Member, input: never): Promise<Outcome> {
@@ -1985,7 +2022,8 @@ export class AgentBrowser {
               : before.part !== after.part
                 ? `Scrolled ${direction} inside a part of the page under the pointer that scrolls by itself. The page itself did not move.`
                 : `Nothing moved: the page is at its ${direction === "down" ? "end" : direction === "up" ? "top" : "edge"} there, or what is under the pointer holds it still.`;
-        return { parts: [text(`${said} ${await this.where()}`)], error: false, changed: true, target: direction };
+        const { words, at } = await this.whereAt();
+        return { parts: [text(`${said} ${words}`)], error: false, changed: true, target: direction, at };
       }
       case "scroll_to": {
         const { target } = input as z.infer<typeof inputs.scroll_to>;
@@ -1997,7 +2035,8 @@ export class AgentBrowser {
         await to.scrollIntoViewIfNeeded({ timeout: 4_000 });
         await this.calm(1_500);
         await this.kept();
-        return { parts: [text(`Scrolled ${target.ref} into view. ${await this.where()}`)], error: false, changed: true, ...(what ? { target: asTarget(what) } : {}) };
+        const { words, at } = await this.whereAt();
+        return { parts: [text(`Scrolled ${target.ref} into view. ${words}`)], error: false, changed: true, ...(what ? { target: asTarget(what) } : {}), at };
       }
       case "type": {
         const { text: typed } = input as z.infer<typeof inputs.type>;
@@ -2176,9 +2215,10 @@ export class AgentBrowser {
     const stops = this.stops.splice(0);
     for (const stop of stops.slice(1)) this.list(stop.declined);
     const words = [said, ...stops.map((stop) => stop.words), away, back].filter((part): part is string => part !== undefined);
-    if (place && away === undefined && back === undefined) words.push(await this.where());
+    const here = place && away === undefined && back === undefined ? await this.whereAt() : undefined;
+    if (here) words.push(here.words);
     const declined = away !== undefined ? DECLINED.away : back !== undefined ? DECLINED.left : stops[0]?.declined;
-    return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}) };
+    return { parts: [text(words.join(" "))], error: declined !== undefined, ...(declined !== undefined ? { failure: "refused" as const, declined } : {}), changed: true, ...(target !== undefined ? { target } : {}), ...(here ? { at: here.at } : {}) };
   }
 
   /** Whether an address is the page the test starts at, in any state (`samePage`): its query and a place on it (a plain fragment) aside, a route in the fragment not. */
