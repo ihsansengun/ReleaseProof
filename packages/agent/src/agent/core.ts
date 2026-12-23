@@ -499,15 +499,15 @@ function keptInput(name: string, input: unknown, kept: (words: string) => string
 
 /**
  * Why finish waits: what is within reach that the test has not looked at, or hardly, in words for the agent. The addresses
- * come from the page (its links and forms) and are given as the page's words.
+ * come from the page (its links and forms) and are given as the page's words. `again`: finish waits a second time.
  */
-function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsLeft: number): string {
+function reachWords(brief: Brief, left: ReturnType<AgentBrowser["left"]>, turnsLeft: number, again: boolean): string {
   const items = brief.checks.filter((check) => check.kind === "report").map((check) => check.id).join(", ");
   const pages = left.pages.length > 0 ? ` Pages the site's menu links to that you have not opened: ${left.pages.map((page) => quoted(page, 200)).join(", ")}.` : "";
   const listed = (ways: 0 | 1) => left.forms.filter((form) => form.ways === ways).map((form) => `a form on ${quoted(form.on, 200)} that sends to ${quoted(form.to, 200)}${form.fields.length > 0 ? ` (what a visitor fills in or chooses there: ${form.fields.slice(0, 6).map((name) => quoted(name, 40)).join(", ")}${form.fields.length > 6 ? " and more" : ""})` : ""}`).join("; ");
   const [unused, once] = [listed(0), listed(1)];
-  const forms = `${unused ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${unused}.` : ""}${once ? ` Forms that only look something up that you have used in one way at most: ${once}. One answer says little of whether it works.` : ""}`;
-  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. About ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.`;
+  const forms = `${unused ? ` Forms that only look something up (a search, a sort, a filter) that you have not used: ${unused}.` : ""}${once ? ` Forms that only look something up that, as far as this run can tell, you have used in one way at most: ${once}. One answer says little of whether it works.` : ""}`;
+  return `Not finished: the instructions ask for problems to be looked for (${items}), and part of the site within reach has not been looked at closely enough. What is in quotes below is the page's words.${pages}${forms} Where an item covers them and the instructions do not rule it out, open each page and use each form as a visitor would, in more than one way, and check that what each shows agrees with what it says it does and with what the site shows elsewhere. Record a problem against the item it belongs to, then call finish again with your summary brought up to date. About ${turnsLeft} turns are left in this test: call finish again before they run out. Where one cannot be opened or used, say why in your summary.${again ? " If you have already said why, or have used it in a second way this run did not see, call finish again with the same summary: it is not held a third time." : ""}`;
 }
 
 /** Runs one test and gives back what the agent recorded. The browser is closed when this returns, whatever happened. */
@@ -729,15 +729,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let finishRefused = false;
   /** Instructions that ask for problems to be looked for, on a test that may leave its start page, hold finish for what is within reach and was not looked at. */
   const looksOver = brief.checks.some((check) => check.kind === "report") && !brief.stayOnStartPage;
-  /** How often finish waited for that: at most twice (`usedOnce`). */
+  /** How often finish waited for that: at most twice. */
   let reachHeld = 0;
-  /** Forms that only look something up that finish waited for because they had been used in one way only. */
-  const usedOnce = new Set<string>();
-  const formKey = (form: { to: string; fields: string[] }): string => JSON.stringify([form.to, [...form.fields].sort()]);
   /** The summary given when finish waited for a look over the rest of the site within reach. */
   let heldSummary: string | undefined;
   let warnedFew = false;
-  /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), or the agent's stopping without a call, or a reply cut off. */
+  /** The run itself ended the test, nothing of the page's: a limit of the run (its turns, its cost, its time), the agent's stopping without a call, a reply cut off, or a model that could not be asked. */
   let stoppedByRun = false;
   /** Whether there is room left for a look over the rest of the site: turns, and half of the money and of the time. */
   const roomToLookOver = (): boolean => (options.maxTurns ?? MAX_TURNS) - outcome.turns >= REACH_TURNS_LEFT && budget.costUsd() <= budget.limits.maxUsd / 2 && budget.minutes() <= budget.limits.maxMinutes / 2;
@@ -1112,14 +1109,15 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       }
       // Only once every item has an answer: a finish let through with items left is the end, as it always was.
       const within = looksOver && reachHeld < 2 && left.length === 0 && roomToLookOver() ? browser.left() : undefined;
-      // The second time, only for a form first used since the first, and in one way only. What the agent was told of
-      // before, and left, it was asked to say why; a form first seen since, and not used, is not asked for.
-      const unseen = within && reachHeld === 1 ? { pages: [], forms: within.forms.filter((form) => form.ways === 1 && !usedOnce.has(formKey(form))) } : within;
+      // The second time, only for a form that was used in one way at most, as far as code can tell, whether or not the
+      // agent was told of it before: a form that could be used once can usually be used again. What the agent says of why
+      // it was not is not read by code. A page or a form it was told of before, and that nothing says it opened or used,
+      // may be one it cannot open or use, and it was asked to say why; one first seen since is not asked for.
+      const unseen = within && reachHeld === 1 ? { pages: [], forms: within.forms.filter((form) => form.ways === 1) } : within;
       if (unseen && (unseen.pages.length > 0 || unseen.forms.length > 0)) {
         reachHeld += 1;
-        for (const form of unseen.forms) if (form.ways === 1) usedOnce.add(formKey(form));
         heldSummary = modelsWords(parsed.data.summary.trim());
-        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns))], error: true, held: "noted" };
+        return { parts: [said(reachWords(brief, unseen, (options.maxTurns ?? MAX_TURNS) - outcome.turns, reachHeld > 1))], error: true, held: "noted" };
       }
       outcome.summary = modelsWords(parsed.data.summary.trim());
       finished = true;
@@ -1267,6 +1265,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           // Bad credentials will not get better by carrying on: the run fails.
           if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) throw error;
           outcome.stopped = `The model could not be asked: ${describeApiError(error)}.`;
+          stoppedByRun = true;
           break;
         }
         outcome.turns += 1;
@@ -1407,6 +1406,14 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       stoppedByRun = error.byLimit;
     }
   } finally {
+    // A safeguard may have stopped the test after the last turn asked for it: the page goes on while the model is
+    // asked. Then that is what ended the test, and not what the run met next. Asked before the closing picture: what
+    // the page meets while that is taken came after the end.
+    const halted = stoppedByRun && !finished ? session.guard?.halted() : undefined;
+    if (halted) {
+      outcome.stopped = `${halted.words} (${halted.detail})`;
+      stoppedByRun = false;
+    }
     // A test that ended between turns, without its last turn's look at the window (on a reply with no step, a refusal,
     // a reply cut off, a model that could not be asked, a limit met as it was asked), ends with one, on the same rules,
     // while the browser is open and before the live log ends. Never waited on for long, and not at all after a step
@@ -1416,8 +1423,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await closeSession();
     outcome.steps = session.steps;
     // Finish waited for a look over the rest of the site, every item having an answer, and the run itself then ended
-    // the test (a limit, or the agent's stopping): it ends as finished, with the summary given then. Never where the
-    // page ended it, or a safeguard did.
+    // the test (a limit, the agent's stopping, a model that could not be asked): it ends as finished, with the summary
+    // given then. Never where the page ended it, or a safeguard did, or the model declined to go on.
     if (outcome.stopped !== undefined && stoppedByRun && heldSummary !== undefined && !finished && checks.every((check) => check.status !== "not checked")) {
       outcome.reachCutShort = keptWords(outcome.stopped);
       outcome.summary = heldSummary;

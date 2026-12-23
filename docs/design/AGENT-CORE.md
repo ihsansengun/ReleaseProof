@@ -459,15 +459,24 @@ model's reading, see "Submit no form"), no form is listed.
 
 When the agent first calls finish with every item answered and anything of that left, it is told what, in
 quotes as the page's words, and asked to look where an item covers it. Finish waits a second time, and never a
-third, for a form the agent first used after that, and in one way only. The live log tells such a finish as the
-agent writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. A finish sent
-back because an item has no answer writes nothing down, and the live log is not told of it. The run's own record
-keeps both as a finish that was not carried out. Finish waits for this look only while at least 20
-turns are left and no more than half of the run's money and time is spent. The agent is told how many turns are
-left, and again when five are left. Where the run itself then ends the test (a limit of its turns, cost or
-time, or the agent stopping without a call), the test ends as finished, with the summary given then, and the
-report says that the look was cut short and by what. Where the page or a safeguard ends it, it ends as it
-always did.
+third, for a form that was used in one way at most, as far as code can tell, whether the agent was told of it the first
+time or first used it after that: a form that could be used once can usually be used again. It does not wait again for
+a page or a form that nothing says was opened or used, as it may be one the agent cannot open or use. The agent is
+asked to say in its summary why it left something, and code does not read what it says: one that gave a reason is held
+the second time all the same, and told to call finish again with the same summary, and one that gave none is let go
+the third time. Nor does code judge whether a second way of using a form was a telling one. A form whose second way
+code cannot see is held for twice although it was used: one whose script sends other names than its fields have, and a
+filter with one box to tick, which sends nothing when it is not ticked. The live log tells such a finish as the agent
+writing down what it saw, which is what it did: nothing in it went wrong, and the test goes on. A finish sent back
+because an item has no answer writes nothing down, and the live log is not told of it. The run's own record keeps both
+as a finish that was not carried out. Finish waits for this look only while at least 20 turns are left and no more than
+half of the run's money and time is spent. The agent is told how many turns are left, and again when five are left.
+Where the run itself then ends the test (a limit of its turns, cost or time, the agent stopping without a call, or a
+model that could not be asked), the test ends as finished, with the summary given last, and the report says that the
+look was cut short and by what. Credentials the model service does not take fail the whole run, as always. Where a
+safeguard ends the test, also while the model is asked, or the page ends it during a step, or the model declines to go
+on, it ends as it always did: a test that finish had waited in can so end as one that could not finish, where it would
+have been finished without the wait. What was found by then is kept, but not the summary.
 
 ## A page that stops responding
 
