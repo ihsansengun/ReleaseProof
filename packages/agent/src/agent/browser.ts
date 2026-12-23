@@ -2959,7 +2959,7 @@ export class AgentBrowser {
     this.held.add(read.filter(({ facts }) => facts.secret).flatMap(({ facts }) => facts.values));
     await Promise.all(
       read.map(async ({ facts, scope, under }) => {
-        const secret = facts.secret || facts.values.some((value) => this.held.found(value) || this.held.passedOver(value));
+        const secret = facts.secret || facts.values.some((value) => this.held.found(value) || (places && this.held.passedOver(value)));
         const drawn = facts.box[2] > 0 && facts.box[3] > 0;
         if (!places || !secret || !drawn) return void found.push({ secret, values: facts.values });
         // In the page's own document a field is where it says it is; in a frame, somewhere in the frame's box.

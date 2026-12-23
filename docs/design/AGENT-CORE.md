@@ -383,9 +383,8 @@ field of the page, so one inside a closed component or a frame is found as one i
   words, or one past the most that are kept): from then on a field that holds just that value is covered in
   every picture, also while it shows it, though no words are taken out for it. A value of one or two characters
   is not read at all: it is covered in a field that hides it, and stays in a picture taken while the field still
-  showed it. A page with more secret values than are remembered (400 kept, and as many that are not) has the
-  pictures held so far let go at each reading of another. A picture during which the run learned a value is not
-  kept as evidence at all.
+  showed it. On a page with very many secret values the pictures held so far may be let go at every reading, and
+  its findings then have none. A picture during which the run learned a value is not kept as evidence at all.
 - *In words.* The line of such a field in a listing says only that it holds a secret. What each holds is read
   before anything of the page is given out or written down, and kept for the rest of the test (a field that
   is removed, or switched to show its value, changes nothing). That text is then taken out of everything the

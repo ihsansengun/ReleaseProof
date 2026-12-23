@@ -1926,6 +1926,8 @@ const SPECIAL_PAGES: Record<string, string> = {
   "/repeats": `<p>Your code word is walrus-9-lantern.</p>`,
   // As many secrets as a test keeps.
   "/many-secrets": Array.from({ length: 400 }, (_, index) => `<input type="password" value="zq${index}xw" aria-label="Password ${index}">`).join(""),
+  /** More fields than are asked one by one whether they hold a secret, none of which does, and one with a word in it that a secret field held elsewhere. */
+  "/many-fields": Array.from({ length: 200 }, (_, index) => `<input aria-label="Line ${index}" value="${index === 0 ? "password" : `item${index}x`}">`).join(""),
   "/signs-in": `<input type="password" value="walrus-9-lantern" aria-label="Password">`,
 };
 
@@ -2798,6 +2800,18 @@ describe("a finding, and the page its picture shows", () => {
       assert.ok(near(inside!, "3a3a3a"), `the field is covered (${inside})`);
     });
   }
+
+  test("a secret that is one of the run's own words takes nothing out of what the agent reads of a later page, however many fields it has", async () => {
+    let words = "";
+    const { outcome } = await run([
+      () => [use("navigate", { url: "/hides-later/password" }), use("left_click", { target: { type: "coordinate", x: 100, y: 25 } })],
+      () => [use("navigate", { url: "/many-fields" }), use("read_page", { filter: "all" })],
+      (turn) => { words = wordsOf(turn); return answered(); },
+    ]);
+    assert.equal(outcome.stopped, undefined);
+    assert.equal(new Set(words.match(/item\d+x/g)).size, 199);
+    assert.doesNotMatch(words, /not shown/);
+  });
 
   test("a page that makes every picture slow does not take the pictures of the pages after it", async () => {
     // Slow for as many pictures as the time for them lasts, and one more.
