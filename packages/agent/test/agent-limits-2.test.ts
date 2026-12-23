@@ -1538,7 +1538,7 @@ describe("the agent's limits, second part", () => {
   });
 
   test("a field that holds a text of thousands of words does not end the test, and the text is taken out however its spaces are drawn", async () => {
-    const value = `${Array.from({ length: 6_000 }, (_, index) => `q${index % 10}`).join(" ")} Wombat`.slice(-19_000);
+    const value = `${Array.from({ length: 6_000 }, (_, index) => `q${index}`).join(" ")} Wombat`.slice(-19_000);
     const { outcome, driver, json, text } = await asked("/cut/plain", (page) => [
       async () => {
         await page().evaluate(`(() => { const field = document.createElement("textarea"); field.setAttribute("autocomplete", "current-password"); field.value = ${JSON.stringify(value)}; document.body.append(field); document.getElementById("p").textContent = "Held: " + field.value + " and no more"; })()`);
@@ -1548,11 +1548,46 @@ describe("the agent's limits, second part", () => {
     ]);
     assert.equal(outcome.stopped, undefined);
     assert.match(allText(driver), /Held: \[not shown\] and no more/);
-    for (const [where, told] of Object.entries({ words: allText(driver), json, text })) assert.doesNotMatch(told, /q1 q2|Wombat/, where);
+    for (const [where, told] of Object.entries({ words: allText(driver), json, text })) assert.doesNotMatch(told, /q\d+ q\d+|Wombat/, where);
     const held = new Held();
     held.add([value, "tab\tand  two", "abc", "   "]);
     assert.equal(held.scrub(`A ${value.replaceAll(" ", " \n\t ")}. B`), "A [not shown]. B");
     assert.equal(held.scrub("a  tab and\u00a0 two  b,  abc  xabc abc"), "a  [not shown]  b,  [not shown]  xabc [not shown]");
+  });
+
+  test("a secret of several lines is taken out where the browser writes its line breaks, tabs and quotes another way, also beside a shorter secret", async () => {
+    // A key file as it is pasted, a password with a tab, one with characters that draw nothing, and a code that also stands in a longer value.
+    const values = [JSON.stringify({ project: "Quokka-7", key: "x9Kq2Lm4Wombat" }, null, 2), 'Quokka"9\t7Wombat', "Quokka\u0085\u0001'7Wombat", 'Quokka"1234"Wombat', "Quokka(9\n7)Wombat", "1234"];
+    const { driver, json, text, liveText } = await asked("/cut/plain", (page) => [
+      async () => {
+        await page().evaluate(`(() => { for (const value of ${JSON.stringify(values)}) {
+          const add = (kind, words, more = {}) => document.body.append(Object.assign(document.createElement(kind), { textContent: words, ...more }));
+          const field = Object.assign(document.createElement("textarea"), { value }); field.setAttribute("autocomplete", "current-password"); document.body.append(field);
+          add("p", "Held: " + value); add("button", "Under " + value); add("a", "Sent", { href: "/told/second?" + new URLSearchParams({ q: value.replaceAll("\\n", "\\r\\n") }) });
+          } })()`);
+        return [use("read_page", { filter: "all" }), use("find", { query: "Under" }), use("get_page_text"), use("inspect")];
+      },
+      () => answered(),
+    ], { live: true });
+    const words = allText(driver);
+    assert.match(words, /Held: \[not shown\]/);
+    for (const [where, told] of Object.entries({ words, json, text, live: await liveText() })) assert.deepEqual(told.match(/.{0,40}(?:Quokka|Wombat|1234).{0,20}/g) ?? [], [], where);
+  });
+
+  test("a secret of two lines is taken out of the markup of what covers a control, where the browser draws a line break as a sign of its own", async () => {
+    const values = ["Quokka9\n77Wombat", "Quokka8\t77Wombat"];
+    const { driver, json, text, liveText } = await asked("/cut/plain", (page) => [
+      async () => {
+        await page().evaluate(`(() => { const values = ${JSON.stringify(values)}; for (const value of values) { const field = Object.assign(document.createElement("textarea"), { value }); field.setAttribute("autocomplete", "current-password"); document.body.append(field); }
+          document.body.append(Object.assign(document.createElement("div"), { id: values[0], title: values[1], style: "position:fixed;inset:0;background:#ccc" })); })()`);
+        return [use("find", { query: "Under" })];
+      },
+      (turn) => [use("left_click", { target: { type: "ref", ref: refOf({ messages: turn.messages.slice(-1) } as Turn, /Under/) } })],
+      () => answered(),
+    ], { live: true });
+    const words = allText(driver);
+    assert.match(words, /is covered by something else on the page \(its markup, in quotes as the page's own: "div id='\[not shown\]' title='\[not shown\]'/);
+    for (const [where, told] of Object.entries({ words, json, text, live: await liveText() })) assert.doesNotMatch(told, /Quokka|Wombat/, where);
   });
 
   test("a line break in the address a test was stopped for does not cut the step's own line short", async () => {
@@ -2378,6 +2413,15 @@ describe("the agent's limits, second part", () => {
       assert.equal(one.scrub(line), line, value);
       assert.equal(one.scrub(`Echo: ${value}.`).includes(value), false, value);
     }
+    // Nor one that is long by its spaces alone take out a part of a word, nor what is left of one in an address be too short to be a secret.
+    const padded = new Held();
+    padded.add([`icke${" ".repeat(20_000)}x`, "s\t\t\t\t\t\t\tt", "?ab"]);
+    const step = "Clicked at (60, 75), as the page names it: ab.";
+    assert.equal(padded.scrub(step), step);
+    // A short value that does not stand by itself in one place may do so a character further on.
+    const short = new Held();
+    short.add(["1 1"]);
+    assert.equal(short.scrub("11 1 1"), "11 [not shown]");
   });
 
   test("a place inspect gives for something partly in the window lies in the window", async () => {

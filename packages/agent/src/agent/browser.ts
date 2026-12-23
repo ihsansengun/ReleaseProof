@@ -573,8 +573,14 @@ function linesOf(snapshot: string): Line[] {
   return lines;
 }
 
-/** A text with every one of the given secret values taken out, longest first. */
-const covered = (words: string, secrets: readonly string[]): string => secrets.reduce((kept, secret) => kept.split(secret).join("[not shown]"), words);
+/** What stands where a secret value was taken out. */
+const NOT_SHOWN = "[not shown]";
+/** A text with every one of the given secret values taken out, longest first, also inside a word. Nothing is looked for in the mark that stands for one. */
+const covered = (words: string, secrets: readonly string[]): string =>
+  secrets.reduce<string[]>((parts, secret) => parts.flatMap((part) => part.split(secret)), words.split(NOT_SHOWN)).join(NOT_SHOWN);
+
+/** What the browser says of a failure: it writes the line breaks and the tabs of a page's markup as signs of its own. */
+const saidByBrowser = (error: unknown): string => (error as Error).message.replace(/[\u21b5\u21c6]/g, " ");
 
 /** The most secret values one test keeps. */
 const MOST_HELD = 400;
@@ -688,15 +694,18 @@ const ofTheRun = (text: string): boolean => {
 /** A value longer than this is looked for in an address as `encodeURIComponent` writes it, and in no other way: a page may fill many fields with long texts, and each way is kept whole. */
 const MOST_IN_AN_ADDRESS = 2_000;
 /**
- * The ways a value stands in what the run reads. As it is. As JSON and the browser's own reading of a page write it: a
- * backslash before a quote and before a backslash, and a single quote twice where the line it is in stands in single
- * quotes. And as an address carries it: as a script writes it there (`encodeURIComponent`, `encodeURI`), as a form sends it,
- * and as the browser writes what a page puts into a path, a query or a fragment. A value written in a mixture of these is not found.
+ * The ways a value stands in what the run reads. As it is. As JSON writes it, and as the browser writes what it reads
+ * out of a page: all on one line, with a backslash before a quote and a backslash, the number of a character that draws
+ * nothing, and a single quote twice where the line stands in single quotes. And as an address carries it: as a script
+ * writes it there (`encodeURIComponent`, `encodeURI`), as a form sends it from a page in UTF-8, and as the browser writes
+ * what a page puts into a path, a query or a fragment. A value written in a mixture of these is not found.
  * A way in which it is one of the run's own words is left out, as such a value is (`ofTheRun`): in an address the browser
  * drops a tab, a step up, and the sign that opens a query or a fragment.
  */
 const formsOf = (value: string): string[] => {
-  const forms = new Set([value, JSON.stringify(value).slice(1, -1)]);
+  const line = singleSpaced(value).words;
+  const readOut = line.replace(/["\\]/g, "\\$&").replace(/[\u0000-\u001f\u007f-\u009f]/g, (sign) => (sign === "\b" ? "\\b" : `\\x${sign.charCodeAt(0).toString(16).padStart(2, "0")}`));
+  const forms = new Set([value, readOut, ...[value, line].map((words) => JSON.stringify(words).slice(1, -1))]);
   for (const form of [...forms]) forms.add(form.replaceAll("'", "''"));
   try {
     forms.add(encodeURIComponent(value));
@@ -709,7 +718,9 @@ const formsOf = (value: string): string[] => {
     address.pathname = `/${value}`;
     address.search = value;
     address.hash = value;
-    forms.add(new URLSearchParams([["v", value]]).toString().slice(2)).add(address.pathname.slice(1)).add(address.search.slice(1)).add(address.hash.slice(1));
+    forms.add(address.pathname.slice(1)).add(address.search.slice(1)).add(address.hash.slice(1));
+    // A form sends a line break as two characters, whichever way the field holds it.
+    for (const sent of [value, value.replace(/\r\n?|\n/g, "\r\n")]) forms.add(new URLSearchParams([["v", sent]]).toString().slice(2));
   }
   return [...forms].filter((form) => form === value || (form.trim().length >= 3 && !ofTheRun(form.trim())));
 };
@@ -778,8 +789,8 @@ export class Held {
     }
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
     for (const value of fresh) {
-      const forms = formsOf(value).map((form) => ({ form: singleSpaced(form.trim()).words, anywhere: form.length >= WHOLE_FROM }));
-      this.written.set(value, forms.filter(({ form }) => form !== ""));
+      const forms = formsOf(value).map((form) => singleSpaced(form.trim()).words);
+      this.written.set(value, forms.filter((form) => form !== "").map((form) => ({ form, anywhere: form.length >= WHOLE_FROM })));
     }
     this.forms = this.ordered.flatMap((value) => this.written.get(value) ?? []);
     this.learned(fresh);
@@ -2068,7 +2079,7 @@ export class AgentBrowser {
     if (error instanceof Failed) return { parts: [text(error.message)], error: true, failure: error.failure, ...(error.declined ? { declined: error.declined } : {}) };
     // A step a safeguard refused and the test goes on after (an answer to a dialog that would have been a write): a refused step, not a browser's failure.
     if (/^Refused by a safeguard:/.test((error as Error).message ?? "")) return { parts: [text(this.takenOut(this.leaving((error as Error).message.split("\n")[0]!)).slice(0, 400))], error: true, failure: "refused", declined: DECLINED.write };
-    const said = (error as Error).message.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("Call log") && !line.startsWith("- "))[0] ?? "it failed";
+    const said = saidByBrowser(error).split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("Call log") && !line.startsWith("- "))[0] ?? "it failed";
     // The browser's own words for a failure can hold the whole address it was asked for, query and all.
     const words = this.takenOut(said.replace(ADDRESS_IN_WORDS, (address) => this.shown(address) || "an address"));
     const failure: StepFailure = /Timeout|timed out/i.test(words) ? "timeout" : "browser";
@@ -2285,7 +2296,9 @@ export class AgentBrowser {
         await guard?.before("observe", undefined);
         const { words: where } = await this.here();
         const words = await this.page.evaluate(() => document.body?.innerText ?? "");
-        const shown = this.held.scrub(covered(this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim()), await this.secrets()));
+        const secrets = await this.secrets();
+        // The whole values first: a short one taken out of a longer one would leave the rest of that standing.
+        const shown = covered(this.held.scrub(this.session.vault.scrub(words.replace(/\n{3,}/g, "\n\n").trim())), secrets);
         const head = `${where} The text the page shows:`;
         return { parts: [text(shown.length > MOST_TEXT ? `${fromPage(head, shown.slice(0, MOST_TEXT))}\n[The text was cut at ${MOST_TEXT} characters of ${shown.length}.]` : shown === "" ? `${head}\n[The page shows no text.]` : fromPage(head, shown))], error: false };
       }
@@ -2737,7 +2750,7 @@ export class AgentBrowser {
     } catch (error) {
       // What covers it is told by its first tag. A value in it may hold the mark a tag ends with: values are taken out first.
       await this.refresh();
-      const words = this.takenOut((error as Error).message);
+      const words = this.takenOut(saidByBrowser(error));
       const covering = /<([^>]{1,160})>[^\n]*intercepts pointer events/.exec(words);
       if (covering) throw new Failed(`${target.type === "ref" ? target.ref : "That place"} is covered by something else on the page (its markup, in quotes as the page's own: ${this.told(covering[1]!, 160)}), which would take the click. Deal with what covers it first, or scroll.`, "browser");
       throw error;
@@ -2985,7 +2998,8 @@ export class AgentBrowser {
 
   private async tree(ref?: string): Promise<Line[]> {
     const snapshot = ref === undefined ? await this.page.ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 }) : await this.locator(ref).ariaSnapshot({ mode: "ai", boxes: true, timeout: 8_000 });
-    const lines = linesOf(this.held.scrub(covered(this.session.vault.scrub(snapshot), await this.secrets())));
+    const secrets = await this.secrets();
+    const lines = linesOf(covered(this.held.scrub(this.session.vault.scrub(snapshot)), secrets));
     await this.coverSecrets(lines);
     return lines;
   }
