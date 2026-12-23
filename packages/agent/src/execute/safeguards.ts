@@ -1265,6 +1265,27 @@ export function refusalKey(method: string, address: string): string {
 const ACTION_STOPS: ReadonlySet<string> = new Set(["human-check", "real-payment"]);
 /** How many refused requests such a session keeps in full, for its report. */
 export const REFUSED_KEPT = 200;
+/** How much of such a request's address is kept. Far more than is told of it: the agent core cuts it to that once it has taken out what it knows for a secret. */
+const REFUSED_ADDRESS = 2_000;
+
+/**
+ * A page's words inside a sentence of the run's own: whole, with the length they are to be told in beside them, between
+ * marks no page's words hold. What of them is a secret may not be known yet, and a value cut in two is not known again:
+ * so they are cut only as the sentence leaves the run, with what the page's fields hold read and taken out
+ * (`AgentBrowser.leaving`). A sentence that never went through there holds them whole, and the last pass over the
+ * records still finds a value in it. `stand`: words that are the page's to choose are told in quotes ("quoted"), or
+ * stand between quotes the sentence itself has ("within"); others stand as they are ("bare"). All on one line, for a step's record is the first line
+ * of what it said, and with single spaces: that is one of the two forms a part of a long value is known in (`Held`).
+ */
+export const whole = (words: string, most: number, stand: Stand = "quoted"): string => `\u0001${most}${STANDS[stand]}\u0002${words.replace(MARKS, " ").replace(/\s+/g, " ")}\u0003`;
+/** The marks. A page can write them too: they are taken out of any text of a page's that goes into a sentence without `whole`. */
+export const MARKS = /[\u0001-\u0003]+/g;
+export type Stand = "quoted" | "within" | "bare";
+/** How a mark says it. One that says nothing is of bare words, as the texts measured inside a page are (`probes.ts`). */
+const STANDS: Record<Stand, string> = { quoted: "q", within: "w", bare: "" };
+/** A sentence with each passage of `whole` put into the words `told` makes of it. */
+export const unwrapped = (sentence: string, told: (words: string, most: number, stand: Stand) => string): string =>
+  sentence.replace(/\u0001(\d{1,4})([qw]?)\u0002([^\u0001-\u0003]*)\u0003/g, (_, most: string, stand: string, words: string) => told(words, Number(most), stand === "q" ? "quoted" : stand === "w" ? "within" : "bare"));
 /** How many it keeps by key alone (`refusalKey`), so that what it refused can be told from a fault of the site well past what it lists. */
 export const REFUSED_KEYS = 5_000;
 
@@ -1608,6 +1629,14 @@ export class SessionGuard {
     return { kept: this.siteSaidNo, more: this.siteSaidNoMore };
   }
 
+  /** Keeps an answer of 403 (`siteRefusals`), with as much of its path as is kept of a refused request (`REFUSED_ADDRESS`). One address answered so again and again is one. */
+  private noteSiteRefusal(request: Request, url: URL, method: string, byPage = false): void {
+    const what = this.named(this.sentOf(url, method, REFUSED_ADDRESS));
+    if (this.siteSaidNo.some((one) => one.what === what)) return;
+    if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, on: this.askedOn.get(firstOf(request)) ?? this.session.page.url(), ...(byPage ? { byPage } : {}) });
+    else this.siteSaidNoMore += 1;
+  }
+
   /** The actions a safeguard refused, in a session that goes on after a refusal: by the kind of stop each would have been, and why. */
   declinedActions(): readonly { kind: StopKind; detail: string; step: number }[] {
     return this.declined;
@@ -1615,7 +1644,7 @@ export class SessionGuard {
 
   private noteRefused(url: URL, method: string, resourceType: string, why: RefusedRequest["why"]): void {
     if (!this.options.continues) return;
-    const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why, on: this.session.page.url() };
+    const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url, REFUSED_ADDRESS), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why, on: this.session.page.url() };
     const weight = weightOf(refused);
     const key = refusalKey(method, url.toString());
     const known = this.refusedAll.get(key);
@@ -1697,9 +1726,16 @@ export class SessionGuard {
   }
 
   /** A request as the record names it: its method, and its path on the application, sanitised; none for another origin. */
-  private sentOf(url: URL, method: string): { method: string; path?: string } {
-    const path = url.origin === this.origin ? this.pathOf(url.toString()) : undefined;
+  private sentOf(url: URL, method: string, most?: number): { method: string; path?: string } {
+    const path = url.origin === this.origin ? this.pathOf(url.toString(), most) : undefined;
     return { method, ...(path === undefined ? {} : { path }) };
+  }
+
+  /** A request in the reason a session is stopped for: in an agent's session with its path whole (`whole`), for that session's page may hold a secret that is in it. */
+  private inReason(url: URL, method: string): string {
+    if (!this.options.continues) return this.named(this.sentOf(url, method));
+    const { path } = this.sentOf(url, method, REFUSED_ADDRESS);
+    return this.named({ method, ...(path === undefined ? {} : { path: whole(path, 200, "bare") }) });
   }
 
   /** The same, in words: "POST /saved", or "POST to another website". */
@@ -1924,7 +1960,7 @@ export class SessionGuard {
     const data = type === "xhr" || type === "fetch";
     const acted = this.acted.has(request);
     const method = request.method().toUpperCase();
-    const what = page ? "a page load" : this.named(this.sentOf(url, method));
+    const what = page ? "a page load" : this.inReason(url, method);
     const headers = response.headers();
     if (challengeHeader(headers)) return this.blocked(page, used, what, "a bot challenge", "challenge-header");
     const firewall = firewallBlock(status, headers);
@@ -1946,18 +1982,13 @@ export class SessionGuard {
       // action: it is kept and told, the report says nothing in it is definite, and the test goes on. The page
       // itself refused, a 429, a challenge, a firewall's block, and refusal after refusal (S6) end it as ever.
       if (!page && this.options.continues) {
-        // One address answered so again and again is one.
-        if (this.siteSaidNo.some((one) => one.what === what)) return;
-        if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, on: this.askedOn.get(firstOf(request)) ?? this.session.page.url() });
-        else this.siteSaidNoMore += 1;
+        this.noteSiteRefusal(request, url, method);
       } else this.end(this.stopOf("page-refused", `it answered ${what} with 403 Forbidden`));
     } else if (status === 403 && data && url.origin === this.origin && this.options.continues) {
       // An agent's test only: the website's 403 to a request for data the page itself sent (as it loaded, or later by
       // itself) is kept with the others it is told of and the report counts. What the page shows may rest on that
       // answer too. Nothing ends on it, here as above.
-      if (this.siteSaidNo.some((one) => one.what === what)) return;
-      if (this.siteSaidNo.length < 20) this.siteSaidNo.push({ step: this.session.steps.length + 1, what, on: this.askedOn.get(firstOf(request)) ?? this.session.page.url(), byPage: true });
-      else this.siteSaidNoMore += 1;
+      this.noteSiteRefusal(request, url, method, true);
     }
   }
 
@@ -2080,8 +2111,8 @@ export class SessionGuard {
     return route.fallback();
   }
 
-  /** A request's origin and path as the record names them: decoded, nothing of the test data, at most 200 characters. */
-  private addressOf(url: URL): string {
+  /** A request's origin and path as the record names them: decoded, nothing of the test data, at most `most` characters. */
+  private addressOf(url: URL, most = 200): string {
     let path: string;
     try {
       path = decodeURIComponent(url.pathname);
@@ -2089,15 +2120,15 @@ export class SessionGuard {
       path = ` ${HIDDEN_PATH}`;
     }
     const shown = this.session.vault.scrub(`${url.origin}${path}`);
-    return shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
+    return shown.length > most ? `${shown.slice(0, most)}…` : shown;
   }
 
   /**
    * A page's path on the application, as the run records one: sanitised, decoded, and with nothing of the test data
    * (a made-up address in it, "%40" for its "@" or not, reads as its placeholder). A path that cannot be decoded is
-   * not shown (`HIDDEN_PATH`).
+   * not shown (`HIDDEN_PATH`). At most `most` characters of it.
    */
-  private pathOf(address: string): string | undefined {
+  private pathOf(address: string, most = 200): string | undefined {
     const path = livePath(address, this.origin);
     if (path === undefined) return undefined;
     let decoded: string;
@@ -2107,7 +2138,7 @@ export class SessionGuard {
       return HIDDEN_PATH;
     }
     const shown = this.session.vault.scrub(decoded);
-    return shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
+    return shown.length > most ? `${shown.slice(0, most)}…` : shown;
   }
 
   private admitAccount(address: string): boolean {

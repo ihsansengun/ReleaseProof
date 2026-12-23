@@ -351,10 +351,14 @@ const fieldsOf = (elements: Element[]): [string, number, number, number, number]
 const changingView = (): boolean =>
   Boolean((document as unknown as { activeViewTransition?: unknown }).activeViewTransition) ||
   document.getAnimations().some((animation) => String((animation.effect as { pseudoElement?: string | null } | null)?.pseudoElement ?? "").startsWith("::view-transition"));
-/** Waits for the page to be done changing from one view into another (`changingView`), and no longer than `most` milliseconds. Gives whether it was. */
+/**
+ * Waits for the page to be done changing from one view into another (`changingView`), and no longer than `most`
+ * milliseconds. Gives whether it was. A page that does not answer is waited for as long as one is for a picture, and
+ * then this fails.
+ */
 export async function viewSettled(page: Page, most: number): Promise<boolean> {
   const until = Date.now() + most;
-  while (await page.evaluate(changingView)) {
+  while (await within(page.evaluate(changingView), COVER_TIMEOUT_MS)) {
     if (Date.now() >= until) return false;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -376,7 +380,7 @@ async function secretAreas(session: Session, collector: Collector, settled = fal
   return within(findSecretAreas(session, collector, settled), COVER_TIMEOUT_MS);
 }
 
-/** `settled`: fails as well while the page changes from one view into another, a secret typed or not (`evidencePicture`). */
+/** `settled`: fails as well while the page, or a frame in it, changes from one view into another, a secret typed or not (`evidencePicture`). */
 async function findSecretAreas(session: Session, collector: Collector, settled: boolean): Promise<Area[]> {
   const page = session.page;
   if (page.frames().length > MOST_FRAMES + 1) throw new Error("too many frames to look into");
@@ -419,7 +423,7 @@ async function findSecretAreas(session: Session, collector: Collector, settled: 
   for (const frame of page.frames()) {
     if (frame === page.mainFrame()) continue;
     // A frame changes its view like a page does, and is asked the same.
-    if (secretTyped && (await frame.evaluate(changingView))) throw new Error("the view before may still be showing in a frame");
+    if ((secretTyped || settled) && (await frame.evaluate(changingView))) throw new Error("the view before may still be showing in a frame");
     const inside = (await frame.locator(SECRET_FIELDS).count()) + (typed.length > 0 ? (await frame.locator(FIELDS).evaluateAll(fieldsOf)).filter(([held]) => typeof held === "string" && holdsTyped(held)).length : 0);
     if (inside === 0) continue;
     // A field in a frame is somewhere inside the frame's own box. The whole box is covered.
@@ -541,18 +545,23 @@ function counted(collector: Collector, picture: Buffer): Buffer {
   return picture;
 }
 
+/** How long a picture for the live log waits for a change from one view into another to end. */
+const LIVE_FADE_MS = 500;
+
 /**
  * A picture of the page as it is now, for the live log: a JPEG of the window, with every field that holds a secret
  * covered as in a step picture. Undefined when the session does not cover secrets, when a field could not be
- * covered, or when the picture could not be taken: no picture is better than one that shows a secret.
+ * covered, when the browser still changes from one view into another after a moment, or when the picture could not be
+ * taken: no picture is better than one that shows a secret.
  */
 export async function liveFrame(session: Session): Promise<Buffer | undefined> {
   const collector = collectors.get(session);
   if (!collector) return undefined;
   try {
-    const before = await secretAreas(session, collector);
+    await viewSettled(session.page, LIVE_FADE_MS);
+    const before = await secretAreas(session, collector, true);
     const raw = await session.page.screenshot({ type: "jpeg", quality: 55, caret: "initial", scale: "css", timeout: 5_000 });
-    const areas = [...before, ...(await secretAreas(session, collector))];
+    const areas = [...before, ...(await secretAreas(session, collector, true))];
     if (areas.length === 0) return raw;
     return (await redraw(session, collector, raw, areas, true, "jpeg")).picture;
   } catch {
@@ -572,16 +581,17 @@ const MOST_MAGNIFIED = 4;
  * bottom, in CSS pixels from the top left of the window), that part alone, drawn again by the browser at up to four
  * times the size, so that small text can be read; `fit` is the size the picture is kept within. It is not kept as
  * evidence and counts toward no limit of a scenario's pictures. Throws a `NoPicture` when none can be made with
- * every secret covered: no picture is better than one that shows a secret.
+ * every secret covered, also while the browser changes from one view into another and may still show the view before:
+ * no picture is better than one that shows a secret.
  */
 export async function modelPicture(session: Session, region?: readonly [number, number, number, number], fit: { width: number; height: number } = { width: 1280, height: 800 }): Promise<Buffer> {
   const collector = collectors.get(session);
   if (!collector) throw new NoPicture("The picture could not be taken.");
   try {
-    const before = await secretAreas(session, collector);
+    const before = await secretAreas(session, collector, true);
     if (region === undefined) {
       const raw = await session.page.screenshot({ type: "jpeg", quality: MODEL_QUALITY * 100, caret: "initial", scale: "css", timeout: 5_000 });
-      const areas = [...before, ...(await secretAreas(session, collector))];
+      const areas = [...before, ...(await secretAreas(session, collector, true))];
       return areas.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", [], MODEL_QUALITY)).picture;
     }
     const [left, top, right, bottom] = region;
@@ -598,7 +608,7 @@ export async function modelPicture(session: Session, region?: readonly [number, 
     } finally {
       await cdp.detach().catch(() => undefined);
     }
-    const areas = [...before, ...(await secretAreas(session, collector))].map(([x, y, w, h]): Area => [(x - left) * scale, (y - top) * scale, w * scale, h * scale]);
+    const areas = [...before, ...(await secretAreas(session, collector, true))].map(([x, y, w, h]): Area => [(x - left) * scale, (y - top) * scale, w * scale, h * scale]);
     return areas.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", [], MODEL_QUALITY)).picture;
   } catch {
     throw new NoPicture("The picture could not be taken.");

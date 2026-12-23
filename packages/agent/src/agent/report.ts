@@ -42,6 +42,8 @@ export type AgentSection = {
   lookups?: number;
   /** How many forms that look something up were held back because the instructions were read as ruling that out. Absent when none. */
   lookupsHeld?: number;
+  /** In how many different ways each form that only looks something up was used, as far as code can tell: numbers alone. Absent when none was noted. */
+  lookupWays?: number[];
   /** What ended a look over the rest of the site within reach that finish waited for, every item having an answer (`AgentOutcome.reachCutShort`). Absent otherwise. */
   reachCutShort?: string;
   /** How many different errors of the page's script named a feature this run's browser takes away. Absent when none. */
@@ -148,6 +150,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       ...(outcome.summary ? { summary: outcome.summary } : {}),
       ...(outcome.lookups ? { lookups: outcome.lookups } : {}),
       ...(outcome.lookupsHeld ? { lookupsHeld: outcome.lookupsHeld } : {}),
+      ...(outcome.lookupWays ? { lookupWays: outcome.lookupWays } : {}),
       ...(outcome.reachCutShort ? { reachCutShort: outcome.reachCutShort } : {}),
       refused: outcome.refused,
       refusedNotListed: outcome.refusedNotListed,
