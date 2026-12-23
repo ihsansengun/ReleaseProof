@@ -437,7 +437,8 @@ thrown away when the job ends.
 
 It has two jobs:
 
-- **`test`** runs the whole suite. Its install no longer uses the administrator's rights: the browser is
+- **`test`** runs the whole suite, shared out by file over several machines at once, each given as little as the
+  others. What follows is so on every one of them. Its install no longer uses the administrator's rights: the browser is
   fetched without the option that would have the browser library install system packages that way. The
   rest of the job still does, as before: the container tests use those rights (to set network rules and to
   read a process's settings), and the image they need is built from the pull request's code by the

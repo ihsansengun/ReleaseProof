@@ -670,12 +670,19 @@ export class Held {
   private readonly pieces = new Set<string>();
   /** What has been looked up in the run's own words, so that a place met again is not looked up again. */
   private readonly looked = new Map<string, boolean>();
-  /** `learned`: told of each value as it is first kept, so that what writes a record of its own (the live log) withholds it too. */
+  /** Values read and not kept, so that each is told of once: as many as are kept, and past that every one is told of each time. */
+  private readonly notKept = new Set<string>();
+  /**
+   * `learned`: told of each value as it is first kept, so that what writes a record of its own (the live log) withholds
+   * it too. Told as well, with no value, of one that is read and not kept: it is a secret all the same, and a picture
+   * taken before its field was one that hides it may show it.
+   */
   constructor(private readonly learned: (values: string[]) => void = () => undefined) {}
 
   /** Keeps values read from fields that hold a secret. */
   add(values: readonly string[]): void {
     const fresh: string[] = [];
+    let passedOver = false;
     // As the field holds it, and as it is told and written down (`plain`): a value with a character in it that is not
     // seen is known in both forms, and is taken out of a line whichever of the two the line holds.
     const forms = values.flatMap((value) => {
@@ -684,7 +691,12 @@ export class Held {
     });
     for (const given of forms) {
       const value = given.slice(0, MOST_OF_A_VALUE);
-      if (this.values.has(value) || this.values.size >= MOST_HELD || ofTheRun(value.trim())) continue;
+      if (this.values.has(value) || this.notKept.has(value)) continue;
+      if (this.values.size >= MOST_HELD || ofTheRun(value.trim())) {
+        if (this.notKept.size < MOST_HELD) this.notKept.add(value);
+        passedOver = true;
+        continue;
+      }
       this.values.add(value);
       fresh.push(value);
       if (value.length < PIECES_FROM) continue;
@@ -693,7 +705,10 @@ export class Held {
         for (let index = 0; index + PIECE <= form.length && this.pieces.size < MOST_PIECES; index++) this.pieces.add(form.slice(index, index + PIECE));
       }
     }
-    if (fresh.length === 0) return;
+    if (fresh.length === 0) {
+      if (passedOver) this.learned([]);
+      return;
+    }
     this.ordered = [...this.values].sort((one, other) => other.length - one.length);
     this.patterns = this.ordered.flatMap((value) => {
       const forms = new Set([value]);
@@ -709,6 +724,14 @@ export class Held {
 
   has(value: string): boolean {
     return this.values.has(value);
+  }
+
+  /**
+   * Whether a field that hides what it holds held this before, and it is not kept. For pictures alone: a field that
+   * holds it is covered in them, also while it shows it. Nothing is taken out of any words for it.
+   */
+  passedOver(value: string): boolean {
+    return this.notKept.has(value.slice(0, MOST_OF_A_VALUE));
   }
 
   /** Every value kept, longest first. */
@@ -1690,13 +1713,14 @@ export class AgentBrowser {
     }
   }
 
-  /** A picture of the window for the model. Text in its place when none can be made with every secret covered. */
-  async picture(): Promise<Part> {
+  /** A picture of the window for the model, and its bytes. Text in its place, and no bytes, when none can be made with every secret covered. */
+  async picture(): Promise<{ part: Part; bytes?: Buffer }> {
     this.withheld = undefined;
     try {
-      return picturePart(await modelPicture(this.session));
+      const bytes = await modelPicture(this.session);
+      return { part: picturePart(bytes), bytes };
     } catch {
-      return text(this.withheld ?? "No picture could be taken of the window as it is now. Read the page instead.");
+      return { part: text(this.withheld ?? "No picture could be taken of the window as it is now. Read the page instead.") };
     }
   }
 
@@ -1854,7 +1878,7 @@ export class AgentBrowser {
     switch (member) {
       case "screenshot": {
         await guard?.before("observe", undefined);
-        return { parts: [text(await this.where()), await this.picture()], error: false };
+        return { parts: [text(await this.where()), (await this.picture()).part], error: false };
       }
       case "zoom": {
         const { region } = input as z.infer<typeof inputs.zoom>;
@@ -2935,7 +2959,7 @@ export class AgentBrowser {
     this.held.add(read.filter(({ facts }) => facts.secret).flatMap(({ facts }) => facts.values));
     await Promise.all(
       read.map(async ({ facts, scope, under }) => {
-        const secret = facts.secret || facts.values.some((value) => this.held.found(value));
+        const secret = facts.secret || facts.values.some((value) => this.held.found(value) || (places && this.held.passedOver(value)));
         const drawn = facts.box[2] > 0 && facts.box[3] > 0;
         if (!places || !secret || !drawn) return void found.push({ secret, values: facts.values });
         // In the page's own document a field is where it says it is; in a frame, somewhere in the frame's box.

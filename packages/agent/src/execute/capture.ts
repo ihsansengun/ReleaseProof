@@ -351,10 +351,14 @@ const fieldsOf = (elements: Element[]): [string, number, number, number, number]
 const changingView = (): boolean =>
   Boolean((document as unknown as { activeViewTransition?: unknown }).activeViewTransition) ||
   document.getAnimations().some((animation) => String((animation.effect as { pseudoElement?: string | null } | null)?.pseudoElement ?? "").startsWith("::view-transition"));
-/** Waits for the page to be done changing from one view into another (`changingView`), and no longer than `most` milliseconds. */
-export async function viewSettled(page: Page, most: number): Promise<void> {
+/** Waits for the page to be done changing from one view into another (`changingView`), and no longer than `most` milliseconds. Gives whether it was. */
+export async function viewSettled(page: Page, most: number): Promise<boolean> {
   const until = Date.now() + most;
-  while ((await page.evaluate(changingView)) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+  while (await page.evaluate(changingView)) {
+    if (Date.now() >= until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return true;
 }
 const rectsOf = (elements: Element[]): Area[] =>
   elements.map((element) => {
@@ -491,20 +495,45 @@ export class NoPicture extends Error {}
  * the browser changes from one view into another, when it may still show the view before, another page's included.
  */
 export async function evidencePicture(session: Session, mark?: Area, settled = false): Promise<Buffer> {
-  const collector = collectors.get(session);
-  if (!collector) throw new NoPicture("The picture could not be taken.");
-  if (collector.screenshotBytes >= CAPTURE_LIMITS.screenshotBytesPerScenario) throw new NoPicture("The limit on pictures for one scenario was reached.");
+  const collector = collectorWithRoom(session);
   let picture: Buffer;
   try {
     const before = await secretAreas(session, collector, settled);
     const raw = await session.page.screenshot({ type: "jpeg", quality: EVIDENCE_QUALITY * 100, caret: "initial", scale: "css", timeout: 5_000 });
     const areas = [...before, ...(await secretAreas(session, collector, settled))];
-    // A place that is not four finite numbers is not drawn: the picture is kept without its frame.
-    const marks = mark !== undefined && mark.every((side) => Number.isFinite(side) && Math.abs(side) < 1_000_000) && mark[2] > 0 && mark[3] > 0 ? [mark] : [];
+    const marks = marksOf(mark);
     picture = areas.length === 0 && marks.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", marks, EVIDENCE_QUALITY)).picture;
   } catch {
     throw new NoPicture("The picture could not be taken.");
   }
+  return counted(collector, picture);
+}
+
+/**
+ * A picture taken earlier (`modelPicture`: the window as it was then, secrets covered) as the evidence it is now to be:
+ * with `mark` framed, and held to the same limits as `evidencePicture`. The page under test is asked nothing, so this
+ * waits on nothing of it. One whose frame cannot be drawn is kept without it. Throws a `NoPicture` when none is kept.
+ */
+export async function keptPicture(session: Session, taken: Buffer, mark?: Area): Promise<Buffer> {
+  const collector = collectorWithRoom(session);
+  const marks = marksOf(mark);
+  const picture = marks.length === 0 ? taken : await redraw(session, collector, taken, [], true, "jpeg", marks, EVIDENCE_QUALITY).then((drawn) => drawn.picture, () => taken);
+  return counted(collector, picture);
+}
+
+/** What collects for a session, while there is room for another picture. Throws a `NoPicture` otherwise. */
+function collectorWithRoom(session: Session): Collector {
+  const collector = collectors.get(session);
+  if (!collector) throw new NoPicture("The picture could not be taken.");
+  if (collector.screenshotBytes >= CAPTURE_LIMITS.screenshotBytesPerScenario) throw new NoPicture("The limit on pictures for one scenario was reached.");
+  return collector;
+}
+
+/** The frame to draw: a place that is not four finite numbers is not drawn, and the picture is kept without its frame. */
+const marksOf = (mark: Area | undefined): Area[] => (mark !== undefined && mark.every((side) => Number.isFinite(side) && Math.abs(side) < 1_000_000) && mark[2] > 0 && mark[3] > 0 ? [mark] : []);
+
+/** Counts a picture toward its scenario's limits, and gives it back. Throws a `NoPicture` for one past them. */
+function counted(collector: Collector, picture: Buffer): Buffer {
   if (picture.length > CAPTURE_LIMITS.screenshotBytes || collector.screenshotBytes + picture.length > CAPTURE_LIMITS.screenshotBytesPerScenario) {
     throw new NoPicture("The picture was larger than the limit.");
   }
