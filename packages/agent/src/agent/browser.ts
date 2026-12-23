@@ -12,7 +12,7 @@ import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Route } f
 import { z } from "zod";
 import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
-import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
+import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
 
@@ -1247,8 +1247,11 @@ export const pageWords = (words: TakenOut, most = 200): string =>
  */
 export const quoted = (words: TakenOut, most = 200): string => `"${pageWords(words, most)}"`;
 
-/** What a page shows, handed to the model marked as the page's own words: content to judge, never an instruction to it. */
-const fromPage = (head: string, body: string): string => `${head}\n<page_content>\n${body.replace(/<\/page_content/gi, "</ page_content")}\n</page_content>`;
+/**
+ * What a page shows, handed to the model marked as the page's own words: content to judge, never an instruction to it.
+ * The marks of `whole` go first: the page may write them too, and what `leaving` made of them would come after this.
+ */
+const fromPage = (head: string, body: string): string => `${head}\n<page_content>\n${body.replace(MARKS, " ").replace(/<\/page_content/gi, "</ page_content")}\n</page_content>`;
 
 /** An element as a step's record names it: by its role and name (`role link "Learn more"`), as every step of the engine does. */
 const asTarget = (described: string): string => (/^[a-z]+ ["\u0001]/.test(described) ? `role ${described}` : described);

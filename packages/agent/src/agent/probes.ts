@@ -6,7 +6,7 @@
 // changed. What is found is a list of places to look at, not a list of faults: the agent confirms each before it
 // reports it, and code says of each failed request whether the site refused it or this run did.
 import type { ConsoleMessage, Request, Response } from "playwright";
-import { firstOf, refusalKey, type RefusalWeight, unwrapped } from "../execute/safeguards.ts";
+import { firstOf, MARKS, refusalKey, type RefusalWeight, unwrapped } from "../execute/safeguards.ts";
 import type { Session } from "../execute/tools.ts";
 import { z } from "zod";
 import { pageWords, quoted, shownAddress, type TakenOut } from "./browser.ts";
@@ -155,7 +155,7 @@ export function watch(session: Session): Watch {
     note({ address: shown(request.url()), method: request.method(), whole: request.url(), kind: request.resourceType() }, pageOf(request));
   };
   const said = (words: string, removed = false): void => {
-    const line = session.vault.scrub(words.replace(/\s+/g, " ").trim()).replace(/https?:\/\/[^\s)'"]+/g, (address) => shown(address)).slice(0, MOST_OF_A_LINE);
+    const line = session.vault.scrub(words.replace(MARKS, " ").replace(/\s+/g, " ").trim()).replace(/https?:\/\/[^\s)'"]+/g, (address) => shown(address)).slice(0, MOST_OF_A_LINE);
     if (line === "") return;
     const same = kept.console.find((other) => other.words === line);
     if (same) {
