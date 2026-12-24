@@ -128,6 +128,8 @@ export type Session = {
    * every other session, where pictures are covered as they always were.
    */
   moreSecretAreas?: () => Promise<[number, number, number, number][]>;
+  /** The page is a phone's (`SessionOptions.phone`): what acts at a place in it is a finger, and nothing hovers. Set by the agent core's phone alone. */
+  touch?: true;
   vault: SecretVault;
   /** Headers that let the run past the target's deployment protection: see `target-access.ts`. */
   access?: TargetAccess;
