@@ -14,7 +14,7 @@ import { MEMBERS } from "../src/agent/browser.ts";
 import { AT_ODDS, EVIDENCE_DIR, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
-import { lanesOf, mergeOutcomes, type Lane } from "../src/agent/team.ts";
+import { freshOf, lanesOf, mergeOutcomes, turnsOf, type Lane } from "../src/agent/team.ts";
 import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob, type Turn } from "../src/drivers/driver.ts";
 import { LiveLog } from "../src/live.ts";
@@ -123,6 +123,33 @@ const outcomeOf = (lane: Lane, more: Partial<AgentOutcome> & { answers?: Check[]
 };
 const DESKTOP_WORDS = "desktop, 1280×800";
 const PHONE_WORDS = "phone, 412×839";
+
+describe("what each part may take", () => {
+  test("turns: a third of a whole test's for each, and the rest by how much work each is", () => {
+    assert.deepEqual(turnsOf([6], 60), [60], "one part has what a test always had");
+    assert.deepEqual(turnsOf([6, 6], 60), [40, 40]);
+    assert.deepEqual(turnsOf([6, 6, 6, 6], 60), [30, 30, 30, 30]);
+    assert.deepEqual(turnsOf([9, 3], 60), [50, 30]);
+    assert.deepEqual(turnsOf([1, 1, 1], 2), [1, 1, 1], "never none");
+  });
+
+  test("fresh sessions: what each part's own devices, answers and checks call for first, then some for all, and with the browsers they begin in never more than a test may open", () => {
+    const lanes = (brief: Brief, most: number) => lanesOf(brief, most);
+    // Nothing calls for more than the browser each begins in: two are left for all of them to look again.
+    assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone] }), 2)), { own: [0, 0], common: 2 });
+    // Two answers for one browser: one more is its own.
+    assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] }), 2)), { own: [1, 1], common: 2 });
+    // A clean browser for each of twelve checks in three parts: three for each of them are called for, and six are to be had.
+    const clean = freshOf(lanes(briefOf(12, 0, { cleanEach: true }), 3));
+    assert.deepEqual(clean, { own: [2, 2, 2], common: 0 });
+    for (const browsers of [2, 3, 4, 5, 6, 7, 8]) {
+      const parts = lanes(briefOf(20, 0, { cleanEach: true }), browsers);
+      const { own, common } = freshOf(parts);
+      assert.equal(parts.length + own.reduce((sum, one) => sum + one, 0) + common <= 9, true, `${browsers} browsers`);
+    }
+    assert.deepEqual(freshOf(lanes(briefOf(6, 0, { on: [wide, phone] }), 2), 0), { own: [0, 0], common: 0 }, "none, where the run is given none");
+  });
+});
 
 describe("putting the parts together", () => {
   const two = briefOf(2, 0, { on: [wide, phone] });
@@ -347,7 +374,7 @@ describe("the report of a test that several browsers shared", () => {
     assert.equal(report.agent.browsers, 2);
     assert.match(text, /The test was shared out among 2 browsers at the same time, each with an agent of its own; 3 browser sessions were opened in all\./);
     assert.doesNotMatch(text, /One browser session kept open/);
-    assert.match(text, /- Also seen on: phone, 412×839\. Stays shut\. Where: Page: \/menu [^\n]*Picture, as the browser showed it at step 4: !\[finding 1\]\(scenarios\/agent\/finding-2\.jpg\)\n- Second look there: Seen again from a clean start — still not independently verified\. [^\n]* Again\. Picture, as the fresh browser showed it at step 6: !\[finding 1, second look\]\(scenarios\/agent\/finding-2-again\.jpg\)/);
+    assert.match(text, /- Also seen on: phone, 412×839\. Stays shut\. Where: Page: \/menu [^\n]*Picture, as the browser showed it at step 4: !\[finding 1\]\(scenarios\/agent\/finding-2\.jpg\)\n- Second look there: Seen again from a clean start . still not independently verified\. [^\n]* Again\. Picture, as the fresh browser showed it at step 6: !\[finding 1, second look\]\(scenarios\/agent\/finding-2-again\.jpg\)/);
     // Nothing that was put together of two is cut where one browser's words would have ended.
     assert.match(text, /\| c1 \|[^\n]*Shut here too\./);
     assert.match(text, /Last words\./);
@@ -761,6 +788,33 @@ describe("a test in several browsers at the same time", () => {
     assert.deepEqual([driver.of(ON_DESKTOP).length, driver.of(ON_PHONE).length], [1, 6]);
     assert.match(outcome.stopped!, /^This part of the test reached its limit of 6 turns before its agent finished\. This was the part of the test on phone, 412×839\./);
     assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell"]);
+  });
+
+  test("a fresh session that one part opens is not there for another any more", async () => {
+    const opened = gate("the desktop's fresh session");
+    const { outcome, driver } = await ran(
+      { checks: checksOf(1), devices: [{ kind: "desktop", width: null, height: null, model: null }, { kind: "phone", width: null, height: null, model: null }] },
+      {
+        [ON_DESKTOP]: [() => [use("fresh_session", { reason: "To look again." })], () => { opened.open(); return [answered("c1"), finish()]; }],
+        [ON_PHONE]: [async () => { await opened.passed(); return [use("fresh_session", { reason: "To look again." })]; }, () => [answered("c1"), finish()]],
+      },
+      { browsers: 2, maxFresh: 1 },
+    );
+    assert.match(lastWords(driver.of(ON_PHONE)[1]!), /Not opened: no fresh session is left for your part of this test\. Carry on in this one\./);
+    assert.deepEqual([outcome.sessions, outcome.devices.map((one) => one.sessions)], [3, [[1, 2], [3]]]);
+    assert.equal(outcome.checks[0]!.status, "holds");
+  });
+
+  test("a part that has not begun when the whole run is stopped opens no browser", async () => {
+    // The website refuses the first part at once, more often than a run may go on after. The last of eight is to begin ten seconds later.
+    instead = (at) => (at.startsWith("/busy") ? 503 : undefined);
+    const { outcome, driver } = await ran({ checks: checksOf(24) }, { "for c1, c2, c3": Array.from({ length: 6 }, (_, index) => () => [1, 2, 3].map((each) => use("navigate", { url: `/busy-${index}-${each}` }))) , ...Object.fromEntries([2, 3, 4, 5, 6, 7, 8].map((part) => [`for ${[2, 1, 0].map((back) => `c${part * 3 - back}`).join(", ")}`, Array.from({ length: 50 }, () => async () => { await new Promise((resolve) => setTimeout(resolve, 200)); return [use("find", { query: "Menu" })]; })])) }, { browsers: 8 });
+    assert.equal(outcome.safeguards!.stop!.kind, "website-refused");
+    const begun = new Set(driver.turns.map((one) => one.part)).size;
+    assert.equal(begun < 8 && outcome.sessions === begun, true, `${begun} parts began, in ${outcome.sessions} browsers`);
+    assert.equal(asked.filter((one) => one.path === "/" && one.headers["upgrade-insecure-requests"] !== undefined).length, begun);
+    assert.match(outcome.stopped!, /^the website refused automated access/i);
+    assert.equal(outcome.checks.every((one) => one.status === "not checked"), true);
   });
 
   test("a stop of the whole run ends every part, and is said once", async () => {
