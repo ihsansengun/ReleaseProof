@@ -15,7 +15,7 @@ import { measure } from "../bench/measure.ts";
 import { startBench, type BenchServer } from "../bench/server.ts";
 import { MOST_CHECKS, type BriefDraft } from "../src/agent/brief.ts";
 import { AgentBrowser, HALTED, MEMBERS } from "../src/agent/browser.ts";
-import { liveFrame, modelPicture } from "../src/execute/capture.ts";
+import { CAPTURE_LIMITS, liveFrame, modelPicture } from "../src/execute/capture.ts";
 import type { Session } from "../src/execute/tools.ts";
 import { EVIDENCE_DIR, liveToolOf, runAgent, type AgentOutcome } from "../src/agent/core.ts";
 import { agentReport, leftOutWords, MISMATCH, NOT_SEEN_AGAIN, OBSERVED, renderAgentReport, SEEN_AGAIN, SEEN_ONCE } from "../src/agent/report.ts";
@@ -3280,13 +3280,14 @@ describe("a finding, and the page its picture shows", () => {
     }, { times: 100 });
   });
 
-  test("a picture of a view larger than any that is kept is left out, and the finding stands", async () => {
+  test("a picture of a view larger than any that is kept is kept with less detail, at its size", async () => {
     let view: number | undefined;
-    const { outcome, kept } = await run([() => [use("navigate", { url: "/noise" })], (turn) => { view = viewsIn(turn)[0]![0]; return [seenIn(view)]; }, () => answered()]);
+    const { outcome, kept, picture } = await run([() => [use("navigate", { url: "/noise" })], (turn) => { view = viewsIn(turn)[0]![0]; return [seenIn(view)]; }, () => answered()]);
     assert.equal(outcome.stopped, undefined);
     assert.match(outcome.findings[0]!.where, /^Page: \/noise /);
-    assert.equal(outcome.findings[0]!.picture, undefined);
-    assert.deepEqual(await kept(), []);
+    const file = await picture(outcome.findings[0]!.picture);
+    assert.ok(file.length <= CAPTURE_LIMITS.screenshotBytes, `${file.length} bytes`);
+    assert.equal((await kept()).length, 1);
   });
 
   test("on a page that has stopped answering, a finding seen in an earlier view still has its page and its picture: the page is asked nothing", async () => {
