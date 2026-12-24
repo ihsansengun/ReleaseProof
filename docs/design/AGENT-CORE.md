@@ -235,19 +235,24 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    looked at in a browser session of its own, so the agent goes from one to another with a fresh session. Every
    view, answer and finding is kept with the device it was seen on; a second look at a finding is made on the same
    one; and finish waits once for a device nothing was looked at on. A device counts as looked at once the agent has
-   had a turn after it was shown the website there: one that was opened and not seen was not looked at, nor was one
+   had a turn after it was told something of the website there, by a picture or a reading, whether or not the device
+   is still open by then: one that was opened and closed with nothing but its title told was not looked at, nor was one
    whose page did not open, until a later step opens one there. An answer
    keeps every device it was given on for as long as it stays the same. The report names a device never looked at, a
    size not opened as asked and what was left out, and so does the result's own reason, for whoever reads only that.
 
    Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
-   same eight. The agent is told how many there are, and the report says where fewer were
-   opened than checks were carried out.
+   same eight. The agent is told how many there are, and the report says where some shared one:
+   where, at any time, more had been carried out, on one device or another, than browsers had been opened by then.
 
    A phone is the same browser in a window of a phone's size, with touch: a click is a tap, a scroll is a finger's,
    nothing hovers. A finger here has no size: the browser moves the tap of a fingertip to what can be pressed close by,
-   which would be something no safeguard had checked. What lies at the place is checked, found again just before the
-   tap, and tapped only if it is the same. The browser names a phone to the website, with its own name, version and the run's suffix as
+   which would be something no safeguard had checked. And the browser looks for what to press only once the finger has
+   lifted, when the page may have changed under it. So a press by a finger is held to what was checked before it came
+   down (`execute/touch.ts`): in the page and in each frame, a press that would land on anything else is held back
+   before the page hears of it, and the agent is told what it would have landed on. The same button drawn anew as it is
+   pressed is still the same button. In a component that shows nothing of what lies in it, where a press could not be
+   held so, a tap is a mouse's click. The browser names a phone to the website, with its own name, version and the run's suffix as
    ever. It is not a real phone and not another browser, and the report says so. Two things of a phone are left out,
    so that a place in a picture is that place in the page, for a click, for the frame around a finding, and for the
    cover over a field that holds a secret: its two or three picture dots to a pixel, and its way of drawing a page
@@ -256,7 +261,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    *How a cookie notice is answered.* With nothing said, the agent answers with what shares least. Where the
    instructions name an answer (accept, refuse, or choose in the settings), theirs comes first, in the cases they
    say it of. It is a reading given to the agent beside the instructions themselves; no code answers a notice. An
-   answer stays for the session, so a case that asks for another one takes a fresh session.
+   answer stays for the session, so a case that asks for another one takes a fresh session. Where more answers are named
+   than browsers were opened, finish waits once, and the report says that not every one was tried from a clean start.
 7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
