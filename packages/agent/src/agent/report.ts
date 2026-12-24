@@ -90,10 +90,10 @@ export const leftOutWords = (count: number): string =>
 /** Said where the instructions ask for each check to begin in a browser of its own, and some shared one (`AgentOutcome.sharedSessions`). */
 const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Some of those this test carried out shared one.";
 
-/** Said where some answers do not rest on every device the website was looked at on. */
+/** Said where some answers are not said to rest on every device the website was looked at on: one that names none may rest on each. */
 function notOnEachWords(of: Pick<AgentSection, "checks" | "devices">): string | undefined {
   const partly = notOnEach(of.checks, of.devices);
-  return partly.length === 0 ? undefined : `Not every check was looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "was" : "were"} not.`;
+  return partly.length === 0 ? undefined : `Not every check is said to have been looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "is" : "are"} not.`;
 }
 
 /** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. */
