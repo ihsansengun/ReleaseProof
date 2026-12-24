@@ -235,12 +235,14 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    looked at in a browser session of its own, so the agent goes from one to another with a fresh session. Every
    view, answer and finding is kept with the device it was seen on; a second look at a finding is made on the same
    one; and finish waits once for a device nothing was looked at on. A device counts as looked at once the agent has
-   had a turn after it was shown the website there: one that was opened and not seen was not looked at. An answer
+   had a turn after it was shown the website there: one that was opened and not seen was not looked at, nor was one
+   whose page did not open, until a later step opens one there. An answer
    keeps every device it was given on for as long as it stays the same. The report names a device never looked at, a
    size not opened as asked and what was left out, and so does the result's own reason, for whoever reads only that.
 
    Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
-   same eight. The agent is told how many there are, and the report says where fewer were opened than there are checks.
+   same eight. The agent is told how many there are, and the report says where fewer were
+   opened than checks were carried out.
 
    A phone is the same browser in a window of a phone's size, with touch: a click is a tap, a scroll is a finger's,
    nothing hovers. A finger here has no size: the browser moves the tap of a fingertip to what can be pressed close by,
