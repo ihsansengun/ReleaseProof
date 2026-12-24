@@ -7,6 +7,7 @@ import { reconcile, scaleUnclear } from "../units.ts";
 import { ExecutorBlockedCause, SEQUENCE_KEPT, writeAllowed, type ApplicationError, type ErrorSignal, type AssertionResult, type Evidence, type Outcome, type Scenario, type SequenceObservation, type SequenceValue, type Step, type StepFailure } from "../schema.ts";
 import { overlaps, type SecretVault } from "../secrets.ts";
 import { engineFetch, type TargetAccess } from "../target-access.ts";
+import type { Taps } from "./touch.ts";
 import { capturing, covering, evidencePicture, liveFrame, NoPicture, noteSecretField, type Area } from "./capture.ts";
 import { livePath, typedHidden, type LiveAttempt, type LiveLog } from "../live.ts";
 import { redact } from "../report/diagnostics.ts";
@@ -128,8 +129,8 @@ export type Session = {
    * every other session, where pictures are covered as they always were.
    */
   moreSecretAreas?: () => Promise<[number, number, number, number][]>;
-  /** The page is a phone's (`SessionOptions.phone`): what acts at a place in it is a finger, and nothing hovers. Set by the agent core's phone alone. */
-  touch?: true;
+  /** The page is a phone's (`SessionOptions.phone`): what acts at a place in it is a finger, and nothing hovers. Set by the agent core's phone alone. What its taps may press is kept to by this. */
+  touch?: Taps;
   vault: SecretVault;
   /** Headers that let the run past the target's deployment protection: see `target-access.ts`. */
   access?: TargetAccess;

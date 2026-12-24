@@ -141,7 +141,35 @@ const NOTES = `<p id="notes" style="${place(20, 300, 360, 90)}"></p><script>
   tell();
 </script>`;
 
+/** A notice with a button to close it, over whatever is given, which the page takes away at a moment of the tap on that button. */
+const noticeOver = (under: string, when: string) => `${under}<div id="notice" style="${place(0, 80, 400, 200)};background:#eee"><button type="button" style="${place(20, 20, 300, 60)}">Close notice</button></div>
+  <script>document.querySelector("#notice button").addEventListener("${when}", () => document.getElementById("notice").remove());</script>`;
+/** An order that a press sends at once, by an address alone, under the button of that notice. */
+const ORDER = `<form action="/order-now"><button style="${place(20, 100, 300, 60)}">Place order</button></form>`;
+const PRESSES = ["pointerdown", "touchstart", "pointerup", "touchend"] as const;
+
 const PAGES: Record<string, string> = {
+  ...Object.fromEntries(PRESSES.map((when) => [`/under-${when}`, html("Notice", noticeOver(ORDER, when))])),
+  // The same where the browser waits to see whether a second tap follows, as it does on a page that can be drawn larger.
+  "/under-waits": html("Notice", noticeOver(ORDER, "touchend"), ""),
+  // The order is drawn by a part that is no button, is in a frame, and is in a frame that the page has written itself.
+  "/under-part": html("Notice", noticeOver(`<div id="part" style="${place(20, 100, 300, 60)}">Place order</div><script>document.getElementById("part").addEventListener("click", () => { location.href = "/order-now"; });</script>`, "pointerdown")),
+  "/under-frame": html("Notice", noticeOver(`<iframe src="/order-form" title="Order" style="${place(0, 0, 400, 300)}"></iframe>`, "pointerdown")),
+  "/order-form": html("Order", ORDER),
+  "/under-written": html("Notice", noticeOver(`<iframe id="written" title="Order" style="${place(0, 0, 400, 300)}"></iframe><script>const inner = document.getElementById("written").contentDocument; inner.open(); inner.write(${JSON.stringify(ORDER)}); inner.close();</script>`, "pointerdown")),
+  // An order button that orders the moment it is touched, close under words and beside a button that does as much for itself.
+  "/at-once": html("At once", `<p style="${place(20, 100, 300, 16)}">Free delivery</p><button id="order" type="button" style="${place(20, 118, 300, 40)}">Place order</button><button id="more" type="button" style="${place(20, 200, 300, 40)}"><i>Show</i> more</button><p id="out" style="${place(20, 320, 300, 40)}">Nothing yet.</p><script>
+    for (const kind of ["pointerdown", "touchstart", "pointerup", "touchend"]) {
+      document.getElementById("order").addEventListener(kind, () => fetch("/order-now?by=" + kind));
+      document.getElementById("more").addEventListener(kind, () => { document.getElementById("out").textContent += " " + kind; });
+    }
+  </script>`),
+  // Buttons that draw themselves anew as they are pressed, and stay the same buttons.
+  "/redrawn": html("Redrawn", `<button id="one" style="${place(20, 100, 300, 60)}"><span style="${place(0, 0, 300, 60)}">Show more</span></button><p id="out" style="${place(20, 320, 300, 40)}">Nothing yet.</p><script>
+    const one = document.getElementById("one");
+    one.addEventListener("pointerdown", () => { one.innerHTML = '<b style="${place(0, 0, 300, 60)}">Pressing</b>'; });
+    one.addEventListener("click", () => { document.getElementById("out").textContent = "Shown more."; });
+  </script>`),
   "/": html("Home", `<h1 style="${place(20, 0, 300, 40)}">Home</h1>
     <button style="${place(20, 100, 200, 40)}" onclick="this.textContent = 'Near pressed'">Near</button>
     <button style="${place(1340, 100, 90, 40)}" onclick="this.textContent = 'Far pressed'">Far</button>
@@ -725,6 +753,48 @@ describe("a test on the devices its brief names", () => {
       assert.equal(near.ordered, false, name);
       assert.doesNotMatch(near.page, /Ordered/, name);
       assert.doesNotMatch(near.said, /Place order/, name);
+    }
+  });
+
+  test("on a phone, a tap whose button goes away under the finger presses nothing of what lay below it", async () => {
+    const close = use("left_click", { target: at(170, 130) });
+    const cases: [string, Block | string][] = [
+      ...PRESSES.map((when): [string, Block | string] => [`/under-${when}`, close]),
+      ["/under-pointerdown", "Close notice"],
+      ["/under-touchend", "Close notice"],
+      ...["/under-waits", "/under-part", "/under-frame", "/under-written"].map((page): [string, Block | string] => [page, close]),
+    ];
+    for (const [startPath, step] of cases) {
+      const name = `${startPath}, ${typeof step === "string" ? "by reference" : "by place"}`;
+      const under = await touched(startPath, step);
+      assert.equal(under.ordered, false, name);
+      assert.doesNotMatch(under.page, /Close notice/, name);
+      // It is said that the press was kept back, and of what, and is no failure of the step: the notice did close.
+      assert.match(under.said, /the tap would have ended on something else/, name);
+      assert.match(under.said, /Place order/, name);
+      assert.deepEqual(under.outcome.steps.filter((one) => one.tool === "left_click").map((one) => one.ok), [true], name);
+    }
+  });
+
+  test("on a phone, a drag too short to be one is a tap where it ends, and presses nothing but what it began on", async () => {
+    for (const down of [6, 10, 15]) {
+      const short = await touched("/beside", use("left_click_drag", { from: at(100, 113), target: at(100, 113 + down) }));
+      assert.equal(short.ordered, false, `${down}`);
+      assert.doesNotMatch(short.page, /Ordered/, `${down}`);
+      assert.match(short.said, /the tap would have ended on something else/, `${down}`);
+    }
+  });
+
+  test("on a phone, a button close to what is touched hears nothing of the finger, and what is touched hears all of it", async () => {
+    for (const step of [use("left_click", { target: at(100, 113) }), "Free delivery", use("left_click_drag", { from: at(100, 113), target: at(300, 113) })]) assert.equal((await touched("/at-once", step)).ordered, false, JSON.stringify(step));
+    for (const step of [use("left_click", { target: at(40, 220) }), "Show more"]) assert.match((await touched("/at-once", step)).page, /Nothing yet\. pointerdown touchstart pointerup touchend/);
+  });
+
+  test("on a phone, a button that draws itself anew as it is pressed is still pressed", async () => {
+    for (const step of [use("left_click", { target: at(170, 130) }), "Show more"]) {
+      const again = await touched("/redrawn", step);
+      assert.match(again.page, /Shown more\./);
+      assert.doesNotMatch(again.said, /would have ended/);
     }
   });
 
