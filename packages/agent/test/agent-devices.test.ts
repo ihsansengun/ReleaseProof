@@ -213,6 +213,13 @@ const PAGES: Record<string, string> = {
     }
   </script>`),
   // A button that draws itself anew as it is touched, and stays the same button.
+  // It acts on the finger and keeps the click that would follow from coming, as many a menu does.
+  "/takes": html("Takes", `<button id="one" style="${place(20, 100, 300, 60)}">Menu</button><p id="out" style="${place(20, 320, 300, 40)}">Opened 0.</p><script>
+    let times = 0;
+    const one = document.getElementById("one"), open = () => { document.getElementById("out").textContent = "Opened " + ++times + "."; };
+    one.addEventListener("touchend", (event) => { event.preventDefault(); open(); });
+    one.addEventListener("click", open);
+  </script>`),
   "/redrawn": html("Redrawn", `<button id="one" style="${place(20, 100, 300, 60)}"><span style="${place(0, 0, 300, 60)}">Show more</span></button><p id="out" style="${place(20, 320, 300, 40)}">Nothing yet.</p><script>
     const one = document.getElementById("one");
     one.addEventListener("touchstart", () => { one.innerHTML = '<b style="${place(0, 0, 300, 60)}">Pressing</b>'; });
@@ -790,6 +797,9 @@ describe("a test on the devices its brief names", () => {
     assert.match(held, each);
     assert.match(phoneOnce.text, each);
     assert.match(phoneOnce.report.results[0]!.reason, each);
+    // Both on the one, and the phone looked at once: it was not tried on each.
+    const uneven = await run({ cookies, devices: [wide(1440), phone()] }, [...["d1", "d2"].map((device): Line => () => [use("fresh_session", { reason: "Another case.", device })]), (turn) => [views(turn), finish()], () => [finish()]]);
+    assert.match(uneven.text, /The website was looked at in 2 browser sessions on desktop, 1440×800 and in 1 browser session on phone, 412×839, so not every one was tried from a clean start on each\./);
     const all = await run({ cookies, devices: [wide(1440), phone()] }, [...["d1", "d2", "d2"].map((device): Line => () => [use("fresh_session", { reason: "Another case.", device })]), (turn) => [views(turn), finish()]]);
     assert.doesNotMatch(all.text, /not every one was tried/);
     // A browser whose page did not open was none to try an answer in.
@@ -1073,6 +1083,12 @@ describe("a test on the devices its brief names", () => {
   test("on a phone, a button close to what is touched hears nothing of the finger, and what is touched hears all of it", async () => {
     for (const step of [use("left_click", { target: at(100, 113) }), "Free delivery", use("left_click_drag", { from: at(100, 113), target: at(300, 113) })]) assert.equal((await touched("/at-once", step)).ordered, false, JSON.stringify(step));
     for (const step of [use("left_click", { target: at(40, 220) }), "Show more"]) assert.match((await touched("/at-once", step)).page, /Nothing yet\. touchstart touchend pointerdown pointerup/);
+  });
+
+  test("on a phone, a button that takes the touch for itself is pressed once, as it is by a mouse", async () => {
+    for (const device of [phone(), wide()]) {
+      for (const step of [use("left_click", { target: at(170, 130) }), "Menu"]) assert.match((await touched("/takes", step, {}, device)).page, /Opened 1\./, device.kind);
+    }
   });
 
   test("on a phone, a button that draws itself anew as it is touched is still pressed", async () => {
