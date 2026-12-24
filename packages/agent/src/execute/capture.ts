@@ -516,13 +516,30 @@ export async function evidencePicture(session: Session, mark?: Area, settled = f
 /**
  * A picture taken earlier (`modelPicture`: the window as it was then, secrets covered) as the evidence it is now to be:
  * with `mark` framed, and held to the same limits as `evidencePicture`. The page under test is asked nothing, so this
- * waits on nothing of it. One whose frame cannot be drawn is kept without it. Throws a `NoPicture` when none is kept.
+ * waits on nothing of it. One whose frame cannot be drawn is kept without it, and one too large with less detail. Throws a `NoPicture` when none is kept.
  */
 export async function keptPicture(session: Session, taken: Buffer, mark?: Area): Promise<Buffer> {
   const collector = collectorWithRoom(session);
   const marks = marksOf(mark);
   const picture = marks.length === 0 ? taken : await redraw(session, collector, taken, [], true, "jpeg", marks, EVIDENCE_QUALITY).then((drawn) => drawn.picture, () => taken);
-  return counted(collector, picture);
+  return counted(collector, await fitted(session, collector, picture, CAPTURE_LIMITS.screenshotBytes).catch(() => picture));
+}
+
+/** The JPEG qualities a picture past its limit is drawn again at, one after another, until it is within it. */
+const LESS_DETAIL = [0.5, 0.35, 0.2, 0.1] as const;
+
+/**
+ * A picture within `most` bytes: as it is where it is, and otherwise drawn again with less detail, at the same size, so
+ * that a place in it stays that place. A large window full of photos passes a limit that the usual one keeps within.
+ * One still past it at the last quality is given back all the same, for the limit itself to refuse.
+ */
+async function fitted(session: Session, collector: Collector, picture: Buffer, most: number): Promise<Buffer> {
+  let made = picture;
+  for (const quality of LESS_DETAIL) {
+    if (made.length <= most) break;
+    made = (await redraw(session, collector, picture, [], true, "jpeg", [], quality)).picture;
+  }
+  return made;
 }
 
 /** What collects for a session, while there is room for another picture. Throws a `NoPicture` otherwise. */
@@ -552,9 +569,10 @@ const LIVE_FADE_MS = 500;
  * A picture of the page as it is now, for the live log: a JPEG of the window, with every field that holds a secret
  * covered as in a step picture. Undefined when the session does not cover secrets, when a field could not be
  * covered, when the browser still changes from one view into another after a moment, or when the picture could not be
- * taken: no picture is better than one that shows a secret.
+ * taken: no picture is better than one that shows a secret. `most`: the bytes it is to be within, with less detail where it
+ * takes that (`fitted`).
  */
-export async function liveFrame(session: Session): Promise<Buffer | undefined> {
+export async function liveFrame(session: Session, most = Infinity): Promise<Buffer | undefined> {
   const collector = collectors.get(session);
   if (!collector) return undefined;
   try {
@@ -562,8 +580,8 @@ export async function liveFrame(session: Session): Promise<Buffer | undefined> {
     const before = await secretAreas(session, collector, true);
     const raw = await session.page.screenshot({ type: "jpeg", quality: 55, caret: "initial", scale: "css", timeout: 5_000 });
     const areas = [...before, ...(await secretAreas(session, collector, true))];
-    if (areas.length === 0) return raw;
-    return (await redraw(session, collector, raw, areas, true, "jpeg")).picture;
+    const covered = areas.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg")).picture;
+    return await fitted(session, collector, covered, most);
   } catch {
     return undefined;
   }
