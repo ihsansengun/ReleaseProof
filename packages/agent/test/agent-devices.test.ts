@@ -133,6 +133,13 @@ const PAGES: Record<string, string> = {
     strip.addEventListener("touchmove", () => { touched = true; });
     strip.addEventListener("scroll", () => { document.getElementById("moved").textContent = "Moved " + (strip.scrollLeft > 100 ? "far" : "little") + (touched ? " by a finger." : "."); });
   </script>`),
+  // An order button close under words that do nothing, as a phone's page is: less than a fingertip lies between them.
+  "/beside": html("Beside", `<p style="${place(20, 100, 300, 16)}">Free delivery</p><button type="button" style="${place(20, 118, 300, 40)}" onclick="document.getElementById('out').textContent = 'Ordered'; fetch('/order-now?confirm=1')">Place order</button>
+    <a href="/plain" style="${place(20, 220, 300, 16)}">Our story</a><button type="button" style="${place(20, 238, 300, 40)}" onclick="document.getElementById('out').textContent = 'Ordered'; fetch('/order-now?confirm=1')">Place order now</button><p id="out" style="${place(20, 320, 300, 40)}">Nothing ordered.</p>${NOTES.replace("300, 360, 90", "400, 360, 90")}`),
+  // A link that runs over two lines: its middle lies beside both of them, on nothing of it.
+  "/lines": html("Lines", `<p style="${place(20, 100, 200, 60)};font:16px/30px monospace"><span style="display:inline-block;width:150px">Read</span><a href="#there" onclick="document.getElementById('out').textContent = 'Link tapped'">about us</a> now.</p><p id="out" style="${place(20, 320, 300, 40)}">Not tapped.</p>`),
+  // A box to tick that is drawn by its label, and a button that is switched off.
+  "/label": html("Label", `<label style="${place(20, 100, 200, 40)};background:#cde"><input id="tick" type="checkbox" style="${place(0, 0, 40, 40)};opacity:0" onchange="document.getElementById('out').textContent = this.checked ? 'Ticked' : 'Not ticked'"><span style="${place(0, 0, 200, 40)}">Gift wrap</span></label><button disabled style="${place(20, 200, 200, 40)}">Sold out</button><p id="out" style="${place(20, 320, 300, 40)}">Nothing done.</p>`),
   "/covered": html("Covered", `<button style="${place(20, 100, 200, 40)}">Under</button><div id="veil" style="${place(0, 0, 400, 400)};background:#ccc">Over</div>`),
   // The usual answers a notice offers, each a button that tells the site and closes the notice.
   "/answers": html("Answers", `<h1>Shop</h1><div role="dialog" aria-label="Cookies" style="${place(0, 300, 400, 300)};background:#eee"><p>We use cookies.</p>
@@ -524,6 +531,45 @@ describe("a test on the devices its brief names", () => {
       (turn) => { said = wordsOf(turn); return [answered(), finish()]; },
     ], { startPath: "/covered" });
     assert.match(said, /covers it|in the way|lies over|on top of/);
+  });
+
+  /** The reference the browser gave what a line of its answer names. */
+  const refOf = (turn: Turn, words: string): string => /\[(ref_\d+)\]/.exec(wordsOf(turn).split("\n").find((line) => line.includes(words))!)![1]!;
+  /** One step on a phone, by a reference or by a place, and what the page then says. */
+  const touched = async (startPath: string, step: Block | string, more: Block = {}) => {
+    let said = "";
+    let page = "";
+    const { outcome } = await run({ devices: [phone()] }, [
+      () => [use("find", { query: typeof step === "string" ? step : "button" })],
+      (turn) => [typeof step === "string" ? use("left_click", { target: { type: "ref", ref: refOf(turn, step) }, ...more }) : step],
+      (turn) => { said = wordsOf(turn); return [use("get_page_text")]; },
+      (turn) => { page = wordsOf(turn); return [answered(), finish()]; },
+    ], { startPath });
+    return { said, page, outcome, ordered: asked.some((one) => one.path === "/order-now") };
+  };
+
+  test("on a phone, a tap lands on what was checked and on nothing near it: not on an order button under the words", async () => {
+    // The button itself is refused, as it is of a click.
+    const itself = await touched("/beside", use("left_click", { target: at(100, 130) }));
+    assert.equal(itself.ordered, false);
+    assert.equal(itself.outcome.declined.length, 1);
+    for (const step of [use("left_click", { target: at(100, 113) }), "Free delivery", "Our story", use("left_click_drag", { from: at(100, 113), target: at(101, 113) })]) {
+      const name = typeof step === "string" ? step : JSON.stringify(step.input);
+      const near = await touched("/beside", step);
+      assert.equal(near.ordered, false, name);
+      assert.doesNotMatch(near.page, /Ordered/, name);
+      assert.doesNotMatch(near.said, /Place order/, name);
+    }
+  });
+
+  test("on a phone, a click by reference is a finger's, on the element itself, also where that runs over two lines or is drawn by its label", async () => {
+    const near = await touched("/", "Near");
+    assert.match(near.page, /Near pressed/);
+    assert.match(near.page, /events touchstart (mouseover )?click:touch\./);
+    assert.match((await touched("/lines", "about us")).page, /Link tapped/);
+    assert.match((await touched("/label", "checkbox")).page, /Ticked/);
+    const off = await touched("/label", "Sold out");
+    assert.match(off.said, /switched off/);
   });
 
   test("with nothing said of cookies, nothing is said of them but the standing advice", async () => {
