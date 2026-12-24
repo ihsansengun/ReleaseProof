@@ -226,8 +226,27 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    that opened, also where that page has gone on to another by the time it is told. Code refuses to record a
    second look made in the session the finding was recorded in, also where the view it names is of an earlier
    one, or in the turn that opened the fresh one (before anything of it was seen), and a test may open two fresh
-   sessions at most. A finding seen twice by the same agent is still an observation, and the report says so; one
+   sessions at most to look again. Those its instructions call for come on top (below), up to eight in all. A finding seen twice by the same agent is still an observation, and the report says so; one
    not seen again is still reported, with both looks.
+   *What the test looks at the website on* is a value of the session. The instructions are read, by the model and
+   before a browser opens, for the devices and window sizes they name: a desktop window of 1280 by 800 where they
+   name none, one of the size they give (from 320 by 480 to 1920 by 1080), a phone, or up to four of these. A size
+   past those bounds is brought within them, and the report says what was asked and what was opened. Each device is
+   looked at in a browser session of its own, so the agent goes from one to another with a fresh session. Every
+   view, answer and finding is kept with the device it was seen on; a second look at a finding is made on the same
+   one; and finish waits once for a device nothing was looked at on. The report names a device never looked at.
+
+   A phone is the same browser in a window of a phone's size, with touch: a click is a tap, a scroll is a finger's,
+   nothing hovers, and the browser names a phone to the website, with its own name, version and the run's suffix as
+   ever. It is not a real phone and not another browser, and the report says so. Two things of a phone are left out,
+   so that a place in a picture is that place in the page, for a click, for the frame around a finding, and for the
+   cover over a field that holds a secret: its two or three picture dots to a pixel, and its way of drawing a page
+   small when the page does not say how wide a phone should draw it. `inspect` says so of such a page.
+
+   *How a cookie notice is answered.* With nothing said, the agent answers with what shares least. Where the
+   instructions name an answer (accept, refuse, or choose in the settings), theirs comes first, in the cases they
+   say it of. It is a reading given to the agent beside the instructions themselves; no code answers a notice. An
+   answer stays for the session, so a case that asks for another one takes a fresh session.
 7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
