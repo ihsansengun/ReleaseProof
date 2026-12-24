@@ -39,6 +39,10 @@ export type AgentSection = {
   turns: number;
   /** Browser sessions the test opened: the one it ran in, and each fresh one opened to look again from a clean start. */
   sessions: number;
+  /** How many browsers the test was shared out among at the same time (`AgentOutcome.browsers`). Absent where there was one. */
+  browsers?: number;
+  /** What a part of such a test did not try as the instructions say, where the whole does not show it (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
+  untried?: string[];
   /** The instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). Absent otherwise. */
   sharedSessions?: true;
   /** A request this run refused, or one the website refused it, may have changed what the page showed, so nothing in the run is definite. */
@@ -103,7 +107,7 @@ function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devic
 }
 
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
-function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "sharedSessions">): string[] {
+function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "sharedSessions" | "untried">): string[] {
   // Of a test on one device it is said by why the test stopped.
   const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
   const { short, why } = neverLookedAtWords(unseen);
@@ -114,6 +118,7 @@ function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devic
     ...outcome.devices.map(notAsAskedWords),
     outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
     cookiesWords(outcome),
+    ...(outcome.untried ?? []),
     outcome.sharedSessions ? SHARED_SESSIONS : undefined,
   ].filter((words): words is string => words !== undefined);
 }
@@ -202,6 +207,8 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       declined: outcome.declined,
       turns: outcome.turns,
       sessions: outcome.sessions,
+      ...(outcome.browsers ? { browsers: outcome.browsers } : {}),
+      ...(outcome.untried ? { untried: outcome.untried } : {}),
       ...(outcome.sharedSessions ? { sharedSessions: true as const } : {}),
       evidenceMayBeAffected: mayBeAffected,
       ...((outcome.siteRefused ?? 0) > 0 ? { siteRefused: outcome.siteRefused } : {}),
@@ -267,6 +274,11 @@ function findingLines(finding: Finding, { checks, devices }: AgentSection): stri
     `- Seen: ${line(finding.seen, 1200)}`,
     finding.picture ? `- Picture, as the browser showed it at step ${finding.seenAt ?? finding.step}: ![finding ${finding.id}](${pictureAt(finding.picture)})` : `- Picture: not collected`,
     ...againLines(finding),
+    // The same problem as another browser of the same test saw it: its own look, with its own picture.
+    ...(finding.also ?? []).flatMap((also) => [
+      `- Also seen${seenOn([also.device], devices) ? ` on: ${seenOn([also.device], devices)}` : " in another browser of this test"}. ${line(also.seen, 700)} Where: ${line(also.where, 300)} ${also.picture ? `Picture, as the browser showed it at step ${also.seenAt ?? also.step}: ![finding ${finding.id}](${pictureAt(also.picture)})` : "Picture: not collected"}`,
+      ...againLines({ id: finding.id, again: also.again }, "Second look there"),
+    ]),
     "",
   ];
 }
@@ -275,12 +287,12 @@ function findingLines(finding: Finding, { checks, devices }: AgentSection): stri
  * What a fresh browser session showed of a finding. Both looks are the same agent's, so seeing it twice makes it no
  * more than an observation, and not seeing it again takes nothing back: the first look is still reported.
  */
-function againLines(finding: Finding): string[] {
+function againLines(finding: Pick<Finding, "id" | "again">, named = "Second look"): string[] {
   const again = finding.again;
-  if (!again) return [`- Second look: ${SEEN_ONCE}.`];
+  if (!again) return [`- ${named}: ${SEEN_ONCE}.`];
   const picture = again.picture ? ` Picture, as the fresh browser showed it at step ${again.seenAt ?? again.step}: ![finding ${finding.id}, second look](${pictureAt(again.picture)})` : " Picture of the second look: not collected.";
-  if (again.seen) return [`- Second look: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
-  return [`- Second look: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
+  if (again.seen) return [`- ${named}: ${SEEN_AGAIN}. The browser was closed and a clean one opened; the agent saw the same problem. ${line(again.note, 700)}${picture}`];
+  return [`- ${named}: ${NOT_SEEN_AGAIN}. The browser was closed and a clean one opened; the agent did not see the problem there. It may come and go, or may depend on what was done in the first session. ${line(again.note, 700)}${picture}`];
 }
 
 /** The report a person reads. */
@@ -331,15 +343,18 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (partly) lines.push(partly, "");
   const untried = cookiesWords(agent);
   if (untried) lines.push(untried, "");
+  for (const words of agent.untried ?? []) lines.push(line(words, 600), "");
   if (agent.sharedSessions) lines.push(SHARED_SESSIONS, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");
   if ((agent.brief.checksLeftOut ?? 0) > 0) lines.push(leftOutWords(agent.brief.checksLeftOut ?? 0), "");
+  // What several browsers said of one check stands in one note, and is not cut where the words of one would end.
+  const noteMost = agent.browsers ? 2_400 : 700;
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
-    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, 700)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
+    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
     lines.push(`| ${check.id} | ${line(check.text, 400)} | ${wordsOf(check)} | ${saw} |`);
   }
   lines.push("");
@@ -399,13 +414,13 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
   const fresh = Math.max(0, agent.sessions - 1);
   lines.push(
-    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies || agent.brief.cleanEach ? "for another device, cookie answer or check the instructions ask one for, or to look again at what was found" : "to look again at what was found"}.`}`,
+    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : agent.browsers ? `The test was shared out among ${agent.browsers} browsers at the same time, each with an agent of its own; ${many(agent.sessions, "browser session")} ${agent.sessions === 1 ? "was" : "were"} opened in all.` : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies || agent.brief.cleanEach ? "for another device, cookie answer or check the instructions ask one for, or to look again at what was found" : "to look again at what was found"}.`}`,
   );
   // Of several, those the website was looked at through: that nothing was on the others is said at the top.
   const looked = agent.devices.length > 1 ? agent.devices.filter((device) => device.sessions.length > 0) : agent.sessions > 0 ? agent.devices : [];
   if (looked.length > 0) lines.push(`- ${looked.length === 1 ? "Window" : "Windows"}: ${looked.map(deviceWords).join("; ")}.`);
   const named = looked.flatMap((device) => device.models ?? []);
   if (looked.some((device) => device.kind === "phone")) lines.push(`- A phone here is a window of a phone's size in the same browser, which names a common phone (${PHONE_NAME}) and its touch screen to the website. It is pressed and scrolled as with a mouse, and what is pressed is told of a finger as well. No real phone was used, and no other browser.${named.length > 0 ? ` The instructions name ${named.map((model) => line(model, 80)).join(", ")}: not used.` : ""}`);
-  if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, 1500)}`);
+  if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, agent.browsers ? 4_000 : 1500)}`);
   return `${lines.join("\n")}\n`;
 }
