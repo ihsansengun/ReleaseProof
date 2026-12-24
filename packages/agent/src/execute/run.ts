@@ -19,7 +19,6 @@ import { replaySteps } from "./replay.ts";
 import { withoutPreloading } from "./preloading.ts";
 import { localAddress, networkFilter, UNSEEN_SENDS_REMOVED } from "./request-policy.ts";
 import { ALL_TOOLS, forgetShown, noteResponse, SEQUENCE_OBSERVED, suppliedOf, testDataOf, watchRequests, type Session } from "./tools.ts";
-import { Taps } from "./touch.ts";
 import { computeVerdict } from "./verdict.ts";
 import { identifiedUserAgent, SessionGuard, type Safeguards } from "./safeguards.ts";
 
@@ -93,9 +92,9 @@ export type SessionOptions = {
   /** The size of the page. Left to the browser when absent. */
   viewport?: { width: number; height: number };
   /**
-   * The page is a phone's (the agent core's phone: `agent/device.ts`): it is touched and nothing hovers over it, its
-   * screen is `screen`, and the browser names the phone of `userAgent` to the website (`phoneUserAgent`). Every picture
-   * has one dot to a pixel of the page all the same.
+   * The page is a phone's (the agent core's phone: `agent/device.ts`): it is told that it can be touched and that nothing
+   * hovers over it, its screen is `screen`, and the browser names the phone of `userAgent` to the website
+   * (`phoneUserAgent`). Every picture has one dot to a pixel of the page all the same.
    */
   phone?: { screen: { width: number; height: number }; userAgent: string };
   /** Says whether the time allowed has run out. A replay asks before every step. */
@@ -169,8 +168,6 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // `UNSEEN_SENDS_REMOVED`. So in every run held to safeguards too, whose every write is refused or counted.
   const held = (options.writes ?? "all") !== "all" || options.confine === true || options.guard !== undefined;
   if (held) await context.addInitScript(UNSEEN_SENDS_REMOVED);
-  // Before a page is opened: it is the first of what listens to a press in every one.
-  const taps = options.phone ? await Taps.in(context) : undefined;
   // A browser trace holds pictures and copies of every page, with nothing covered. A run that collects what may
   // leave the machine does not record one, so that there is none to upload or expose by mistake. Nor does a run with
   // access headers: a trace records the headers of what is sent, and so would hold their secret.
@@ -192,7 +189,7 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     ...(options.untrustedPlan ? { untrustedPlan: true } : {}),
     ...(access ? { access } : {}),
     ...(traced ? { traced: true } : {}),
-    ...(taps ? { touch: taps } : {}),
+    ...(options.phone ? { phone: true as const } : {}),
     hiddenEntries: options.hidden ?? [],
     // The scenario's own words count only when the plan is the engine's own: a recorded plan's are not approved text.
     approvedText: [...(options.untrustedPlan ? [] : [scenario.title, scenario.intent, scenario.setup ?? ""]), ...(options.approvedText ?? [])].filter((text) => text.trim() !== ""),

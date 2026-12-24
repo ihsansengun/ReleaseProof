@@ -2236,7 +2236,7 @@ export class SessionGuard {
     const stopped = this.halted();
     if (stopped) this.raise(stopped);
     if (!ACTIONS.has(tool)) return;
-    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown; option?: unknown };
+    const given = (input ?? {}) as { path?: unknown; method?: unknown; body?: unknown; element?: Parameters<typeof locate>[1]; landsOn?: Parameters<typeof locate>[1]; text?: unknown; key?: unknown; option?: unknown };
     this.tool = tool;
     this.action += 1;
     this.actionAt = Date.now();
@@ -2260,7 +2260,7 @@ export class SessionGuard {
     if (tool === "api_request") this.checkRequest(String(given.method), String(given.path), given.body);
     if (tool === "fill" && given.element && typeof given.text === "string") await this.checkTyping(given.element, given.text);
     if (tool === "select" && given.element && typeof given.option === "string") await this.checkChoice(given.element, given.option);
-    if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControl(given.element, tool === "press");
+    if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControls([given.element, ...(given.landsOn ? [given.landsOn] : [])], tool === "press");
     if (PAGE_ACTIONS.has(tool)) this.unlooked = true;
     await this.pace();
   }
@@ -2464,8 +2464,26 @@ export class SessionGuard {
     }
   }
 
-  private async checkControl(element: Parameters<typeof locate>[1], pressed: boolean): Promise<void> {
-    const located = await this.find(element);
+  /**
+   * What an action would set off, read of each of what it is made on: what was named and, where that is another, what the
+   * press lands on (`landsOn`): a button in the middle of an item, or the one a component draws around words given to it.
+   * And of what a label is for, which a click on the label presses.
+   */
+  private async checkControls(elements: Parameters<typeof locate>[1][], pressed: boolean): Promise<void> {
+    let submits = false;
+    for (const element of elements) {
+      const located = await this.find(element);
+      await this.checkControl(located, pressed);
+      submits ||= this.submitting;
+      const labelled = pressed ? null : (await located.evaluateHandle((el) => (el.closest("label") as HTMLLabelElement | null)?.control ?? null).catch(() => undefined))?.asElement();
+      if (!labelled) continue;
+      await this.checkControl(await this.find(labelled as ElementHandle<Element>), pressed);
+      submits ||= this.submitting;
+    }
+    this.submitting = submits;
+  }
+
+  private async checkControl(located: Locator, pressed: boolean): Promise<void> {
     // Only an agent session names an element outside every control by its own words: any other session reads it as before.
     const inspect = `const ownWords = ${this.options.continues === true};${INSPECT_CONTROL}`;
     const facts = (await located.evaluate(new Function("el", "pressed", inspect) as (el: Element, pressed: boolean) => ControlFacts, pressed)) as ControlFacts;

@@ -528,7 +528,7 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   else out.push(`- yes, by ${measured.wide.by}px${measured.wide.widest.length > 0 ? `. Widest: ${measured.wide.widest.map((wide) => `${scrub(wide.what)} (${at(wide.place, page)})`).join("; ")}` : ""}.`);
 
   // A phone's window here is as wide as the phone, whatever the page says (`agent/device.ts`): told where a real phone would do otherwise.
-  if (session.touch && !page.saysWidth) out.push("- This page has no viewport tag, with which a page says how wide a phone should draw it. A real phone then draws it as wide as a desktop page and makes it small to fit. This run's window draws it at the phone's width, so its layout here is not what a visitor with a phone sees. Where an item asks how the page looks or reads on a phone, the missing tag is what to record.");
+  if (session.phone && !page.saysWidth) out.push("- This page has no viewport tag, with which a page says how wide a phone should draw it. A real phone then draws it as wide as a desktop page and makes it small to fit. This run's window draws it at the phone's width, so its layout here is not what a visitor with a phone sees. Where an item asks how the page looks or reads on a phone, the missing tag is what to record.");
 
   out.push("", "Text that reads like a failure or an unfilled template (may be ordinary wording: read it in context):");
   if (measured.errors.length === 0) out.push("- none found.");
