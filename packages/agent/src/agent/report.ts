@@ -11,7 +11,7 @@ import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
 import { MOST_CHECKS, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
-import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 
@@ -90,20 +90,27 @@ export const leftOutWords = (count: number): string =>
 /** Said where the instructions ask for each check to begin in a browser of its own, and some shared one (`AgentOutcome.sharedSessions`). */
 const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Some of those this test carried out shared one.";
 
+/** Said where some answers do not rest on every device the website was looked at on. */
+function notOnEachWords(of: Pick<AgentSection, "checks" | "devices">): string | undefined {
+  const partly = notOnEach(of.checks, of.devices);
+  return partly.length === 0 ? undefined : `Not every check was looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "was" : "were"} not.`;
+}
+
 /** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. */
-function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; sessions: number; turns: number }): string | undefined {
-  const untried = of.turns > 0 ? cookiesUntriedWords(of.brief, of.sessions) : undefined;
+function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devices: AgentSection["devices"]; turns: number }): string | undefined {
+  const untried = of.turns > 0 ? cookiesUntriedWords(of.brief, of.devices) : undefined;
   return untried && `${untried.short[0]!.toUpperCase()}${untried.short.slice(1)}. ${untried.why}`;
 }
 
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
-function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "devices" | "turns" | "sessions" | "sharedSessions">): string[] {
+function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "sharedSessions">): string[] {
   // Of a test on one device it is said by why the test stopped.
   const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
   const { short, why } = neverLookedAtWords(unseen);
   return [
     (outcome.brief.checksLeftOut ?? 0) > 0 ? leftOutWords(outcome.brief.checksLeftOut!) : undefined,
     unseen.length > 0 ? `${short} ${why}` : undefined,
+    notOnEachWords(outcome),
     ...outcome.devices.map(notAsAskedWords),
     outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
     cookiesWords(outcome),
@@ -320,6 +327,8 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (agent.brief.cookies) lines.push(`How to answer a cookie notice, as read from the instructions: ${agent.brief.cookies.map(({ answer, words }) => `${COOKIE_WORDS[answer]}${words === "" ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
   for (const device of agent.devices) if (notAsAskedWords(device)) lines.push(notAsAskedWords(device)!, "");
   if (agent.brief.devicesLeftOut) lines.push(devicesLeftOutWords(agent.brief.devicesLeftOut), "");
+  const partly = notOnEachWords(agent);
+  if (partly) lines.push(partly, "");
   const untried = cookiesWords(agent);
   if (untried) lines.push(untried, "");
   if (agent.sharedSessions) lines.push(SHARED_SESSIONS, "");
@@ -330,7 +339,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
-    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, 700)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : ""}`;
+    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, 700)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
     lines.push(`| ${check.id} | ${line(check.text, 400)} | ${wordsOf(check)} | ${saw} |`);
   }
   lines.push("");
@@ -392,9 +401,11 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push(
     `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies || agent.brief.cleanEach ? "for another device, cookie answer or check the instructions ask one for, or to look again at what was found" : "to look again at what was found"}.`}`,
   );
-  if (agent.sessions > 0) lines.push(`- ${agent.devices.length === 1 ? "Window" : "Windows"}: ${agent.devices.map(deviceWords).join("; ")}.`);
-  const named = agent.devices.flatMap((device) => device.models ?? []);
-  if (agent.sessions > 0 && agent.devices.some((device) => device.kind === "phone")) lines.push(`- A phone here is a window of a phone's size, with touch, in the same browser, which names a common phone (${PHONE_NAME}) to the website. No real phone was used, and no other browser.${named.length > 0 ? ` The instructions name ${named.map((model) => line(model, 80)).join(", ")}: not used.` : ""}`);
+  // Of several, those the website was looked at through: that nothing was on the others is said at the top.
+  const looked = agent.devices.length > 1 ? agent.devices.filter((device) => device.sessions.length > 0) : agent.sessions > 0 ? agent.devices : [];
+  if (looked.length > 0) lines.push(`- ${looked.length === 1 ? "Window" : "Windows"}: ${looked.map(deviceWords).join("; ")}.`);
+  const named = looked.flatMap((device) => device.models ?? []);
+  if (looked.some((device) => device.kind === "phone")) lines.push(`- A phone here is a window of a phone's size in the same browser, which names a common phone (${PHONE_NAME}) and its touch screen to the website. It is pressed and scrolled as with a mouse, and what is pressed is told of a finger as well. No real phone was used, and no other browser.${named.length > 0 ? ` The instructions name ${named.map((model) => line(model, 80)).join(", ")}: not used.` : ""}`);
   if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, 1500)}`);
   return `${lines.join("\n")}\n`;
 }

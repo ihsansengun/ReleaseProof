@@ -45,8 +45,9 @@ export type Check = {
   findings: number[];
   /**
    * What the answer was seen on: the devices of the test (`AgentOutcome.devices`), by their ids. They are those of the
-   * views the agent said the answer rests on. Where it named none, the one it had last been shown the website on: the
-   * answer may then rest on an earlier session too. The same answer given again adds to them. Absent while there is no answer.
+   * views the agent said the answer rests on. Where it named none, the one it had been shown the website on, and none
+   * where it had been shown it on more than one: which is then not known. The same answer given again adds to them.
+   * Absent while there is no answer.
    */
   devices?: string[];
 };
@@ -132,7 +133,7 @@ export type AgentOutcome = {
    * Absent otherwise.
    */
   reachCutShort?: string;
-  /** The instructions ask for each check to begin in a browser of its own, and more were carried out than browsers had been opened by then: some shared one. Absent otherwise. */
+  /** The instructions ask for each check to begin in a browser of its own, and some shared one: more were carried out than browsers had been opened by then, or two rest on views of the same one. Absent otherwise. */
   sharedSessions?: true;
   /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms: let through by code, and absent when none were. */
   lookups?: number;
@@ -362,7 +363,7 @@ const CUSTOM_TOOLS: Anthropic.Beta.BetaTool[] = [
               status: { type: "string", enum: ["holds", "does_not_hold", "could_not_tell"] },
               note: { type: "string", description: "What you saw that the answer rests on, in a sentence or two." },
               finding_ids: { type: "array", items: { type: "integer" }, description: "Findings that bear on this item." },
-              views: { type: "array", items: { type: "integer" }, description: "The numbers of the views the answer rests on, as the results gave them. Give them where the test is on more than one device: they say which the answer was seen on." },
+              views: { type: "array", items: { type: "integer" }, description: "The numbers of the views the answer rests on, as the results gave them. Give them where the test is on more than one device, or each item is to begin in a browser of its own: they say where the answer was seen." },
             },
             required: ["id", "status", "note"],
             additionalProperties: false,
@@ -458,14 +459,29 @@ const said = (words: string): Part => ({ type: "text", text: words });
 /** How a cookie notice is answered, in words: for the agent and for the report. */
 export const COOKIE_WORDS: Record<CookieAnswer["answer"], string> = { accept: "accept it", reject: "refuse it", manage: "open its settings and choose there" };
 
-/** Said where the instructions name more ways to answer a cookie notice than there were browsers opened to give them in: a notice is answered once from a clean start in each. Undefined where they do not. */
-export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, sessions: number): { short: string; why: string } | undefined {
+/** What was looked at in the browser sessions of a test: each of its devices with those it was looked at in (`AgentOutcome.devices`). */
+type LookedAt = readonly (Pick<Device, "id" | "kind" | "width" | "height"> & { readonly sessions: readonly number[] })[];
+
+/**
+ * Said where the instructions name more ways to answer a cookie notice than there were browsers to give them in, on each
+ * device: a notice is answered once from a clean start in each. Undefined where they do not. A device that nothing was
+ * looked at on is not spoken of here: that is said by itself.
+ */
+export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, devices: LookedAt): { short: string; why: string } | undefined {
   const answers = [...new Set(cookies?.map((one) => one.answer))];
-  if (answers.length <= sessions) return undefined;
+  const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : devices;
+  if (looked.every(({ sessions }) => sessions.length >= answers.length)) return undefined;
+  const each = looked.map((one) => `in ${one.sessions.length} browser session${one.sessions.length === 1 ? "" : "s"}${devices.length > 1 ? ` on ${deviceWords(one)}` : ""}`);
   return {
     short: `the instructions name ${answers.length} ways to answer a cookie notice (${answers.map((answer) => COOKIE_WORDS[answer]).join("; ")})`,
-    why: `This test opened ${sessions} browser session${sessions === 1 ? "" : "s"}, so not every one was tried from a clean start.`,
+    why: `The website was looked at ${each.join(" and ")}, so not every one was tried from a clean start${looked.length > 1 ? " on each" : ""}.`,
   };
+}
+
+/** The checks with an answer that does not rest on every device the website was looked at on: what each was seen on is with it. None in a test on one device. */
+export function notOnEach(checks: readonly Pick<Check, "id" | "status" | "devices">[], devices: LookedAt): Pick<Check, "id" | "devices">[] {
+  const looked = devices.length > 1 ? devices.filter(({ sessions }) => sessions.length > 0) : [];
+  return checks.filter((check) => check.status !== "not checked" && looked.some(({ id }) => !check.devices?.includes(id)));
 }
 
 /** The devices of a test, for its first message: what the window is, and what others there are to look at. */
@@ -816,6 +832,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let toldSiteRefused = 0;
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
+  /** The sessions each check's answers rest on, by the views they name. */
+  const restsOn = new Map<string, Set<number>>();
   /** The sessions that showed the website in what this turn tells the agent. It has seen that once it answers. */
   const toBeShown = new Map<number, Device["id"]>();
   /** Notes that this turn tells the agent something of the page in the window: of the website, or of a page of the browser's own, which is none of it. */
@@ -1065,6 +1083,9 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const parsed = ChecklistInput.safeParse(input);
       if (!parsed.success) return { parts: [said(`Invalid input for update_checklist: ${parsed.error.issues[0]?.message ?? "it could not be read"}.`)], error: true, failure: "form" };
       const unknown: string[] = [];
+      /** The items whose answer names no view, where it could have been seen on more than one device. */
+      const unsaid: string[] = [];
+      const looked = outcome.devices.filter((one) => one.sessions.length > 0);
       for (const item of parsed.data.items) {
         const check = checks.find((one) => one.id === item.id);
         if (!check) {
@@ -1077,17 +1098,22 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         check.note = modelsWords(item.note.trim());
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
-        const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one)?.device ?? []);
-        const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn : [seenLast()?.device ?? device.id])]);
+        const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
+        restsOn.set(check.id, new Set([...(restsOn.get(check.id) ?? []), ...seenIn.map((one) => one.session)]));
+        if (seenIn.length === 0 && looked.length > 1) unsaid.push(check.id);
+        const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn.map((one) => one.device) : brief.devices.length === 1 ? [device.id] : looked.length === 1 ? [looked[0]!.id] : [])]);
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
       }
       // Each check carried out on a device wants a browser of its own there: with fewer opened by now, some shared one, whatever is opened later.
       if (brief.cleanEach && checks.reduce((sum, check) => sum + (check.status === "not checked" ? 0 : Math.max(1, check.devices?.length ?? 0)), 0) > outcome.sessions) outcome.sharedSessions = true;
+      // And so did two whose answers rest on what was seen in the same one.
+      const rested = [...restsOn.values()].flatMap((one) => [...one]);
+      if (brief.cleanEach && new Set(rested).size < rested.length) outcome.sharedSessions = true;
       const taken = settle(checks, findings);
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
-      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
+      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
       const parsed = FindingInput.safeParse(input);
@@ -1230,11 +1256,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
       const justOpened = browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
       const unseenOn = outcome.sessions > mostFresh ? [] : unlooked.filter((one) => one !== justOpened);
-      const answersLeft = outcome.sessions > mostFresh ? undefined : cookiesUntriedWords(brief, outcome.sessions);
+      const answersLeft = outcome.sessions > mostFresh ? undefined : cookiesUntriedWords(brief, outcome.devices);
+      const partly = outcome.sessions > mostFresh ? [] : notOnEach(checks, outcome.devices);
       const unseenWords = [
         justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
         unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`,
-        answersLeft ? `${answersLeft.short}, and this test has opened ${outcome.sessions} browser session${outcome.sessions === 1 ? "" : "s"}, in which ${outcome.sessions === 1 ? "one" : outcome.sessions} can be given from a clean start. Open one with fresh_session for each that is left, and look at what is asked for there. Or say in your summary why not (no notice came up, for one).` : "",
+        partly.length > 0 ? `not every item is said to be seen on every device you looked at: ${partly.map((check) => `${check.id} (${check.devices?.join(", ") || "not said on which"})`).join(", ")}. Where the instructions ask for one on the others too, look there, and give its answer again with the views it rests on. Where they do not, leave it as it is.` : "",
+        answersLeft ? `${answersLeft.short}, and a notice is answered once from a clean start in each browser session. ${answersLeft.why} Open one with fresh_session for each that is left, and look at what is asked for there. Or say in your summary why not (no notice came up, for one).` : "",
       ]
         .filter(Boolean)
         .join(" And ");
@@ -1525,9 +1553,10 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         if (!stopped && !finished && sessionOpen && outcome.stopped === undefined) {
           if ((changed || failed) && last !== undefined) {
             const { told, window } = await lookAtEnd();
-            tellsOfPage();
             const number = browser.onSite() ? ` ${addView(window)}` : "";
             if (pictures < MOST_PICTURES) {
+              // Its title and its size alone would show the agent nothing of it.
+              tellsOfPage();
               extra.push(said(`[The window now. ${told}]${number}`), window.part);
               pictures += 1;
             } else extra.push(said(`[${told} No picture is attached from here on: take a screenshot when you need one.]${number}`));
