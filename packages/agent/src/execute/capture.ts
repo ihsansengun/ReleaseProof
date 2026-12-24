@@ -499,7 +499,7 @@ export class NoPicture extends Error {}
  * reason, when none is kept: no picture is better than one that shows a secret. `settled`: none is kept either while
  * the browser changes from one view into another, when it may still show the view before, another page's included.
  */
-export async function evidencePicture(session: Session, mark?: Area, settled = false): Promise<Buffer> {
+export async function evidencePicture(session: Session, mark?: Area, { settled = false, lessDetail = false }: { settled?: boolean; lessDetail?: boolean } = {}): Promise<Buffer> {
   const collector = collectorWithRoom(session);
   let picture: Buffer;
   try {
@@ -508,7 +508,7 @@ export async function evidencePicture(session: Session, mark?: Area, settled = f
     const areas = [...before, ...(await secretAreas(session, collector, settled))];
     const marks = marksOf(mark);
     picture = areas.length === 0 && marks.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", marks, EVIDENCE_QUALITY)).picture;
-    picture = await fitted(session, collector, picture, CAPTURE_LIMITS.screenshotBytes);
+    if (lessDetail) picture = await fitted(session, collector, picture, CAPTURE_LIMITS.screenshotBytes);
   } catch {
     throw new NoPicture("The picture could not be taken.");
   }

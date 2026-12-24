@@ -926,7 +926,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     // The browser may still be fading from the page before into this one, under this one's address: a fade that ends
     // soon is waited for, and no picture is kept of one that goes on.
     const [where] = await Promise.all([shortly(browser.where(true), soon), shortly(viewSettled(session.page, soon), soon)]);
-    const taken = await shortly(evidencePicture(session, mark, true), Math.min(FINDING_PICTURE_MS, step / 3));
+    const taken = await shortly(evidencePicture(session, mark, { settled: true, lessDetail: true }), Math.min(FINDING_PICTURE_MS, step / 3));
     // Nothing of a window that went to another website is kept, and nothing is added once the test is over.
     if (!from.stayed() || !browser.onSite() || abandoned || over) return;
     if (where !== undefined) kept.where = clean(where);
