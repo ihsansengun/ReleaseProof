@@ -11,7 +11,7 @@ import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
 import { MOST_CHECKS, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
-import { COOKIE_WORDS, EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 
@@ -39,6 +39,8 @@ export type AgentSection = {
   turns: number;
   /** Browser sessions the test opened: the one it ran in, and each fresh one opened to look again from a clean start. */
   sessions: number;
+  /** The instructions ask for each check to begin in a browser of its own, and some shared one (`AgentOutcome.sharedSessions`). Absent otherwise. */
+  sharedSessions?: true;
   /** A request this run refused, or one the website refused it, may have changed what the page showed, so nothing in the run is definite. */
   evidenceMayBeAffected: boolean;
   /** How many requests for data the website answered with 403 Forbidden: sent on or just after an action of the run, or by the page itself. Absent when none. */
@@ -85,14 +87,17 @@ export type ReportContext = {
 export const leftOutWords = (count: number): string =>
   `The instructions named ${count} more ${count === 1 ? "thing" : "things"} to check than one test takes (${MOST_CHECKS}); ${count === 1 ? "it was" : "they were"} not tested.`;
 
-/** Said where the instructions ask for each check to begin in a browser of its own, and fewer were opened than checks were carried out. Undefined where they do not, or where as many were: of a test that ended early, what it did not get to is said for itself. */
-export function sharedSessionsWords({ cleanEach }: { cleanEach?: true }, sessions: number, checks: readonly { status: string }[]): string | undefined {
-  const done = checks.filter((check) => check.status !== "not checked").length;
-  return cleanEach && sessions > 0 && sessions < done ? `The instructions ask for a new browser session for each thing to check. This test opened ${sessions} for the ${done} it carried out, so some shared one.` : undefined;
+/** Said where the instructions ask for each check to begin in a browser of its own, and some shared one (`AgentOutcome.sharedSessions`). */
+const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Some of those this test carried out shared one.";
+
+/** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. */
+function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; sessions: number; turns: number }): string | undefined {
+  const untried = of.turns > 0 ? cookiesUntriedWords(of.brief, of.sessions) : undefined;
+  return untried && `${untried.short[0]!.toUpperCase()}${untried.short.slice(1)}. ${untried.why}`;
 }
 
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
-function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "devices" | "turns" | "sessions" | "checks">): string[] {
+function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "devices" | "turns" | "sessions" | "sharedSessions">): string[] {
   // Of a test on one device it is said by why the test stopped.
   const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
   const { short, why } = neverLookedAtWords(unseen);
@@ -101,7 +106,8 @@ function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "devices" | "turn
     unseen.length > 0 ? `${short} ${why}` : undefined,
     ...outcome.devices.map(notAsAskedWords),
     outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
-    sharedSessionsWords(outcome.brief, outcome.sessions, outcome.checks),
+    cookiesWords(outcome),
+    outcome.sharedSessions ? SHARED_SESSIONS : undefined,
   ].filter((words): words is string => words !== undefined);
 }
 
@@ -113,12 +119,14 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
   const leftOut = outcome.brief.checksLeftOut ?? 0;
   // Whoever reads only the result reads this: what was not done as the instructions say is in it, and not in the report alone.
   const notDone = notAsInstructed(outcome).map((words) => ` ${words}`).join("");
+  // What ended the test may be words with no full stop of their own.
+  const ended = stopped !== undefined && notDone !== "" && !/[.!?]["')\]]*$/.test(stopped) ? `${stopped}.` : stopped;
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
   // So does everything else the run itself did to the page: a dialog it answered, an error it caused by what its browser lacks.
   const mayBeAffected =
     outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0 || (outcome.dialogs ?? 0) > 0 || (outcome.removedFeatureErrors ?? 0) > 0;
   const reason = stopped
-    ? `Couldn't finish: ${stopped}${notDone}`
+    ? `Couldn't finish: ${ended}${notDone}`
     : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notDone}`;
   const result: ScenarioResult = {
     scenarioId: SCENARIO_ID,
@@ -187,6 +195,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
       declined: outcome.declined,
       turns: outcome.turns,
       sessions: outcome.sessions,
+      ...(outcome.sharedSessions ? { sharedSessions: true as const } : {}),
       evidenceMayBeAffected: mayBeAffected,
       ...((outcome.siteRefused ?? 0) > 0 ? { siteRefused: outcome.siteRefused } : {}),
       ...((outcome.dialogs ?? 0) > 0 ? { dialogs: outcome.dialogs } : {}),
@@ -311,8 +320,9 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (agent.brief.cookies) lines.push(`How to answer a cookie notice, as read from the instructions: ${agent.brief.cookies.map(({ answer, words }) => `${COOKIE_WORDS[answer]}${words === "" ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
   for (const device of agent.devices) if (notAsAskedWords(device)) lines.push(notAsAskedWords(device)!, "");
   if (agent.brief.devicesLeftOut) lines.push(devicesLeftOutWords(agent.brief.devicesLeftOut), "");
-  const shared = sharedSessionsWords(agent.brief, agent.sessions, agent.checks);
-  if (shared) lines.push(shared, "");
+  const untried = cookiesWords(agent);
+  if (untried) lines.push(untried, "");
+  if (agent.sharedSessions) lines.push(SHARED_SESSIONS, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");

@@ -157,6 +157,26 @@ const PAGES: Record<string, string> = {
   "/under-frame": html("Notice", noticeOver(`<iframe src="/order-form" title="Order" style="${place(0, 0, 400, 300)}"></iframe>`, "pointerdown")),
   "/order-form": html("Order", ORDER),
   "/under-written": html("Notice", noticeOver(`<iframe id="written" title="Order" style="${place(0, 0, 400, 300)}"></iframe><script>const inner = document.getElementById("written").contentDocument; inner.open(); inner.write(${JSON.stringify(ORDER)}); inner.close();</script>`, "pointerdown")),
+  // The notice goes away after the tap was checked, as the page is made ready for it: before the finger is down.
+  "/under-asked": html("Notice", `${noticeOver(ORDER, "never")}<script>const sends = window.dispatchEvent; window.dispatchEvent = (event) => { const sent = sends.call(window, event); if (event.detail && event.detail.on) document.getElementById("notice").remove(); return sent; };</script>`),
+  // The notice and the order lie in one component that shows nothing of itself.
+  "/under-closed": html("Notice", `<x-order></x-order><script>customElements.define("x-order", class extends HTMLElement { constructor() {
+    super(); const root = this.attachShadow({ mode: "closed" }); root.innerHTML = ${JSON.stringify(`${ORDER}<div id="notice" style="${place(0, 80, 400, 200)};background:#eee"><button type="button" style="${place(20, 20, 300, 60)}">Close notice</button></div>`)};
+    root.querySelector("#notice button").addEventListener("pointerdown", () => root.getElementById("notice").remove());
+  } });</script>`),
+  // A strip that the page moves by script as a finger is drawn over it, with a button close under the place it is drawn from.
+  "/strip-near": html("Strip", `<div id="strip" style="${place(0, 100, 400, 200)};touch-action:none"><button style="${place(20, 100, 200, 40)}">Buy it</button></div><p id="out" style="${place(20, 320, 300, 40)}">Not moved.</p><script>
+    document.getElementById("strip").addEventListener("touchmove", () => { document.getElementById("out").textContent = "Moved."; });
+  </script>`),
+  // A button drawn by a component around words given to it, one that its container shows only the top of, and one said to be off that still answers.
+  "/slotted": html("Slotted", `<x-button>Add to bag</x-button><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>customElements.define("x-button", class extends HTMLElement { constructor() {
+    super(); this.attachShadow({ mode: "open" }).innerHTML = '<button style="${place(20, 100, 300, 60)}"><slot></slot></button>'; this.addEventListener("click", () => { document.getElementById("out").textContent = "Pressed."; });
+  } });</script>`),
+  "/slotted-link": html("Slotted", `<x-link>Our partner</x-link><script>customElements.define("x-link", class extends HTMLElement { constructor() {
+    super(); this.attachShadow({ mode: "open" }).innerHTML = '<a href="https://elsewhere.example/" style="${place(20, 100, 300, 60)}"><slot></slot></a>';
+  } });</script>`),
+  "/cut-off": html("Cut off", `<div style="${place(20, 100, 300, 60)};overflow:hidden"><button style="${place(0, 0, 300, 400)}" onclick="document.getElementById('out').textContent = 'Pressed.'">Whole story</button></div><p style="${place(20, 170, 300, 100)};background:#cde">Something else.</p><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p>`),
+  "/said-off": html("Said off", `<button aria-disabled="true" style="${place(20, 100, 300, 60)}" onclick="document.getElementById('out').textContent = 'Pressed.'">Choose a size</button><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p>`),
   // An order button that orders the moment it is touched, close under words and beside a button that does as much for itself.
   "/at-once": html("At once", `<p style="${place(20, 100, 300, 16)}">Free delivery</p><button id="order" type="button" style="${place(20, 118, 300, 40)}">Place order</button><button id="more" type="button" style="${place(20, 200, 300, 40)}"><i>Show</i> more</button><p id="out" style="${place(20, 320, 300, 40)}">Nothing yet.</p><script>
     for (const kind of ["pointerdown", "touchstart", "pointerup", "touchend"]) {
@@ -311,11 +331,14 @@ describe("a test on the devices its brief names", () => {
     const liveDir = path.join(outDir, "live");
     asked.length = 0;
     const outcome = await runAgent({ instructions: "Look at the menu.", manifest, driver, budget, outDir, ...(maxFresh === undefined ? {} : { maxFresh }), ...(live ? { live: new LiveLog(liveDir) } : {}) });
-    const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
+    const context = { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir };
+    const report = agentReport(outcome, context);
     const picture = (file: string) => readFile(path.join(outDir, EVIDENCE_DIR, file));
     const events = async () => (await readFile(path.join(liveDir, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Block);
     const frame = (name: string) => readFile(path.join(liveDir, name)).catch(() => readFile(path.join(liveDir, "frames", name)));
-    return { outcome, report, text: renderAgentReport(report), driver, picture, events, frame };
+    /** What the result says of the same test, had it been stopped with these words. */
+    const stopped = (words: string) => agentReport({ ...outcome, stopped: words }, context).results[0]!.reason;
+    return { outcome, report, text: renderAgentReport(report), driver, picture, events, frame, stopped };
   };
   const first = (driver: Scripted) => wordsOf({ ...driver.turns[0]!, messages: driver.turns[0]!.messages.slice(0, 1) });
 
@@ -556,6 +579,24 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
+  test("a device that was looked at in the turn that opened it, and closed again in that turn, was looked at", async () => {
+    const brief = { devices: [wide(1440), phone()] };
+    const back = await run(brief, [
+      () => [use("fresh_session", { reason: "The phone.", device: "d2" }), use("screenshot"), use("fresh_session", { reason: "The desktop.", device: "d1" })],
+      () => [answered(), finish()],
+    ]);
+    assert.deepEqual(back.outcome.devices.map(({ sessions }) => sessions), [[1, 3], [2]]);
+    assert.doesNotMatch(back.text, /Not looked at/);
+    // Opened and closed with nothing but its title told, it was not.
+    const passed = await run(brief, [
+      () => [use("fresh_session", { reason: "The phone.", device: "d2" }), use("fresh_session", { reason: "The desktop.", device: "d1" })],
+      () => [answered(), finish()],
+      () => [finish()],
+    ]);
+    assert.deepEqual(passed.outcome.devices.map(({ sessions }) => sessions), [[1, 3], []]);
+    assert.match(passed.text, /Not looked at on phone/);
+  });
+
   test("what is told in the turn that opened another device, with no view named, is of what the agent saw before", async () => {
     const { outcome, picture } = await run({ devices: [wide(1440), phone()] }, [
       () => [use("fresh_session", { reason: "The phone.", device: "d2" }), use("report_finding", { title: "On the wide one", what_was_seen: "It is there.", kind: "other", region: [1340, 100, 1430, 140] })],
@@ -618,8 +659,24 @@ describe("a test on the devices its brief names", () => {
     const many = await run({ checks: checks(12), cleanEach: true, devices: [wide(), phone()] }, opens(10, 12));
     assert.equal(many.outcome.sessions, 9);
     assert.match(first(many.driver), /This test can open 8 fresh sessions in all/);
-    assert.match(many.text, /The instructions ask for a new browser session for each thing to check\. This test opened 9 for the 12 it carried out, so some shared one\./);
-    assert.match(many.report.results[0]!.reason, /This test opened 9 for the 12 it carried out, so some shared one\./);
+    const shared = /The instructions ask for a new browser session for each thing to check\. Some of those this test carried out shared one\./;
+    assert.match(many.text, shared);
+    assert.match(many.report.results[0]!.reason, shared);
+    assert.equal(many.report.agent.sharedSessions, true);
+    assert.equal(three.report.agent.sharedSessions, undefined);
+    // As many were opened as there were things to check, and the first of them still had them all.
+    const late = await run({ checks: checks(3), cleanEach: true }, [() => [answers(3)], ...opens(2, 3)]);
+    assert.equal(late.outcome.sessions, 3);
+    assert.match(late.text, shared);
+    // Each was checked on two devices, in as many browsers as there were things to check.
+    let desktop = 0;
+    const both = await run({ checks: checks(3), cleanEach: true, devices: [wide(), phone()] }, [
+      (turn) => { desktop = viewIn(turn); return [use("fresh_session", { reason: "The next one." })]; },
+      () => [use("fresh_session", { reason: "The phone.", device: "d2" })],
+      (turn) => [use("update_checklist", { items: [1, 2, 3].map((index) => ({ id: `c${index}`, status: "holds", note: "Seen.", views: [desktop, viewIn(turn)] })) }), finish()],
+    ]);
+    assert.equal(both.outcome.sessions, 3);
+    assert.match(both.text, shared);
     // One that ended before it got to them all shared none of those it opened, and that they were not carried out is said.
     const early = await run({ checks: checks(5), cleanEach: true }, [...opens(1, 5).slice(0, 1), () => [answers(2)], () => { throw new Error("no answer"); }]);
     assert.deepEqual([early.outcome.sessions, early.outcome.checks.filter((check) => check.status === "not checked").length], [2, 3]);
@@ -628,6 +685,29 @@ describe("a test on the devices its brief names", () => {
     const plain = await run({ checks: checks(3) }, opens(0, 3));
     assert.equal(plain.report.agent.brief.cleanEach, undefined);
     assert.doesNotMatch(plain.text + first(plain.driver), /new browser session for each|browser of its own/);
+  });
+
+  test("the answers to a cookie notice that a test had no browser of their own for are said, and finish waits for them once", async () => {
+    const cookies = [{ answer: "accept" as const, words: "accept all" }, { answer: "reject" as const, words: "" }, { answer: "accept" as const, words: "once more" }];
+    let held = "";
+    const one = await run({ cookies }, [() => [answered(), finish()], (turn) => { held = wordsOf(turn); return [finish()]; }]);
+    assert.match(held, /Not finished: the instructions name 2 ways to answer a cookie notice \(accept it; refuse it\), and this test has opened 1 browser session, in which one can be given from a clean start\. Open one with fresh_session for each that is left[^]*Then call finish again\./);
+    const words = /The instructions name 2 ways to answer a cookie notice \(accept it; refuse it\)\. This test opened 1 browser session, so not every one was tried from a clean start\./;
+    assert.match(one.text, words);
+    assert.match(one.report.results[0]!.reason, words);
+    // Each had one: nothing is said, and nothing waits.
+    const two = await run({ cookies }, [() => [use("fresh_session", { reason: "The other answer." })], () => [answered(), finish()]]);
+    assert.equal(two.outcome.stopped, undefined);
+    assert.doesNotMatch(two.text, /not every one was tried/);
+    // Where one can be opened no more finish does not wait.
+    const none = await run({ cookies }, [() => [answered(), finish()]], { maxFresh: 0 });
+    assert.match(none.text, words);
+  });
+
+  test("what ended a test is a sentence of its own before what it did not do", async () => {
+    const { stopped } = await run({ devices: [wide(), phone()] }, [() => [answered()], () => { throw new Error("no answer"); }]);
+    assert.match(stopped("The website stopped it (503)"), /^Couldn't finish: The website stopped it \(503\)\. Not looked at on /);
+    assert.match(stopped("It ended."), /^Couldn't finish: It ended\. Not looked at on /);
   });
 
   test("a phone that is named is not said to have been used", async () => {
@@ -762,7 +842,7 @@ describe("a test on the devices its brief names", () => {
       ...PRESSES.map((when): [string, Block | string] => [`/under-${when}`, close]),
       ["/under-pointerdown", "Close notice"],
       ["/under-touchend", "Close notice"],
-      ...["/under-waits", "/under-part", "/under-frame", "/under-written"].map((page): [string, Block | string] => [page, close]),
+      ...["/under-waits", "/under-part", "/under-frame", "/under-written", "/under-asked"].map((page): [string, Block | string] => [page, close]),
     ];
     for (const [startPath, step] of cases) {
       const name = `${startPath}, ${typeof step === "string" ? "by reference" : "by place"}`;
@@ -770,9 +850,45 @@ describe("a test on the devices its brief names", () => {
       assert.equal(under.ordered, false, name);
       assert.doesNotMatch(under.page, /Close notice/, name);
       // It is said that the press was kept back, and of what, and is no failure of the step: the notice did close.
-      assert.match(under.said, /the tap would have ended on something else/, name);
+      assert.match(under.said, /the press would have ended on something else/, name);
       assert.match(under.said, /Place order/, name);
       assert.deepEqual(under.outcome.steps.filter((one) => one.tool === "left_click").map((one) => one.ok), [true], name);
+    }
+  });
+
+  test("on a phone, what lies in a closed component is pressed as it was checked, and nothing that comes in its place", async () => {
+    const under = await touched("/under-closed", use("left_click", { target: at(170, 130) }));
+    assert.equal(under.ordered, false);
+    const short = await touched("/under-closed", use("left_click_drag", { from: at(170, 130), target: at(170, 136) }));
+    assert.equal(short.ordered, false);
+  });
+
+  test("on a phone, a drag from a place the browser takes for a button close to it is said to have reached nothing", async () => {
+    const near = await touched("/strip-near", use("left_click_drag", { from: at(100, 195), target: at(300, 195) }));
+    assert.match(near.page, /Not moved\./);
+    assert.match(near.said, /took the finger to be on something close by \(as the page names it: button "Buy it"\)/);
+    const clear = await touched("/strip-near", use("left_click_drag", { from: at(100, 140), target: at(300, 140) }));
+    assert.match(clear.page, /Moved\./);
+    assert.doesNotMatch(clear.said, /close by/);
+  });
+
+  test("on a phone, a button is tapped by reference wherever a finger reaches it: around words given to it, cut off, and said to be off", async () => {
+    for (const [startPath, name] of [["/slotted", 'button "Add to bag"'], ["/cut-off", 'button "Whole story"'], ["/said-off", 'button "Choose a size"']] as const) {
+      const pressed = await touched(startPath, name);
+      assert.match(pressed.page, /(?<!Not )[Pp]ressed\./, `${startPath}: ${pressed.said}`);
+      assert.doesNotMatch(pressed.page, /Not pressed\./, startPath);
+    }
+  });
+
+  test("the words a component shows in a button or a link of its own are pressed as that, by a finger and by a mouse", async () => {
+    const words = await touched("/slotted", use("left_click", { target: at(170, 130) }));
+    assert.match(words.page, /(?<!Not )[Pp]ressed\./, words.said);
+    assert.doesNotMatch(words.said, /would have ended/);
+    // What such a link leads to is known before it is followed.
+    for (const devices of [[phone()], [wide()]]) {
+      let said = "";
+      await run({ devices }, [() => [use("left_click", { target: at(60, 110) })], (turn) => { said = wordsOf(turn); return [answered(), finish()]; }], { startPath: "/slotted-link" });
+      assert.match(said, /that link leads to another site[^]*Nothing was clicked/);
     }
   });
 
@@ -781,7 +897,7 @@ describe("a test on the devices its brief names", () => {
       const short = await touched("/beside", use("left_click_drag", { from: at(100, 113), target: at(100, 113 + down) }));
       assert.equal(short.ordered, false, `${down}`);
       assert.doesNotMatch(short.page, /Ordered/, `${down}`);
-      assert.match(short.said, /the tap would have ended on something else/, `${down}`);
+      assert.match(short.said, /the press would have ended on something else/, `${down}`);
     }
   });
 

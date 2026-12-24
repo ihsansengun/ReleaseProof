@@ -14,8 +14,15 @@ import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/
 import { redact } from "../report/diagnostics.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
+import { SLOT_AT, type Ended } from "../execute/touch.ts";
 import type { StepFailure } from "../schema.ts";
 import { DESKTOP, type Size } from "./device.ts";
+
+/** `SLOT_AT` as a function of the element and the place in its own page. */
+const SLOT_THERE = new Function("one", "place", `return (${SLOT_AT})(one, place[0], place[1]);`) as (one: Element, place: readonly [number, number]) => Element | null;
+
+/** Whether a finger moves so little that the browser makes a press of it, with room: it draws the line at about fifteen pixels. */
+const movesLittle = (from: { x: number; y: number }, to: { x: number; y: number }): boolean => Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y)) < 24;
 
 /**
  * How large the tip of a finger is that touches a phone's page: no larger than the place it touches. The browser moves
@@ -2126,7 +2133,11 @@ export class AgentBrowser {
         this.hold(element);
         this.session.acting = "click";
         let other = "";
-        if (this.session.touch) other = await this.swipe(from, target);
+        if (this.session.touch) {
+          // What a press made in a closed component lands on is not told to the page's window, so it could not be held back.
+          if (found.closed && movesLittle(from, target)) throw new Failed("Not done: a finger that moves so little is a tap. Use left_click for that, or drag further.", "form");
+          other = await this.swipe(from, target, element);
+        }
         else {
           await this.page.mouse.move(from.x, from.y);
           await this.page.mouse.down();
@@ -2661,23 +2672,36 @@ export class AgentBrowser {
     }
   }
 
-  /** What a finger does on the page. What its press would have ended on is answered in words, where that is not what the finger came down on: it was then held back (`Taps`). */
-  private async fingers(act: () => Promise<void>): Promise<string> {
-    await this.session.touch?.ready(this.page);
-    await act();
-    const other = (await this.session.touch?.end(this.page))?.other;
-    if (!other) return "";
-    const what = await this.describe(other);
-    await other.dispose().catch(() => undefined);
-    return ` What was under the finger changed before it lifted: the tap would have ended on something else${what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : ""}, which was not checked, so it pressed nothing there. See what the page did, and tap that by itself if you mean to.`;
+  /**
+   * What a finger does on the page, on `on`, which was checked. `presses`: the browser makes a press of it. Where that
+   * would have been made on anything else it was held back (`Taps`), and is answered in words, as is a touch that the
+   * browser took to something close by.
+   */
+  private async fingers(on: ElementHandle<Element>, presses: boolean, act: () => Promise<void>): Promise<string> {
+    const taps = this.session.touch!;
+    if (!(await taps.ready(this.page, on))) throw new Failed("Not touched: the page changed under that place, or is busy. Look again, then retry.", "browser");
+    let ended: Ended = {};
+    try {
+      await act();
+    } finally {
+      ended = await taps.end(this.page, presses);
+    }
+    const one = ended.other ?? ended.near;
+    if (!one) return "";
+    const what = await this.describe(one);
+    await one.dispose().catch(() => undefined);
+    const named = what === BACKGROUND ? ` (${BACKGROUND})` : what ? ` (as the page names it: ${what})` : "";
+    return ended.other
+      ? ` What was under the finger changed before it lifted: the press would have ended on something else${named}, which was not checked, so nothing there was pressed. See what the page did, and tap that by itself if you mean to.`
+      : ` The browser took the finger to be on something close by${named}, which was not checked, so the page was told nothing of it. If nothing moved, begin the drag further from that.`;
   }
 
   /** Taps one place in the window, and only that one (`FINGERTIP`): a click, on a phone. Answers as `fingers` does. */
-  private async tap({ x, y }: { x: number; y: number }, held: readonly string[]): Promise<string> {
+  private async tap({ x, y }: { x: number; y: number }, on: ElementHandle<Element>, held: readonly string[]): Promise<string> {
     const control = await this.session.context.newCDPSession(this.page);
     const modifiers = held.reduce((mask, key) => mask | (MODIFIER_BITS[key] ?? 0), 0);
     try {
-      return await this.fingers(async () => {
+      return await this.fingers(on, true, async () => {
         await control.send("Input.dispatchTouchEvent", { type: "touchStart", modifiers, touchPoints: [{ x, y, ...FINGERTIP }] });
         await control.send("Input.dispatchTouchEvent", { type: "touchEnd", modifiers, touchPoints: [] });
       });
@@ -2687,7 +2711,7 @@ export class AgentBrowser {
   }
 
   /**
-   * Where a finger taps an element: the middle of what of it lies in the window, or of one of its lines (the middle of a
+   * Where a finger taps an element: the middle of what of it lies in the window and is not cut off, or of one of its lines (the middle of a
    * link that runs over two lies beside both), where the browser's own hit test finds the element, or something in it,
    * or its label. `there` is what was found. `over`: nowhere is it found, and `there` lies over its middle. Undefined
    * where nothing of it lies in the window.
@@ -2702,7 +2726,22 @@ export class AgentBrowser {
       })
       .catch(() => []);
     let first: { x: number; y: number; there: ElementHandle<Element>; closed: boolean; over: boolean } | undefined;
-    for (const [left, top, width, height] of [[0, 0, box.width, box.height] as const, ...lines]) {
+    // What of it is not cut off by what holds it, as the browser itself works that out, once it has drawn the page.
+    const seen = await element
+      .evaluate(
+        (one) =>
+          new Promise<readonly [number, number, number, number] | null>((resolve) => {
+            const watch = new IntersectionObserver(([found]) => {
+              watch.disconnect();
+              const [own, part] = [found!.boundingClientRect, found!.intersectionRect];
+              resolve(part.width >= 1 && part.height >= 1 ? [part.left - own.left, part.top - own.top, part.width, part.height] : null);
+            });
+            watch.observe(one);
+            setTimeout(() => resolve(null), 500);
+          }),
+      )
+      .catch(() => null);
+    for (const [left, top, width, height] of [seen ?? ([0, 0, box.width, box.height] as const), ...lines]) {
       const [x0, x1] = [Math.max(0, box.x + left), Math.min(this.size.width, box.x + left + width)];
       const [y0, y1] = [Math.max(0, box.y + top), Math.min(this.size.height, box.y + top + height)];
       if (!(x1 - x0 >= 1 && y1 - y0 >= 1)) continue;
@@ -2712,11 +2751,12 @@ export class AgentBrowser {
       if (!hit) continue;
       const own = await element
         .evaluate((one, other) => {
-          for (let node: Node | null = other; node; node = node.parentNode ?? (node as Partial<ShadowRoot>).host ?? null) if (node === one || (node as Partial<HTMLLabelElement>).control === one) return true;
+          // As the page is put together: out of a slot to where it is shown, out of a shadow tree to the element that holds it.
+          for (let node: Node | null = other; node; node = (node as Partial<Element>).assignedSlot ?? node.parentNode ?? (node as Partial<ShadowRoot>).host ?? null) if (node === one || (node as Partial<HTMLLabelElement>).control === one) return true;
           return false;
-        }, hit.element)
+        }, hit.slot ?? hit.element)
         .catch(() => false);
-      const spot = { x, y, there: hit.element, closed: hit.closed, over: !own };
+      const spot = { x, y, there: own ? (hit.slot ?? hit.element) : hit.element, closed: hit.closed, over: !own };
       if (own) return spot;
       first ??= spot;
     }
@@ -2724,11 +2764,11 @@ export class AgentBrowser {
   }
 
   /** Draws a finger over the page from one place in the window to another: a drag, on a phone. Over a few pixels it is a tap to the browser. Answers as `fingers` does. */
-  private async swipe(from: { x: number; y: number }, to: { x: number; y: number }): Promise<string> {
+  private async swipe(from: { x: number; y: number }, to: { x: number; y: number }, on: ElementHandle<Element>): Promise<string> {
     const control = await this.session.context.newCDPSession(this.page);
     const touch = (type: "touchStart" | "touchMove" | "touchEnd", fingers: { x: number; y: number }[]) => control.send("Input.dispatchTouchEvent", { type, touchPoints: fingers.map((finger) => ({ ...finger, ...FINGERTIP })) });
     try {
-      return await this.fingers(async () => {
+      return await this.fingers(on, movesLittle(from, to), async () => {
         await touch("touchStart", [{ x: from.x, y: from.y }]);
         for (let step = 1; step <= 10; step++) await touch("touchMove", [{ x: from.x + ((to.x - from.x) * step) / 10, y: from.y + ((to.y - from.y) * step) / 10 }]);
         await touch("touchEnd", []);
@@ -2784,10 +2824,14 @@ export class AgentBrowser {
     const taps = this.session.touch !== undefined && count === 1;
     /** Where the finger lands, on a phone. */
     let spot: { x: number; y: number } | undefined;
+    /** What is there lies in a closed component. */
+    let closed = false;
     if (target.type === "coordinate") {
       if (target.x < 0 || target.y < 0 || target.x >= this.size.width || target.y >= this.size.height) throw new Failed(`(${target.x}, ${target.y}) is outside the window (${this.size.width}×${this.size.height}). Scroll what you want into view first.`, "form");
-      element = (await this.at(target.x, target.y))?.element;
-      if (!element) throw new Failed(`Nothing is at (${target.x}, ${target.y}).`, "not-found");
+      const found = await this.at(target.x, target.y);
+      if (!found) throw new Failed(`Nothing is at (${target.x}, ${target.y}).`, "not-found");
+      ({ element, closed } = found);
+      struck = found.slot;
       spot = target;
     } else {
       const named = this.locator(target.ref);
@@ -2797,13 +2841,15 @@ export class AgentBrowser {
       // lands in the middle of the element: if what is there lies in such a component, that is what is checked.
       await named.scrollIntoViewIfNeeded({ timeout: 4_000 }).catch(() => undefined);
       if (taps) {
-        // A finger has no element, only a place. What is there is found first, checked, and found again as it lands.
-        if (!(await named.isEnabled({ timeout: 4_000 }).catch(() => true))) throw new Failed(`Not tapped: ${target.ref} is switched off (disabled) on the page, and a tap on it does nothing.`, "browser");
+        // A finger has no element, only a place. What is there is found first and checked, and the press is held to it.
+        // One that is only said to be off (aria-disabled) can be tapped, and may well answer.
+        if (await element.evaluate((one) => one.matches(":disabled")).catch(() => false)) throw new Failed(`Not tapped: ${target.ref} is switched off (disabled) on the page, and a tap on it does nothing.`, "browser");
         const found = await this.spotOn(element);
         if (!found) throw new Failed(`Nothing of ${target.ref} lies in the window, so it cannot be tapped. Look at the page again.`, "browser");
         if (found.over) throw new Failed(this.covered(target.ref, await this.describe(found.there)), "browser");
         spot = { x: found.x, y: found.y };
-        if (found.closed) element = found.there;
+        closed = found.closed;
+        if (closed) element = found.there;
         else struck = found.there;
       }
       const box = taps ? null : await element.boundingBox().catch(() => null);
@@ -2829,12 +2875,11 @@ export class AgentBrowser {
     let other = "";
     for (const key of held) await this.page.keyboard.down(key);
     try {
-      if (spot && taps) {
-        // The page may have moved since what is there was checked: a tap is made only on that.
-        const now = await this.at(spot.x, spot.y);
-        if (!now || !(await now.element.evaluate((one, other) => one === other, struck ?? element).catch(() => false))) throw new Failed("Not tapped: the page changed under that place just before the tap. Look again, then retry.", "browser");
-        other = await this.tap(spot, held);
-      } else if (target.type === "coordinate") await this.page.mouse.click(target.x, target.y, { clickCount: count });
+      // In a closed component a tap could not be held to what was checked (`Taps`). A mouse's click needs no holding: it
+      // is made of what the button went down on and came up on.
+      if (spot && taps && closed) await this.page.mouse.click(spot.x, spot.y);
+      else if (spot && taps) other = await this.tap(spot, struck ?? element, held);
+      else if (target.type === "coordinate") await this.page.mouse.click(target.x, target.y, { clickCount: count });
       // By reference the browser checks first that the click would reach the element: one covered by another is not clicked, and the model is told what covers it.
       else await this.locator(target.ref).click({ clickCount: count, timeout: 4_000 });
     } catch (error) {
@@ -2856,8 +2901,10 @@ export class AgentBrowser {
    * open shadow trees and frames within frames by the page's own script, and held against the browser's own hit test,
    * which also sees into a closed shadow tree. `closed`: it lies in one. Where the two cannot be brought together (a
    * frame that cannot be read, a component that cannot be reached), the place is refused: nothing is clicked on a guess.
+   * `slot`: where the element is a component and what is there is words of its own, the slot it shows them in, which is
+   * what a click lands on (`SLOT_AT`).
    */
-  private async at(x: number, y: number): Promise<{ element: ElementHandle<Element>; closed: boolean } | undefined> {
+  private async at(x: number, y: number): Promise<{ element: ElementHandle<Element>; closed: boolean; slot?: ElementHandle<Element> } | undefined> {
     const deepest = (scope: Page | Frame, px: number, py: number) =>
       scope.evaluateHandle(
         ([left, top]) => {
@@ -2914,7 +2961,10 @@ export class AgentBrowser {
     }
     // The node the browser's own hit test found is what a click lands on, whatever the page's script answered: it
     // follows a frame that is scaled or turned, and it cannot be told otherwise by the page.
-    if (hit.element) return { element: hit.element, closed: hit.closed };
+    if (hit.element) {
+      const slot = hit.closed ? undefined : ((await hit.element.evaluateHandle(SLOT_THERE, [px, py] as const).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined);
+      return { element: hit.element, closed: hit.closed, ...(slot ? { slot } : {}) };
+    }
     if (!hit.closed && followed) return { element: leaf, closed: false };
     throw new Failed(HIDDEN_WORDS, "refused", DECLINED.hidden);
   }

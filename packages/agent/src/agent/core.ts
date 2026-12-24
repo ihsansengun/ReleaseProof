@@ -132,6 +132,8 @@ export type AgentOutcome = {
    * Absent otherwise.
    */
   reachCutShort?: string;
+  /** The instructions ask for each check to begin in a browser of its own, and more were carried out than browsers had been opened by then: some shared one. Absent otherwise. */
+  sharedSessions?: true;
   /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms: let through by code, and absent when none were. */
   lookups?: number;
   /** How many forms that look something up were held back because the instructions were read as ruling that out: absent when none were. */
@@ -431,6 +433,8 @@ export function tokensOf(text: string): number {
 }
 
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
+/** The agent's tools whose answer is of the page itself. */
+const READS: ReadonlySet<string> = new Set([...LOOKS, "inspect"]);
 /** Steps that show the agent something of the window: the browser's own, and these of the run's. */
 const SHOWS: ReadonlySet<string> = new Set([...MEMBERS, "inspect", "fresh_session"]);
 /** Steps that leave the window as it is: they only look, or only write down. Any other ends the view that was open (`endView`). */
@@ -453,6 +457,16 @@ const said = (words: string): Part => ({ type: "text", text: words });
 
 /** How a cookie notice is answered, in words: for the agent and for the report. */
 export const COOKIE_WORDS: Record<CookieAnswer["answer"], string> = { accept: "accept it", reject: "refuse it", manage: "open its settings and choose there" };
+
+/** Said where the instructions name more ways to answer a cookie notice than there were browsers opened to give them in: a notice is answered once from a clean start in each. Undefined where they do not. */
+export function cookiesUntriedWords({ cookies }: Pick<Brief, "cookies">, sessions: number): { short: string; why: string } | undefined {
+  const answers = [...new Set(cookies?.map((one) => one.answer))];
+  if (answers.length <= sessions) return undefined;
+  return {
+    short: `the instructions name ${answers.length} ways to answer a cookie notice (${answers.map((answer) => COOKIE_WORDS[answer]).join("; ")})`,
+    why: `This test opened ${sessions} browser session${sessions === 1 ? "" : "s"}, so not every one was tried from a clean start.`,
+  };
+}
 
 /** The devices of a test, for its first message: what the window is, and what others there are to look at. */
 function windowWords(brief: Brief, mostFresh: number): string[] {
@@ -802,14 +816,19 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let toldSiteRefused = 0;
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
-  /** Whether the website opened in the session now open, and the agent has not had a turn since: it was not shown it yet. */
-  let toBeShown = false;
-  /** The browser sessions the agent was shown the website in on the device now open. */
-  const shownIn = (): number[] => outcome.devices.find((one) => one.id === device.id)?.sessions ?? [];
-  /** Notes that the agent was shown the website in the session now open, on its device. */
+  /** The sessions that showed the website in what this turn tells the agent. It has seen that once it answers. */
+  const toBeShown = new Map<number, Device["id"]>();
+  /** Notes that this turn tells the agent something of the page in the window: of the website, or of a page of the browser's own, which is none of it. */
+  const tellsOfPage = (): void => {
+    if (browser.showsWebsite()) toBeShown.set(outcome.sessions, device.id);
+  };
+  /** Notes the sessions the agent was shown the website in, each on its device. */
   const noteShownOn = (): void => {
-    if (toBeShown) shownIn().push(outcome.sessions);
-    toBeShown = false;
+    for (const [number, on] of toBeShown) {
+      const shownIn = outcome.devices.find((one) => one.id === on)?.sessions;
+      if (shownIn && !shownIn.includes(number)) shownIn.push(number);
+    }
+    toBeShown.clear();
   };
   /** The last view taken before the turn that opened the session now open went on to it. What the agent tells in the rest of that turn, naming no view, is of this one: of the new session it has seen nothing. */
   let before: View | undefined;
@@ -1063,6 +1082,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
       }
+      // Each check carried out on a device wants a browser of its own there: with fewer opened by now, some shared one, whatever is opened later.
+      if (brief.cleanEach && checks.reduce((sum, check) => sum + (check.status === "not checked" ? 0 : Math.max(1, check.devices?.length ?? 0)), 0) > outcome.sessions) outcome.sharedSessions = true;
       const taken = settle(checks, findings);
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
@@ -1135,7 +1156,6 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const steps = session.steps;
       await closeSession();
       if (openedAtTurn !== outcome.turns) before = views.latest();
-      toBeShown = false;
       device = on;
       try {
         open = await openOne();
@@ -1163,7 +1183,6 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       await browser.survey();
       const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
       freshOpened = !opened.error;
-      toBeShown = freshOpened;
       if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${clean(words).slice(0, 300)}`)], error: true, failure: "browser", changed: true, at: opened.at };
       return {
         parts: [said(`A fresh browser has opened the page under test ${several ? `on ${device.id}, ${deviceWords(device)} ` : ""}(session ${outcome.sessions} of this test): no cookies, no storage, nothing the earlier session did. Notices you closed are back, and element references from before no longer work. ${words}`)],
@@ -1209,11 +1228,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const left = checks.filter((check) => check.status === "not checked");
       // A device the instructions name and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
       const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
-      const justOpened = toBeShown ? unlooked.find((one) => one.id === device.id) : undefined;
+      const justOpened = browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
       const unseenOn = outcome.sessions > mostFresh ? [] : unlooked.filter((one) => one !== justOpened);
+      const answersLeft = outcome.sessions > mostFresh ? undefined : cookiesUntriedWords(brief, outcome.sessions);
       const unseenWords = [
         justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
         unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`,
+        answersLeft ? `${answersLeft.short}, and this test has opened ${outcome.sessions} browser session${outcome.sessions === 1 ? "" : "s"}, in which ${outcome.sessions === 1 ? "one" : outcome.sessions} can be given from a clean start. Open one with fresh_session for each that is left, and look at what is asked for there. Or say in your summary why not (no notice came up, for one).` : "",
       ]
         .filter(Boolean)
         .join(" And ");
@@ -1325,12 +1346,12 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await inTime(record("navigate", { url: outcome.startPath }, opened, true), "recording the first step");
     await browser.survey();
     const stopped = session.guard?.halted();
-    toBeShown = !opened.error;
     if (stopped) outcome.stopped = await stoppedFor(stopped);
     else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
     else {
       const notes = browser.takeNotes();
       const { told, window } = await lookAtEnd();
+      tellsOfPage();
       const first: Anthropic.Beta.BetaContentBlockParam[] = [
         said(
           [
@@ -1471,8 +1492,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           await inTime(record(call.name, call.input, result, false), "recording the step");
           if (result.error) failed = true;
           if (result.changed) changed = true;
-          // Where the session's first page did not open, a later step may open one: the end of the turn then shows it.
-          if (result.changed && sessionOpen && !shownIn().includes(outcome.sessions) && browser.showsWebsite()) toBeShown = true;
+          if (!result.error && sessionOpen && READS.has(call.name)) tellsOfPage();
           if (call.name === "screenshot" && !result.error) changed = false;
           // A picture in a result that is an error is not sent (`tell`), so it is not counted either.
           if (!result.error) pictures += result.parts.filter((part) => part.type === "image").length;
@@ -1505,6 +1525,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         if (!stopped && !finished && sessionOpen && outcome.stopped === undefined) {
           if ((changed || failed) && last !== undefined) {
             const { told, window } = await lookAtEnd();
+            tellsOfPage();
             const number = browser.onSite() ? ` ${addView(window)}` : "";
             if (pictures < MOST_PICTURES) {
               extra.push(said(`[The window now. ${told}]${number}`), window.part);
