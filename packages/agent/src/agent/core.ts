@@ -28,7 +28,7 @@ import { startAddress, type Manifest, type Step } from "../schema.ts";
 import { accessSecrets } from "../target-access.ts";
 import { limitsInWords, readBrief, type Brief, type CookieAnswer } from "./brief.ts";
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
-import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
+import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
 import { Views, type View } from "./views.ts";
 
@@ -45,8 +45,8 @@ export type Check = {
   findings: number[];
   /**
    * What the answer was seen on: the devices of the test (`AgentOutcome.devices`), by their ids. They are those of the
-   * views the agent said the answer rests on. Where it named none, those the window was of each time it answered: the
-   * answer may then rest on an earlier session too. Absent while there is no answer.
+   * views the agent said the answer rests on. Where it named none, the one it had last been shown the website on: the
+   * answer may then rest on an earlier session too. The same answer given again adds to them. Absent while there is no answer.
    */
   devices?: string[];
 };
@@ -107,7 +107,8 @@ export type AgentOutcome = {
   sessions: number;
   /**
    * What the test was to look at the website on, as the instructions name it, the first first (`Brief.devices`), each with
-   * the browser sessions, counted from 1, in which the page under test opened on it. None where it was never looked at.
+   * the browser sessions, counted from 1, in which the page under test opened on it and the agent was shown it. None where
+   * it was never looked at: one that was opened, and that the test ended with before the agent's next turn, was not.
    */
   devices: (Device & { sessions: number[] })[];
   steps: Step[];
@@ -183,7 +184,8 @@ const MOST_PICTURES = 85;
 /**
  * Fresh browser sessions one test may open after its first, to look again. Each opens the page again, so they are few.
  * Those its instructions call for come on top: one for each further device, and for each further answer to a cookie
- * notice on each of them (an answer stays for the session). All together never more than `MOST_FRESH_EVER`.
+ * notice on each of them (an answer stays for the session), and one for each further check where they ask for a clean
+ * browser for each. All together never more than `MOST_FRESH_EVER`.
  */
 export const MOST_FRESH = 2;
 const MOST_FRESH_EVER = 8;
@@ -457,12 +459,13 @@ function windowWords(brief: Brief, mostFresh: number): string[] {
   const phones = brief.devices.some((device) => device.kind === "phone") ? " On a phone a click is a tap, a drag is a swipe, and nothing hovers. A website's menu there is often behind a button." : "";
   const line = (device: Device, open: boolean): string => {
     const asked = askedWords(device);
-    return `${deviceWords(device)}${open ? " (open now)" : ""}${asked ? `; the instructions name one ${asked}, which this run does not open` : ""}`;
+    return `${deviceWords(device)}${open ? " (open now)" : ""}${asked ? `; the instructions name one ${asked}, which this run does not open` : ""}${device.models ? `; the instructions name ${device.models.join(", ")}: this is no such phone, but names a common one (${PHONE_NAME}) to the website` : ""}`;
   };
   const more = [
     ...(brief.devicesLeftOut ? [devicesLeftOutWords(brief.devicesLeftOut)] : []),
     // Said where a session has to be planned for: how many there are.
-    ...(brief.devices.length > 1 || brief.cookies ? [`This test can open ${mostFresh} fresh session${mostFresh === 1 ? "" : "s"} in all after the one that is open.`] : []),
+    ...(brief.cleanEach ? ["The instructions ask for each item to begin in a browser of its own: open one with fresh_session before each, for as long as there are any left. Where there are fewer than items, let those share one that do not bear on each other, and say in their notes that they did."] : []),
+    ...(brief.devices.length > 1 || brief.cookies || brief.cleanEach ? [`This test can open ${mostFresh} fresh session${mostFresh === 1 ? "" : "s"} in all after the one that is open.`] : []),
   ];
   if (brief.devices.length === 1) return [`The window: ${line(brief.devices[0]!, false)}.${phones}`, ...more];
   return ["What the instructions say to look at the website on, each in a browser session of its own (fresh_session with the id as device):", ...brief.devices.map((device, index) => `- ${device.id}: ${line(device, index === 0)}`), ...(phones ? [phones.trim()] : []), ...more];
@@ -629,7 +632,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   live?.emit({ kind: "stage", stage: "analyse", state: "ended", seconds: (Date.now() - briefAsked) / 1000 });
   // The brief is the model's reading, in words the report repeats: held to what every other word of the model's is.
   const asRead = (words: string): string => ownWordsOnly(plain(words));
-  brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map(({ answer, words }) => ({ answer, words: asRead(words) })) } : {}) };
+  brief = { ...brief, summary: asRead(brief.summary), checks: brief.checks.map((check) => ({ ...check, text: asRead(check.text) })), otherLimits: brief.otherLimits.map(asRead), unclear: brief.unclear.map(asRead), ...(brief.cookies ? { cookies: brief.cookies.map(({ answer, words }) => ({ answer, words: asRead(words) })) } : {}), devices: brief.devices.map((one) => (one.models ? { ...one, models: one.models.map(asRead) } : one)) };
 
   const checks: Check[] = brief.checks.map((check) => ({ ...check, status: "not checked", note: "", findings: [] }));
   const findings: Finding[] = [];
@@ -799,10 +802,19 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let toldSiteRefused = 0;
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
-  /** Notes that the page under test opened in the session now open, on its device. */
-  const noteOpened = (): void => void outcome.devices.find((one) => one.id === device.id)?.sessions.push(outcome.sessions);
+  /** Whether the page under test opened in the session now open, and the agent has not had a turn since: it was not shown it yet. */
+  let toBeShown = false;
+  /** Notes that the agent was shown the website in the session now open, on its device. */
+  const noteShownOn = (): void => {
+    if (toBeShown) outcome.devices.find((one) => one.id === device.id)?.sessions.push(outcome.sessions);
+    toBeShown = false;
+  };
+  /** The last view taken before the turn that opened the session now open went on to it. What the agent tells in the rest of that turn, naming no view, is of this one: of the new session it has seen nothing. */
+  let before: View | undefined;
+  /** That view, for as long as that turn goes on. */
+  const seenLast = (): View | undefined => (outcome.turns <= openedAtTurn ? before : undefined);
   /** The most fresh sessions this test may open (`MOST_FRESH`). */
-  const calledFor = brief.devices.length * Math.max(1, new Set(brief.cookies?.map((one) => one.answer)).size) - 1;
+  const calledFor = brief.devices.length * Math.max(1, new Set(brief.cookies?.map((one) => one.answer)).size) * (brief.cleanEach ? Math.max(1, checks.length) : 1) - 1;
   const mostFresh = options.maxFresh ?? Math.min(MOST_FRESH + calledFor, MOST_FRESH_EVER);
 
   /** A digest of the bytes of the last picture the live log shows, of any kind (`tellLive`). */
@@ -1038,12 +1050,14 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           unknown.push(item.id);
           continue;
         }
+        // The same answer, given again, keeps what it was seen on. Another one is of what it is given on alone.
+        const same = check.status === STATUS[item.status] ? (check.devices ?? []) : [];
         check.status = STATUS[item.status]!;
         check.note = modelsWords(item.note.trim());
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one)?.device ?? []);
-        const seenOn = new Set(seenIn.length > 0 ? seenIn : [...(check.devices ?? []), device.id]);
+        const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn : [seenLast()?.device ?? device.id])]);
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
       }
@@ -1059,7 +1073,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const id = findings.length + 1;
       // The view the agent saw it in, whole: its page, its picture, its step and its session. Which one is the agent's
       // word; that the four belong together is code's. With none it names, all four are of now.
-      const view = views.named(given.view);
+      const named = views.named(given.view);
+      const view = named ?? seenLast();
       const { session: seenIn, watched: noted } = sessions[(view?.session ?? outcome.sessions) - 1]!;
       // Whose doing it was is decided here, by code, from the run's own record of what it refused. A finding is the
       // run's own doing only when every request for the resource that failed was one the run refused, and the page
@@ -1093,7 +1108,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, device: view?.device ?? device.id, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       recordedIn.set(id, outcome.sessions);
-      const place = placeIn(view, given);
+      // A place given for a view that is not known is in no picture there is.
+      const place = named || given.view == null ? placeIn(view, given) : undefined;
       if (view) await addViewPicture(finding, `finding-${id}.jpg`, view, place);
       else await addPicture(finding, `finding-${id}.jpg`, place);
       const notes = [`Finding ${id} recorded${pictureWords(finding, view)}.`];
@@ -1116,6 +1132,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       // The steps so far are carried over, so that a step's number means the same thing in every session.
       const steps = session.steps;
       await closeSession();
+      if (openedAtTurn !== outcome.turns) before = views.latest();
+      toBeShown = false;
       device = on;
       try {
         open = await openOne();
@@ -1143,7 +1161,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       await browser.survey();
       const words = opened.parts.find((part): part is Anthropic.Beta.BetaTextBlockParam => part.type === "text")?.text ?? "";
       freshOpened = !opened.error;
-      if (freshOpened) noteOpened();
+      toBeShown = freshOpened;
       if (opened.error) return { parts: [said(`A fresh browser was opened, and the page under test could not be opened in it: ${clean(words).slice(0, 300)}`)], error: true, failure: "browser", changed: true, at: opened.at };
       return {
         parts: [said(`A fresh browser has opened the page under test ${several ? `on ${device.id}, ${deviceWords(device)} ` : ""}(session ${outcome.sessions} of this test): no cookies, no storage, nothing the earlier session did. Notices you closed are back, and element references from before no longer work. ${words}`)],
@@ -1187,9 +1205,16 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       const parsed = FinishInput.safeParse(input);
       if (!parsed.success) return { parts: [said("Invalid input for finish: a summary is needed.")], error: true, failure: "form" };
       const left = checks.filter((check) => check.status === "not checked");
-      // A device the instructions name and nothing was looked at on, while a session can still be opened on it.
-      const unseenOn = outcome.sessions > mostFresh ? [] : outcome.devices.filter((one) => one.sessions.length === 0);
-      const unseenWords = unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`;
+      // A device the instructions name and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
+      const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
+      const justOpened = toBeShown ? unlooked.find((one) => one.id === device.id) : undefined;
+      const unseenOn = outcome.sessions > mostFresh ? [] : unlooked.filter((one) => one !== justOpened);
+      const unseenWords = [
+        justOpened ? `${namedDevice(justOpened)} has only just opened, and you have not seen the website on it yet. Look at it, and bring the answers up to date.` : "",
+        unseenOn.length === 0 ? "" : `the instructions name ${unseenOn.map(namedDevice).join(" and ")}, and nothing was looked at on ${unseenOn.length === 1 ? "it" : "them"}. Open ${unseenOn.length === 1 ? "it" : "each"} with fresh_session and its id as device, look at what is asked for there, and bring the answers up to date. Or say in your summary why not.`,
+      ]
+        .filter(Boolean)
+        .join(" And ");
       if (left.length === 0 && unseenWords !== "" && !finishRefused) {
         finishRefused = true;
         return { parts: [said(`Not finished: ${unseenWords} Then call finish again.`)], error: true, held: "unnoted" };
@@ -1298,7 +1323,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
     await inTime(record("navigate", { url: outcome.startPath }, opened, true), "recording the first step");
     await browser.survey();
     const stopped = session.guard?.halted();
-    if (!opened.error) noteOpened();
+    toBeShown = !opened.error;
     if (stopped) outcome.stopped = await stoppedFor(stopped);
     else if (opened.error) outcome.stopped = `The page could not be opened: ${keptWords(clean(firstText(opened) || "no reason given")).slice(0, 300)}`;
     else {
@@ -1379,6 +1404,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           stoppedByRun = true;
           break;
         }
+        // It has answered what the last turn showed it: the window as that turn left it, a browser it opened included.
+        noteShownOn();
         messages.push({ role: "assistant", content: response.content });
         if (response.stop_reason === "pause_turn") continue;
         const calls = response.content.filter((block): block is Anthropic.Beta.BetaToolUseBlock => block.type === "tool_use");

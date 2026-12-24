@@ -55,6 +55,11 @@ export class Views {
     return number === undefined ? undefined : this.all[Number(number) - 1];
   }
 
+  /** The last view taken so far. */
+  latest(): View | undefined {
+    return this.all.at(-1);
+  }
+
   private letGo(view: View): void {
     this.bytes -= view.picture?.length ?? 0;
     delete view.picture;

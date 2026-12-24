@@ -493,7 +493,8 @@ export class NoPicture extends Error {}
 /**
  * A picture behind a reading or a check, for a session that covers secrets: a JPEG of the window as it is now, with
  * every field that holds a secret covered as in a step picture, and `mark`, where the page says what was read is,
- * framed. The frame is drawn in the engine's own page, as the cover is: nothing is added to the page under test.
+ * framed. The frame is drawn in the engine's own page, as the cover is: nothing is added to the page under test. One
+ * too large is kept with less detail (`fitted`).
  * A scenario's pictures together are held to the limits of its step pictures. Throws a `NoPicture`, with the
  * reason, when none is kept: no picture is better than one that shows a secret. `settled`: none is kept either while
  * the browser changes from one view into another, when it may still show the view before, another page's included.
@@ -507,6 +508,7 @@ export async function evidencePicture(session: Session, mark?: Area, settled = f
     const areas = [...before, ...(await secretAreas(session, collector, settled))];
     const marks = marksOf(mark);
     picture = areas.length === 0 && marks.length === 0 ? raw : (await redraw(session, collector, raw, areas, true, "jpeg", marks, EVIDENCE_QUALITY)).picture;
+    picture = await fitted(session, collector, picture, CAPTURE_LIMITS.screenshotBytes);
   } catch {
     throw new NoPicture("The picture could not be taken.");
   }

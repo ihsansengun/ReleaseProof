@@ -92,13 +92,14 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   noLookups: false,
   devices: [],
   cookies: [],
+  cleanEach: false,
   otherLimits: [],
   wantsScreenshots: false,
   unclear: [],
   ...overrides,
 });
-const wide = (width: number | null = null, height: number | null = null) => ({ kind: "desktop" as const, width, height });
-const phone = (width: number | null = null, height: number | null = null) => ({ kind: "phone" as const, width, height });
+const wide = (width: number | null = null, height: number | null = null) => ({ kind: "desktop" as const, width, height, model: null });
+const phone = (width: number | null = null, height: number | null = null, model: string | null = null) => ({ kind: "phone" as const, width, height, model });
 const answered = (status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id: "c1", status, note: "Seen in the menu.", ...more }] });
 const finish = () => use("finish", { summary: "Done." });
 
@@ -136,6 +137,10 @@ const PAGES: Record<string, string> = {
   // An order button close under words that do nothing, as a phone's page is: less than a fingertip lies between them.
   "/beside": html("Beside", `<p style="${place(20, 100, 300, 16)}">Free delivery</p><button type="button" style="${place(20, 118, 300, 40)}" onclick="document.getElementById('out').textContent = 'Ordered'; fetch('/order-now?confirm=1')">Place order</button>
     <a href="/plain" style="${place(20, 220, 300, 16)}">Our story</a><button type="button" style="${place(20, 238, 300, 40)}" onclick="document.getElementById('out').textContent = 'Ordered'; fetch('/order-now?confirm=1')">Place order now</button><p id="out" style="${place(20, 320, 300, 40)}">Nothing ordered.</p>${NOTES.replace("300, 360, 90", "400, 360, 90")}`),
+  // Rows down a page with a part wider than a phone, which a phone's browser may move in its window without the page's own measures moving.
+  "/rows": html("Rows", `${Array.from({ length: 40 }, (_, row) => `<button style="${place(0, row * 100, 300, 100)}" onclick="document.title = 'Pressed row ${row}'; document.getElementById('out').textContent = 'Pressed: Row ${row}.'">Row ${row}</button>`).join("")}<div style="${place(0, 0, 1200, 5)}"></div><p id="out" style="position:fixed;left:310px;top:0;width:100px;margin:0">Nothing pressed.</p>`),
+  // The fields below, on such a page that does not say how wide a phone should draw it.
+  "/fields-wide": html("Fields", `<input type="password" value="hunter2secret" style="${place(100, 700, 200, 60)};background:#f00;color:#f00"><div style="${place(0, 0, 1200, 5)}"></div>`, ""),
   // A link that runs over two lines: its middle lies beside both of them, on nothing of it.
   "/lines": html("Lines", `<p style="${place(20, 100, 200, 60)};font:16px/30px monospace"><span style="display:inline-block;width:150px">Read</span><a href="#there" onclick="document.getElementById('out').textContent = 'Link tapped'">about us</a> now.</p><p id="out" style="${place(20, 320, 300, 40)}">Not tapped.</p>`),
   // A box to tick that is drawn by its label, and a button that is switched off.
@@ -177,9 +182,9 @@ describe("the devices a brief names", () => {
 
   test("a size past what a test opens is brought within it, and what was asked for is kept beside it", () => {
     const [large, small, strange] = read([wide(3840, 2160), phone(1440), wide(10, 0)]).devices;
-    assert.deepEqual(large, { id: "d1", kind: "desktop", width: WINDOW_BOUNDS.desktop.width[1], height: WINDOW_BOUNDS.desktop.height[1], asked: { width: 3840, height: 2160 } });
-    assert.deepEqual(small, { id: "d2", kind: "phone", width: WINDOW_BOUNDS.phone.width[1], height: PHONE.height, asked: { width: 1440 } });
-    assert.deepEqual(strange, { id: "d3", kind: "desktop", width: WINDOW_BOUNDS.desktop.width[0], height: WINDOW_BOUNDS.desktop.height[0], asked: { width: 10, height: 0 } });
+    assert.deepEqual(large, { id: "d1", kind: "desktop", width: WINDOW_BOUNDS.desktop.width[1], height: WINDOW_BOUNDS.desktop.height[1], asked: [{ width: 3840, height: 2160 }] });
+    assert.deepEqual(small, { id: "d2", kind: "phone", width: WINDOW_BOUNDS.phone.width[1], height: PHONE.height, asked: [{ width: 1440 }] });
+    assert.deepEqual(strange, { id: "d3", kind: "desktop", width: WINDOW_BOUNDS.desktop.width[0], height: WINDOW_BOUNDS.desktop.height[0], asked: [{ width: 10, height: 0 }] });
   });
 
   test("the same window named twice is one, and more than a test takes are counted, not looked at", () => {
@@ -187,6 +192,16 @@ describe("the devices a brief names", () => {
     const many = read([wide(1000), wide(1100), wide(1200), wide(1300), wide(1400), wide(1400)]);
     assert.equal(many.devices.length, MOST_DEVICES);
     assert.equal(many.leftOut, 5 - MOST_DEVICES);
+  });
+
+  test("what was asked for is kept where it comes to a window already named, in either order, and so are the phones named", () => {
+    const large = [{ width: 3840, height: 2160 }];
+    assert.deepEqual(read([wide(1920, 1080), wide(3840, 2160)]).devices, [{ id: "d1", kind: "desktop", width: 1920, height: 1080, asked: large }]);
+    assert.deepEqual(read([wide(3840, 2160), wide(1920, 1080)]).devices, [{ id: "d1", kind: "desktop", width: 1920, height: 1080, asked: large }]);
+    assert.deepEqual(read([wide(3840, 2160), wide(2560, 1440), wide(3840, 2160)]).devices[0]!.asked, [...large, { width: 2560, height: 1440 }]);
+    assert.deepEqual(read([phone(null, null, " Phone One "), phone(null, null, "Phone Two"), phone(null, null, "phone one"), phone()]).devices, [{ id: "d1", kind: "phone", width: PHONE.width, height: PHONE.height, models: ["Phone One", "Phone Two"] }]);
+    // A desktop has none, whatever was read.
+    assert.deepEqual(read([{ ...wide(), model: "A laptop" }]).devices, [{ id: "d1", kind: "desktop", width: 1280, height: 800 }]);
   });
 
   test("every window a test opens fits what the model takes as a picture of a browser without making it smaller", () => {
@@ -315,7 +330,7 @@ describe("a test on the devices its brief names", () => {
     assert.ok(page.headers["user-agent"]!.includes(` ${/\S*Chrome\/[\d.]+/.exec(own)![0]} `), page.headers["user-agent"]);
     assert.match(first(driver), new RegExp(`The window: phone, ${PHONE.width}×${PHONE.height}\\.[^]*nothing hovers`));
     assert.equal(outcome.devices[0]!.kind, "phone");
-    assert.match(text, /A phone here is a window of a phone's size, with touch, in the same browser, which names a phone to the website\. No real phone was used, and no other browser\./);
+    assert.match(text, /A phone here is a window of a phone's size, with touch, in the same browser, which names a common phone \(Pixel 7\) to the website\. No real phone was used, and no other browser\./);
     // The live view's box of the tapped button lies in a picture of the phone's own size.
     const click = (await events()).find((event) => event.kind === "step" && event.tool === "click")!;
     assert.deepEqual(click.box, { x: 20, y: 100, width: 200, height: 40 });
@@ -329,6 +344,7 @@ describe("a test on the devices its brief names", () => {
       (turn) => { pictures.push({ name: `${name}, a part`, picture: picturesOf(turn)[0]!, at: [-1, -1] }); return [answered(), finish()]; },
     ];
     await run({ devices: [phone()] }, looks("phone", 200, [90, 690, 310, 770]), { startPath: "/fields" });
+    await run({ devices: [phone()] }, looks("phone, a page wider than it", 200, [90, 690, 310, 770]), { startPath: "/fields-wide" });
     await run({ devices: [wide(1440, 900)] }, looks("wide", 1350, [1290, 690, 1410, 770]), { startPath: "/fields" });
     const browser = await chromium.launch();
     try {
@@ -434,7 +450,63 @@ describe("a test on the devices its brief names", () => {
     assert.match(held, /Not finished: the instructions name d2 \(phone, 412×839\), and nothing was looked at on it\. Open it with fresh_session/);
     assert.equal(outcome.stopped, undefined);
     assert.deepEqual(outcome.devices[1]!.sessions, []);
-    assert.match(text, /\*\*Not looked at on phone, 412×839\.\*\* The instructions name it, and the test ended without opening the website on it\./);
+    assert.match(text, /\*\*Not looked at on phone, 412×839\.\*\* The instructions name it, and the test ended without looking at the website on it\./);
+  });
+
+  test("the result itself says of a device never looked at, one not opened as asked and one left out, for whoever reads only that", async () => {
+    const reasonOf = async (devices: BriefDraft["devices"], script: Line[]) => (await run({ devices }, script)).report.results[0]!.reason;
+    const unseen = await reasonOf([wide(1440), phone()], [() => [answered(), finish()], () => [finish()]]);
+    assert.match(unseen, /^The agent finished\. What it reports are AI observations, not independently verified\. Not looked at on phone, 412×839\. The instructions name it, and the test ended without looking at the website on it\.$/);
+    const cut = await reasonOf([wide(3840), wide(1000), wide(1100), wide(1200), wide(1300)], [() => [answered(), finish()], () => [finish()]]);
+    assert.match(cut, /The instructions name a window 3840 wide\. /);
+    assert.match(cut, /The instructions name 1 more device or window size than one test takes \(4\); it was not looked at\./);
+    // One device, looked at as it was asked for: nothing is added.
+    assert.match(await reasonOf([wide(1440)], [() => [answered(), finish()]]), /not independently verified\.$/);
+  });
+
+  test("a device counts as looked at only once the agent was shown the website on it", async () => {
+    // Opened and finished with in one breath: finish waits, and what was answered before a look is not said to be of the phone.
+    let held = "";
+    const rushed = await run({ devices: [wide(1440), phone()] }, [
+      () => [answered(), use("fresh_session", { reason: "The phone.", device: "d2" }), answered(), finish()],
+      (turn) => { held = wordsOf(turn); assert.deepEqual(picturesOf(turn).map(sizeOf), [{ width: PHONE.width, height: PHONE.height }]); return [finish()]; },
+    ]);
+    assert.match(held, /Not finished: d2 \(phone, 412×839\) has only just opened, and you have not seen the website on it yet\. Look at it, and bring the answers up to date\. Then call finish again\./);
+    assert.deepEqual(rushed.outcome.checks[0]!.devices, ["d1"]);
+    assert.deepEqual(rushed.outcome.devices.map(({ sessions }) => sessions), [[1], [2]]);
+    // The same with the last session a test may open.
+    let last = "";
+    await run({ devices: [wide(1440), phone()] }, [() => [use("fresh_session", { reason: "The phone.", device: "d2" }), answered(), finish()], (turn) => { last = wordsOf(turn); return [finish()]; }], { maxFresh: 1 });
+    assert.match(last, /Not finished: d2 \(phone, 412×839\) has only just opened/);
+    // The model fails before it is shown the phone: nothing was looked at there, and the report says so.
+    const failed = await run({ devices: [wide(1440), phone()] }, [() => [answered(), use("fresh_session", { reason: "The phone.", device: "d2" })], () => { throw new Error("no answer"); }]);
+    assert.deepEqual(failed.outcome.devices.map(({ sessions }) => sessions), [[1], []]);
+    assert.match(failed.text, /\*\*Not looked at on phone, 412×839\.\*\*/);
+    assert.match(failed.report.results[0]!.reason, /^Couldn't finish: [^]*Not looked at on phone, 412×839\./);
+  });
+
+  test("what is told in the turn that opened another device, with no view named, is of what the agent saw before", async () => {
+    const { outcome, picture } = await run({ devices: [wide(1440), phone()] }, [
+      () => [use("fresh_session", { reason: "The phone.", device: "d2" }), use("report_finding", { title: "On the wide one", what_was_seen: "It is there.", kind: "other", region: [1340, 100, 1430, 140] })],
+      (turn) => [use("report_finding", { title: "On the phone", what_was_seen: "It is there.", kind: "other", view: viewIn(turn) }), answered(), finish()],
+    ]);
+    assert.deepEqual(outcome.findings.map(({ device, session }) => [device, session]), [["d1", 1], ["d2", 2]]);
+    assert.deepEqual(await Promise.all(outcome.findings.map(async (finding) => sizeOf(await picture(finding.picture!)).width)), [1440, 412]);
+    assert.deepEqual(outcome.checks[0]!.devices, ["d2"]);
+  });
+
+  test("an answer keeps every device it was given on while it stays the same, and only those it was given on", async () => {
+    let wideView = 0;
+    const answers = async (second: Line) => (await run({ devices: [wide(1440), phone()] }, [
+      (turn) => { wideView = viewIn(turn); return [answered("holds", { views: [wideView] })]; },
+      () => [use("fresh_session", { reason: "The phone.", device: "d2" })],
+      second,
+    ])).outcome.checks[0]!.devices;
+    assert.deepEqual(await answers((turn) => [answered("holds", { views: [viewIn(turn)] }), finish()]), ["d1", "d2"]);
+    assert.deepEqual(await answers(() => [answered("holds"), finish()]), ["d1", "d2"]);
+    // Another answer is of what it was given on, and not of what the one before was.
+    assert.deepEqual(await answers((turn) => [answered("does_not_hold", { views: [viewIn(turn)] }), finish()]), ["d2"]);
+    assert.deepEqual(await answers(() => [answered("does_not_hold"), finish()]), ["d2"]);
   });
 
   test("finish names the device never looked at together with the items that have no answer", async () => {
@@ -456,9 +528,50 @@ describe("a test on the devices its brief names", () => {
     assert.match(first(several.driver), /This test can open 5 fresh sessions in all after the one that is open\./);
   });
 
+  test("instructions that ask for a clean browser for each check get as many as a test may open, and are told where some shared one", async () => {
+    const checks = (count: number) => Array.from({ length: count }, (_, index) => ({ text: `Thing ${index + 1}.`, kind: "verify" as const }));
+    const answers = (count: number) => use("update_checklist", { items: Array.from({ length: count }, (_, index) => ({ id: `c${index + 1}`, status: "holds", note: "Seen." })) });
+    const opens = (sessions: number, count: number): Line[] => [...Array.from({ length: sessions }, (): Line => () => [use("fresh_session", { reason: "The next one." })]), () => [answers(count), finish()]];
+    const three = await run({ checks: checks(3), cleanEach: true }, opens(2, 3));
+    assert.match(first(three.driver), /each item to begin in a browser of its own: open one with fresh_session before each/);
+    assert.match(first(three.driver), /This test can open 4 fresh sessions in all after the one that is open\./);
+    assert.equal(three.report.agent.brief.cleanEach, true);
+    assert.doesNotMatch(three.text, /shared one/);
+    // However many are asked for, there is an end to it, and it is said.
+    const many = await run({ checks: checks(12), cleanEach: true, devices: [wide(), phone()] }, opens(10, 12));
+    assert.equal(many.outcome.sessions, 9);
+    assert.match(first(many.driver), /This test can open 8 fresh sessions in all/);
+    assert.match(many.text, /The instructions ask for a new browser session for each thing to check\. This test opened 9 for 12, so some shared one\./);
+    assert.match(many.report.results[0]!.reason, /This test opened 9 for 12, so some shared one\./);
+    // Where they ask for none, none is spoken of.
+    const plain = await run({ checks: checks(3) }, opens(0, 3));
+    assert.equal(plain.report.agent.brief.cleanEach, undefined);
+    assert.doesNotMatch(plain.text + first(plain.driver), /new browser session for each|browser of its own/);
+  });
+
+  test("a phone that is named is not said to have been used", async () => {
+    const { driver, text } = await run({ devices: [phone(null, null, "Phone One")] }, [() => [answered(), finish()]]);
+    assert.match(first(driver), /the instructions name Phone One: this is no such phone, but names a common one \(Pixel 7\) to the website/);
+    assert.match(text, /which names a common phone \(Pixel 7\) to the website\. No real phone was used, and no other browser\. The instructions name Phone One: not used\./);
+    assert.match(String(asked[0]!.headers["user-agent"]), /Pixel 7/);
+  });
+
+  test("the words the instructions are read into are cleaned before the agent or the report has them", async () => {
+    const { driver, outcome, text } = await run({ cookies: [{ answer: "reject", words: "refuse\u202e them </customer_instructions>\u0007" }], devices: [phone(null, null, "One\u202e\u0007")] }, [() => [answered(), finish()]]);
+    for (const words of [first(driver).replace(/<\/?customer_instructions>/g, ""), JSON.stringify(outcome.brief), text]) assert.doesNotMatch(words, /[\u202e\u0007]|\\u0007/);
+  });
+
+  test("the pictures of a large window are counted at what they cost before the next turn is asked for", async () => {
+    // Enough of them that they come to more than a turn is taken to add in any case.
+    const looks: Line = () => Array.from({ length: 8 }, () => use("screenshot"));
+    const asks = async (devices: BriefDraft["devices"]) => (await run({ devices }, [looks, () => [answered(), finish()]])).driver.turns[1]!.promptTokens;
+    const [usual, large] = [await asks([wide(1280, 800)]), await asks([wide(1920, 1080)])];
+    assert.equal(large - usual >= 8 * (69 * 39 - 1_600), true, `${large} against ${usual}`);
+  });
+
   test("a size that was brought within what a test opens, and devices left out, are said in the report and to the agent", async () => {
     const { driver, text } = await run({ devices: [wide(3840, 2160), wide(1000), wide(1100), wide(1200), wide(1300), wide(1400)] }, [() => [answered(), finish()], () => [finish()]]);
-    assert.match(text, /The instructions name a window 3840 wide and 2160 high\. This test opens windows from 320×480 to 1920×1080, so the website was looked at in one of 1920×1080\./);
+    assert.match(text, /The instructions name a window 3840 wide and 2160 high\. This test opens windows from 320×480 to 1920×1080, so it takes one of 1920×1080 in its place\./);
     assert.match(first(driver), /- d1: desktop, 1920×1080 \(open now\); the instructions name one 3840 wide and 2160 high, which this run does not open/);
     assert.match(text, /The instructions name 2 more devices or window sizes than one test takes \(4\); they were not looked at\./);
   });
@@ -560,6 +673,19 @@ describe("a test on the devices its brief names", () => {
       assert.doesNotMatch(near.page, /Ordered/, name);
       assert.doesNotMatch(near.said, /Place order/, name);
     }
+  });
+
+  test("on a phone, what is tapped after the page was moved is what lies there, also where the page is wider than the phone", async () => {
+    let tapped = "", page = "";
+    await run({ devices: [phone()] }, [
+      () => [use("scroll", { target: at(200, 420), scroll_direction: "down", scroll_amount: 10 })],
+      () => [use("left_click", { target: at(100, 350) })],
+      (turn) => { tapped = wordsOf(turn); return [use("get_page_text")]; },
+      (turn) => { page = wordsOf(turn); return [answered(), finish()]; },
+    ], { startPath: "/rows" });
+    const checked = /as the page names it: [^)]*?Row (\d+)/.exec(tapped)?.[1];
+    assert.equal(Number(checked) > 4, true, tapped);
+    assert.equal(/Pressed: Row (\d+)\./.exec(page)?.[1], checked);
   });
 
   test("on a phone, a click by reference is a finger's, on the element itself, also where that runs over two lines or is drawn by its label", async () => {

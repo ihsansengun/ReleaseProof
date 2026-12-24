@@ -12,7 +12,7 @@ import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema
 import { MOST_CHECKS, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
 import { COOKIE_WORDS, EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
-import { devicesLeftOutWords, deviceWords, notAsAskedWords } from "./device.ts";
+import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 
 /** The agent core's part of `run.json`. */
@@ -24,7 +24,7 @@ export type AgentSection = {
    * were. `devicesLeftOut`: the same of devices and window sizes. `cookies`: how the instructions say to answer a cookie
    * notice, as a model read them; absent where they say nothing of it.
    */
-  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[] };
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[]; cleanEach?: true };
   /** What the test was to look at the website on, each with the browser sessions it was looked at in (`AgentOutcome.devices`). A finding and a check name them by id. */
   devices: AgentOutcome["devices"];
   checks: Check[];
@@ -85,20 +85,39 @@ export type ReportContext = {
 export const leftOutWords = (count: number): string =>
   `The instructions named ${count} more ${count === 1 ? "thing" : "things"} to check than one test takes (${MOST_CHECKS}); ${count === 1 ? "it was" : "they were"} not tested.`;
 
+/** Said where the instructions ask for each check to begin in a browser of its own, and fewer were opened than there are checks. Undefined where they do not, or where as many were. */
+export const sharedSessionsWords = ({ cleanEach }: { cleanEach?: true }, sessions: number, checks: number): string | undefined =>
+  cleanEach && sessions > 0 && sessions < checks ? `The instructions ask for a new browser session for each thing to check. This test opened ${sessions} for ${checks}, so some shared one.` : undefined;
+
+/** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
+function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "devices" | "turns" | "sessions" | "checks">): string[] {
+  // Of a test on one device it is said by why the test stopped.
+  const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
+  const { short, why } = neverLookedAtWords(unseen);
+  return [
+    (outcome.brief.checksLeftOut ?? 0) > 0 ? leftOutWords(outcome.brief.checksLeftOut!) : undefined,
+    unseen.length > 0 ? `${short} ${why}` : undefined,
+    ...outcome.devices.map(notAsAskedWords),
+    outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
+    sharedSessionsWords(outcome.brief, outcome.sessions, outcome.checks.length),
+  ].filter((words): words is string => words !== undefined);
+}
+
 /** The run as `run.json` holds it. */
 export function agentReport(outcome: AgentOutcome, context: ReportContext): AgentRunReport {
   const { manifest } = context;
   const stopped = outcome.stopped;
   const unanswered = outcome.checks.filter((check) => check.status === "not checked").length;
   const leftOut = outcome.brief.checksLeftOut ?? 0;
-  const notRead = leftOut > 0 ? ` ${leftOutWords(leftOut)}` : "";
+  // Whoever reads only the result reads this: what was not done as the instructions say is in it, and not in the report alone.
+  const notDone = notAsInstructed(outcome).map((words) => ` ${words}`).join("");
   // Every refusal counts here, listed or not: one that was only counted may have mattered as much as one that was listed.
   // So does everything else the run itself did to the page: a dialog it answered, an error it caused by what its browser lacks.
   const mayBeAffected =
     outcome.refused.some((request) => request.weight === "may") || outcome.refusedNotListedMay > 0 || (outcome.stoppedOfThePage ?? 0) > 0 || (outcome.siteRefused ?? 0) > 0 || (outcome.dialogs ?? 0) > 0 || (outcome.removedFeatureErrors ?? 0) > 0;
   const reason = stopped
-    ? `Couldn't finish: ${stopped}${notRead}`
-    : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notRead}`;
+    ? `Couldn't finish: ${stopped}${notDone}`
+    : `The agent finished. What it reports are AI observations, not independently verified${unanswered > 0 ? `; ${unanswered} of ${outcome.checks.length} checks were not carried out` : ""}.${notDone}`;
   const result: ScenarioResult = {
     scenarioId: SCENARIO_ID,
     title: outcome.brief.summary.slice(0, 200) || "Website test",
@@ -151,7 +170,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     ...(context.safeguards ? { safeguards: context.safeguards } : {}),
     agent: {
       instructions: outcome.instructions,
-      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}) },
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}), ...(outcome.brief.cleanEach ? { cleanEach: true as const } : {}) },
       devices: outcome.devices,
       checks: outcome.checks,
       findings: outcome.findings,
@@ -273,7 +292,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
   // A device nothing was looked at on is said before the answers are read: they say nothing of it.
   const unseen = agent.devices.filter((device) => device.sessions.length === 0);
-  if (began && unseen.length > 0) lines.push(`**Not looked at on ${unseen.map(deviceWords).join("; ")}.** The instructions name ${unseen.length === 1 ? "it" : "them"}, and the test ended without opening the website on ${unseen.length === 1 ? "it" : "them"}.`, "");
+  if (began && agent.devices.length > 1 && unseen.length > 0) lines.push(`**${neverLookedAtWords(unseen).short}** ${neverLookedAtWords(unseen).why}`, "");
 
   lines.push("## What was asked", "");
   for (const text of agent.instructions.trim().split("\n")) lines.push(`> ${text.replace(/</g, "&lt;")}`);
@@ -290,6 +309,8 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (agent.brief.cookies) lines.push(`How to answer a cookie notice, as read from the instructions: ${agent.brief.cookies.map(({ answer, words }) => `${COOKIE_WORDS[answer]}${words === "" ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
   for (const device of agent.devices) if (notAsAskedWords(device)) lines.push(notAsAskedWords(device)!, "");
   if (agent.brief.devicesLeftOut) lines.push(devicesLeftOutWords(agent.brief.devicesLeftOut), "");
+  const shared = sharedSessionsWords(agent.brief, agent.sessions, agent.checks.length);
+  if (shared) lines.push(shared, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");
@@ -357,10 +378,11 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
   const fresh = Math.max(0, agent.sessions - 1);
   lines.push(
-    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies ? "for another device or cookie answer the instructions name, or to look again at what was found" : "to look again at what was found"}.`}`,
+    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies || agent.brief.cleanEach ? "for another device, cookie answer or check the instructions ask one for, or to look again at what was found" : "to look again at what was found"}.`}`,
   );
   if (agent.sessions > 0) lines.push(`- ${agent.devices.length === 1 ? "Window" : "Windows"}: ${agent.devices.map(deviceWords).join("; ")}.`);
-  if (agent.sessions > 0 && agent.devices.some((device) => device.kind === "phone")) lines.push("- A phone here is a window of a phone's size, with touch, in the same browser, which names a phone to the website. No real phone was used, and no other browser.");
+  const named = agent.devices.flatMap((device) => device.models ?? []);
+  if (agent.sessions > 0 && agent.devices.some((device) => device.kind === "phone")) lines.push(`- A phone here is a window of a phone's size, with touch, in the same browser, which names a common phone (${PHONE_NAME}) to the website. No real phone was used, and no other browser.${named.length > 0 ? ` The instructions name ${named.map((model) => line(model, 80)).join(", ")}: not used.` : ""}`);
   if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, 1500)}`);
   return `${lines.join("\n")}\n`;
 }

@@ -77,7 +77,8 @@ export type Place = { readonly where?: string; readonly stayed: () => boolean };
 const text = (words: string): Part => ({ type: "text", text: words });
 export const picturePart = (picture: Buffer): Part => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: picture.toString("base64") } });
 
-const Coordinate = z.object({ type: z.literal("coordinate"), x: z.number(), y: z.number() });
+// A place is a whole pixel: the browser's hit test takes no other, and what it is asked of is what is then clicked.
+const Coordinate = z.object({ type: z.literal("coordinate"), x: z.number().transform(Math.round), y: z.number().transform(Math.round) });
 const Ref = z.object({ type: z.literal("ref"), ref: z.string().min(1).max(40) });
 const Target = z.union([Coordinate, Ref]);
 type Target = z.infer<typeof Target>;
