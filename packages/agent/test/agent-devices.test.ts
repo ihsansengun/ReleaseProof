@@ -106,6 +106,33 @@ const finish = () => use("finish", { summary: "Done." });
 const place = (left: number, top: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
 const html = (title: string, body: string, head = `<meta name="viewport" content="width=device-width, initial-scale=1">`) => `<!doctype html><html><head><title>${title}</title>${head}<style>body{margin:0}</style></head><body>${body}</body></html>`;
 
+/** How many dots of each picture are of about a colour, in a part of it or in all of it. */
+async function dotsOf(pictures: Buffer[], colour: [number, number, number], part?: [left: number, top: number, right: number, bottom: number]): Promise<number[]> {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const counts: number[] = [];
+    for (const picture of pictures)
+      counts.push(await page.evaluate(async ({ data, colour, part }) => {
+        const image = new Image();
+        image.src = `data:image/jpeg;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        [canvas.width, canvas.height] = [image.width, image.height];
+        const context = canvas.getContext("2d")!;
+        context.drawImage(image, 0, 0);
+        const [left, top, right, bottom] = part ?? [0, 0, image.width, image.height];
+        const { data: dots } = context.getImageData(left, top, right - left, bottom - top);
+        let count = 0;
+        for (let index = 0; index < dots.length; index += 4) if (colour.every((value, side) => Math.abs(dots[index + side]! - value) < 78)) count += 1;
+        return count;
+      }, { data: picture.toString("base64"), colour, part }));
+    return counts;
+  } finally {
+    await browser.close();
+  }
+}
+
 /** What the page notes of itself and of what is done to it, written into the page as text. */
 const NOTES = `<p id="notes" style="${place(20, 300, 360, 90)}"></p><script>
   const seen = [];
@@ -346,28 +373,7 @@ describe("a test on the devices its brief names", () => {
     await run({ devices: [phone()] }, looks("phone", 200, [90, 690, 310, 770]), { startPath: "/fields" });
     await run({ devices: [phone()] }, looks("phone, a page wider than it", 200, [90, 690, 310, 770]), { startPath: "/fields-wide" });
     await run({ devices: [wide(1440, 900)] }, looks("wide", 1350, [1290, 690, 1410, 770]), { startPath: "/fields" });
-    const browser = await chromium.launch();
-    try {
-      const page = await browser.newPage();
-      for (const { name, picture } of pictures) {
-        const red = await page.evaluate(async (data) => {
-          const image = new Image();
-          image.src = `data:image/jpeg;base64,${data}`;
-          await image.decode();
-          const canvas = document.createElement("canvas");
-          [canvas.width, canvas.height] = [image.width, image.height];
-          const context = canvas.getContext("2d")!;
-          context.drawImage(image, 0, 0);
-          const { data: dots } = context.getImageData(0, 0, canvas.width, canvas.height);
-          let count = 0;
-          for (let index = 0; index < dots.length; index += 4) if (dots[index]! > 180 && dots[index + 1]! < 80 && dots[index + 2]! < 80) count += 1;
-          return count;
-        }, picture.toString("base64"));
-        assert.equal(red, 0, `nothing of the field shows: ${name}`);
-      }
-    } finally {
-      await browser.close();
-    }
+    for (const [index, red] of (await dotsOf(pictures.map(({ picture }) => picture), [255, 0, 0])).entries()) assert.equal(red, 0, `nothing of the field shows: ${pictures[index]!.name}`);
   });
 
   test("a phone is told of a page that does not say how wide a phone should draw it", async () => {
@@ -493,6 +499,12 @@ describe("a test on the devices its brief names", () => {
     assert.deepEqual(outcome.findings.map(({ device, session }) => [device, session]), [["d1", 1], ["d2", 2]]);
     assert.deepEqual(await Promise.all(outcome.findings.map(async (finding) => sizeOf(await picture(finding.picture!)).width)), [1440, 412]);
     assert.deepEqual(outcome.checks[0]!.devices, ["d2"]);
+    // The frame lies where the wide window had it, past the edge of the phone that is open by now, and nowhere else.
+    const wideOne = await picture(outcome.findings[0]!.picture!);
+    const [around] = await dotsOf([wideOne], [42, 60, 212], [1330, 90, 1440, 150]);
+    const [elsewhere] = await dotsOf([wideOne], [42, 60, 212], [0, 0, 1330, 800]);
+    assert.equal(around! > 400, true, `${around} dots of the frame`);
+    assert.equal(elsewhere, 0);
   });
 
   test("an answer keeps every device it was given on while it stays the same, and only those it was given on", async () => {

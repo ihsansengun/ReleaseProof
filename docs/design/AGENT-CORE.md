@@ -234,10 +234,18 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    past those bounds is brought within them, and the report says what was asked and what was opened. Each device is
    looked at in a browser session of its own, so the agent goes from one to another with a fresh session. Every
    view, answer and finding is kept with the device it was seen on; a second look at a finding is made on the same
-   one; and finish waits once for a device nothing was looked at on. The report names a device never looked at.
+   one; and finish waits once for a device nothing was looked at on. A device counts as looked at once the agent has
+   had a turn after it was shown the website there: one that was opened and not seen was not looked at. An answer
+   keeps every device it was given on for as long as it stays the same. The report names a device never looked at, a
+   size not opened as asked and what was left out, and so does the result's own reason, for whoever reads only that.
+
+   Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
+   same eight. The agent is told how many there are, and the report says where fewer were opened than there are checks.
 
    A phone is the same browser in a window of a phone's size, with touch: a click is a tap, a scroll is a finger's,
-   nothing hovers, and the browser names a phone to the website, with its own name, version and the run's suffix as
+   nothing hovers. A finger here has no size: the browser moves the tap of a fingertip to what can be pressed close by,
+   which would be something no safeguard had checked. What lies at the place is checked, found again just before the
+   tap, and tapped only if it is the same. The browser names a phone to the website, with its own name, version and the run's suffix as
    ever. It is not a real phone and not another browser, and the report says so. Two things of a phone are left out,
    so that a place in a picture is that place in the page, for a click, for the frame around a finding, and for the
    cover over a field that holds a secret: its two or three picture dots to a pixel, and its way of drawing a page
