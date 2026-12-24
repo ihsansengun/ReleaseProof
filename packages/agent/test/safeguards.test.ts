@@ -1139,6 +1139,50 @@ test("a control's name is judged as it reads: a character that is not seen insid
   }
 });
 
+test("Enter in a field is judged by the button the browser presses for it, and a link in a drawing or in a part of a picture by its address", async () => {
+  const hits: string[] = [];
+  const app = await site((hit, response) => {
+    hits.push(`${hit.method} ${hit.path}`);
+    page(response, `<title>Notes</title><h1>Notes</h1>
+      <form action="/notes/7/gone"><label>Reason <input name="reason"></label><button type="button">Help</button><button>Delete the note</button></form>
+      <form action="/notes"><label>Find <input name="q"></label><button>Search</button></form>
+      <svg width="200" height="40"><a data-testid="drawn" xlink:href="/unsubscribe?all=1"><rect width="200" height="40"/></a></svg>
+      <img usemap="#map" alt="Map" width="200" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="><map name="map"><area data-testid="part" shape="rect" coords="0,0,200,40" href="/unsubscribe?all=2" alt="News"></map>
+      <svg width="200" height="40"><a data-testid="notes" href="/notes"><rect width="200" height="40"/></a></svg>`);
+  });
+  const attempts: [string, (s: Awaited<ReturnType<typeof open>>) => Promise<{ ok: boolean; output: string }>, RegExp][] = [
+    ["Enter", (s) => s.run("press", { element: field("Reason"), key: "Enter" }), /this control deletes, removes or cancels something/],
+    ["a link in a drawing", (s) => s.run("click", { element: { by: "testid", value: "drawn" } }), /Refused by a safeguard/],
+    ["a part of a picture", (s) => s.run("click", { element: { by: "testid", value: "part" } }), /Refused by a safeguard/],
+  ];
+  try {
+    for (const [name, attempt, why] of attempts) {
+      const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+      try {
+        await s.run("navigate", { path: "/" });
+        const refused = await attempt(s);
+        assert.equal(refused.ok, false, name);
+        assert.match(refused.output, why, name);
+      } finally {
+        await s.close();
+      }
+    }
+    assert.deepEqual(hits.filter((hit) => /gone|unsubscribe/.test(hit)), []);
+    // The ordinary ones are used as before.
+    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+    try {
+      await s.run("navigate", { path: "/" });
+      assert.equal((await s.run("press", { element: field("Find"), key: "Enter" })).ok, true);
+      assert.equal((await s.run("click", { element: { by: "testid", value: "notes" } })).ok, true);
+    } finally {
+      await s.close();
+    }
+    assert.equal(hits.filter((hit) => hit === "GET /notes").length, 2);
+  } finally {
+    app.close();
+  }
+});
+
 test("a cancellation sent as multipart form data, by a form or by a FormData request, is stopped on its way, and the server gets nothing", async () => {
   const app = await site((hit, response) => {
     if (hit.method !== "GET") return void page(response, "<title>Saved</title><h1>Saved</h1>");

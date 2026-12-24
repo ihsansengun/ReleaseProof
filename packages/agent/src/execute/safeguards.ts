@@ -876,8 +876,12 @@ function mayBeBlockPage(status: number, headers: Record<string, string>): boolea
  * words (more than 120 characters) or one that takes up half the window or more, which is a wrapper with a handler
  * for the whole application, or a part of the page the pointer was put on as a whole. And where the page puts the
  * hand pointer on its body or its root, the pointer says nothing about any one element.
+ *
+ * It leaves `facts` (`ControlFacts`), and the elements it read them of: `within`, the control by its markup, and
+ * `pressable`, the one by the pointer or the handler. So the safeguards read a control and an agent session holds a
+ * press to that reading (`agent/press.ts`) with one and the same script.
  */
-const INSPECT_CONTROL = `
+export const READ_CONTROL = `
   const squash = (value) => String(value || "").replace(/\\p{Cf}/gu, "").replace(/\\s+/g, " ").trim().slice(0, 300);
   const attr = (node, name) => (node && node.getAttribute ? node.getAttribute(name) || "" : "");
   const methodOf = (node, form) => {
@@ -891,15 +895,16 @@ const INSPECT_CONTROL = `
   };
   const submitter = (node) => !!node && ((node.tagName === "BUTTON" && (attr(node, "type") || "submit").toLowerCase() === "submit") || (node.tagName === "INPUT" && ["submit", "image"].includes((attr(node, "type") || "").toLowerCase())));
   const formOf = (node) => (node && node.form instanceof HTMLFormElement ? node.form : node && node.closest ? node.closest("form") : null);
-  const within = el.closest('button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]');
+  const controls = 'button, input[type="submit"], input[type="image"], input[type="button"], input[type="reset"], a[href], [role="button"], [role="link"], [role="menuitem"]';
+  const within = el.closest(controls);
   const control = within || el;
   let pressable = null;
+  const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
+  const small = (node) => {
+    const place = node.getBoundingClientRect();
+    return String(node.innerText || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
+  };
   if (ownWords && !within && !["INPUT", "SELECT", "TEXTAREA", "OPTION"].includes(el.tagName)) {
-    const wholePage = (node) => node.tagName === "BODY" || node.tagName === "HTML";
-    const small = (node) => {
-      const place = node.getBoundingClientRect();
-      return String(node.innerText || "").replace(/\\s+/g, " ").trim().length <= 120 && place.width * place.height < (innerWidth * innerHeight) / 2;
-    };
     const everywhere = [document.documentElement, document.body].some((node) => node && getComputedStyle(node).cursor === "pointer");
     if (!everywhere) for (let node = el; node && !wholePage(node) && getComputedStyle(node).cursor === "pointer" && small(node); node = node.parentElement) pressable = node;
     const written = el.closest("[onclick]");
@@ -922,7 +927,12 @@ const INSPECT_CONTROL = `
     method = methodOf(control, form);
     action = actionOf(control, form);
   }
-  const anchor = control.closest ? control.closest("a[href]") : null;
+  // A part of a picture may be a link as well (an image map). A link in a drawing (SVG) keeps its address in another way, and may write it as "xlink:href".
+  const anchor = control.closest ? control.closest("a[*|href], area[href]") : null;
+  const leadsTo = (link) => {
+    if (typeof link.href === "string") return link.href;
+    try { return new URL(link.href.baseVal, document.baseURI).href; } catch (e) { return location.href; }
+  };
   const fields = [];
   if (form) {
     const all = Array.from(form.querySelectorAll("input, select, textarea"));
@@ -937,7 +947,44 @@ const INSPECT_CONTROL = `
       });
     }
   }
-  return {
+  const holder = (node) => node.assignedSlot || node.parentElement || (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null);
+  const holds = (outer, inner) => {
+    for (let at = inner; at; at = holder(at)) if (at === outer) return true;
+    return false;
+  };
+  const seenOn = (root) => {
+    const lines = new Map();
+    let left = 400;
+    const add = (line, text) => { if (squash(text)) lines.set(line, (lines.get(line) || []).concat(String(text))); };
+    const read = (node, line) => {
+      if (left-- <= 0) return;
+      if (node.nodeType === 3) return add(line, node.nodeValue);
+      if (node.nodeType !== 1 || (node !== root && node.matches(controls) && !holds(node, el))) return;
+      const style = getComputedStyle(node);
+      if (style.display === "none") return;
+      const own = /^(inline|contents)/.test(style.display) ? line : node;
+      if (node !== root && attr(node, "alt")) add(own, " " + attr(node, "alt") + " ");
+      const shown = node.shadowRoot ? node.shadowRoot.childNodes : node.localName === "slot" && node.assignedNodes().length > 0 ? node.assignedNodes({ flatten: true }) : node.childNodes;
+      if (style.visibility === "hidden") { for (const one of shown) if (one.nodeType === 1) read(one, own); }
+      else for (const one of shown) read(one, own);
+    };
+    read(root, root);
+    return Array.from(lines.values()).flatMap((parts) => [squash(parts.join("")), squash(parts.join(" "))]);
+  };
+  const said = { own: [], around: [] };
+  if (ownWords) {
+    const thing = within || pressable;
+    const labels = el.labels ? Array.from(el.labels) : [];
+    const given = ["aria-label", "title", "alt"].map((name) => squash(attr(thing || el, name)));
+    if (thing) said.own = [...given, squash(thing.tagName === "INPUT" ? thing.value : ""), ...seenOn(thing)];
+    else {
+      said.own = [...given, squash(Array.from(el.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")), ...labels.flatMap(seenOn)];
+      let part = null;
+      for (let node = el; node && !wholePage(node) && small(node); node = holder(node)) part = node;
+      if (part) said.around = seenOn(part);
+    }
+  }
+  const facts = {
     name: squash(
       pressable
         ? attr(pressable, "aria-label") || pressable.innerText || attr(pressable, "title") || attr(pressable, "alt")
@@ -945,15 +992,19 @@ const INSPECT_CONTROL = `
         ? attr(control, "aria-label") || (["INPUT", "SELECT", "TEXTAREA"].includes(control.tagName) ? "" : Array.from(control.childNodes).filter((node) => node.nodeType === 3).map((node) => node.nodeValue).join(" ")) || attr(control, "title") || attr(control, "alt")
         : attr(control, "aria-label") || control.innerText || control.value || attr(control, "title") || attr(control, "alt")
     ),
-    href: anchor ? anchor.href : null,
+    href: anchor ? leadsTo(anchor) : null,
     submits,
     method,
     action,
     fields,
     formName: form ? squash([attr(form, "aria-label"), attr(form, "name"), attr(form, "id"), attr(form, "class"), attr(form, "action")].join(" ")) : "",
+    said,
   };
 `;
-type ControlFacts = {
+const INSPECT_CONTROL = `${READ_CONTROL}
+  return facts;
+`;
+export type ControlFacts = {
   name: string;
   href: string | null;
   submits: boolean;
@@ -961,6 +1012,12 @@ type ControlFacts = {
   action: string | null;
   fields: { type: string; text: string; value: string }[];
   formName: string;
+  /**
+   * In an agent session, every line that is seen written on it, whichever of them names it (`own`), and where it is no
+   * control, on the small part of the page around it (`around`), without what other controls in there say. No rule of
+   * the safeguards reads these: a press is held to them (`ALARMS`).
+   */
+  said: { own: string[]; around: string[] };
 };
 
 /** What a field is, for the rules on what may be typed into it. Run in the page. */
@@ -1186,6 +1243,26 @@ export const PAYS_WORDS = PAYS;
 const PAYMENT_FIELD = /\bcc[-\s]?(number|csc|exp|exp[-\s]month|exp[-\s]year)\b|\bcard\s*(number|no|num)\b|\bcardnumber\b|\b(credit|debit)\s*card\b|\b(cvc|cvv|cvv2|cvn)\b|\bcard\s*(security|verification)\b|\bcard\s*expir/i;
 /** An e-mail address in text. */
 const ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+/**
+ * What a control says or asks for that a rule of the safeguards speaks of (`checkControl`), out of what was read of it
+ * (`ControlFacts`): a script for the page, made of the very same patterns. A press is held to it in the page
+ * (`agent/press.ts`): what was not there when the control was passed has not been checked.
+ */
+export const ALARMS = `(facts) => {
+  const words = (text) => text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\\-.[\\]]+/g, " ");
+  const acts = (line) => (${DESTRUCTIVE}.test(line) && !${CLEARS_A_FILTER}.test(line) && !${DISMISS}.test(line)) || ${TO_OTHERS}.test(line) || ${PAYS}.test(line);
+  const asks = (field) => [
+    ...(${PAYMENT_FIELD}.test(words(field.text)) ? ["card"] : []),
+    ...(${OTHERS_ADDRESS}.test(words(field.text)) && (field.type === "email" || ${ADDRESS_FIELD}.test(words(field.text))) ? ["others"] : []),
+    ...(/(^|\\s)_method(\\s|$)/.test(field.text) && ${DESTRUCTIVE_METHOD}.test(field.value) ? ["method"] : []),
+    ...(field.value.match(${ADDRESS}) || []),
+  ];
+  return {
+    own: facts.said.own.filter(acts),
+    around: facts.said.around.filter(acts),
+    form: facts.submits ? [...(${TO_OTHERS}.test(words(facts.formName)) ? ["to others"] : []), ...facts.fields.flatMap(asks)] : [],
+  };
+}`;
 
 /** What the record says in place of a path on the application that could not be decoded: it is not shown. */
 export const HIDDEN_PATH = "(a path that could not be read)";
@@ -1518,6 +1595,8 @@ export class SessionGuard {
   private actionAt = 0;
   /** Whether the current action submits a form: a control that sends its form, or Enter in one of its fields. */
   private submitting = false;
+  /** What was read of each control the current action was let through on: a press is held to it (`agent/press.ts`). */
+  passed: { readonly element: ElementHandle<Element>; readonly facts: ControlFacts }[] = [];
   /** The submission the current action is making, once it has been counted. */
   private current?: { action: number; submission: Submission };
   /** The run's own request, sent by `api_request`: its method and its path as recorded. */
@@ -2243,6 +2322,7 @@ export class SessionGuard {
     this.loading = false;
     this.committed = false;
     this.submitting = false;
+    this.passed = [];
     this.own = undefined;
     this.ownAddress = undefined;
     // An action in a dialog that asks only for a visitor's preferences: what its answer sends is judged once it is over.
@@ -2467,7 +2547,8 @@ export class SessionGuard {
   /**
    * What an action would set off, read of each of what it is made on: what was named and, where that is another, what the
    * press lands on (`landsOn`): a button in the middle of an item, or the one a component draws around words given to it.
-   * And of what a label is for, which a click on the label presses.
+   * And of what the browser presses for it: what a label is for, at a click on the label, and the button that sends a
+   * form, at Enter in one of its fields.
    */
   private async checkControls(elements: Parameters<typeof locate>[1][], pressed: boolean): Promise<void> {
     let submits = false;
@@ -2475,9 +2556,18 @@ export class SessionGuard {
       const located = await this.find(element);
       await this.checkControl(located, pressed);
       submits ||= this.submitting;
-      const labelled = pressed ? null : (await located.evaluateHandle((el) => (el.closest("label") as HTMLLabelElement | null)?.control ?? null).catch(() => undefined))?.asElement();
-      if (!labelled) continue;
-      await this.checkControl(await this.find(labelled as ElementHandle<Element>), pressed);
+      const other = (
+        await located
+          .evaluateHandle((el, entered) => {
+            if (!entered) return (el.closest("label") as HTMLLabelElement | null)?.control ?? null;
+            if (!(el instanceof HTMLInputElement) || !el.form || ["button", "submit", "reset", "image", "file", "color"].includes(el.type)) return null;
+            // The first in the page that sends this form, also where it only names the form it belongs to.
+            return Array.from((el.form.getRootNode() as Document | ShadowRoot).querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")).find((one) => one.form === el.form && ["submit", "image"].includes(one.type)) ?? null;
+          }, pressed)
+          .catch(() => undefined)
+      )?.asElement();
+      if (!other) continue;
+      await this.checkControl(await this.find(other as ElementHandle<Element>), false);
       submits ||= this.submitting;
     }
     this.submitting = submits;
@@ -2548,5 +2638,6 @@ export class SessionGuard {
     if (this.run.scope === "functional" && posts && this.run.submissionsLeft <= 0) {
       this.raise(this.stopOf("submission-limit", this.run.writesSent()));
     }
+    this.passed.push({ element: located as unknown as ElementHandle<Element>, facts });
   }
 }
