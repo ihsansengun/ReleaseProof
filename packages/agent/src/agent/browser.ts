@@ -1571,6 +1571,11 @@ export class AgentBrowser {
     }
   }
 
+  /** Whether the window is on a page of the website under test: not on one of the browser's own, such as the one it puts up where a page did not open. */
+  showsWebsite(): boolean {
+    return /^https?:/i.test(this.page.url()) && this.onSite();
+  }
+
   /**
    * Listens to the browser's own word on why navigations begin: a form sent, a link followed, a script. It comes from
    * the browser itself, before the request it speaks of, so nothing a page does to its own script changes it.

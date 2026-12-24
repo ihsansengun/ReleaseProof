@@ -85,9 +85,11 @@ export type ReportContext = {
 export const leftOutWords = (count: number): string =>
   `The instructions named ${count} more ${count === 1 ? "thing" : "things"} to check than one test takes (${MOST_CHECKS}); ${count === 1 ? "it was" : "they were"} not tested.`;
 
-/** Said where the instructions ask for each check to begin in a browser of its own, and fewer were opened than there are checks. Undefined where they do not, or where as many were. */
-export const sharedSessionsWords = ({ cleanEach }: { cleanEach?: true }, sessions: number, checks: number): string | undefined =>
-  cleanEach && sessions > 0 && sessions < checks ? `The instructions ask for a new browser session for each thing to check. This test opened ${sessions} for ${checks}, so some shared one.` : undefined;
+/** Said where the instructions ask for each check to begin in a browser of its own, and fewer were opened than checks were carried out. Undefined where they do not, or where as many were: of a test that ended early, what it did not get to is said for itself. */
+export function sharedSessionsWords({ cleanEach }: { cleanEach?: true }, sessions: number, checks: readonly { status: string }[]): string | undefined {
+  const done = checks.filter((check) => check.status !== "not checked").length;
+  return cleanEach && sessions > 0 && sessions < done ? `The instructions ask for a new browser session for each thing to check. This test opened ${sessions} for the ${done} it carried out, so some shared one.` : undefined;
+}
 
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
 function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "devices" | "turns" | "sessions" | "checks">): string[] {
@@ -99,7 +101,7 @@ function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "devices" | "turn
     unseen.length > 0 ? `${short} ${why}` : undefined,
     ...outcome.devices.map(notAsAskedWords),
     outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
-    sharedSessionsWords(outcome.brief, outcome.sessions, outcome.checks.length),
+    sharedSessionsWords(outcome.brief, outcome.sessions, outcome.checks),
   ].filter((words): words is string => words !== undefined);
 }
 
@@ -233,9 +235,9 @@ const pictureAt = (file: string) => `${EVIDENCE_DIR}/${file}`;
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
 const many = (count: number, one: string, more = `${one}s`) => `${count} ${count === 1 ? one : more}`;
 
-/** What something was seen on, in words. Empty where the test had one device: the whole report is then of that one. */
+/** What something was seen on, in words: only of the devices the website was looked at on. Empty where the test had one device: the whole report is then of that one. */
 const seenOn = (ids: readonly string[], devices: AgentSection["devices"]): string =>
-  devices.length > 1 ? devices.filter((device) => ids.includes(device.id)).map(deviceWords).join("; ") : "";
+  devices.length > 1 ? devices.filter((device) => device.sessions.length > 0 && ids.includes(device.id)).map(deviceWords).join("; ") : "";
 
 function findingLines(finding: Finding, { checks, devices }: AgentSection): string[] {
   const check = finding.checkId ? checks.find((entry) => entry.id === finding.checkId) : undefined;
@@ -309,7 +311,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (agent.brief.cookies) lines.push(`How to answer a cookie notice, as read from the instructions: ${agent.brief.cookies.map(({ answer, words }) => `${COOKIE_WORDS[answer]}${words === "" ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
   for (const device of agent.devices) if (notAsAskedWords(device)) lines.push(notAsAskedWords(device)!, "");
   if (agent.brief.devicesLeftOut) lines.push(devicesLeftOutWords(agent.brief.devicesLeftOut), "");
-  const shared = sharedSessionsWords(agent.brief, agent.sessions, agent.checks.length);
+  const shared = sharedSessionsWords(agent.brief, agent.sessions, agent.checks);
   if (shared) lines.push(shared, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 

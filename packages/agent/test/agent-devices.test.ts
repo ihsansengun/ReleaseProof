@@ -257,10 +257,13 @@ describe("a test on the devices its brief names", () => {
   let server: Server;
   let origin = "";
   const asked: { path: string; headers: IncomingHttpHeaders }[] = [];
+  /** How often the first page is still answered: after that it does not open. */
+  let opensLeft = Infinity;
   before(async () => {
     server = createServer((request, response) => {
       const at = new URL(request.url ?? "/", "http://x").pathname;
       asked.push({ path: at, headers: request.headers });
+      if (at === "/" && opensLeft-- <= 0) return void request.socket.destroy();
       const body = PAGES[at];
       response.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8", "accept-ch": "Sec-CH-UA-Mobile" }).end(body ?? "");
     });
@@ -491,6 +494,40 @@ describe("a test on the devices its brief names", () => {
     assert.match(failed.report.results[0]!.reason, /^Couldn't finish: [^]*Not looked at on phone, 412×839\./);
   });
 
+  test("a device whose first page did not open counts as looked at from when a later step shows the website on it, and not before", async () => {
+    const brief = { devices: [wide(1440), phone()] };
+    // The run asks for the page itself first, before its browser opens it.
+    const onPhone: Line = () => { opensLeft = 1; return [use("fresh_session", { reason: "The phone.", device: "d2" })]; };
+    try {
+      let said = "";
+      const back = await run(brief, [
+        () => [answered()],
+        onPhone,
+        (turn) => { said = wordsOf(turn); opensLeft = Infinity; return [use("navigate", { url: "/" })]; },
+        () => [answered()],
+        () => [finish()],
+      ]);
+      assert.match(said, /A fresh browser was opened, and the page under test could not be opened in it/);
+      assert.deepEqual(back.outcome.devices.map(({ sessions }) => sessions), [[1], [2]]);
+      assert.deepEqual(back.outcome.checks[0]!.devices, ["d1", "d2"]);
+      assert.doesNotMatch(back.text, /Not looked at/);
+      // It never opens: what is answered over the browser's own page of an error is not said to be of the website on that device.
+      const never = await run(brief, [
+        onPhone,
+        () => [use("navigate", { url: "/" })],
+        () => [use("screenshot")],
+        () => [answered("could not tell", { note: "The page did not open." })],
+        () => [finish()],
+        () => [finish()],
+      ]);
+      assert.deepEqual(never.outcome.devices.map(({ sessions }) => sessions), [[1], []]);
+      assert.match(never.text, /\*\*Not looked at on phone, 412×839\.\*\*/);
+      assert.doesNotMatch(never.text, /Seen on: [^.\n]*phone/);
+    } finally {
+      opensLeft = Infinity;
+    }
+  });
+
   test("what is told in the turn that opened another device, with no view named, is of what the agent saw before", async () => {
     const { outcome, picture } = await run({ devices: [wide(1440), phone()] }, [
       () => [use("fresh_session", { reason: "The phone.", device: "d2" }), use("report_finding", { title: "On the wide one", what_was_seen: "It is there.", kind: "other", region: [1340, 100, 1430, 140] })],
@@ -553,8 +590,12 @@ describe("a test on the devices its brief names", () => {
     const many = await run({ checks: checks(12), cleanEach: true, devices: [wide(), phone()] }, opens(10, 12));
     assert.equal(many.outcome.sessions, 9);
     assert.match(first(many.driver), /This test can open 8 fresh sessions in all/);
-    assert.match(many.text, /The instructions ask for a new browser session for each thing to check\. This test opened 9 for 12, so some shared one\./);
-    assert.match(many.report.results[0]!.reason, /This test opened 9 for 12, so some shared one\./);
+    assert.match(many.text, /The instructions ask for a new browser session for each thing to check\. This test opened 9 for the 12 it carried out, so some shared one\./);
+    assert.match(many.report.results[0]!.reason, /This test opened 9 for the 12 it carried out, so some shared one\./);
+    // One that ended before it got to them all shared none of those it opened, and that they were not carried out is said.
+    const early = await run({ checks: checks(5), cleanEach: true }, [...opens(1, 5).slice(0, 1), () => [answers(2)], () => { throw new Error("no answer"); }]);
+    assert.deepEqual([early.outcome.sessions, early.outcome.checks.filter((check) => check.status === "not checked").length], [2, 3]);
+    assert.doesNotMatch(early.text + early.report.results[0]!.reason, /shared one/);
     // Where they ask for none, none is spoken of.
     const plain = await run({ checks: checks(3) }, opens(0, 3));
     assert.equal(plain.report.agent.brief.cleanEach, undefined);

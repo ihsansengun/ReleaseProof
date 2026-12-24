@@ -802,11 +802,13 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let toldSiteRefused = 0;
   /** Whether the page under test opened in the fresh session now open. */
   let freshOpened = false;
-  /** Whether the page under test opened in the session now open, and the agent has not had a turn since: it was not shown it yet. */
+  /** Whether the website opened in the session now open, and the agent has not had a turn since: it was not shown it yet. */
   let toBeShown = false;
+  /** The browser sessions the agent was shown the website in on the device now open. */
+  const shownIn = (): number[] => outcome.devices.find((one) => one.id === device.id)?.sessions ?? [];
   /** Notes that the agent was shown the website in the session now open, on its device. */
   const noteShownOn = (): void => {
-    if (toBeShown) outcome.devices.find((one) => one.id === device.id)?.sessions.push(outcome.sessions);
+    if (toBeShown) shownIn().push(outcome.sessions);
     toBeShown = false;
   };
   /** The last view taken before the turn that opened the session now open went on to it. What the agent tells in the rest of that turn, naming no view, is of this one: of the new session it has seen nothing. */
@@ -1469,6 +1471,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
           await inTime(record(call.name, call.input, result, false), "recording the step");
           if (result.error) failed = true;
           if (result.changed) changed = true;
+          // Where the session's first page did not open, a later step may open one: the end of the turn then shows it.
+          if (result.changed && sessionOpen && !shownIn().includes(outcome.sessions) && browser.showsWebsite()) toBeShown = true;
           if (call.name === "screenshot" && !result.error) changed = false;
           // A picture in a result that is an error is not sent (`tell`), so it is not counted either.
           if (!result.error) pictures += result.parts.filter((part) => part.type === "image").length;
