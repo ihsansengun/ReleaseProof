@@ -133,7 +133,11 @@ export type AgentOutcome = {
    * Absent otherwise.
    */
   reachCutShort?: string;
-  /** The instructions ask for each check to begin in a browser of its own, and some shared one: more were carried out than browsers had been opened by then, or two rest on views of the same one. Absent otherwise. */
+  /**
+   * The instructions ask for each check to begin in a browser of its own, and not each is known to have had one: more
+   * were carried out than browsers had been opened by then, two rest on views of the same one, or an answer does not say
+   * which it was seen in. Absent otherwise.
+   */
   sharedSessions?: true;
   /** How many forms that only look something up (a search, a sort, a filter) were sent while the instructions rule out forms: let through by code, and absent when none were. */
   lookups?: number;
@@ -834,6 +838,8 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
   let freshOpened = false;
   /** The sessions each check's answers rest on, by the views they name. */
   const restsOn = new Map<string, Set<number>>();
+  /** Two checks are known to have been carried out in the same session, where the instructions ask for one each. */
+  let shared = false;
   /** The sessions that showed the website in what this turn tells the agent. It has seen that once it answers. */
   const toBeShown = new Map<number, Device["id"]>();
   /** Notes that this turn tells the agent something of the page in the window: of the website, or of a page of the browser's own, which is none of it. */
@@ -1086,6 +1092,7 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
       /** The items whose answer names no view, where it could have been seen on more than one device. */
       const unsaid: string[] = [];
       const looked = outcome.devices.filter((one) => one.sessions.length > 0);
+      const lookedIn = looked.flatMap((one) => one.sessions);
       for (const item of parsed.data.items) {
         const check = checks.find((one) => one.id === item.id);
         if (!check) {
@@ -1099,21 +1106,27 @@ async function carryOut(options: AgentOptions): Promise<AgentOutcome> {
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
-        restsOn.set(check.id, new Set([...(restsOn.get(check.id) ?? []), ...seenIn.map((one) => one.session)]));
+        // With no view named it was seen in the one session the website was looked at in, where there is no other.
+        restsOn.set(check.id, new Set([...(restsOn.get(check.id) ?? []), ...(seenIn.length === 0 && lookedIn.length === 1 ? lookedIn : seenIn.map((one) => one.session))]));
         if (seenIn.length === 0 && looked.length > 1) unsaid.push(check.id);
         const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn.map((one) => one.device) : brief.devices.length === 1 ? [device.id] : looked.length === 1 ? [looked[0]!.id] : [])]);
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
       }
       // Each check carried out on a device wants a browser of its own there: with fewer opened by now, some shared one, whatever is opened later.
-      if (brief.cleanEach && checks.reduce((sum, check) => sum + (check.status === "not checked" ? 0 : Math.max(1, check.devices?.length ?? 0)), 0) > outcome.sessions) outcome.sharedSessions = true;
+      if (brief.cleanEach && checks.reduce((sum, check) => sum + (check.status === "not checked" ? 0 : Math.max(1, check.devices?.length ?? 0)), 0) > outcome.sessions) shared = true;
       // And so did two whose answers rest on what was seen in the same one.
       const rested = [...restsOn.values()].flatMap((one) => [...one]);
-      if (brief.cleanEach && new Set(rested).size < rested.length) outcome.sharedSessions = true;
+      if (brief.cleanEach && new Set(rested).size < rested.length) shared = true;
+      // Of an answer that does not say which it was seen in, that is not known: the agent is asked, and may still say.
+      const carriedOut = checks.filter((check) => check.status !== "not checked");
+      const unplaced = brief.cleanEach && carriedOut.length > 1 ? carriedOut.filter((check) => !restsOn.get(check.id)?.size).map((check) => check.id) : [];
+      if (shared || unplaced.length > 0) outcome.sharedSessions = true;
+      else delete outcome.sharedSessions;
       const taken = settle(checks, findings);
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
-      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
+      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
       const parsed = FindingInput.safeParse(input);

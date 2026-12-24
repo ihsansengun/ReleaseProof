@@ -39,7 +39,7 @@ export type AgentSection = {
   turns: number;
   /** Browser sessions the test opened: the one it ran in, and each fresh one opened to look again from a clean start. */
   sessions: number;
-  /** The instructions ask for each check to begin in a browser of its own, and some shared one (`AgentOutcome.sharedSessions`). Absent otherwise. */
+  /** The instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). Absent otherwise. */
   sharedSessions?: true;
   /** A request this run refused, or one the website refused it, may have changed what the page showed, so nothing in the run is definite. */
   evidenceMayBeAffected: boolean;
@@ -87,8 +87,8 @@ export type ReportContext = {
 export const leftOutWords = (count: number): string =>
   `The instructions named ${count} more ${count === 1 ? "thing" : "things"} to check than one test takes (${MOST_CHECKS}); ${count === 1 ? "it was" : "they were"} not tested.`;
 
-/** Said where the instructions ask for each check to begin in a browser of its own, and some shared one (`AgentOutcome.sharedSessions`). */
-const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Some of those this test carried out shared one.";
+/** Said where the instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). */
+const SHARED_SESSIONS = "The instructions ask for a new browser session for each thing to check. Not each of those this test carried out is reported to have had one of its own.";
 
 /** Said where some answers are not said to rest on every device the website was looked at on: one that names none may rest on each. */
 function notOnEachWords(of: Pick<AgentSection, "checks" | "devices">): string | undefined {
@@ -324,7 +324,7 @@ export function renderAgentReport(report: AgentRunReport): string {
     lines.push(held > 0 ? `Forms that look something up (a search, a sort, a filter) were held back: ${read} ${held === 1 ? "1 was" : `${held} were`} refused.` : `Forms that look something up (a search, a sort, a filter) would be held back: ${read}`, "");
   }
   if (agent.brief.noFormSubmission && (agent.lookups ?? 0) > 0) lines.push(`Forms that only look something up (a search, a sort, a filter) were let through under that limit: ${agent.lookups === 1 ? "1 was" : `${agent.lookups} were`} sent.`, "");
-  if (agent.brief.cookies) lines.push(`How to answer a cookie notice, as read from the instructions: ${agent.brief.cookies.map(({ answer, words }) => `${COOKIE_WORDS[answer]}${words === "" ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
+  if (agent.brief.cookies) lines.push(`How to answer a cookie notice, as read from the instructions: ${agent.brief.cookies.map(({ answer, words }) => `${COOKIE_WORDS[answer]}${words === "" ? "" : ` ("${line(words, 300)}")`}`).join("; ")}. Code did not check whether it was answered so.`, "");
   for (const device of agent.devices) if (notAsAskedWords(device)) lines.push(notAsAskedWords(device)!, "");
   if (agent.brief.devicesLeftOut) lines.push(devicesLeftOutWords(agent.brief.devicesLeftOut), "");
   const partly = notOnEachWords(agent);

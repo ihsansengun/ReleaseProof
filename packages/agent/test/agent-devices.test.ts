@@ -722,20 +722,29 @@ describe("a test on the devices its brief names", () => {
     assert.match(first(several.driver), /This test can open 5 fresh sessions in all after the one that is open\./);
   });
 
-  test("instructions that ask for a clean browser for each check get as many as a test may open, and are told where some shared one", async () => {
+  test("instructions that ask for a clean browser for each check get as many as a test may open, and the report says where not each is known to have had one", async () => {
     const checks = (count: number) => Array.from({ length: count }, (_, index) => ({ text: `Thing ${index + 1}.`, kind: "verify" as const }));
-    const answers = (count: number) => use("update_checklist", { items: Array.from({ length: count }, (_, index) => ({ id: `c${index + 1}`, status: "holds", note: "Seen." })) });
-    const opens = (sessions: number, count: number): Line[] => [...Array.from({ length: sessions }, (): Line => () => [use("fresh_session", { reason: "The next one." })]), () => [answers(count), finish()]];
+    /** Each answer names the view its own browser opened with, where there is one; `named` false: none does. */
+    const answers = (count: number, seen: readonly number[] = [], named = true) => use("update_checklist", { items: Array.from({ length: count }, (_, index) => ({ id: `c${index + 1}`, status: "holds", note: "Seen.", ...(named && seen[index] ? { views: [seen[index]] } : {}) })) });
+    const opens = (sessions: number, count: number, named = true): Line[] => {
+      const seen: number[] = [];
+      /** Notes the view a turn begins with: one that was refused a browser has none. */
+      const note = (turn: Turn): void => { if (/\[View \d+\.\]/.test(wordsOf(turn))) seen.push(viewIn(turn)); };
+      return [
+        ...Array.from({ length: sessions }, (): Line => (turn) => { note(turn); return [use("fresh_session", { reason: "The next one." })]; }),
+        (turn) => { note(turn); return [answers(count, seen, named), finish()]; },
+      ];
+    };
     const three = await run({ checks: checks(3), cleanEach: true }, opens(2, 3));
     assert.match(first(three.driver), /each item to begin in a browser of its own: open one with fresh_session before each/);
     assert.match(first(three.driver), /This test can open 4 fresh sessions in all after the one that is open\./);
     assert.equal(three.report.agent.brief.cleanEach, true);
-    assert.doesNotMatch(three.text, /shared one/);
+    assert.doesNotMatch(three.text, /one of its own/);
     // However many are asked for, there is an end to it, and it is said.
     const many = await run({ checks: checks(12), cleanEach: true, devices: [wide(), phone()] }, opens(10, 12));
     assert.equal(many.outcome.sessions, 9);
     assert.match(first(many.driver), /This test can open 8 fresh sessions in all/);
-    const shared = /The instructions ask for a new browser session for each thing to check\. Some of those this test carried out shared one\./;
+    const shared = /The instructions ask for a new browser session for each thing to check\. Not each of those this test carried out is reported to have had one of its own\./;
     assert.match(many.text, shared);
     assert.match(many.report.results[0]!.reason, shared);
     assert.equal(many.report.agent.sharedSessions, true);
@@ -754,9 +763,9 @@ describe("a test on the devices its brief names", () => {
     assert.equal(both.outcome.sessions, 3);
     assert.match(both.text, shared);
     // One that ended before it got to them all shared none of those it opened, and that they were not carried out is said.
-    const early = await run({ checks: checks(5), cleanEach: true }, [...opens(1, 5).slice(0, 1), () => [answers(2)], () => { throw new Error("no answer"); }]);
+    const early = await run({ checks: checks(5), cleanEach: true }, [...opens(1, 5).slice(0, 1), (turn) => [answers(2, [1, viewIn(turn)])], () => { throw new Error("no answer"); }]);
     assert.deepEqual([early.outcome.sessions, early.outcome.checks.filter((check) => check.status === "not checked").length], [2, 3]);
-    assert.doesNotMatch(early.text + early.report.results[0]!.reason, /shared one/);
+    assert.doesNotMatch(early.text + early.report.results[0]!.reason, /one of its own/);
     // As many were opened as there were things to check, and two of them were looked at in the same one, by the views they name.
     const named = await run({ checks: checks(2), cleanEach: true }, [
       () => [use("fresh_session", { reason: "The next one." })],
@@ -768,7 +777,31 @@ describe("a test on the devices its brief names", () => {
       () => [use("fresh_session", { reason: "The next one." })],
       (turn) => [use("update_checklist", { items: [1, viewIn(turn)].map((view, index) => ({ id: `c${index + 1}`, status: "holds", note: "Seen.", views: [view] })) }), finish()],
     ]);
-    assert.doesNotMatch(apart.text, /shared one/);
+    assert.doesNotMatch(apart.text, /one of its own/);
+    // As many were opened, and the answers do not say which they were seen in: the agent is asked, and until it says so it is not known.
+    const unsaid = await run({ checks: checks(2), cleanEach: true }, opens(1, 2, false));
+    assert.equal(unsaid.outcome.sessions, 2);
+    assert.match(unsaid.text, shared);
+    let told = "";
+    const saidLater = await run({ checks: checks(2), cleanEach: true }, [
+      () => [use("fresh_session", { reason: "The next one." })],
+      () => [answers(2)],
+      (turn) => { told = wordsOf(turn); return [answers(2, [1, 2]), finish()]; },
+    ]);
+    assert.match(told, /The instructions ask for a browser of its own for each item, and no view was named for c1, c2: the report cannot say which they were seen in\. Give them again with the views they rest on\./);
+    assert.doesNotMatch(saidLater.text, /one of its own/);
+    // What is answered while the website was looked at in one browser alone was seen in that one.
+    const inTurn = await run({ checks: checks(2), cleanEach: true }, [
+      () => [answers(1), use("fresh_session", { reason: "The next one." })],
+      (turn) => { told = wordsOf(turn); return [use("update_checklist", { items: [{ id: "c2", status: "holds", note: "Seen.", views: [2] }] }), finish()]; },
+    ]);
+    assert.doesNotMatch(told, /no view was named/);
+    assert.doesNotMatch(inTurn.text, /one of its own/);
+    const sameOne = await run({ checks: checks(2), cleanEach: true }, [
+      () => [answers(1), use("fresh_session", { reason: "The next one." })],
+      () => [use("update_checklist", { items: [{ id: "c2", status: "holds", note: "Seen.", views: [1] }] }), finish()],
+    ]);
+    assert.match(sameOne.text, shared);
     // Where they ask for none, none is spoken of.
     const plain = await run({ checks: checks(3) }, opens(0, 3));
     assert.equal(plain.report.agent.brief.cleanEach, undefined);
@@ -787,6 +820,8 @@ describe("a test on the devices its brief names", () => {
     const two = await run({ cookies }, [() => [use("fresh_session", { reason: "The other answer." })], () => [answered(), finish()]]);
     assert.equal(two.outcome.stopped, undefined);
     assert.doesNotMatch(two.text, /not every one was tried/);
+    // A browser for each is no sign that each was given: that is the agent's own doing, and it is said.
+    assert.match(two.text, /How to answer a cookie notice, as read from the instructions: accept it \("accept all"\); refuse it; accept it \("once more"\)\. Code did not check whether it was answered so\./);
     // Where one can be opened no more finish does not wait.
     const none = await run({ cookies }, [() => [answered(), finish()]], { maxFresh: 0 });
     assert.match(none.text, words);

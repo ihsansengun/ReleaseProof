@@ -244,9 +244,10 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    as asked and what was left out, and so does the result's own reason, for whoever reads only that.
 
    Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
-   same eight. The agent is told how many there are, and the report says where some shared one:
-   where, at any time, more had been carried out, on one device or another, than browsers had been opened by then, or
-   where two answers rest on views of the same one.
+   same eight. The agent is told how many there are, and the report says where not each is known
+   to have had one: where, at any time, more had been carried out, on one device or another, than browsers had been
+   opened by then, where two answers rest on views of the same one, or where an answer does not say which it was seen
+   in. The agent is asked for the views then, and may still say.
 
    *A press is made on what was checked.* A click names a place or an element, and the safeguards look at it before
    anything is done: at what was named, at what the press lands on where that is another thing (a button in the middle of
@@ -276,7 +277,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    say it of. It is a reading given to the agent beside the instructions themselves; no code answers a notice. An
    answer stays for the session, so a case that asks for another one takes a fresh session. Where more answers are named
    than there were browsers the website was looked at in, on any of the devices, finish waits once, and the report says
-   that not every one was tried from a clean start.
+   that not every one was tried from a clean start. It says each time that code did not check whether a notice was
+   answered as asked.
 7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
