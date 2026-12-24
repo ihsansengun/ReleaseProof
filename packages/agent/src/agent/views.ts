@@ -10,6 +10,8 @@ export type View = {
   readonly step: number;
   /** Which of the test's browser sessions it is of, counted from 1. */
   readonly session: number;
+  /** What the window was of: the device that session was opened on, by its id (`Device`). */
+  readonly device: string;
   /** The window as it was, with every secret known by then covered. Absent when no picture could be taken that is sure to be of this page, and once it was let go. */
   picture?: Buffer;
 };

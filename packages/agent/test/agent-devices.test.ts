@@ -1,0 +1,520 @@
+// What a test looks at the website on: the window its instructions name, a phone, and more than one of them, each in a
+// browser of its own. And how a cookie notice is answered where the instructions say how. A scripted model, one real
+// browser, and made-up pages served by this file.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import type Anthropic from "@anthropic-ai/sdk";
+import { chromium } from "playwright";
+import { readBrief, type BriefDraft } from "../src/agent/brief.ts";
+import { MEMBERS } from "../src/agent/browser.ts";
+import { EVIDENCE_DIR, runAgent } from "../src/agent/core.ts";
+import { DESKTOP, devicesOf, deviceWords, MOST_DEVICES, PHONE, pictureTokens, WINDOW_BOUNDS } from "../src/agent/device.ts";
+import { agentReport, renderAgentReport } from "../src/agent/report.ts";
+import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../src/budget.ts";
+import type { Driver, TaskJob, Turn } from "../src/drivers/driver.ts";
+import { CAPTURE_LIMITS } from "../src/execute/capture.ts";
+import { USER_AGENT_SUFFIX } from "../src/execute/safeguards.ts";
+import { LiveLog } from "../src/live.ts";
+import { Manifest } from "../src/schema.ts";
+
+type Block = Record<string, unknown>;
+type Line = (turn: Turn) => Block[] | Promise<Block[]>;
+let ids = 0;
+const use = (name: string, input: unknown = {}): Block => ({ type: "tool_use", id: `tu_${++ids}`, name, input, ...((MEMBERS as readonly string[]).includes(name) ? { toolset_name: "browser" } : {}) });
+const at = (x: number, y: number) => ({ type: "coordinate", x, y });
+/** The words of the last message the model was given. */
+const wordsOf = (turn: Turn): string => {
+  const texts: string[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== "object") return;
+    const block = value as Block;
+    if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
+    if (block.content) walk(block.content);
+  };
+  walk(turn.messages[turn.messages.length - 1]!.content);
+  return texts.join("\n");
+};
+/** The pictures of the last message the model was given. */
+const picturesOf = (turn: Turn): Buffer[] => {
+  const found: Buffer[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== "object") return;
+    const block = value as Block;
+    if (block.type === "image") found.push(Buffer.from((block.source as { data: string }).data, "base64"));
+    if (block.content) walk(block.content);
+  };
+  walk(turn.messages[turn.messages.length - 1]!.content);
+  return found;
+};
+/** The number of the last view the model was given. */
+const viewIn = (turn: Turn): number => Number([...wordsOf(turn).matchAll(/\[View (\d+)\.\]/g)].at(-1)![1]);
+/** The size of a JPEG, from its own frame header. */
+const sizeOf = (picture: Buffer): { width: number; height: number } => {
+  for (let from = 2; from < picture.length; ) {
+    const mark = picture[from + 1]!;
+    if (mark >= 0xc0 && mark <= 0xc3) return { width: picture.readUInt16BE(from + 7), height: picture.readUInt16BE(from + 5) };
+    from += 2 + picture.readUInt16BE(from + 2);
+  }
+  throw new Error("no size in the picture");
+};
+
+class Scripted implements Driver {
+  readonly label = "scripted";
+  readonly live = true;
+  readonly turns: Turn[] = [];
+  constructor(private readonly brief: BriefDraft, private readonly script: Line[]) {}
+  async task<T>(job: TaskJob<T>): Promise<T> {
+    return job.schema.parse(this.brief);
+  }
+  async session(): Promise<undefined> {
+    throw new Error("no pipeline session");
+  }
+  async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
+    this.turns.push({ ...turn, messages: [...turn.messages] });
+    const content = (await this.script.shift()?.(turn)) ?? [use("finish", { summary: "Done." })];
+    return { id: `msg_${this.turns.length}`, type: "message", role: "assistant", model: "scripted", content, stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 2_000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as unknown as Anthropic.Beta.BetaMessage;
+  }
+  async close(): Promise<void> {}
+}
+
+const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
+  summary: "Look at the menu",
+  checks: [{ text: "The menu has the link.", kind: "verify" }],
+  stayOnStartPage: false,
+  noFormSubmission: false,
+  noLookups: false,
+  devices: [],
+  cookies: [],
+  otherLimits: [],
+  wantsScreenshots: false,
+  unclear: [],
+  ...overrides,
+});
+const wide = (width: number | null = null, height: number | null = null) => ({ kind: "desktop" as const, width, height });
+const phone = (width: number | null = null, height: number | null = null) => ({ kind: "phone" as const, width, height });
+const answered = (status = "holds", more: Block = {}) => use("update_checklist", { items: [{ id: "c1", status, note: "Seen in the menu.", ...more }] });
+const finish = () => use("finish", { summary: "Done." });
+
+const place = (left: number, top: number, width: number, height: number) => `position:absolute;box-sizing:border-box;margin:0;border:0;padding:0;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
+const html = (title: string, body: string, head = `<meta name="viewport" content="width=device-width, initial-scale=1">`) => `<!doctype html><html><head><title>${title}</title>${head}<style>body{margin:0}</style></head><body>${body}</body></html>`;
+
+/** What the page notes of itself and of what is done to it, written into the page as text. */
+const NOTES = `<p id="notes" style="${place(20, 300, 360, 90)}"></p><script>
+  const seen = [];
+  const tell = () => { document.getElementById("notes").textContent = "Window " + innerWidth + " by " + innerHeight + ", touch " + navigator.maxTouchPoints + ", hovers " + matchMedia("(hover: hover)").matches + ", events " + (seen.join(" ") || "none") + "."; };
+  for (const kind of ["touchstart", "touchmove", "click", "mouseover", "wheel"]) addEventListener(kind, (event) => { const words = kind + (kind === "click" ? ":" + event.pointerType : ""); if (seen.at(-1) !== words) seen.push(words); tell(); }, true);
+  tell();
+</script>`;
+
+const PAGES: Record<string, string> = {
+  "/": html("Home", `<h1 style="${place(20, 0, 300, 40)}">Home</h1>
+    <button style="${place(20, 100, 200, 40)}" onclick="this.textContent = 'Near pressed'">Near</button>
+    <button style="${place(1340, 100, 90, 40)}" onclick="this.textContent = 'Far pressed'">Far</button>
+    ${NOTES}<div style="height:6000px"></div>`),
+  // A field that holds a secret low in a phone's window, and one far to the right in a wide window, both drawn in red.
+  "/fields": html("Fields", `<input type="password" value="hunter2secret" style="${place(100, 700, 200, 60)};background:#f00;color:#f00"><input type="password" value="hunter3secret" style="${place(1300, 700, 100, 60)};background:#f00;color:#f00">`),
+  "/plain": html("Plain", `<h1>Plain</h1>`, ""),
+  // A page as full of detail as a large photo: its picture takes more room than one of a page of words.
+  "/detail": html("Detail", `<h1 style="${place(20, 0, 300, 40)}">Detail</h1><canvas id="photo" width="1500" height="900" style="${place(300, 60, 1500, 900)}"></canvas><script>
+    const context = document.getElementById("photo").getContext("2d"), image = context.createImageData(1500, 900);
+    for (let index = 0, state = 7; index < image.data.length; index += 4) { state = (state * 48271) % 2147483647; image.data[index] = image.data[index + 1] = image.data[index + 2] = state % 256; image.data[index + 3] = 255; }
+    context.putImageData(image, 0, 0);
+  </script>`),
+  "/covered": html("Covered", `<button style="${place(20, 100, 200, 40)}">Under</button><div id="veil" style="${place(0, 0, 400, 400)};background:#ccc">Over</div>`),
+  // The usual answers a notice offers, each a button that tells the site and closes the notice.
+  "/answers": html("Answers", `<h1>Shop</h1><div role="dialog" aria-label="Cookies" style="${place(0, 300, 400, 300)};background:#eee"><p>We use cookies.</p>
+    ${["Accept All Cookies", "Reject All", "Manage Cookies", "Confirm My Choices", "Withdraw consent"].map((words) => `<button onclick="fetch('/consent', { method: 'POST', body: 'x' }).catch(() => {}); this.textContent = 'Done: ${words}'">${words}</button>`).join(" ")}</div>`),
+  // A notice as a common consent tool draws one: accept, or manage and switch off. What was chosen is on the page.
+  "/notice": html("Notice", `<h1>Shop</h1><p id="chosen">Nothing chosen yet.</p>
+    <div id="CookieConsent" role="dialog" aria-label="Cookies" style="${place(0, 400, 400, 200)};background:#eee">
+      <p>We use cookies.</p><label><input id="ads" type="checkbox" checked> Advertising cookies</label>
+      <button onclick="choose('all')">Accept All Cookies</button> <button onclick="choose(document.getElementById('ads').checked ? 'all' : 'necessary')">Save my choice</button>
+    </div>
+    <script>
+      const show = () => { const kept = localStorage.getItem("cookies"); if (kept) { document.getElementById("CookieConsent").remove(); document.getElementById("chosen").textContent = "Chosen: " + kept + "."; } };
+      const choose = (what) => { localStorage.setItem("cookies", what); show(); };
+      show();
+    </script>`),
+};
+
+describe("the devices a brief names", () => {
+  const read = (devices: BriefDraft["devices"]) => devicesOf(devices);
+
+  test("with none named, the test looks at one desktop window, the size it always was", () => {
+    assert.deepEqual(DESKTOP, { width: 1280, height: 800 });
+    assert.deepEqual(read([]), { devices: [{ id: "d1", kind: "desktop", width: 1280, height: 800 }], leftOut: 0 });
+    assert.equal(deviceWords(read([]).devices[0]!), "desktop, 1280×800");
+  });
+
+  test("a size that is named is the window's, and what is not named keeps the device's own", () => {
+    assert.deepEqual(read([wide(1440), phone(), phone(390)]).devices, [
+      { id: "d1", kind: "desktop", width: 1440, height: 800 },
+      { id: "d2", kind: "phone", width: PHONE.width, height: PHONE.height },
+      { id: "d3", kind: "phone", width: 390, height: PHONE.height },
+    ]);
+    assert.deepEqual(read([wide(1920, 1080)]).devices, [{ id: "d1", kind: "desktop", width: 1920, height: 1080 }]);
+  });
+
+  test("a size past what a test opens is brought within it, and what was asked for is kept beside it", () => {
+    const [large, small, strange] = read([wide(3840, 2160), phone(1440), wide(10, 0)]).devices;
+    assert.deepEqual(large, { id: "d1", kind: "desktop", width: WINDOW_BOUNDS.desktop.width[1], height: WINDOW_BOUNDS.desktop.height[1], asked: { width: 3840, height: 2160 } });
+    assert.deepEqual(small, { id: "d2", kind: "phone", width: WINDOW_BOUNDS.phone.width[1], height: PHONE.height, asked: { width: 1440 } });
+    assert.deepEqual(strange, { id: "d3", kind: "desktop", width: WINDOW_BOUNDS.desktop.width[0], height: WINDOW_BOUNDS.desktop.height[0], asked: { width: 10, height: 0 } });
+  });
+
+  test("the same window named twice is one, and more than a test takes are counted, not looked at", () => {
+    assert.deepEqual(read([wide(), wide(1280, 800), wide(1280)]).devices.length, 1);
+    const many = read([wide(1000), wide(1100), wide(1200), wide(1300), wide(1400), wide(1400)]);
+    assert.equal(many.devices.length, MOST_DEVICES);
+    assert.equal(many.leftOut, 5 - MOST_DEVICES);
+  });
+
+  test("every window a test opens fits what the model takes as a picture of a browser without making it smaller", () => {
+    // The model API refuses a picture of the browser that is larger: 2,576 pixels a side, and 4,784 squares of 28 pixels.
+    for (const kind of ["desktop", "phone"] as const) {
+      const size = { width: WINDOW_BOUNDS[kind].width[1], height: WINDOW_BOUNDS[kind].height[1] };
+      assert.ok(size.width <= 2_576 && size.height <= 2_576 && Math.ceil(size.width / 28) * Math.ceil(size.height / 28) <= 4_784, kind);
+    }
+    assert.equal(pictureTokens(DESKTOP), 1_600);
+    assert.equal(pictureTokens({ width: 1920, height: 1080 }), 69 * 39);
+  });
+
+  test("a brief holds the devices and the answers to a cookie notice as they were read, and none where none were named", async () => {
+    const driver = (draft: Partial<BriefDraft>) => new Scripted(briefOf(draft), []);
+    const plain = await readBrief(driver({}), "Check the menu.", "/");
+    assert.deepEqual(plain.devices, [{ id: "d1", kind: "desktop", width: 1280, height: 800 }]);
+    assert.equal(plain.cookies, undefined);
+    assert.equal(plain.devicesLeftOut, undefined);
+    const named = await readBrief(driver({ devices: [wide(1440), phone()], cookies: [{ answer: "accept", words: "accept all cookies on desktop" }, { answer: "manage", words: "  " }] }), "…", "/");
+    assert.deepEqual(named.devices.map((device) => device.id), ["d1", "d2"]);
+    assert.deepEqual(named.cookies, [{ answer: "accept", words: "accept all cookies on desktop" }, { answer: "manage", words: "" }]);
+  });
+});
+
+describe("a test on the devices its brief names", () => {
+  let server: Server;
+  let origin = "";
+  const asked: { path: string; headers: IncomingHttpHeaders }[] = [];
+  before(async () => {
+    server = createServer((request, response) => {
+      const at = new URL(request.url ?? "/", "http://x").pathname;
+      asked.push({ path: at, headers: request.headers });
+      const body = PAGES[at];
+      response.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8", "accept-ch": "Sec-CH-UA-Mobile" }).end(body ?? "");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const run = async (brief: Partial<BriefDraft>, script: Line[], { startPath = "/", maxFresh, live = false }: { startPath?: string; maxFresh?: number; live?: boolean } = {}) => {
+    const manifest = Manifest.parse({ baseUrl: origin, writes: "none", confine: true, thirdPartyAssets: true, scope: "read_only", startPath });
+    const outDir = await mkdtemp(path.join(tmpdir(), "agent-devices-"));
+    const budget = new Budget(DEFAULT_LIMITS, DEFAULT_PRICES);
+    const driver = new Scripted(briefOf(brief), script);
+    const liveDir = path.join(outDir, "live");
+    asked.length = 0;
+    const outcome = await runAgent({ instructions: "Look at the menu.", manifest, driver, budget, outDir, ...(maxFresh === undefined ? {} : { maxFresh }), ...(live ? { live: new LiveLog(liveDir) } : {}) });
+    const report = agentReport(outcome, { ticketKey: "T", pullRequest: { repo: "r/r", number: 1, title: "t", body: "", headSha: "0".repeat(40), headRef: "h", baseRef: "b", files: [] }, manifest, model: "scripted", budget, outDir });
+    const picture = (file: string) => readFile(path.join(outDir, EVIDENCE_DIR, file));
+    const events = async () => (await readFile(path.join(liveDir, "events.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Block);
+    const frame = (name: string) => readFile(path.join(liveDir, name)).catch(() => readFile(path.join(liveDir, "frames", name)));
+    return { outcome, report, text: renderAgentReport(report), driver, picture, events, frame };
+  };
+  const first = (driver: Scripted) => wordsOf({ ...driver.turns[0]!, messages: driver.turns[0]!.messages.slice(0, 1) });
+
+  test("with no device named, the window, the browser and the pictures are what they were, and the record says which window it was", async () => {
+    let shown: Buffer[] = [];
+    const { outcome, driver, report, text } = await run({}, [
+      (turn) => { shown = picturesOf(turn); return [use("get_page_text")]; },
+      (turn) => { assert.match(wordsOf(turn), /Window 1280 by 800, touch 0, hovers true/); return [answered(), finish()]; },
+    ]);
+    assert.deepEqual(shown.map(sizeOf), [{ width: 1280, height: 800 }]);
+    assert.match(first(driver), /The window: desktop, 1280×800\./);
+    const page = asked.find((one) => one.headers["upgrade-insecure-requests"] !== undefined)!;
+    assert.equal(page.headers["sec-ch-ua-mobile"], "?0");
+    assert.ok(asked.every((one) => !/Mobile|Android/.test(one.headers["user-agent"]!) && one.headers["user-agent"]!.endsWith(` ${USER_AGENT_SUFFIX}`)), "a desktop browser, and ReleaseProof's");
+    assert.deepEqual(outcome.devices, [{ id: "d1", kind: "desktop", width: 1280, height: 800, sessions: [1] }]);
+    assert.deepEqual(outcome.checks[0]!.devices, ["d1"]);
+    assert.deepEqual(report.agent.devices, outcome.devices);
+    assert.match(text, /^- Window: desktop, 1280×800\.$/m);
+    assert.doesNotMatch(text, /Seen on/);
+  });
+
+  test("a wide window that is named is the window: what lies past the usual one is seen, zoomed, clicked and recorded there", async () => {
+    const seen: string[] = [];
+    let zoomed: Buffer[] = [];
+    const { outcome, picture, text } = await run({ devices: [wide(1440, 900)] }, [
+      (turn) => { assert.deepEqual(picturesOf(turn).map(sizeOf), [{ width: 1440, height: 900 }]); return [use("zoom", { region: [1300, 60, 1440, 160] })]; },
+      (turn) => { zoomed = picturesOf(turn); return [use("left_click", { target: at(1380, 120) })]; },
+      (turn) => { seen.push(wordsOf(turn)); return [use("report_finding", { title: "Far button", what_was_seen: "It changed.", kind: "other", view: viewIn(turn), region: [1340, 100, 1430, 140] })]; },
+      () => [use("left_click", { target: at(1440, 120) })],
+      (turn) => { seen.push(wordsOf(turn)); return [use("zoom", { region: [0, 0, 1441, 900] })]; },
+      (turn) => { seen.push(wordsOf(turn)); return [use("scroll", { target: at(700, 400), scroll_direction: "down", scroll_amount: 10 })]; },
+      (turn) => { seen.push(wordsOf(turn)); return [answered("does_not_hold", { finding_ids: [1] }), finish()]; },
+    ]);
+    assert.ok(sizeOf(zoomed[0]!).width > 500, "the part was magnified");
+    assert.match(seen[0]!, /Clicked at \(1380, 120\).*Far/);
+    assert.match(seen[1]!, /\(1440, 120\) is outside the window \(1440×900\)/);
+    assert.match(seen[2]!, /The region must lie within the window \(1440×900\)/);
+    // Nine tenths of this window, and not of the usual one.
+    assert.match(seen[3]!, /810/);
+    assert.deepEqual(sizeOf(await picture(outcome.findings[0]!.picture!)), { width: 1440, height: 900 });
+    assert.equal(outcome.findings[0]!.device, "d1");
+    assert.match(text, /^- Window: desktop, 1440×900\.$/m);
+  });
+
+  test("a phone is touched, says it is one and that it is ReleaseProof's, and its pictures are its window", async () => {
+    const seen: string[] = [];
+    const { outcome, driver, text, events, frame } = await run({ devices: [phone()] }, [
+      (turn) => { assert.deepEqual(picturesOf(turn).map(sizeOf), [{ width: PHONE.width, height: PHONE.height }]); return [use("left_click", { target: at(100, 120) })]; },
+      () => [use("get_page_text")],
+      (turn) => { seen.push(wordsOf(turn)); return [use("hover", { target: at(100, 120) })]; },
+      (turn) => { seen.push(wordsOf(turn)); return [use("scroll", { target: at(200, 420), scroll_direction: "down", scroll_amount: 10 })]; },
+      (turn) => { seen.push(wordsOf(turn)); return [use("get_page_text")]; },
+      (turn) => { seen.push(wordsOf(turn)); return [answered(), finish()]; },
+    ], { live: true });
+    assert.match(seen[0]!, new RegExp(`Near pressed[^]*Window ${PHONE.width} by ${PHONE.height}, touch [1-9], hovers false, events touchstart mouseover click:touch\\.`));
+    assert.match(seen[1]!, /Nothing hovers on a phone/);
+    assert.match(seen[2]!, /Scrolled down\./);
+    // It was moved by a finger and not by a wheel.
+    assert.match(seen[3]!, /touchmove/);
+    assert.doesNotMatch(seen[3]!, /wheel/);
+    // Every request says so: the page's own, and the one the run asks with before it opens a page.
+    assert.ok(asked.length > 1 && asked.every((one) => one.headers["user-agent"] === asked[0]!.headers["user-agent"]), "one user-agent");
+    const page = asked.find((one) => one.headers["upgrade-insecure-requests"] !== undefined)!;
+    assert.match(page.headers["user-agent"]!, /\(Linux; Android [^)]*\).* Mobile Safari\/[\d.]+ /);
+    assert.ok(page.headers["user-agent"]!.endsWith(` ${USER_AGENT_SUFFIX}`), page.headers["user-agent"]);
+    assert.equal(page.headers["sec-ch-ua-mobile"], "?1");
+    // The browser says which browser it is as it does on a desktop: the phone's own part names the device alone.
+    const browser = await chromium.launch();
+    const own = await browser.newPage().then((blank) => blank.evaluate(() => navigator.userAgent)).finally(() => browser.close());
+    assert.ok(page.headers["user-agent"]!.includes(` ${/\S*Chrome\/[\d.]+/.exec(own)![0]} `), page.headers["user-agent"]);
+    assert.match(first(driver), new RegExp(`The window: phone, ${PHONE.width}×${PHONE.height}\\.[^]*nothing hovers`));
+    assert.equal(outcome.devices[0]!.kind, "phone");
+    assert.match(text, /A phone here is a window of a phone's size, with touch, in the same browser, which names a phone to the website\. No real phone was used, and no other browser\./);
+    // The live view's box of the tapped button lies in a picture of the phone's own size.
+    const click = (await events()).find((event) => event.kind === "step" && event.tool === "click")!;
+    assert.deepEqual(click.box, { x: 20, y: 100, width: 200, height: 40 });
+    assert.deepEqual(sizeOf(await frame(String(click.frame))), { width: PHONE.width, height: PHONE.height });
+  });
+
+  test("a field that holds a secret is covered where it lies, on a phone, in a wide window and in a part of either", async () => {
+    const pictures: { name: string; picture: Buffer; at: [number, number] }[] = [];
+    const looks = (name: string, x: number, region: number[]): Line[] => [
+      (turn) => { pictures.push({ name, picture: picturesOf(turn)[0]!, at: [x, 730] }); return [use("zoom", { region })]; },
+      (turn) => { pictures.push({ name: `${name}, a part`, picture: picturesOf(turn)[0]!, at: [-1, -1] }); return [answered(), finish()]; },
+    ];
+    await run({ devices: [phone()] }, looks("phone", 200, [90, 690, 310, 770]), { startPath: "/fields" });
+    await run({ devices: [wide(1440, 900)] }, looks("wide", 1350, [1290, 690, 1410, 770]), { startPath: "/fields" });
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      for (const { name, picture } of pictures) {
+        const red = await page.evaluate(async (data) => {
+          const image = new Image();
+          image.src = `data:image/jpeg;base64,${data}`;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          [canvas.width, canvas.height] = [image.width, image.height];
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          const { data: dots } = context.getImageData(0, 0, canvas.width, canvas.height);
+          let count = 0;
+          for (let index = 0; index < dots.length; index += 4) if (dots[index]! > 180 && dots[index + 1]! < 80 && dots[index + 2]! < 80) count += 1;
+          return count;
+        }, picture.toString("base64"));
+        assert.equal(red, 0, `nothing of the field shows: ${name}`);
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a phone is told of a page that does not say how wide a phone should draw it", async () => {
+    let measured = "";
+    const looks = (): Line[] => [() => [use("inspect")], (turn) => { measured = wordsOf(turn); return [answered(), finish()]; }];
+    await run({ devices: [phone()] }, looks(), { startPath: "/plain" });
+    assert.match(measured, /no viewport tag/);
+    await run({ devices: [phone()] }, looks());
+    assert.doesNotMatch(measured, /no viewport tag/);
+    await run({}, looks(), { startPath: "/plain" });
+    assert.doesNotMatch(measured, /no viewport tag/);
+  });
+
+  test("a test on two devices moves from one to the other through a clean browser, and says which each thing was seen on", async () => {
+    const said: string[] = [];
+    let desktopView = 0;
+    const { outcome, driver, report, text, picture, events } = await run({ devices: [wide(1440), phone()] }, [
+      (turn) => { desktopView = viewIn(turn); return [use("report_finding", { title: "On the wide one", what_was_seen: "It is there.", kind: "other", view: desktopView })]; },
+      () => [use("fresh_session", { reason: "The phone.", device: "tablet" })],
+      (turn) => { said.push(wordsOf(turn)); return [use("fresh_session", { reason: "The phone.", device: "d2" })]; },
+      (turn) => { said.push(wordsOf(turn)); assert.deepEqual(picturesOf(turn).map(sizeOf), [{ width: PHONE.width, height: PHONE.height }]); return [use("report_finding", { title: "On the phone", what_was_seen: "It is there too.", kind: "other", view: viewIn(turn) })]; },
+      // What was seen on the desktop is not looked at again on a phone.
+      () => [use("recheck_finding", { finding_id: 1, seen_again: false, note: "Not there.", view: 3 })],
+      // A view of the wide window is of the wide window, wherever the test is by now.
+      (turn) => { said.push(wordsOf(turn)); return [use("report_finding", { title: "On the wide one, told late", what_was_seen: "It was there.", kind: "other", view: desktopView })]; },
+      (turn) => [answered("does_not_hold", { views: [desktopView, viewIn({ ...turn, messages: upToAView(turn) })] }), finish()],
+    ], { live: true });
+    assert.match(first(driver), /- d1: desktop, 1440×800 \(open now\)\n- d2: phone, 412×839/);
+    assert.match(said[0]!, /no device "tablet" in this test, which is on d1 \(desktop, 1440×800\), d2 \(phone, 412×839\)\. This browser is still open\./);
+    assert.match(said[1]!, /A fresh browser has opened the page under test on d2, phone, 412×839 \(session 2 of this test\)/);
+    assert.match(said[2]!, /Not recorded: finding 1 was seen on d1 \(desktop, 1440×800\), and this browser is d2 \(phone, 412×839\)/);
+    assert.deepEqual(outcome.findings.map((finding) => [finding.device, finding.session]), [["d1", 1], ["d2", 2], ["d1", 1]]);
+    assert.deepEqual(await Promise.all(outcome.findings.map(async (finding) => sizeOf(await picture(finding.picture!)).width)), [1440, 412, 1440]);
+    assert.deepEqual(outcome.checks[0]!.devices, ["d1", "d2"]);
+    assert.deepEqual(outcome.devices.map(({ id, sessions }) => [id, sessions]), [["d1", [1]], ["d2", [2]]]);
+    assert.deepEqual(report.agent.findings.map((finding) => finding.device), ["d1", "d2", "d1"]);
+    assert.match(text, /### 2\. On the phone\n\n- Kind: other\n- Seen on: phone, 412×839\n/);
+    assert.match(text, /\| c1 \|.*Seen on: desktop, 1440×800; phone, 412×839\./);
+    assert.match(text, /- Windows: desktop, 1440×800; phone, 412×839\./);
+    const opened = (await events()).filter((event) => event.kind === "step" && event.tool === "fresh");
+    assert.deepEqual(opened.map((event) => event.target), [undefined, "phone, 412×839"]);
+  });
+
+  /** The conversation up to the last message with a view in it. */
+  function upToAView(turn: Turn): Turn["messages"] {
+    const messages = [...turn.messages];
+    while (messages.length > 1 && !/\[View \d+\.\]/.test(JSON.stringify(messages[messages.length - 1]!.content))) messages.pop();
+    return messages;
+  }
+
+  test("a second look at a finding is made on the device it was seen on", async () => {
+    const { outcome } = await run({ devices: [wide(1440), phone()] }, [
+      (turn) => [use("report_finding", { title: "On the wide one", what_was_seen: "It is there.", kind: "other", view: viewIn(turn) })],
+      () => [use("fresh_session", { reason: "The phone.", device: "d2" })],
+      () => [use("fresh_session", { reason: "To look again.", device: "d1" })],
+      (turn) => [use("recheck_finding", { finding_id: 1, seen_again: true, note: "There again.", view: viewIn(turn) })],
+      () => [answered(), finish()],
+    ]);
+    assert.equal(outcome.findings[0]!.again?.seen, true);
+    assert.equal(outcome.findings[0]!.again?.session, 3);
+    assert.deepEqual(outcome.devices.map(({ sessions }) => sessions), [[1, 3], [2]]);
+  });
+
+  test("a fresh session with no device named stays on the one that is open", async () => {
+    const { outcome } = await run({ devices: [phone(), wide()] }, [
+      () => [use("fresh_session", { reason: "To look again." })],
+      () => [use("fresh_session", { reason: "The desktop.", device: "D2" })],
+      () => [answered(), finish()],
+    ]);
+    assert.deepEqual(outcome.devices.map(({ id, kind, sessions }) => [id, kind, sessions]), [["d1", "phone", [1, 2]], ["d2", "desktop", [3]]]);
+    assert.deepEqual(outcome.checks[0]!.devices, ["d2"]);
+  });
+
+  test("finish waits once for a device that was never looked at, and the report says so where it never was", async () => {
+    let held = "";
+    const { outcome, text } = await run({ devices: [wide(1440), phone()] }, [
+      () => [answered(), finish()],
+      (turn) => { held = wordsOf(turn); return [finish()]; },
+    ]);
+    assert.match(held, /Not finished: the instructions name d2 \(phone, 412×839\), and nothing was looked at on it\. Open it with fresh_session/);
+    assert.equal(outcome.stopped, undefined);
+    assert.deepEqual(outcome.devices[1]!.sessions, []);
+    assert.match(text, /\*\*Not looked at on phone, 412×839\.\*\* The instructions name it, and the test ended without opening the website on it\./);
+  });
+
+  test("finish names the device never looked at together with the items that have no answer", async () => {
+    let held = "";
+    await run({ devices: [wide(1440), phone()] }, [() => [finish()], (turn) => { held = wordsOf(turn); return [answered(), finish()]; }]);
+    assert.match(held, /Not finished: the instructions name d2 \(phone, 412×839\)[^]*why not\. And an item has no answer yet: c1/);
+  });
+
+  test("the devices and the cookie answers a brief names come on top of the fresh sessions a test may open", async () => {
+    const opens = (count: number): Line[] => [...Array.from({ length: count }, (): Line => () => [use("fresh_session", { reason: "Another case." })]), () => [answered(), finish()]];
+    // One device: the two there always were.
+    const plain = await run({}, opens(4));
+    assert.equal(plain.outcome.sessions, 3);
+    assert.doesNotMatch(first(plain.driver), /fresh sessions? in all/);
+    // Two devices, each with two answers to a notice, are four sessions of their own, and two more to look again in.
+    const cookies = [{ answer: "accept" as const, words: "accept all" }, { answer: "reject" as const, words: "reject them" }, { answer: "accept" as const, words: "accept all, once more" }];
+    const several = await run({ devices: [wide(), wide(1000)], cookies }, opens(8));
+    assert.equal(several.outcome.sessions, 6);
+    assert.match(first(several.driver), /This test can open 5 fresh sessions in all after the one that is open\./);
+  });
+
+  test("a size that was brought within what a test opens, and devices left out, are said in the report and to the agent", async () => {
+    const { driver, text } = await run({ devices: [wide(3840, 2160), wide(1000), wide(1100), wide(1200), wide(1300), wide(1400)] }, [() => [answered(), finish()], () => [finish()]]);
+    assert.match(text, /The instructions name a window 3840 wide and 2160 high\. This test opens windows from 320×480 to 1920×1080, so the website was looked at in one of 1920×1080\./);
+    assert.match(first(driver), /- d1: desktop, 1920×1080 \(open now\); the instructions name one 3840 wide and 2160 high, which this run does not open/);
+    assert.match(text, /The instructions name 2 more devices or window sizes than one test takes \(4\); they were not looked at\./);
+  });
+
+  test("where the instructions say how to answer a cookie notice, their answer comes before sharing least, and either can be given", async () => {
+    const cookies = [{ answer: "accept" as const, words: "accept all cookies on desktop" }, { answer: "manage" as const, words: "in one case, switch them off under Manage" }];
+    const said: string[] = [];
+    const { driver, text, outcome } = await run({ cookies }, [
+      () => [use("find", { query: "Accept All Cookies" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: /\[(ref_\d+)\]/.exec(wordsOf(turn).split("\n").find((line) => /button "Accept All Cookies"/.test(line))!)![1] } }), use("get_page_text")],
+      (turn) => { said.push(wordsOf(turn)); return [use("fresh_session", { reason: "The other answer." })]; },
+      () => [use("read_page", { filter: "interactive" })],
+      (turn) => {
+        const ref = (line: RegExp) => /\[(ref_\d+)\]/.exec(wordsOf(turn).split("\n").find((one) => line.test(one))!)![1];
+        return [use("form_input", { target: { type: "ref", ref: ref(/checkbox "Advertising cookies"/) }, value: false }), use("left_click", { target: { type: "ref", ref: ref(/button "Save my choice"/) } }), use("get_page_text")];
+      },
+      (turn) => { said.push(wordsOf(turn)); return [answered(), finish()]; },
+    ], { startPath: "/notice" });
+    assert.match(said[0]!, /Chosen: all\./);
+    assert.match(said[1]!, /Chosen: necessary\./);
+    const system = String(driver.turns[0]!.system);
+    assert.match(system, /shares least/);
+    assert.match(system, /Where the instructions for this test say how to answer a cookie notice, answer it as they say/);
+    assert.match(first(driver), /How the instructions say to answer a cookie notice:\n- accept it: accept all cookies on desktop\n- open its settings and choose there: in one case, switch them off under Manage\n/);
+    assert.match(text, /How to answer a cookie notice, as read from the instructions: accept it \("accept all cookies on desktop"\); open its settings and choose there \("in one case, switch them off under Manage"\)\./);
+    assert.equal(outcome.declined.length, 0);
+  });
+
+  test("every usual answer of a cookie notice can be given in a test that changes nothing and sends no form", async () => {
+    let said = "";
+    const press = (words: string): Line[] => [
+      () => [use("find", { query: words })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: /\[(ref_\d+)\]/.exec(wordsOf(turn).split("\n").find((line) => line.includes(`button "${words}"`))!)![1] } })],
+    ];
+    const answers = ["Accept All Cookies", "Reject All", "Manage Cookies", "Confirm My Choices", "Withdraw consent"];
+    const { outcome } = await run({ noFormSubmission: true }, [...answers.flatMap(press), () => [use("get_page_text")], (turn) => { said = wordsOf(turn); return [answered(), finish()]; }], { startPath: "/answers" });
+    for (const words of answers) assert.ok(said.includes(`Done: ${words}`), words);
+    assert.deepEqual(outcome.declined, []);
+    // What the notice sent to the site was refused, as every write is in such a run, and the test went on.
+    assert.equal(outcome.stopped, undefined);
+    assert.ok(outcome.refused.length > 0 && outcome.refused.every((request) => request.method === "POST"), "what the notice sent");
+  });
+
+  test("a picture of a large window full of detail is kept with less of it, and not left out", async () => {
+    let given = 0;
+    const { outcome, picture, events, frame } = await run({ devices: [wide(1920, 1080)] }, [
+      (turn) => { given = picturesOf(turn)[0]!.length; return [use("report_finding", { title: "Detail", what_was_seen: "Seen.", kind: "other", view: viewIn(turn), region: [400, 160, 1300, 760] }), answered(), finish()]; },
+    ], { startPath: "/detail", live: true });
+    assert.ok(given > CAPTURE_LIMITS.screenshotBytes, `the model was given ${given} bytes`);
+    assert.ok(outcome.findings[0]!.picture, "the finding has its picture");
+    assert.deepEqual(sizeOf(await picture(outcome.findings[0]!.picture!)), { width: 1920, height: 1080 });
+    const pictured = (await events()).filter((event) => typeof event.frame === "string");
+    assert.ok(pictured.length > 0, "the live log has its pictures");
+    assert.deepEqual(sizeOf(await frame(String(pictured[0]!.frame))), { width: 1920, height: 1080 });
+  });
+
+  test("on a phone, what lies over a button is said, as it is of a click", async () => {
+    let said = "";
+    await run({ devices: [phone()] }, [
+      () => [use("find", { query: "Under" })],
+      (turn) => [use("left_click", { target: { type: "ref", ref: /\[(ref_\d+)\]/.exec(wordsOf(turn).split("\n").find((line) => line.includes('button "Under"'))!)![1] } })],
+      (turn) => { said = wordsOf(turn); return [answered(), finish()]; },
+    ], { startPath: "/covered" });
+    assert.match(said, /covers it|in the way|lies over|on top of/);
+  });
+
+  test("with nothing said of cookies, nothing is said of them but the standing advice", async () => {
+    const { driver, text } = await run({}, [() => [answered(), finish()]]);
+    assert.doesNotMatch(first(driver), /cookie/i);
+    assert.doesNotMatch(text, /cookie/i);
+  });
+});

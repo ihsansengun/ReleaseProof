@@ -85,6 +85,8 @@ const briefOf = (overrides: Partial<BriefDraft> = {}): BriefDraft => ({
   stayOnStartPage: false,
   noFormSubmission: true,
   noLookups: false,
+  devices: [],
+  cookies: [],
   otherLimits: [],
   wantsScreenshots: true,
   unclear: [],

@@ -9,17 +9,24 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
-import { MOST_CHECKS } from "./brief.ts";
+import { MOST_CHECKS, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
-import { EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { COOKIE_WORDS, EVIDENCE_DIR, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
+import { devicesLeftOutWords, deviceWords, notAsAskedWords } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 
 /** The agent core's part of `run.json`. */
 export type AgentSection = {
   instructions: string;
   /** How the instructions were read, before any browser opened. */
-  /** `checksLeftOut`: things to check the instructions named past the most a test takes; not tested. Absent where none were. */
-  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number };
+  /**
+   * `checksLeftOut`: things to check the instructions named past the most a test takes; not tested. Absent where none
+   * were. `devicesLeftOut`: the same of devices and window sizes. `cookies`: how the instructions say to answer a cookie
+   * notice, as a model read them; absent where they say nothing of it.
+   */
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[] };
+  /** What the test was to look at the website on, each with the browser sessions it was looked at in (`AgentOutcome.devices`). A finding and a check name them by id. */
+  devices: AgentOutcome["devices"];
   checks: Check[];
   findings: Finding[];
   /** The agent's own closing words. Informational: nothing is decided from them. */
@@ -144,7 +151,8 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     ...(context.safeguards ? { safeguards: context.safeguards } : {}),
     agent: {
       instructions: outcome.instructions,
-      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}) },
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}) },
+      devices: outcome.devices,
       checks: outcome.checks,
       findings: outcome.findings,
       ...(outcome.summary ? { summary: outcome.summary } : {}),
@@ -206,12 +214,17 @@ const pictureAt = (file: string) => `${EVIDENCE_DIR}/${file}`;
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
 const many = (count: number, one: string, more = `${one}s`) => `${count} ${count === 1 ? one : more}`;
 
-function findingLines(finding: Finding, checks: Check[]): string[] {
+/** What something was seen on, in words. Empty where the test had one device: the whole report is then of that one. */
+const seenOn = (ids: readonly string[], devices: AgentSection["devices"]): string =>
+  devices.length > 1 ? devices.filter((device) => ids.includes(device.id)).map(deviceWords).join("; ") : "";
+
+function findingLines(finding: Finding, { checks, devices }: AgentSection): string[] {
   const check = finding.checkId ? checks.find((entry) => entry.id === finding.checkId) : undefined;
   return [
     `### ${finding.id}. ${line(finding.title, 200)}`,
     "",
     `- Kind: ${finding.kind}`,
+    ...(seenOn([finding.device], devices) ? [`- Seen on: ${seenOn([finding.device], devices)}`] : []),
     `- Where: ${line(finding.where, 300)}`,
     ...(check ? [`- For: ${line(check.text, 300)}`] : []),
     `- Seen: ${line(finding.seen, 1200)}`,
@@ -258,6 +271,9 @@ export function renderAgentReport(report: AgentRunReport): string {
     if (saidNo > 0) lines.push(`**The website refused part of what the page asked for.** It answered ${many(saidNo, "request")} for data with 403 Forbidden, as a website may answer an automated browser. What is reported below may differ from what a visitor sees, and is not definite.`, "");
   }
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
+  // A device nothing was looked at on is said before the answers are read: they say nothing of it.
+  const unseen = agent.devices.filter((device) => device.sessions.length === 0);
+  if (began && unseen.length > 0) lines.push(`**Not looked at on ${unseen.map(deviceWords).join("; ")}.** The instructions name ${unseen.length === 1 ? "it" : "them"}, and the test ended without opening the website on ${unseen.length === 1 ? "it" : "them"}.`, "");
 
   lines.push("## What was asked", "");
   for (const text of agent.instructions.trim().split("\n")) lines.push(`> ${text.replace(/</g, "&lt;")}`);
@@ -271,6 +287,9 @@ export function renderAgentReport(report: AgentRunReport): string {
     lines.push(held > 0 ? `Forms that look something up (a search, a sort, a filter) were held back: ${read} ${held === 1 ? "1 was" : `${held} were`} refused.` : `Forms that look something up (a search, a sort, a filter) would be held back: ${read}`, "");
   }
   if (agent.brief.noFormSubmission && (agent.lookups ?? 0) > 0) lines.push(`Forms that only look something up (a search, a sort, a filter) were let through under that limit: ${agent.lookups === 1 ? "1 was" : `${agent.lookups} were`} sent.`, "");
+  if (agent.brief.cookies) lines.push(`How to answer a cookie notice, as read from the instructions: ${agent.brief.cookies.map(({ answer, words }) => `${COOKIE_WORDS[answer]}${words === "" ? "" : ` ("${line(words, 300)}")`}`).join("; ")}.`, "");
+  for (const device of agent.devices) if (notAsAskedWords(device)) lines.push(notAsAskedWords(device)!, "");
+  if (agent.brief.devicesLeftOut) lines.push(devicesLeftOutWords(agent.brief.devicesLeftOut), "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");
@@ -278,7 +297,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
-    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, 700)}${about}`;
+    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, 700)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : ""}`;
     lines.push(`| ${check.id} | ${line(check.text, 400)} | ${wordsOf(check)} | ${saw} |`);
   }
   lines.push("");
@@ -287,13 +306,13 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (!began) lines.push("None: nothing was tested.", "");
   else if (site.length === 0 && own.length > 0) lines.push(`The agent recorded nothing as a problem with the website itself. ${many(own.length, "thing")} it saw ${own.length === 1 ? "is" : "are"} listed below as put down to this run's own limits: whether the website has a fault there could not be told.`, "");
   else if (site.length === 0) lines.push(agent.checks.some((check) => check.status === "not checked" || check.status === "could not tell") || report.stopped ? "The agent recorded no problem with the website. Not everything asked for was checked, so this is not a finding that there is none." : "The agent recorded no problem with the website.", "");
-  for (const finding of site) lines.push(...findingLines(finding, agent.checks));
+  for (const finding of site) lines.push(...findingLines(finding, agent));
 
   if (own.length > 0) {
     lines.push("## Put down to this run's limits, not to the website", "");
     lines.push("What follows was seen on the page. For each, this run itself refused a request the page made; code confirmed the refusal. A visitor's browser sends that request, so a visitor may not see any of it. Whether the website has a fault there could not be told.", "");
     for (const finding of own) {
-      const lines_ = findingLines(finding, agent.checks);
+      const lines_ = findingLines(finding, agent);
       const cause = finding.ownRefusalTied
         ? "- Cause: tied to the run's own refusal by code: the picture's own request was one this run refused."
         : "- Cause: put down to the run's own refusal by the agent. Code confirmed that the request was refused, not that it explains what was seen.";
@@ -338,8 +357,10 @@ export function renderAgentReport(report: AgentRunReport): string {
   lines.push(`- Model cost, estimated at list prices: ${usd === undefined ? "Not collected" : `$${usd.toFixed(2)}`}${report.usage ? ` (limit $${report.usage.limits.maxUsd})` : ""}.`);
   const fresh = Math.max(0, agent.sessions - 1);
   lines.push(
-    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start to look again at what was found.`}`,
+    `- Driven by ${report.driver}. ${agent.sessions === 0 ? "No browser was opened." : agent.turns === 0 ? "A browser was opened, and the test did not begin in it." : fresh === 0 ? "One browser session, kept open for the whole test." : `One browser session kept open for the test, then ${many(fresh, "fresh session")} opened from a clean start ${agent.devices.length > 1 || agent.brief.cookies ? "for another device or cookie answer the instructions name, or to look again at what was found" : "to look again at what was found"}.`}`,
   );
+  if (agent.sessions > 0) lines.push(`- ${agent.devices.length === 1 ? "Window" : "Windows"}: ${agent.devices.map(deviceWords).join("; ")}.`);
+  if (agent.sessions > 0 && agent.devices.some((device) => device.kind === "phone")) lines.push("- A phone here is a window of a phone's size, with touch, in the same browser, which names a phone to the website. No real phone was used, and no other browser.");
   if (agent.summary) lines.push("", "The agent's closing words (informational; nothing above is decided from them):", "", `> ${line(agent.summary, 1500)}`);
   return `${lines.join("\n")}\n`;
 }

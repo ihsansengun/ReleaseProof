@@ -15,9 +15,8 @@ import { redact } from "../report/diagnostics.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
+import { DESKTOP, type Size } from "./device.ts";
 
-/** The window the agent looks through. Every picture it is given is this size, so a place in one is a place in the window. */
-export const VIEWPORT = { width: 1280, height: 800 } as const;
 /** The most one scroll moves the page, as a share of the window: the rest stays in view, so that nothing is passed over between two scrolls. */
 const MOST_OF_WINDOW = 0.9;
 
@@ -1106,14 +1105,14 @@ const withoutValue = (words: string): string => {
   return head ? `${head[1]}: [not shown: a field that holds a secret]` : "textbox: [not shown: a field that holds a secret]";
 };
 
-const inWindow = (box: readonly [number, number, number, number]) => box[0] < VIEWPORT.width && box[1] < VIEWPORT.height && box[0] + box[2] > 0 && box[1] + box[3] > 0 && box[2] > 0 && box[3] > 0;
+const inWindow = (box: readonly [number, number, number, number], size: Size) => box[0] < size.width && box[1] < size.height && box[0] + box[2] > 0 && box[1] + box[3] > 0 && box[2] > 0 && box[3] > 0;
 
 /** The middle of the part of a box that lies in the window, as a place to point at. */
-const middle = (box: readonly [number, number, number, number]): string => {
+const middle = (box: readonly [number, number, number, number], size: Size): string => {
   const left = Math.max(0, box[0]);
   const top = Math.max(0, box[1]);
-  const right = Math.min(VIEWPORT.width, box[0] + box[2]);
-  const bottom = Math.min(VIEWPORT.height, box[1] + box[3]);
+  const right = Math.min(size.width, box[0] + box[2]);
+  const bottom = Math.min(size.height, box[1] + box[3]);
   return `(${Math.round((left + right) / 2)}, ${Math.round((top + bottom) / 2)})`;
 };
 
@@ -1342,6 +1341,8 @@ const samePage = (one: URL, other: URL): boolean => one.origin === other.origin 
  */
 export class AgentBrowser {
   private readonly page: Page;
+  /** The window the agent looks through, for as long as this session is open. Every picture of it is this size, so a place in one is a place in the window. */
+  readonly size: Size;
   private readonly origin: string;
   /** The model's name for an element ("ref_3") against the browser's own. */
   private readonly refs = new Map<string, string>();
@@ -1429,6 +1430,7 @@ export class AgentBrowser {
 
   constructor(private readonly session: Session, readonly start: URL, private readonly limits: BrowserLimits, readonly held: Held = new Held(), readonly reach: Reach = new Reach()) {
     this.page = session.page;
+    this.size = session.page.viewportSize() ?? DESKTOP;
     this.origin = new URL(session.baseUrl).origin;
     this.lastOwn = start.toString();
     this.lastAddress = this.page.url();
@@ -2051,13 +2053,15 @@ export class AgentBrowser {
       case "zoom": {
         const { region } = input as z.infer<typeof inputs.zoom>;
         const [x0, y0, x1, y1] = region;
-        if (x1 - x0 < 8 || y1 - y0 < 8 || x0 < 0 || y0 < 0 || x1 > VIEWPORT.width || y1 > VIEWPORT.height) {
-          throw new Failed(`The region must lie within the window (${VIEWPORT.width}×${VIEWPORT.height}) as [left, top, right, bottom], at least 8 pixels each way.`, "form");
+        if (x1 - x0 < 8 || y1 - y0 < 8 || x0 < 0 || y0 < 0 || x1 > this.size.width || y1 > this.size.height) {
+          throw new Failed(`The region must lie within the window (${this.size.width}×${this.size.height}) as [left, top, right, bottom], at least 8 pixels each way.`, "form");
         }
         await guard?.before("observe", undefined);
         try {
           await viewSettled(this.page, FADE_MS);
-          return { parts: [picturePart(await modelPicture(this.session, [x0, y0, x1, y1], VIEWPORT))], error: false };
+          // Nothing is pointed at in a part drawn larger: on a phone it may be larger than the narrow window it is of.
+          const fit = { width: Math.max(this.size.width, DESKTOP.width), height: Math.max(this.size.height, DESKTOP.height) };
+          return { parts: [picturePart(await modelPicture(this.session, [x0, y0, x1, y1], fit))], error: false };
         } catch {
           throw new Failed("No picture could be taken of that part of the window.");
         }
@@ -2078,6 +2082,7 @@ export class AgentBrowser {
       }
       case "hover": {
         const { target } = input as z.infer<typeof inputs.hover>;
+        if (this.session.touch) throw new Failed("Not done: this is a phone. Nothing hovers on a phone, so a visitor sees only what a tap brings up: use left_click.", "form");
         await guard?.before("observe", undefined);
         let what = "";
         // At a place, nothing is looked for there: the pointer moves, and no element is held to be shown as hovered.
@@ -2105,10 +2110,13 @@ export class AgentBrowser {
         await guard?.before("click", { element });
         this.hold(element);
         this.session.acting = "click";
-        await this.page.mouse.move(from.x, from.y);
-        await this.page.mouse.down();
-        await this.page.mouse.move(target.x, target.y, { steps: 10 });
-        await this.page.mouse.up();
+        if (this.session.touch) await this.swipe(from, target);
+        else {
+          await this.page.mouse.move(from.x, from.y);
+          await this.page.mouse.down();
+          await this.page.mouse.move(target.x, target.y, { steps: 10 });
+          await this.page.mouse.up();
+        }
         return this.acted("click", `Dragged from (${from.x}, ${from.y}) to (${target.x}, ${target.y}).`, await this.describe(element));
       }
       case "scroll": {
@@ -2139,9 +2147,13 @@ export class AgentBrowser {
         const before = await places();
         // One scroll moves the page by a little less than one window at most, however far it was asked to go: what lies
         // between two scrolls has then been in the window, and a picture after each scroll leaves no part of the page unseen.
-        const by = Math.min(amount * 120, Math.round((direction === "left" || direction === "right" ? VIEWPORT.width : VIEWPORT.height) * MOST_OF_WINDOW));
-        await this.page.mouse.move(target.x, target.y);
-        await this.page.mouse.wheel(direction === "left" ? -by : direction === "right" ? by : 0, direction === "up" ? -by : direction === "down" ? by : 0);
+        const by = Math.min(amount * 120, Math.round((direction === "left" || direction === "right" ? this.size.width : this.size.height) * MOST_OF_WINDOW));
+        const [across, down] = [direction === "left" ? -by : direction === "right" ? by : 0, direction === "up" ? -by : direction === "down" ? by : 0];
+        if (this.session.touch) await this.fling(target, across, down);
+        else {
+          await this.page.mouse.move(target.x, target.y);
+          await this.page.mouse.wheel(across, down);
+        }
         await this.calm(1_500);
         await this.kept();
         const after = await places();
@@ -2622,6 +2634,30 @@ export class AgentBrowser {
     return this.arrived(opened ? "Opened the page." : "The page was not opened.", opened);
   }
 
+  /** Moves what a finger at a place in the window moves, by so many pixels across and down, as a visitor's finger on a phone does: the page, or a part of it that scrolls by itself. */
+  private async fling(from: { x: number; y: number }, across: number, down: number): Promise<void> {
+    const control = await this.session.context.newCDPSession(this.page);
+    try {
+      // The finger goes the other way than what it moves. It lifts without a swing, so the page stops where it was moved to.
+      await control.send("Input.synthesizeScrollGesture", { x: from.x, y: from.y, xDistance: -across, yDistance: -down, gestureSourceType: "touch", speed: 4_000, preventFling: true });
+    } finally {
+      await control.detach().catch(() => undefined);
+    }
+  }
+
+  /** Draws a finger over the page from one place in the window to another: a drag, on a phone. */
+  private async swipe(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
+    const control = await this.session.context.newCDPSession(this.page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => control.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+    try {
+      await touch("touchStart", [{ x: from.x, y: from.y }]);
+      for (let step = 1; step <= 10; step++) await touch("touchMove", [{ x: from.x + ((to.x - from.x) * step) / 10, y: from.y + ((to.y - from.y) * step) / 10 }]);
+      await touch("touchEnd", []);
+    } finally {
+      await control.detach().catch(() => undefined);
+    }
+  }
+
   private pathOf(address: string): string {
     try {
       const url = new URL(address);
@@ -2660,7 +2696,7 @@ export class AgentBrowser {
     /** What the click lands on, when that is not the element named: the checks are made of both. */
     let struck: ElementHandle<Element> | undefined;
     if (target.type === "coordinate") {
-      if (target.x < 0 || target.y < 0 || target.x >= VIEWPORT.width || target.y >= VIEWPORT.height) throw new Failed(`(${target.x}, ${target.y}) is outside the window (${VIEWPORT.width}×${VIEWPORT.height}). Scroll what you want into view first.`, "form");
+      if (target.x < 0 || target.y < 0 || target.x >= this.size.width || target.y >= this.size.height) throw new Failed(`(${target.x}, ${target.y}) is outside the window (${this.size.width}×${this.size.height}). Scroll what you want into view first.`, "form");
       element = (await this.at(target.x, target.y))?.element;
       if (!element) throw new Failed(`Nothing is at (${target.x}, ${target.y}).`, "not-found");
     } else {
@@ -2674,7 +2710,7 @@ export class AgentBrowser {
       if (box) {
         const x = box.x + box.width / 2;
         const y = box.y + box.height / 2;
-        if (x >= 0 && y >= 0 && x < VIEWPORT.width && y < VIEWPORT.height) {
+        if (x >= 0 && y >= 0 && x < this.size.width && y < this.size.height) {
           const inside = await this.at(x, y);
           if (inside?.closed) element = inside.element;
           else struck = inside?.element;
@@ -2692,9 +2728,11 @@ export class AgentBrowser {
     this.session.acting = "click";
     for (const key of held) await this.page.keyboard.down(key);
     try {
-      if (target.type === "coordinate") await this.page.mouse.click(target.x, target.y, { clickCount: count });
+      // On a phone a click is a tap. Two or three at once pick out words, and stay the pointer's: a tap has no count.
+      const taps = this.session.touch === true && count === 1;
+      if (target.type === "coordinate") await (taps ? this.page.touchscreen.tap(target.x, target.y) : this.page.mouse.click(target.x, target.y, { clickCount: count }));
       // By reference the browser checks first that the click would reach the element: one covered by another is not clicked, and the model is told what covers it.
-      else await this.locator(target.ref).click({ clickCount: count, timeout: 4_000 });
+      else await (taps ? this.locator(target.ref).tap({ timeout: 4_000 }) : this.locator(target.ref).click({ clickCount: count, timeout: 4_000 }));
     } catch (error) {
       // What covers it is told by its first tag. A value in it may hold the mark a tag ends with: values are taken out first.
       await this.refresh();
@@ -3278,11 +3316,11 @@ export class AgentBrowser {
     const kept: string[] = [];
     if (filter === "interactive") {
       for (const line of lines) {
-        if (line.box && inWindow(line.box) && (INTERACTIVE.has(line.role) || line.words.includes("[cursor=pointer]"))) kept.push(`${this.written(line, 0).replace(/:$/, "")} at ${middle(line.box)}`);
+        if (line.box && inWindow(line.box, this.size) && (INTERACTIVE.has(line.role) || line.words.includes("[cursor=pointer]"))) kept.push(`${this.written(line, 0).replace(/:$/, "")} at ${middle(line.box, this.size)}`);
       }
     } else {
       // A line is kept when it lies in the window, or holds one that does; what belongs to a line (its address, its text) goes with it.
-      const keep = lines.map((line) => filter === "all" || (line.box !== undefined && inWindow(line.box)));
+      const keep = lines.map((line) => filter === "all" || (line.box !== undefined && inWindow(line.box, this.size)));
       for (let index = lines.length - 1; index >= 0; index--) {
         const line = lines[index]!;
         if (line.box === undefined && filter !== "all") {
@@ -3333,7 +3371,7 @@ export class AgentBrowser {
         if (role.includes(word)) score += 1;
         else if (words.includes(word) || told.includes(word)) score += 2;
       }
-      if (score > 0) scored.push({ score: score + (inWindow(line.box) ? 0.5 : 0), line });
+      if (score > 0) scored.push({ score: score + (inWindow(line.box, this.size) ? 0.5 : 0), line });
     }
     if (scored.length === 0) return `Nothing on the page matches "${query.slice(0, 80)}" by role or name. It may be drawn without a name: look at a screenshot, or read the page.`;
     scored.sort((one, other) => other.score - one.score);
@@ -3341,7 +3379,7 @@ export class AgentBrowser {
       "What on the page matches, by role and name:",
       scored
         .slice(0, 20)
-        .map(({ line }) => `${this.written(line, 0).replace(/:$/, "")} ${inWindow(line.box!) ? `at ${middle(line.box!)}` : "(outside the window: scroll_to it)"}`)
+        .map(({ line }) => `${this.written(line, 0).replace(/:$/, "")} ${inWindow(line.box!, this.size) ? `at ${middle(line.box!, this.size)}` : "(outside the window: scroll_to it)"}`)
         .join("\n"),
     );
   }

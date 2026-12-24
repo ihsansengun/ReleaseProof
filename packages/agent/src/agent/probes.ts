@@ -198,7 +198,7 @@ export function watch(session: Session): Watch {
 
 type Place = { top: number; left: number; width: number; height: number };
 type Measured = {
-  page: { width: number; height: number; windowWidth: number; windowHeight: number; top: number };
+  page: { width: number; height: number; windowWidth: number; windowHeight: number; top: number; /** Whether the page has a viewport tag. */ saysWidth: boolean };
   pictures: { name: string; address: string; place: Place; why: "did not load" | "has not loaded yet" }[];
   backgrounds: { what: string; address: string; place: Place }[];
   lazy: number;
@@ -398,7 +398,7 @@ const measure = (broken: string[]): Measured => {
   }
 
   return {
-    page: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight, windowWidth, windowHeight: window.innerHeight, top: Math.round(window.scrollY) },
+    page: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight, windowWidth, windowHeight: window.innerHeight, top: Math.round(window.scrollY), saysWidth: document.querySelector('meta[name="viewport" i]') !== null },
     pictures,
     backgrounds,
     lazy,
@@ -427,7 +427,7 @@ const Words = z.string().max(2_000);
 const Told = z.string().max(5_000);
 /** What a measurement may hold, and no more: read again here, outside the page, before a word of it is used. */
 const MeasuredRead = z.object({
-  page: z.object({ width: z.number().finite(), height: z.number().finite(), windowWidth: z.number().finite(), windowHeight: z.number().finite(), top: z.number().finite() }),
+  page: z.object({ width: z.number().finite(), height: z.number().finite(), windowWidth: z.number().finite(), windowHeight: z.number().finite(), top: z.number().finite(), saysWidth: z.boolean() }),
   pictures: z.array(z.object({ name: Told, address: Words, place: PlaceRead, why: z.enum(["did not load", "has not loaded yet"]) })).max(500),
   backgrounds: z.array(z.object({ what: Told, address: Words, place: PlaceRead })).max(500),
   lazy: z.number().int().min(0),
@@ -526,6 +526,9 @@ export async function inspect(session: Session, watched: Watch, { pageAt, takenO
   out.push("", "Page wider than the window:");
   if (!measured.wide) out.push("- no: nothing scrolls sideways.");
   else out.push(`- yes, by ${measured.wide.by}px${measured.wide.widest.length > 0 ? `. Widest: ${measured.wide.widest.map((wide) => `${scrub(wide.what)} (${at(wide.place, page)})`).join("; ")}` : ""}.`);
+
+  // A phone's window here is as wide as the phone, whatever the page says (`agent/device.ts`): told where a real phone would do otherwise.
+  if (session.touch && !page.saysWidth) out.push("- This page has no viewport tag, with which a page says how wide a phone should draw it. A real phone then draws it as wide as a desktop page and makes it small to fit. This run's window draws it at the phone's width, so its layout here is not what a visitor with a phone sees. Where an item asks how the page looks or reads on a phone, the missing tag is what to record.");
 
   out.push("", "Text that reads like a failure or an unfilled template (may be ordinary wording: read it in context):");
   if (measured.errors.length === 0) out.push("- none found.");
