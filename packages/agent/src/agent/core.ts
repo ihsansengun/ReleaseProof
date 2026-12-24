@@ -106,7 +106,7 @@ export type AgentOutcome = {
   /** Browser sessions the test opened: the one it ran in, and each fresh one after it. */
   sessions: number;
   /**
-   * What the test was to look at the website on, in the order the instructions name it (`Brief.devices`), each with
+   * What the test was to look at the website on, as the instructions name it, the first first (`Brief.devices`), each with
    * the browser sessions, counted from 1, in which the page under test opened on it. None where it was never looked at.
    */
   devices: (Device & { sessions: number[] })[];

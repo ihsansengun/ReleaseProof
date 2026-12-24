@@ -127,6 +127,12 @@ const PAGES: Record<string, string> = {
     for (let index = 0, state = 7; index < image.data.length; index += 4) { state = (state * 48271) % 2147483647; image.data[index] = image.data[index + 1] = image.data[index + 2] = state % 256; image.data[index + 3] = 255; }
     context.putImageData(image, 0, 0);
   </script>`),
+  // A strip that a finger moves sideways, as a row of products on a phone is.
+  "/strip": html("Strip", `<div id="strip" style="${place(0, 100, 400, 200)};overflow-x:auto;white-space:nowrap"><div style="width:2000px;height:180px;background:#cde">Row</div></div><p id="moved" style="${place(20, 320, 300, 40)}">Moved 0.</p><script>
+    const strip = document.getElementById("strip"); let touched = false;
+    strip.addEventListener("touchmove", () => { touched = true; });
+    strip.addEventListener("scroll", () => { document.getElementById("moved").textContent = "Moved " + (strip.scrollLeft > 100 ? "far" : "little") + (touched ? " by a finger." : "."); });
+  </script>`),
   "/covered": html("Covered", `<button style="${place(20, 100, 200, 40)}">Under</button><div id="veil" style="${place(0, 0, 400, 400)};background:#ccc">Over</div>`),
   // The usual answers a notice offers, each a button that tells the site and closes the notice.
   "/answers": html("Answers", `<h1>Shop</h1><div role="dialog" aria-label="Cookies" style="${place(0, 300, 400, 300)};background:#eee"><p>We use cookies.</p>
@@ -500,6 +506,14 @@ describe("a test on the devices its brief names", () => {
     const pictured = (await events()).filter((event) => typeof event.frame === "string");
     assert.ok(pictured.length > 0, "the live log has its pictures");
     assert.deepEqual(sizeOf(await frame(String(pictured[0]!.frame))), { width: 1920, height: 1080 });
+  });
+
+  test("on a phone, a drag is a swipe, and a part that scrolls sideways is scrolled by itself", async () => {
+    const said: string[] = [];
+    const strip = (move: Line): Promise<unknown> => run({ devices: [phone()] }, [move, () => [use("get_page_text")], (turn) => { said.push(wordsOf(turn)); return [answered(), finish()]; }], { startPath: "/strip" });
+    await strip(() => [use("left_click_drag", { from: at(350, 200), target: at(50, 200) })]);
+    await strip(() => [use("scroll", { target: at(200, 200), scroll_direction: "right", scroll_amount: 5 })]);
+    for (const words of said) assert.match(words, /Moved far by a finger\./);
   });
 
   test("on a phone, what lies over a button is said, as it is of a click", async () => {

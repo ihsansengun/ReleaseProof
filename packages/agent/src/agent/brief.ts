@@ -29,7 +29,7 @@ export const BriefDraft = z.object({
   noFormSubmission: z.boolean(),
   /** They ruled out searching, sorting or filtering on the site, in any wording. */
   noLookups: z.boolean(),
-  /** What they said to look at the website on: a desktop window, or a phone, each with the size they give, in their order. Empty when they name none. */
+  /** What they said to look at the website on: a desktop window, or a phone, each with the size they give, as they come. Empty when they name none. */
   devices: z.array(DeviceDraft),
   /** How they said a cookie notice is to be answered, each way with when and how, in their words. Empty when they said nothing of it. */
   cookies: z.array(z.object({ answer: z.enum(COOKIE_ANSWERS), words: z.string() })),
@@ -76,7 +76,7 @@ Rules:
 - Limits are only what the writer wrote: staying on one page, not submitting forms, anything else they ruled out. If they did not say it, it is not a limit.
 - stayOnStartPage is true only if they said to stay on the page (the homepage, this page) or not to navigate elsewhere.
 - noLookups is true when they ruled out searching, sorting or filtering on the site, in any wording: "do not use the search", "look at the pages without searching", "use the menu instead of the search", "do not submit any forms: search, login, newsletter", "skip the search". It is false when they asked for it, allowed it, or set it apart from what they ruled out ("do not submit any form other than the search", "searching is fine", "you may search", "check that sorting works"), when they only narrowed it to what is looked for, a way or a time ("never search for personal data", "do not search until the page has loaded"), and when they said nothing about it. A rule against submitting forms that names no search, sort or filter does not make it true.
-- devices: what they said to look at the website on, in their order. kind "phone" for a phone, a mobile or a named phone model; kind "desktop" for a desktop, a laptop, or a window size with no device named. width and height are the numbers they give, in pixels, and null for one they do not give: never fill one in. The same thing asked for on a desktop and on a phone is two devices. Empty when they name neither a device nor a size. A tablet, or another browser than the usual one, cannot be opened: leave it out and name it in unclear.
+- devices: what they said to look at the website on, the first they name first. kind "phone" for a phone, a mobile or a named phone model; kind "desktop" for a desktop, a laptop, or a window size with no device named. width and height are the numbers they give, in pixels, and null for one they do not give: never fill one in. The same thing asked for on a desktop and on a phone is two devices. Empty when they name neither a device nor a size. A tablet, or another browser than the usual one, cannot be opened: leave it out and name it in unclear.
 - cookies: how they said to answer a cookie or consent notice. answer "accept" for accepting all, "reject" for refusing, "manage" for opening its settings and choosing there. words: when and how, in their words ("on mobile", "using Manage Cookies, switch everything off"). One entry for each way they name. Empty when they said nothing of it.
 - Where they ask for something only on one device, or only after one answer to a cookie notice, keep that in the check's text.
 - unclear: only real ambiguity that changes what would be tested. State the reading you took. Most instructions have none.

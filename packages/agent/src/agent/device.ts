@@ -52,7 +52,7 @@ export const WINDOW_BOUNDS: Record<DeviceKind, { width: readonly [number, number
 export const MOST_DEVICES = 4;
 
 /**
- * The devices a test looks at the website on, from what its instructions were read to name, in their order, the same one
+ * The devices a test looks at the website on, from what its instructions were read to name, as they come, the same one
  * once: the first is the one the test begins on. `leftOut`: how many more they name than a test takes.
  */
 export function devicesOf(drafts: readonly DeviceDraft[]): { devices: Device[]; leftOut: number } {

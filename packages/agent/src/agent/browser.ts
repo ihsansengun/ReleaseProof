@@ -2648,7 +2648,7 @@ export class AgentBrowser {
   /** Draws a finger over the page from one place in the window to another: a drag, on a phone. */
   private async swipe(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
     const control = await this.session.context.newCDPSession(this.page);
-    const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => control.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", fingers: { x: number; y: number }[]) => control.send("Input.dispatchTouchEvent", { type, touchPoints: fingers });
     try {
       await touch("touchStart", [{ x: from.x, y: from.y }]);
       for (let step = 1; step <= 10; step++) await touch("touchMove", [{ x: from.x + ((to.x - from.x) * step) / 10, y: from.y + ((to.y - from.y) * step) / 10 }]);
