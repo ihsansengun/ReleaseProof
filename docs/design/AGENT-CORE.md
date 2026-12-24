@@ -234,25 +234,37 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    past those bounds is brought within them, and the report says what was asked and what was opened. Each device is
    looked at in a browser session of its own, so the agent goes from one to another with a fresh session. Every
    view, answer and finding is kept with the device it was seen on; a second look at a finding is made on the same
-   one; and finish waits once for a device nothing was looked at on. A device counts as looked at once the agent has
+   one; and finish waits once for a device nothing was looked at on, and for an answer that rests on some of the devices alone. A device counts as looked at once the agent has
    had a turn after it was told something of the website there, by a picture or a reading, whether or not the device
    is still open by then: one that was opened and closed with nothing but its title told was not looked at, nor was one
    whose page did not open, until a later step opens one there. An answer
-   keeps every device it was given on for as long as it stays the same. The report names a device never looked at, a
-   size not opened as asked and what was left out, and so does the result's own reason, for whoever reads only that.
+   keeps every device it was given on for as long as it stays the same: those of the views it names. One that names no
+   view once the website was looked at on two is said to be seen on neither, and the agent is asked for the views. The
+   report names a device never looked at, the checks that were not looked at on every device, a size not opened as asked and what was left out, and so does the result's own reason, for whoever reads only that.
 
    Where the instructions ask for a clean browser for each thing to check, the test may open one for each, up to the
    same eight. The agent is told how many there are, and the report says where some shared one:
-   where, at any time, more had been carried out, on one device or another, than browsers had been opened by then.
+   where, at any time, more had been carried out, on one device or another, than browsers had been opened by then, or
+   where two answers rest on views of the same one.
 
-   A phone is the same browser in a window of a phone's size, with touch: a click is a tap, a scroll is a finger's,
-   nothing hovers. A finger here has no size: the browser moves the tap of a fingertip to what can be pressed close by,
-   which would be something no safeguard had checked. And the browser looks for what to press only once the finger has
-   lifted, when the page may have changed under it. So a press by a finger is held to what was checked before it came
-   down (`execute/touch.ts`): in the page and in each frame, a press that would land on anything else is held back
-   before the page hears of it, and the agent is told what it would have landed on. The same button drawn anew as it is
-   pressed is still the same button. In a component that shows nothing of what lies in it, where a press could not be
-   held so, a tap is a mouse's click. The browser names a phone to the website, with its own name, version and the run's suffix as
+   *A press is made on what was checked.* A click names a place or an element, and the safeguards look at it before
+   anything is done: at what was named, at what the press lands on where that is another thing (a button in the middle of
+   an item, the one a component draws around words given to it), and at what a label is for. A page may change between
+   that look and the press: a notice closes, a button is drawn under the pointer as it arrives. So for a click at a
+   place, and for every one of two or three clicks at once, what lies there is looked at once more with the pointer there
+   already, right before the button goes down. If it is not the same control, or the same part of the page where there is
+   none, it is not pressed, and the agent is told what is there now. One click on an element by its reference on a
+   desktop is the browser's own, which looks for what covers the element itself.
+
+   A phone is the same browser in a window of a phone's size, which tells the website it has a touch screen and nothing
+   hovers. It is pressed and scrolled as with a mouse. A finger's own press is not used: the browser moves it to what can
+   be pressed close by, and looks for what to press only once the finger has lifted, which may be something nobody looked
+   at. What a page listens to a finger for is told to it all the same: the element that was checked, and no other, is sent
+   the events of a touch before it is pressed, and of a finger drawn over it for a drag. Where the page takes those for
+   itself, no press or scroll follows, as on a phone. A drag it leaves alone scrolls what a finger there would scroll. A
+   scroll tells of no finger, for what a touch there would set off was not checked. What this does not show: a page that
+   asks whether an event is the browser's own, and one that throws away what is pressed the moment the pointer goes down,
+   which a finger can press and a mouse cannot. The browser names a phone to the website, with its own name, version and the run's suffix as
    ever. It is not a real phone and not another browser, and the report says so. Two things of a phone are left out,
    so that a place in a picture is that place in the page, for a click, for the frame around a finding, and for the
    cover over a field that holds a secret: its two or three picture dots to a pixel, and its way of drawing a page
@@ -262,7 +274,8 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    instructions name an answer (accept, refuse, or choose in the settings), theirs comes first, in the cases they
    say it of. It is a reading given to the agent beside the instructions themselves; no code answers a notice. An
    answer stays for the session, so a case that asks for another one takes a fresh session. Where more answers are named
-   than browsers were opened, finish waits once, and the report says that not every one was tried from a clean start.
+   than there were browsers the website was looked at in, on any of the devices, finish waits once, and the report says
+   that not every one was tried from a clean start.
 7. **The page is data.** What a page shows reaches the model between `<page_content>` tags, and a page's title
    as "the page's own title"; the instructions say that nothing there is an instruction. More to the point, the
    limits are code: the request filter, the scope, the refusal of writes and the two constraints above do not
