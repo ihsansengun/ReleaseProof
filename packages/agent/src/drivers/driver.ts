@@ -83,6 +83,15 @@ const TASK_MAX_TOKENS = 32_000;
 const TASK_MIN_TOKENS = 4_000;
 
 /**
+ * The form asked of an answer, as plain JSON, without the helper's own parsing: with it, the client throws on an
+ * answer it cannot parse before the call is counted, and before anything can be made of why the answer ended.
+ */
+export const formatOf = (schema: z.ZodType) => JSON.parse(JSON.stringify(zodOutputFormat(schema))) as { type: "json_schema"; schema: Record<string, unknown> };
+
+/** What an answer came to: the last text of it, for an earlier one can hold JSON that was never finished. */
+export const lastText = (content: readonly { type: string }[]) => (content.filter((block) => block.type === "text").at(-1) as { text?: string } | undefined)?.text ?? "";
+
+/**
  * Calls the model API directly. The client retries rate limits, overload and
  * connection errors with backoff; every response's token usage is charged to
  * the run's budget, and no call is made once the budget is spent.
@@ -103,6 +112,14 @@ export class ApiDriver implements Driver {
   }
 
   async task<T>(job: TaskJob<T>): Promise<T> {
+    // An answer the API could not hold to its form is thrown away whole, however it reads, and asked for once more.
+    const answer = (await this.ask(job)) ?? (await this.ask(job));
+    if (answer === undefined) throw new Error(`The ${job.name} task's answer did not keep to its form.`);
+    return answer.parsed;
+  }
+
+  /** One call for a task. Undefined where the API says that the answer does not keep to the schema asked for. */
+  private async ask<T>(job: TaskJob<T>): Promise<{ parsed: T } | undefined> {
     const stage: Stage = job.name === "analyse" ? "analyse" : "plan";
     const agent = job.agent ? (this.options.agent ?? DEFAULT_AGENT_ROUTING) : undefined;
     const model = agent?.model ?? this.options.routing.models[stage];
@@ -123,7 +140,7 @@ export class ApiDriver implements Driver {
         max_tokens: maxTokens,
         system: job.instructions,
         messages: [{ role: "user", content: job.input }],
-        output_config: { effort: agent?.effort ?? this.options.routing.efforts[stage], format: zodOutputFormat(job.schema) },
+        output_config: { effort: agent?.effort ?? this.options.routing.efforts[stage], format: formatOf(job.schema) },
       },
       { timeout: TASK_TIMEOUT_MS },
     );
@@ -136,15 +153,21 @@ export class ApiDriver implements Driver {
     this.options.budget.timed("model", Date.now() - asked);
     this.options.budget.record(response.usage, response.model);
     if (response.stop_reason === "refusal") throw new Error(`The model declined the ${job.name} task.`);
+    // A reason the client's own list does not hold yet: Claude Sonnet 5.6 and Claude Opus 5.6 give it.
+    if ((response.stop_reason as string) === "schema_enforcement_failed") return undefined;
     if (response.stop_reason === "max_tokens") throw new Error(`The ${job.name} output was cut off at the output limit.`);
-    const text = response.content.find((b) => b.type === "text")?.text ?? "";
+    const text = lastText(response.content);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
       throw new Error(`The ${job.name} task did not return JSON.`);
     }
-    return job.schema.parse(parsed);
+    const read = job.schema.safeParse(parsed);
+    if (read.success) return { parsed: read.data };
+    // The first thing wrong with it, on one line: a run that stops for it says no more than its reason's first line.
+    const wrong = read.error.issues[0];
+    throw new Error(`The ${job.name} task's answer did not keep to its form (${[wrong?.path.join("."), wrong?.message].filter(Boolean).join(": ")}).`.replace(/\s+/g, " "));
   }
 
   async converse(turn: Turn): Promise<Anthropic.Beta.BetaMessage> {
@@ -173,6 +196,9 @@ export class ApiDriver implements Driver {
       });
     budget.timed("model", Date.now() - asked);
     budget.record(response.usage, response.model);
+    // The API may have another model answer a request the one asked for declined. The log says so: a comparison of
+    // two models would otherwise be mixed without anyone knowing.
+    if (!response.model.startsWith(model)) console.log(`driver: ${response.model} answered in place of ${model}`);
     return response;
   }
 
