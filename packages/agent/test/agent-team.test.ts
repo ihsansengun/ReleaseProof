@@ -231,6 +231,9 @@ describe("sharing a test out", () => {
     { name: "where all of it is one case, the test is one browser's, on the device it is asked for on alone", brief: narrowed(briefOf(2, 0, { on: [wide, phone] }), { c1: { devices: ["d2"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d2 | c1 c2"] },
     { name: "and without the answers to a cookie notice that are asked for on the other alone", brief: narrowed(briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, { ...said("reject"), devices: ["d2"] }] }), { c1: { devices: ["d2"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d2 | reject | c1 c2"] },
     { name: "with none at all where they all are", brief: narrowed(briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }] }), { c1: { devices: ["d2"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d2 | c1 c2"] },
+    { name: "one browser has no answer to a cookie notice that nothing is asked for after", brief: narrowed(briefOf(2, 0, { on: [wide, phone], cookies: both }), { c1: { devices: ["d2"], cookies: ["reject"] }, c2: { devices: ["d2"], cookies: ["reject"] } }), most: 8, lanes: ["d2 | reject | c1 c2"] },
+    { name: "nor where the test is on one device", brief: narrowed(briefOf(2, 0, { cookies: [...both, said("manage")] }), { c1: { cookies: ["accept"] }, c2: { cookies: ["accept"] } }), most: 8, lanes: ["d1 | accept | c1 c2"] },
+    { name: "one that a look for problems alone is asked for after stays: the instructions ask for it", brief: narrowed(briefOf(1, 1, { cookies: both }), { c1: { cookies: ["accept"] } }), most: 8, lanes: ["d1 | accept+reject | c1 c2"] },
     { name: "a look for problems is done after the first answer it is asked for after", brief: narrowed(briefOf(2, 2, { on: [wide, phone], cookies: both }), { c3: { cookies: ["reject"] }, c4: { devices: ["d2"] } }), most: 4, lanes: ["d1 | accept | c1 c2", "d1 | reject | c1 c2 c3", "d2 | accept | c1 c2 c4", "d2 | reject | c1 c2 c3"] },
     { name: "looks for problems alone, each with the answers it is asked for after", brief: narrowed(briefOf(0, 2, { on: [wide, phone], cookies: both }), { c1: { devices: ["d1"], cookies: ["reject"] }, c2: { devices: ["d2"] } }), most: 8, lanes: ["d1 | reject | c1", "d2 | accept+reject | c2"] },
     { name: "a clean browser for each check goes by where each is asked for", brief: narrowed(briefOf(3, 0, { on: [wide, phone], cleanEach: true }), { c1: { devices: ["d1"] }, c3: { devices: ["d2"] } }), most: 8, lanes: ["d1 | c1", "d1 | c2", "d2 | c2", "d2 | c3"] },
@@ -331,7 +334,7 @@ describe("sharing a test out", () => {
       for (const [part, lane] of lanes.entries()) {
         const all = [...givenTo[part]!.values()].flat();
         for (const { id } of lane.brief.devices) assert.equal(all.some((one) => one.startsWith(`${id} `)), true, `${id} ${about}`);
-        if (lanes.length > 1) for (const { answer } of lane.brief.cookies ?? []) assert.equal(all.some((one) => one.endsWith(` ${answer}`)), true, `${answer} ${about}`);
+        for (const { answer } of lane.brief.cookies ?? []) assert.equal(all.some((one) => one.endsWith(` ${answer}`)), true, `${answer} ${about}`);
       }
       met.narrowed += Number(brief.checks.some((one) => one.askedOnly));
       met.miscounted += Number(miscounted);
@@ -1605,9 +1608,24 @@ describe("a test in several browsers at the same time", () => {
     assert.equal(report.results[0]!.reason, [
       "The agent finished. What it reports are AI observations, not independently verified.",
       "Not looked at on phone, 412×839. No check of this test was read as asked for there.",
-      "The instructions name 2 ways to answer a cookie notice (accept it; refuse it). The website was looked at in 1 browser session on desktop, 1280×800, so not every one was tried from a clean start.",
       "Read from the instructions as asked for on a desktop after accepting cookies alone: c1.",
+      "The instructions name 2 ways to answer a cookie notice (accept it; refuse it). Not each is known to have been tried from a clean start: on desktop, 1280×800, not to refuse it, for nothing was read as asked for after that there.",
     ].join(" "));
+    // It is not told of the answer either, and the result has all that was read.
+    const first = wordsIn(driver.turns[0]!.turn.messages[0]!);
+    assert.match(first, /How the instructions say to answer a cookie notice:\n- accept it\n/);
+    assert.doesNotMatch(first, /refuse it/);
+    assert.deepEqual(outcome.brief.cookies, [said("accept"), said("reject")]);
+
+    // On one device the same, with no word of devices. Said once, and of an answer that was given and not tried what was always said.
+    const cookies = [{ answer: "accept" as const, words: "" }, { answer: "reject" as const, words: "" }];
+    const one = await ran({ cookies, checks: [{ text: "Item 1.", kind: "verify", cookies: [2] }] }, { "": [() => [answered("c1"), finish("All fine.")]] }, { browsers: 4, live: false });
+    const why = "The instructions name 2 ways to answer a cookie notice (accept it; refuse it). Not each is known to have been tried from a clean start: not to accept it, for nothing was read as asked for after that.";
+    assert.deepEqual([one.driver.turns.length, one.outcome.untried], [1, [why]]);
+    assert.deepEqual([one.report.results[0]!.reason.split("ways to answer a cookie notice").length, one.text.split(why).length], [2, 2], one.text);
+    const both = await ran({ cookies, checks: [{ text: "Item 1.", kind: "report" }] }, { "": [() => [answered("c1"), finish("All fine.")], () => [finish("All fine.")], () => [finish("All fine.")]] }, { browsers: 4, live: false });
+    assert.equal(both.outcome.untried, undefined);
+    assert.match(both.report.results[0]!.reason, / The website was looked at in 1 browser session, so not every one was tried from a clean start\./);
   });
 
   test("a check that is asked for on one device alone is not answered by what another shows, and its agent is told so at once", async () => {

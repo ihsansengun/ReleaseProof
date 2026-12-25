@@ -30,7 +30,7 @@ import { answersOn, askedAfter, casesOn, limitsInWords, readBrief, type AskedOnl
 import { AgentBrowser, browserToolset, HALTED, Held, keptKeys, keptWords, LOOKS, MEMBERS, pageWords, plain, quoted, Reach, TOOLSET_NAMES, type Outcome, type Part, type TakenOut, type Place } from "./browser.ts";
 import { askedWords, devicesLeftOutWords, devicesOf, deviceWords, PHONE_NAME, PHONE_SESSION, pictureTokens, type Device, type Size } from "./device.ts";
 import { inspect, pictureRefusedByRun, refusedByRun, REMOVED_FEATURES, watch, type Watch } from "./probes.ts";
-import { lanesOf, runTeam } from "./team.ts";
+import { lanesOf, ofTheWhole, runTeam } from "./team.ts";
 import { Views, type View } from "./views.ts";
 
 export { weightOf, type RefusalWeight } from "../execute/safeguards.ts";
@@ -118,7 +118,7 @@ export type AgentOutcome = {
   sessions: number;
   /** How many browsers the test was shared out among, each with an agent of its own at the same time (`team.ts`). Absent where there was one. */
   browsers?: number;
-  /** What such a test did not try as the instructions may mean it, as code knows it of its parts, a sentence or two each. Absent where there is nothing of the kind. */
+  /** What the test did not try as the instructions may mean it, as code knows it of what each of its parts, or its one browser, was given: a sentence or two each. Absent where there is nothing of the kind. */
   untried?: string[];
   /**
    * What the test was to look at the website on, as the instructions name it, the first first (`Brief.devices`), each with
@@ -681,12 +681,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
   try {
     const begun = await begin(options);
     const lanes = "over" in begun ? [] : lanesOf(begun.brief, options.browsers ?? 1);
-    outcome = "over" in begun ? begun.over : lanes.length > 1 ? await runTeam(options, begun, lanes) : await carryOut(options, { ...begun, brief: lanes[0]!.brief });
-    // What one browser was not given of the test is as much part of what was read, and the report says so.
-    if (!("over" in begun) && lanes.length === 1 && lanes[0]!.brief !== begun.brief) {
-      const had = outcome.devices;
-      outcome = { ...outcome, brief: begun.brief, devices: begun.brief.devices.map((device) => had.find((one) => one.id === device.id) ?? { ...device, sessions: [] }) };
-    }
+    outcome = "over" in begun ? begun.over : lanes.length > 1 ? await runTeam(options, begun, lanes) : ofTheWhole(begun.brief, lanes[0]!, await carryOut(options, { ...begun, brief: lanes[0]!.brief }));
   } catch (error) {
     // As every run's log ends, also one that failed: with that it did not get to its end.
     options.live?.emit({ kind: "ended", stopped: "The run failed before the test ended." });

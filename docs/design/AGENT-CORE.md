@@ -882,8 +882,8 @@ told in which of them each check is asked for. Where a clean browser for each ch
 a browser. A look for any problem is never cut up, for no part of it is the whole: it goes to one browser on each device,
 after the first cookie answer it is asked for after, and its note says after which it was done and after which it was not.
 Each agent is given the instructions whole, with every limit in them, its own part, and what the others cover. A device
-that nothing is asked for on is opened by none, also where one browser carries out the whole test, and the report says of
-it that no check was read as asked for there.
+or a cookie answer that nothing is asked for on or after is given to none, also where one browser carries out the whole
+test, and the report says of it that nothing was read as asked for there.
 
 *Cookie answers.* The result says which answers are not known to have been tried. That goes by the parts, their devices
 and their answers, not by how many browsers there were. An answer that nothing is asked for after is no part's, and is
