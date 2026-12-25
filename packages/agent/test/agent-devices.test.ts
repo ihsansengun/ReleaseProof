@@ -618,6 +618,7 @@ const PAGES: Record<string, string> = {
   // Components inside each other, where the card is let go.
   "/drawn-nested": DRAWN("pointerup", `<x-outer></x-outer>`).replace("<script>", `<script>
     for (const [name, inside] of [["x-inner", "Album"], ["x-middle", "<x-inner></x-inner>"], ["x-outer", "<x-middle></x-middle>"]]) customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<div style="height:60px">' + inside + "</div>"; } });`),
+  "/stands-still": html("Still", `<button type="button" style="${place(20, 100, 300, 60)}">Continue</button>`),
   "/drawn-turns": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", () => { card.textContent = "Place order"; });</script>`),
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/swept-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`)]))),
   ...Object.fromEntries(SLIDES.map((words, i) => [`/slid-${i}`, SLID(words)])),
@@ -1904,6 +1905,25 @@ describe("a test on the devices its brief names", () => {
     assert.doesNotMatch(pays.said, /^Clicked/);
   });
 
+  test("of a page that does not answer after a press, or after a drag, no more is said than that", async () => {
+    const over = PressGate.prototype.over;
+    // The page stands still from the end of the step on, for longer than an answer is waited for.
+    PressGate.prototype.over = async function (this: PressGate) {
+      const { page } = this as unknown as { page: import("playwright").Page };
+      if (page.url().endsWith("/stands-still")) {
+        void page.evaluate(() => { const from = performance.now(); while (performance.now() - from < 9_000); }).catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      return over.call(this);
+    };
+    try {
+      assert.match((await orders("/stands-still", there)).said, /^Pressed at \(170, 130\) \([^)]*\)\. The page did not answer in time after it, so this run cannot tell what it heard of the press\. See what came of it\./);
+      assert.match((await orders("/stands-still", use("left_click_drag", { from: at(170, 130), target: at(170, 330) }))).said, /^Dragged from \(170, 130\) to \(170, 330\)\. The page may not have been told that it was let go there\. The page may still be holding it\. Reload the page first: /);
+    } finally {
+      PressGate.prototype.over = over;
+    }
+  });
+
   /** Several steps on one page, each with the references the page's tree gave at first, and what each came to; then what the page says, and the test's outcome. */
   const goingOn = async (startPath: string, steps: ((refs: (words: string) => Block) => Block)[], device: BriefDraft["devices"][number]) => {
     const said: string[] = [];
@@ -2272,7 +2292,7 @@ describe("a test on the devices its brief names", () => {
         const began = Date.now();
         assert.equal(await gate.over(), undefined);
         assert.ok(Date.now() - began < 10_000, `${Date.now() - began} ms`);
-        assert.equal(gate.holding, to !== undefined);
+        assert.deepEqual([gate.silent, gate.holding], [true, to !== undefined]);
       }
     } finally {
       await browser.close();

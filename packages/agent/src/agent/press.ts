@@ -457,8 +457,8 @@ export class PressGate {
   /** Whether a page heard the last step's drag begin and, as far as can be told, not that it was over: it may still be holding what was drawn. */
   holding = false;
   private drawn = false;
-  /** Whether a page that is there did not answer in time. */
-  private silent = false;
+  /** Whether the page of the last press is there and did not answer in time after it: what it heard of that cannot be told. */
+  silent = false;
 
   constructor(private readonly page: Page) {}
 
@@ -537,9 +537,12 @@ export class PressGate {
       const one = await asked(by, true);
       found ??= one;
     }
+    const late = this.silent;
     // What the page it began in heard of it says nothing of the rest: another frame may lie under the pointer by then.
     const elsewhere = found === undefined;
     if (elsewhere) found = (await Promise.all(this.page.frames().map(async (frame) => asked(await rootOf(frame))))).find((one) => one !== undefined);
+    // Another page that is slow to answer says nothing of this one.
+    this.silent = late;
     if (!found) return undefined;
     // What the page it began in was to hear of the end came to another.
     this.holding ||= drawing;

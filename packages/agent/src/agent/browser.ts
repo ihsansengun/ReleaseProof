@@ -2793,6 +2793,7 @@ export class AgentBrowser {
   /** What came of a press once it is over, by what the gate stopped of it. Where no page heard anything of it, the step has failed. */
   private async struck(count: number, spot: { x: number; y: number } | undefined, touched: boolean, clicks: boolean): Promise<Struck> {
     const stopped = await this.gate.over();
+    if (!stopped && clicks && this.gate.silent) return { verb: "Pressed", words: " The page did not answer in time after it, so this run cannot tell what it heard of the press. See what came of it." };
     if (!stopped && clicks && this.gate.unclicked) return { verb: "Pressed", words: " The page heard no click of it, as where what is pressed is switched off, goes away or is covered meanwhile, or is a part that the browser works by itself. See what came of it." };
     if (!stopped) return { verb: "Clicked", words: "" };
     const other = await this.instead(stopped, spot);
