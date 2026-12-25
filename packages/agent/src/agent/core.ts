@@ -1393,8 +1393,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const parsed = FinishInput.safeParse(input);
       if (!parsed.success) return { parts: [said("Invalid input for finish: a summary is needed.")], error: true, failure: "form" };
       const left = checks.filter((check) => check.status === "not checked");
-      // A device the instructions name, and ask for anything on, and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
-      const unlooked = outcome.devices.filter((one) => one.sessions.length === 0 && casesOn(brief, one.id).length > 0);
+      // A device the instructions name and nothing was looked at on: one that this turn has opened, or while a session can still be opened on it.
+      const unlooked = outcome.devices.filter((one) => one.sessions.length === 0);
       const justOpened = !toEnd && browser.showsWebsite() ? unlooked.find((one) => one.id === device.id) : undefined;
       const noneLeft = toEnd || outcome.sessions > mostFresh();
       const unseenOn = noneLeft ? [] : unlooked.filter((one) => one !== justOpened);
