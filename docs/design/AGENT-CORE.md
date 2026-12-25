@@ -295,17 +295,20 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    A drag is judged where it begins as a press is. Where it ends it is held to the words there: those on the place, and
    those on the small part of the page around it, whichever card or part they stand on. A place named as one where
    things are thrown away ("Recycle bin", "Deleted items") counts as one that deletes. To press a folder of such a name
-   only opens it, and that is left as it was. Where any of them deletes, pays or the like, the page does not hear that
-   it was let go. Nor does it where a drag ends in the page of another frame, outside the page it began in, or at a
-   place that cannot be read. It is the place itself that is judged: what lay there as the drag began, and what has come
-   to lie over it since. The words that stood on what is drawn, or around it, say nothing against that itself, nor
-   against what has come to the place with it. What stood there all along is held to its words, as those behind a row
-   that is swept to the side, and so is what lies hidden behind the row itself, a button or words, once it shows, or
-   where the row is let go of in its own place. So a row with a "Delete" behind it is not swept, although some pages
-   would only show the button. A pointer and a finger are held to the same, on a desktop and on a phone, whichever event
-   the page takes for the end: that the pointer, the button or the finger comes up, that something is dropped, that a
-   drag the browser makes itself is over, or that a pointer is no longer kept for an element. Once one of them was
-   refused, the page hears none of the rest. A place that says so of itself is refused before anything is held, and
+   only opens it, and that is left as it was. Where any of them deletes, pays or the like, the end is kept from the page
+   from the moment the place says so. What the page did while the thing was being moved is done by then, and a place
+   that comes to say so in the middle of the release stops the rest of it alone: the agent is told that the page heard a
+   part, and to see what came of it. The same is done where a drag ends in the page of another frame, outside the page
+   it began in, or at a place that cannot be read. It is the place itself that is judged: what lay there as the drag
+   began, and what has come to lie over it since. The words that stood on what is drawn, or around it, say nothing
+   against that itself, nor against what has come to the place with it. What stood there all along is held to its words,
+   as those behind a row that is swept to the side, and so is what lies hidden behind the row itself, a button or words,
+   once it shows, or where the row is let go of in its own place. So a row with a "Delete" behind it is not swept,
+   although some pages would only show the button. A pointer and a finger are held to the same, on a desktop and on a
+   phone, whichever event the page takes for the end: that the pointer, the button or the finger comes up, that
+   something is dropped, that a drag the browser makes itself is over, or that a pointer is no longer kept for an
+   element. Once one of them was refused, the page hears none of those that follow, and of no move of the pointer, press
+   or key either, until it is loaded again. A place that says so of itself is refused before anything is held, and
    before the page is told of a finger. Nothing is taken back to where it began: that would press what lies there.
 
    This costs most on boards and in lists that are put in order by hand. Where the cards speak of none of that, they are
