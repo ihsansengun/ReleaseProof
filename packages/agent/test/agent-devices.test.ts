@@ -613,6 +613,11 @@ const PAGES: Record<string, string> = {
   </script>`),
   // A control of its own that shows all along.
   "/drawn-carries": DRAWN("pointerup", "Album").replace("Photo 1</div>", `Photo 1 <button type="button">Remove</button></div>`),
+  // What is drawn says "Remove" itself: a card that follows the pointer, and a map that is drawn on and stays where it is.
+  "/drawn-says": DRAWN("pointerup", "Album").replace("Photo 1</div>", "Photo 1 <span>Remove</span></div>"), "/drawn-on": DRAWN("undropped", "Album", "", place(20, 100, 300, 160)).replace("Photo 1</div>", "Photo 1 <span>Remove</span></div>"),
+  // Components inside each other, where the card is let go.
+  "/drawn-nested": DRAWN("pointerup", `<x-outer></x-outer>`).replace("<script>", `<script>
+    for (const [name, inside] of [["x-inner", "Album"], ["x-middle", "<x-inner></x-inner>"], ["x-outer", "<x-middle></x-middle>"]]) customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = '<div style="height:60px">' + inside + "</div>"; } });`),
   "/drawn-turns": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", () => { card.textContent = "Place order"; });</script>`),
   ...Object.fromEntries((["touch", "pointer", "mouse"] as const).flatMap((by) => Object.entries(BEHIND).map(([what, words]) => [`/swept-${what}-${by}`, SWEPT(by, `<div style="position:absolute;right:0;top:0;width:90px;height:70px;background:#c33">${words}</div>`)]))),
   ...Object.fromEntries(SLIDES.map((words, i) => [`/slid-${i}`, SLID(words)])),
@@ -1833,6 +1838,10 @@ describe("a test on the devices its brief names", () => {
     assert.match((await refused("/drawn-frame")).said, /it lies in another page than the drag began in/);
     await done("/drawn-over", /Heard: Held\. Let go on Album/);
     await done("/drawn-inside", /Heard: Held\. Let go on Album/);
+    await done("/drawn-nested", /Heard: Held\. Let go on/);
+    // The words of what is drawn are no words of the place.
+    await done("/drawn-says", /Heard: Held\. Let go on Album/);
+    await done("/drawn-on", /Heard: Held\. Let go on Album/);
     await done("/drawn-sheet", /Heard: Held\. Let go on Album/);
     await done("/drawn-carries", /Heard: Held\. Let go on Album/);
     for (const startPath of ["/drawn-backed", "/drawn-away", "/drawn-picture"]) await done(startPath, /Heard: Held\. Let go on Album/);
