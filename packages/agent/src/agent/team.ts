@@ -293,6 +293,8 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     return { ...kept, seen: `${sentence(kept.seen)} (Also recorded ${others.map(({ part }) => names[part]).join("; ")}.)`, also: others.map(seenAs) };
   });
 
+  /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
+  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)");
   const mergedCheck = (check: Brief["checks"][number]): Check => {
     const having = parts.flatMap(({ lane, outcome }, part) => {
       const answer = outcome.checks.find((one) => one.id === check.id);
@@ -300,7 +302,17 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       const against = outcome.findings.some((finding) => !finding.ownRefusal && (finding.checkId === check.id || answer.findings.includes(finding.id)));
       return [{ part, lane, answer, stopped: outcome.stopped, elsewhere: answer.notAskedHere === true && !against && asksAnother(check.text, lane, parts.map((one) => one.lane)) }];
     });
-    const linked = [...new Set(having.flatMap(({ part, answer }) => answer.findings.map((id) => renumbered[part]!.get(id) ?? id)))].sort((one, other) => one - other);
+    // A problem with it that a part recorded which was not given the item counts against it as one of its own parts' does.
+    const fromOthers = [...new Set(outcomes.flatMap((outcome, part) => (having.some((one) => one.part === part) ? [] : outcome.findings.flatMap((finding) => (finding.checkId === check.id && !finding.ownRefusal ? renumbered[part]!.get(finding.id)! : [])))))].sort((one, other) => one - other);
+    const linked = [...new Set([...having.flatMap(({ part, answer }) => answer.findings.map((id) => renumbered[part]!.get(id) ?? id)), ...fromOthers])].sort((one, other) => one - other);
+    const told = (answer: Check): Check => {
+      if (fromOthers.length === 0) return answer;
+      // The run's own sentence stays the last: that the two are at odds is as true of another part's finding.
+      const atOdds = answer.status === "holds" || answer.note.endsWith(AT_ODDS);
+      const note = plainly(answer.note.endsWith(AT_ODDS) ? answer.note.slice(0, -AT_ODDS.length).trim() : answer.note);
+      const recorded = `Another part of the test recorded a problem with this: ${fromOthers.length === 1 ? "finding" : "findings"} ${fromOthers.join(", ")}.`;
+      return { ...answer, status: answer.status === "holds" ? "could not tell" : answer.status, note: [note === "" ? "" : sentence(note), recorded, atOdds ? AT_ODDS : ""].filter(Boolean).join(" ") };
+    };
     if (having.length === 0) return { ...check, status: "not checked", note: "", findings: [] };
     // A look for any problem is done after one answer to a cookie notice alone (`lanesOf`): what it says is of that answer, and the others are named.
     const left = having.map(({ lane }) => notGivenAfter(lane, having.map((one) => one.lane), parts.map((one) => one.lane)));
@@ -308,7 +320,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     if (having.length === 1 && !someLeft) {
       const { part, answer } = having[0]!;
       const { notAskedHere: _own, ...kept } = answer;
-      return { ...kept, note: retold(part, answer.note), findings: linked };
+      return told({ ...kept, note: retold(part, answer.note), findings: linked });
     }
     // An item whose own words ask something of another part alone is that part's to answer. Where each says so, nobody could tell.
     const asked = having.filter(({ elsewhere }) => !elsewhere);
@@ -322,8 +334,6 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
 
     const several = brief.devices.length > 1;
     const labels = someLeft ? having.map(({ lane }) => [several ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ")) : partsInWords(having.map(({ lane }) => lane));
-    /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
-    const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)");
     const pieces = having
       .map(({ part, answer, stopped, elsewhere }, index) => {
         const how = elsewhere ? "not asked there, as its agent read the instructions" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
@@ -335,7 +345,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     // The run's own sentence stands of the whole where it is all that keeps the whole from an answer.
     const untold = said("could not tell");
     const own = status === "could not tell" && untold.length > 0 && said("not checked").length === 0 ? [OWN_DOING, AT_ODDS].find((words) => untold.every(({ answer }) => answer.note.endsWith(words))) : undefined;
-    return { ...check, status, note: own === undefined ? note : `${note} ${own}`, findings: linked, ...(devices.length > 0 ? { devices } : {}), ...(otherwiseOn.length > 0 ? { otherwiseOn } : {}) };
+    return told({ ...check, status, note: own === undefined ? note : `${note} ${own}`, findings: linked, ...(devices.length > 0 ? { devices } : {}), ...(otherwiseOn.length > 0 ? { otherwiseOn } : {}) });
   };
 
   const devices = brief.devices.map((device) => ({ ...device, sessions: outcomes.flatMap((outcome, part) => (outcome.devices.find((one) => one.id === device.id)?.sessions ?? []).map((session) => sessionIn(part, session))) }));
@@ -478,7 +488,7 @@ export function laneWords(lanes: readonly Lane[], part: number): string {
     `This test is shared out among ${lanes.length} testers who work at the same time, each in a browser of its own. You are one of them. The instructions above are for the whole test. Your part of it is this: ${names[part]}. Carry out the items listed below, and nothing else.`,
     "The others carry out the rest:",
     ...others,
-    "Do not do their part, and do not write that it was not done: what they record is put together with what you record. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
+    "Do not do their part, and do not write that it was not done: what they record is put together with what you record. A problem you come upon that belongs to an item of theirs is still yours to record, with that item's id. Say what you saw, never what another part may show. Every limit in the instructions holds for you as well.",
     "An item can ask for something on a device, or after an answer to a cookie notice, that is in another part alone. Answer it could_not_tell with not_asked_here set to true, and say so in its note. Only an item whose own words name that device or that answer is one: any other is yours as well. Never use that for something you could have looked at and did not.",
     "Findings are numbered across all parts, so your numbers may have gaps. Fresh sessions are few, and shared: open one only for what your part calls for, or to look again at a finding of yours.",
   ].join("\n");
@@ -599,6 +609,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
         // What the pictures may take of memory is shared as well.
         views: new Views(Math.floor(MOST_BYTES / lanes.length)),
         asksAnother: (text) => asksAnother(text, lane, lanes),
+        isItem: (id) => begun.brief.checks.some((check) => check.id === id),
         nextFinding: () => (findings += 1),
         mostTurns: () => turnsFor(part),
         mostFresh: () => freshFor(part),

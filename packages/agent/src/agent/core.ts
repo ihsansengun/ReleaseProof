@@ -204,6 +204,8 @@ export type Share = {
   views: Views;
   /** Whether an item's own words ask for something that another part alone has: only then is it left to that part. */
   asksAnother: (text: string) => boolean;
+  /** Whether the whole test has such an item: a finding of this part may belong to one of another's. */
+  isItem: (id: string) => boolean;
   /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
   nextFinding: () => number;
   mostTurns: () => number;
@@ -1246,7 +1248,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         refusedButNotWhy = !ownRefusal && weights.length > 0;
       }
       // Kept before anything waits on the page: a page that froze, was closed or left the website takes no finding with it.
-      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && checks.some((check) => check.id === given.check_id) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, device: view?.device ?? device.id, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
+      const itsOwn = checks.some((check) => check.id === given.check_id);
+      const anothers = !itsOwn && share?.isItem(given.check_id ?? "") === true;
+      const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && (itsOwn || anothers) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, device: view?.device ?? device.id, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       recordedIn.set(id, outcome.sessions);
       // A place given for a view that is not known is in no picture there is.
@@ -1254,6 +1258,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       if (view) await addViewPicture(finding, `finding-${id}.jpg`, view, place);
       else await addPicture(finding, `finding-${id}.jpg`, place);
       const notes = [`Finding ${id} recorded${pictureWords(finding, view)}.`];
+      if (anothers) notes.push(`${given.check_id} is an item of another part: the finding is put down against it there.`);
       // The window is brought back only now, with the finding kept.
       const away = await broughtHome();
       if (away) notes.push(away);

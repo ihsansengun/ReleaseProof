@@ -310,6 +310,35 @@ describe("putting the parts together", () => {
     assert.deepEqual(outcome.brief, brief);
   });
 
+  test("a problem that one part recorded against another part's item counts against that item", () => {
+    const brief = briefOf(6);
+    const parts = lanesOf(brief, 2);
+    const first = (status: Check["status"], against: Partial<Finding>): AgentOutcome =>
+      mergeOutcomes(brief, [
+        { lane: parts[0]!, outcome: outcomeOf(parts[0]!, { answers: [check("c1", status, "The menu opens.", { devices: ["d1"] })], findings: [finding(1, "Of its own")] }) },
+        { lane: parts[1]!, outcome: outcomeOf(parts[1]!, { findings: [finding(2, "The menu stays shut", { checkId: "c1", ...against })] }) },
+      ]);
+    const held = first("holds", {});
+    assert.deepEqual([held.checks[0]!.status, held.checks[0]!.findings, held.findings[1]!.checkId], ["could not tell", [2], "c1"]);
+    assert.equal(held.checks[0]!.note, `The menu opens. Another part of the test recorded a problem with this: finding 2. ${AT_ODDS}`);
+    const failed = first("does not hold", {}).checks[0]!;
+    assert.deepEqual([failed.status, failed.findings, failed.note], ["does not hold", [2], "The menu opens. Another part of the test recorded a problem with this: finding 2."]);
+    assert.deepEqual([first("could not tell", {}).checks[0]!.status, first("not checked", {}).checks[0]!.status], ["could not tell", "not checked"]);
+    // The run's own sentence stays the last, once, and one that is no longer true of the whole is said in plain words.
+    const odd = (own: string) => mergeOutcomes(brief, [{ lane: parts[0]!, outcome: outcomeOf(parts[0]!, { answers: [check("c1", "could not tell", `Opens. ${own}`)] }) }, { lane: parts[1]!, outcome: outcomeOf(parts[1]!, { findings: [finding(2, "Shut", { checkId: "c1" })] }) }]).checks[0]!.note;
+    assert.equal(odd(AT_ODDS), `Opens. Another part of the test recorded a problem with this: finding 1. ${AT_ODDS}`);
+    assert.equal(odd(OWN_DOING), "Opens. (Its only finding there was put down to a request this run itself refused.) Another part of the test recorded a problem with this: finding 1.");
+    // One that the run itself caused says nothing of the website, whoever saw it.
+    const caused = first("holds", { ownRefusal: true }).checks[0]!;
+    assert.deepEqual([caused.status, caused.findings, caused.note], ["holds", [], "The menu opens."]);
+
+    // The same of an item that several parts answered: the look for any problem on each device, and a problem with it met after the other cookie answer.
+    const four = briefOf(1, 1, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
+    const look = mergeOutcomes(four, lanesOf(four, 4).map((lane, index) => ({ lane, outcome: outcomeOf(lane, { answers: lane.brief.checks.map((one) => check(one.id, "holds", "Fine.", { devices: [lane.brief.devices[0]!.id] })), ...(index === 1 ? { findings: [finding(1, "The menu stays shut", { checkId: "c2" })] } : {}) }) }))).checks;
+    assert.deepEqual(look.map((one) => [one.id, one.status, one.findings]), [["c1", "holds", []], ["c2", "could not tell", [1]]]);
+    assert.equal(look[1]!.note.endsWith(`Another part of the test recorded a problem with this: finding 1. ${AT_ODDS}`), true, look[1]!.note);
+  });
+
   test("a sentence of the run's own stands at the end where it holds of the whole, and in plain words where it does not", () => {
     const odds = check("c1", "could not tell", `Looks fine. ${AT_ODDS}`, on("d1"));
     const whole = merged(odds, check("c1", "holds", "Opens.", on("d2")));
@@ -929,6 +958,24 @@ describe("a test in several browsers at the same time", () => {
     const [, after, later] = driver.of("with cookies refused").map(lastWords);
     assert.match(after!, /c1 does not name, in its own words, a device or a cookie answer that another part alone has: it is yours as well, and counts as could not tell\./);
     assert.doesNotMatch(later!, /it is yours as well/);
+  });
+
+  test("a finding that a part ties to another part's item keeps that item, and the item no longer holds", async () => {
+    const { outcome, text, driver } = await ran(
+      { checks: checksOf(6) },
+      {
+        "for c1, c2, c3": [() => [answered("c1"), answered("c2"), answered("c3"), finish("All fine.")]],
+        "for c4, c5, c6": [
+          (turn) => [use("report_finding", { title: "Menu is shut", what_was_seen: "It does not open.", kind: "other", view: viewIn(turn), check_id: "c1" }), use("report_finding", { title: "Of no item", what_was_seen: "Odd.", kind: "other", view: viewIn(turn), check_id: "c9" })],
+          () => [answered("c4"), answered("c5"), answered("c6"), finish("One problem.")],
+        ],
+      },
+      { browsers: 2 },
+    );
+    assert.deepEqual(outcome.findings.map((one) => [one.title, one.checkId]), [["Menu is shut", "c1"], ["Of no item", undefined]]);
+    assert.deepEqual(outcome.checks.map((one) => [one.status, one.findings]), [["could not tell", [1]], ...[2, 3, 4, 5, 6].map(() => ["holds", []])]);
+    assert.match(lastWords(driver.of("for c4, c5, c6")[1]!), /Finding 1 recorded[^]* c1 is an item of another part: the finding is put down against it there\./);
+    assert.match(text, /\| c1 \|[^\n]*Couldn't confirm[^\n]*Another part of the test recorded a problem with this: finding 1\./);
   });
 
   test("a fresh session that one part opens is not there for another any more", async () => {
