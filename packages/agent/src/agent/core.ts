@@ -952,12 +952,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
   let freshOpened = false;
   /** Which session each item was looked at in, where the instructions ask for one each. */
   const ownSessions = brief.cleanEach || share?.cleanEach ? new OwnSessions() : undefined;
-  /** Works out anew whether two items shared one, or may have: after each answer, each finding and each second look. A finding is of its own item, and of each whose answer names it. */
+  /** Works out anew whether two items shared one, or may have: after each answer, each finding and each second look. */
   const sayShared = (): void => {
     if (!ownSessions) return;
-    for (const { id, checkId, session, again } of findings)
-      for (const item of new Set([...(checkId === undefined ? [] : [checkId]), ...checks.filter((check) => check.findings.includes(id)).map((check) => check.id)]))
-        ownSessions.found(item, [session, ...(again ? [again.session] : [])]);
     if (ownSessions.shared()) outcome.sharedSessions = true;
     else delete outcome.sharedSessions;
   };
@@ -1281,7 +1278,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
-        ownSessions?.answered(check.id, STATUS[item.status]!, seenIn.map((one) => one.session), lookedIn);
+        ownSessions?.answered(check.id, STATUS[item.status]!, seenIn.map((one) => one.session), lookedIn, item.finding_ids == null ? undefined : check.findings);
         const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn.map((one) => one.device) : brief.devices.length === 1 ? [device.id] : looked.length === 1 ? [looked[0]!.id] : [])]);
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
         if (check.status !== "could not tell" && !seenWhereAsked(check, brief, findings)) {
@@ -1351,6 +1348,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const finding: Finding = { id, title: modelsWords(given.title.trim()), seen: modelsWords(given.what_was_seen.trim()), kind: given.kind, ...(given.check_id && (itsOwn || anothers) ? { checkId: given.check_id } : {}), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: view?.session ?? outcome.sessions, device: view?.device ?? device.id, ...(ownRefusal ? { ownRefusal: true as const } : {}), ...(tied ? { ownRefusalTied: true as const } : {}) };
       findings.push(finding);
       recordedIn.set(id, outcome.sessions);
+      ownSessions?.found(id, finding.session, finding.checkId);
       sayShared();
       // A place given for a view that is not known is in no picture there is.
       const place = named || given.view == null ? placeIn(view, given) : undefined;
@@ -1442,6 +1440,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       // Kept first, as the finding was, and pictured after.
       const again: NonNullable<Finding["again"]> = { seen: given.seen_again, note: modelsWords(given.note.trim()), where: view?.where ?? whereNow(), step: session.steps.length + 1, ...(view ? { seenAt: view.step } : {}), session: outcome.sessions };
       finding.again = again;
+      ownSessions?.found(finding.id, again.session, finding.checkId);
       sayShared();
       if (view) await addViewPicture(again, `finding-${finding.id}-again.jpg`, view, placeIn(view, given));
       else await addPicture(again, `finding-${finding.id}-again.jpg`, placeIn(view, given));

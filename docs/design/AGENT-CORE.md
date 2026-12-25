@@ -252,10 +252,12 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    more than one. With more, it is not known which of those open by then it was, so it may have been another's. The
    agent is asked for the view then, and may still say, or the finding that the answer rests on says it. No finding shows
    that something holds. Where an answer changes, the views of the old one say nothing of the new one, and where the old
-   one never said where it was seen, that stays open. One that could not be told, with no view and no finding, may have
-   been tried anywhere or not at all: that counts for as long as it is the answer. This is worked out again after every
-   answer, finding and second look (`own-sessions.ts`). In a shared test it is worked out as well for a part with one
-   thing to check: it may put down a finding against another part's.
+   one never said where it was seen, that stays open. A finding says where a changed answer was seen only if it was put
+   down, looked at again or named by an answer since the answer before, the one that brings the change included. One that
+   an answer named says it for as long as the answer names it. One that could not be told, with no view and no finding,
+   may have been tried anywhere or not at all: that counts for as long as it is the answer. This is worked out again after
+   every answer, finding and second look (`own-sessions.ts`). In a shared test it is worked out as well for a part with
+   one thing to check: it may put down a finding against another part's.
 
    *A press is made on what was checked.* A click names a place or an element, and the safeguards look at it before
    anything is done: at what was named, at what the press lands on where that is another thing (a button in the middle of

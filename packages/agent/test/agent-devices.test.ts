@@ -836,6 +836,17 @@ describe("a test on the devices its brief names", () => {
       { name: "a second look, and then the other in the same", said: true, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], (turn) => [again(viewIn(turn))], () => [give(["c2", "holds", [2]])]] },
       { name: "a second look after all the answers", said: true, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]])], () => [again(2)]] },
       { name: "a second look in a browser of its own", said: false, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], (turn) => [again(viewIn(turn)), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]])]] },
+      // A finding says where an answer was seen that came with it. Of one given later it says nothing, unless it was seen
+      // again since the answer before, or the later one names it. What it was seen in its item was looked at in all the same.
+      { name: "another answer that names no view, after a finding from before the last one", said: true, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], apart[1]!, () => [give(["c1", "could_not_tell"])]] },
+      { name: "the same from could not tell", said: true, script: [() => [found(1), give(["c1", "could_not_tell", [1]]), next()], apart[1]!, () => [give(["c1", "does_not_hold"])]] },
+      { name: "another answer that names a finding from before the last one", said: false, script: [() => [found(1), give(["c1", "could_not_tell", [1]]), next()], apart[1]!, () => [give(["c1", "does_not_hold", undefined, { finding_ids: [1] }])]] },
+      { name: "another answer that leaves out the finding the last one named", said: true, script: [() => [found(1, ""), give(["c1", "does_not_hold", undefined, { finding_ids: [1] }]), next()], apart[1]!, () => [give(["c1", "could_not_tell"])]] },
+      { name: "an answer given again without the finding it named", said: true, script: [() => [found(1, ""), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]], ["c1", "does_not_hold", undefined, { finding_ids: [1] }])], () => [give(["c1", "does_not_hold", undefined, { finding_ids: [] }])]] },
+      { name: "an answer given again that leaves out the finding it named", said: false, script: [() => [found(1, ""), next()], (turn) => [give(["c2", "holds", [viewIn(turn)]], ["c1", "does_not_hold", undefined, { finding_ids: [1] }])], () => [give(["c1", "does_not_hold"])]] },
+      { name: "another answer after a second look in a browser of its own", said: false, script: [() => [found(1), give(["c1", "does_not_hold", [1]]), next()], apart[1]!, () => [next()], (turn) => [again(viewIn(turn))], () => [give(["c1", "could_not_tell"])]] },
+      { name: "a second look in a browser opened after another answer that names no view", said: true, script: [() => [found(1), give(["c1", "could_not_tell", [1]]), next()], apart[1]!, () => [give(["c1", "does_not_hold"]), next()], (turn) => [again(viewIn(turn))]] },
+      { name: "the other in the browser of a finding that an answer named once", said: true, script: [() => [found(1, ""), next()], (turn) => [give(["c1", "does_not_hold", [viewIn(turn)], { finding_ids: [1] }])], () => [give(["c1", "does_not_hold", [2], { finding_ids: [] }], ["c2", "holds", [1]])]] },
       // No finding shows that an item holds, whatever code makes of the answer.
       { name: "an answer that it holds, with a finding against it", said: true, script: [apart[0]!, (turn) => [give(["c2", "holds", [viewIn(turn)]], ["c1", "could_not_tell", [1]]), found(1)], () => [give(["c1", "holds"])]] },
       // Nothing was carried out where nothing was looked at, and it may have been tried where it is not said.
@@ -870,6 +881,22 @@ describe("a test on the devices its brief names", () => {
         () => [finish()],
       ]);
       assert.deepEqual(heard.map((words) => /no view was named for ([^:]*): the report cannot say which it was seen in/.exec(words)?.[1]), [undefined, undefined, "c1", undefined]);
+    });
+
+    test("the agent is asked for the view of another answer that only an earlier finding was recorded for, and of one that takes its finding back", async () => {
+      const heard: string[] = [];
+      const listening = (line: Line): Line => (turn) => { heard.push(wordsOf(turn)); return line(turn); };
+      await run({ checks: [{ text: "Thing 1.", kind: "verify" }, { text: "Thing 2.", kind: "verify" }], cleanEach: true }, [
+        () => [found(1), give(["c1", "does_not_hold", [1]]), next()],
+        ...apart.slice(1),
+        listening(() => [give(["c1", "could_not_tell"])]),
+        listening(() => [give(["c1", "could_not_tell", undefined, { finding_ids: [1] }])]),
+        listening(() => [give(["c1", "could_not_tell", undefined, { finding_ids: [] }])]),
+        listening(() => [give(["c1", "could_not_tell", [1]])]),
+        listening(() => [finish()]),
+        () => [finish()],
+      ]);
+      assert.deepEqual(heard.map((words) => /no view was named for ([^:]*): the report cannot say which it was seen in/.exec(words)?.[1]), [undefined, "c1", undefined, "c1", undefined]);
     });
   });
 
