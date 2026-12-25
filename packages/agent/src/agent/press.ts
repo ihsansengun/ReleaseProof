@@ -59,6 +59,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   // nothing of themselves: an event names only the component.
   let step = null, stopped = null, clicks = 0, heard = false, watching = null, again = null, led = null, last = null;
   const closed = new WeakMap();
+  const FRAMES = "iframe, frame, fencedframe, object, embed";
 
   /** Which of the things the step was let through on something still reads as, if any. \`anywhere\`: wherever it leads by now. */
   const fits = (now, anywhere = false) => step === null ? undefined : step.allowed.find((was) => {
@@ -87,6 +88,26 @@ const gate = (channel: string, bell: string): string => `(() => {
       on = inner;
     }
     return on;
+  };
+  /** All that lies at a place in the page, from the top, also inside components. */
+  const lying = (root, place, depth = 0) => root.elementsFromPoint(...place).filter((one) => root.contains(one)).flatMap((one) => {
+    const inside = depth < 20 && (closed.get(one) || one.shadowRoot);
+    return [...(inside ? lying(inside, place, depth + 1) : []), one];
+  });
+  /**
+   * What a finger is not to let go on, at the place \`to\` that it was drawn to. The browser tells of a finger's end what it
+   * was put on, wherever it lifts, so the place itself is asked: what lay there on top as the finger was put down
+   * (\`step.ground\`) is held to the rules as where a pointer lets go, and so is each thing that has come to lie over that
+   * since. The page of another frame is no place for it, and nor is one where nothing lies: that is outside this page.
+   */
+  const barred = (to) => {
+    const there = lying(document, to);
+    const ground = there.findIndex((one) => step.ground.includes(one));
+    const on = (ground < 0 ? there : there.slice(0, ground + 1)).find((one) => {
+      const now = look(one, false);
+      return one.matches(FRAMES) || !(fits(now) || quiet(now));
+    });
+    return on || there.length === 0 ? { on: on ?? null, elsewhere: !on || on.matches(FRAMES) } : null;
   };
   const halt = (event) => { event.stopImmediatePropagation(); event.preventDefault(); };
   /** Where what was pressed led when it was let through, and whether a form is sent by it, then or now: told where nothing but that has changed. */
@@ -169,16 +190,25 @@ const gate = (channel: string, bell: string): string => `(() => {
 
   const answers = {
     allow: ({ number, facts, drawn, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; heard = false; }
+      if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [], ground: [] }; stopped = led = last = null; clicks = 0; heard = false; }
       listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
       step.allowed.push({ ...look(on, false), ...(facts ? summed(facts) : {}) });
       return {};
     },
-    finger: (asked, on) => {
+    // \`to\`: where it is drawn to, for a finger that draws something.
+    finger: ({ kind, to }, on) => {
       const now = look(on, false);
       if (!stopped && !fits(now)) stopped = { kind: "touch", on, led: before(fits(now, true)?.leads, now.leads), at: Date.now() };
+      if (to && !stopped && kind === "touchstart") step.ground = lying(document, to);
+      if (to && !stopped && kind === "touchend") {
+        let bar = { on: null, elsewhere: false };
+        try {
+          bar = barred(to);
+        } catch (error) {}
+        if (bar) stopped = { kind, ...bar, led: null, at: Date.now() };
+      }
       return { fits: !stopped };
     },
     // Asked before anything is drawn, only to refuse it: what a place says of itself. It opens nothing, and what is let go of there is judged then, with what lies around it.
@@ -188,7 +218,7 @@ const gate = (channel: string, bell: string): string => `(() => {
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
-      const said = { stopped: was && was.kind, clicks, led: was && was.led };
+      const said = { stopped: was && was.kind, clicks, led: was && was.led, elsewhere: was && was.elsewhere };
       forget();
       // Asked once for each thing the step was let through on: the first answer stands.
       if (was) last = was.on;
@@ -257,10 +287,11 @@ type Finger = readonly [kind: "touchstart" | "touchmove" | "touchend", x: number
  * Tells an element of a finger at a place in its page, as the browser tells of one, if it still is what was checked
  * (`fits`): asked and told in one go. "taken": the page took it for itself, and the browser then makes no press and no
  * scroll of it. Where it has come to be something else while the finger was on it, it is told that the touch was broken
- * off. Runs in the browser library's world (`VOICE`).
+ * off. Not so of a finger that draws something (`drawn`): on that many a page does what it does as the finger lifts, so it
+ * is told nothing more. Runs in the browser library's world (`VOICE`).
  */
-const TELL_FINGER = `(one, [kind, x, y], fits) => {
-  if (!fits && kind === "touchstart") return "changed";
+const TELL_FINGER = `(one, [kind, x, y], fits, drawn) => {
+  if (!fits && (drawn || kind === "touchstart")) return "changed";
   const finger = new Touch({ identifier: 1, target: one, clientX: x, clientY: y, pageX: x + scrollX, pageY: y + scrollY, screenX: x, screenY: y, radiusX: 1, radiusY: 1, force: kind === "touchend" ? 0 : 1 });
   const down = kind === "touchend" || !fits ? [] : [finger];
   const taken = !one.dispatchEvent(new TouchEvent(fits ? kind : "touchcancel", { bubbles: true, cancelable: fits, composed: true, touches: down, targetTouches: down, changedTouches: [finger] }));
@@ -287,7 +318,7 @@ const VOICE_SOURCE = `({
     if (words.do === "which") return found;
     const answer = document.createElement("i");
     answer.title = letter.dataTransfer.getData("text/plain");
-    if (finger) answer.title = (${TELL_FINGER})(root, finger, JSON.parse(answer.title).fits === true);
+    if (finger) answer.title = (${TELL_FINGER})(root, finger, JSON.parse(answer.title).fits === true, words.to !== undefined);
     return [answer];
   }
 })`;
@@ -301,16 +332,17 @@ function voiced(): Promise<void> {
 }
 
 /**
- * What of a press the gate stopped. `kind`: at which event of it ("touch": before a finger was told of; "leads": it was
- * made, and where it led changed as the page heard of it, so the browser did not go there). `clicks`: how
- * many clicks were made before. `elsewhere`: on another page or in another frame than the one it began in. `on`: what it
- * would have landed on, where that can be told. `led`: nothing has changed but where it leads, or how and where to it
- * sends its form (`submits`): where that was when it was let through.
+ * What of a press the gate stopped. `kind`: at which event of it ("touch": before a finger was told of, by what it was
+ * put on; "touchend": before the end of one was, by the place it was drawn to; "leads": it was made, and where it led
+ * changed as the page heard of it, so the browser did not go there). `clicks`: how many clicks were made before.
+ * `elsewhere`: on another page or in another frame than the one it began in. `on`: what it would have landed on, where
+ * that can be told. `led`: nothing has changed but where it leads, or how and where to it sends its form (`submits`):
+ * where that was when it was let through.
  */
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element>; readonly led?: Led };
 type Led = { readonly submits: boolean; readonly to: string | null };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; rests?: boolean };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -366,9 +398,13 @@ export class PressGate {
     this.opened = [];
   }
 
-  /** Tells of a finger what the step was let through on, and nothing that has come of it meanwhile. "changed" also where the page it lay on is gone. */
-  async finger(on: ElementHandle<Element>, kind: Finger[0], [x, y]: readonly [number, number]): Promise<"told" | "taken" | "changed"> {
-    const told = await this.ask(on, { do: "finger" }, [kind, x, y]);
+  /**
+   * Tells of a finger what the step was let through on, and nothing that has come of it meanwhile. `to`: where it is drawn
+   * to in the page, if it draws something: its end is told only where a pointer may let go there. "changed" also where the
+   * page it lay on is gone.
+   */
+  async finger(on: ElementHandle<Element>, kind: Finger[0], [x, y]: readonly [number, number], to?: readonly [number, number]): Promise<"told" | "taken" | "changed"> {
+    const told = await this.ask(on, { do: "finger", kind, ...(to ? { to } : {}) }, [kind, x, y]);
     return told === "told" || told === "taken" ? told : "changed";
   }
 
@@ -396,7 +432,7 @@ export class PressGate {
     if (elsewhere) found = (await Promise.all(this.page.frames().map(async (frame) => asked(await rootOf(frame))))).find((one) => one !== undefined);
     if (!found) return undefined;
     const on = await found.by.$(this.voice({ do: "which" })).catch(() => null);
-    return { kind: found.said.stopped!, clicks: found.said.clicks ?? 0, elsewhere, ...(on ? { on } : {}), ...(found.said.led ? { led: found.said.led } : {}) };
+    return { kind: found.said.stopped!, clicks: found.said.clicks ?? 0, elsewhere: elsewhere || found.said.elsewhere === true, ...(on ? { on } : {}), ...(found.said.led ? { led: found.said.led } : {}) };
   }
 
   /** Undefined where no gate answered: the page is gone, or is no page that has one. */

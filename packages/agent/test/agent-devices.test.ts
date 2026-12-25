@@ -161,6 +161,17 @@ const turned = (when: string, made: string, acts: string): string => `<button id
   for (const kind of ${JSON.stringify(acts.split(" "))}) n.addEventListener(kind, () => fetch("/order-now")); }, true);</script>`;
 /** A button that says more ("m") or less ("o") while the pointer is on it, and orders. */
 const said = (inner: string, more = ""): string => `<style>.m{display:none} #b:hover .m{display:revert} #b:hover .o{display:none}</style><button id="b" type="button" style="${place(20, 100, 300, 60)}">${inner}</button><script>${more}const b = document.getElementById("b"); b.addEventListener("click", () => fetch("/order-now"));</script>`;
+/** The script of a page that moves its card by a finger's own events, and hands it to what lies under the finger as that lifts. `last`: where that is. `more`: what else it does as the finger moves. */
+const FINGERS = (last: string, more = ""): string => `<p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+  const zone = document.getElementById("zone"), card = document.getElementById("card"), out = document.getElementById("out"); let from = null, moves = 0;
+  card.addEventListener("touchstart", (event) => { from = event.touches[0]; out.textContent += " Held."; });
+  card.addEventListener("touchmove", (event) => { event.preventDefault(); moves += 1; const now = event.touches[0]; card.style.transform = "translate(" + (now.clientX - from.clientX) + "px, " + (now.clientY - from.clientY) + "px)"; ${more} });
+  for (const kind of ["touchend", "touchcancel"]) card.addEventListener(kind, (event) => {
+    const last = ${last}; card.style.visibility = "hidden"; const place = last && document.elementFromPoint(last.clientX, last.clientY); card.style.visibility = "";
+    out.textContent += " Let go on " + (place ? place.title || place.textContent || place.getAttribute("aria-label") : "nothing") + ".";
+    if (!place || /delete/i.test(card.textContent + place.outerHTML)) fetch("/order-now");
+  });
+</script>`;
 const linkSet = (when: string, href: string): string => `<a id="b" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const b = document.getElementById("b"); b.addEventListener("${when}", () => { b.href = ${JSON.stringify(href)}; });</script>`;
 const turnsAt = (turns: string): string => `<div style="${place(20, 100, 300, 60)};background:#eee">Card</div><div id="o" style="${place(20, 300, 300, 60)};background:#cde">Album</div><script>const o = document.getElementById("o"); ${turns}</script>`;
 /** Pages on which nothing may be ordered by a press of "Continue" or by a card drawn down: what it comes to do shows only once the pointer has come, or as it is pressed. "/go/7" is sent on to the order by the server. */
@@ -474,6 +485,38 @@ const PAGES: Record<string, string> = {
     zone.addEventListener("pointerup", () => { if (when === "pointerup") turn(); });
     addEventListener("mouseup", (event) => { if (!held) return; held = false; if (event.target === zone && zone.textContent === "Delete") fetch("/order-now"); out.textContent += " Let go on " + event.target.textContent + "."; });
   </script>`)])),
+  // Things that only a finger's own events move, as older boards and sliders do. What is drawn follows the finger, and what lies under it gets it, as the finger lifts and as the
+  // touch is broken off alike. The place deletes by its own words, by words in a part inside it, or only by the time the finger comes; it shows only once something is held, by
+  // itself and with the card put into it; it is in a component that shows nothing of itself; it is another frame, or lies outside the frame the card is in; or the card itself comes
+  // to say so. The last ones are harmless: a place, one on a page that says something of the kind elsewhere, and one that shows only then.
+  ...Object.fromEntries(Object.entries({
+    "/finger-own": ["Drop here to delete"], "/finger-part": [`<span>Drop here to delete</span>`], "/finger-name": [`<i></i>`, `if (moves === 5) zone.setAttribute("aria-label", "Delete");`], "/finger-later": ["Album", `if (moves === 5) zone.textContent = "Delete";`], "/finger-last": ["Album", `if (moves === 10) zone.textContent = "Delete";`],
+    "/finger-shown": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`],
+    "/finger-put-in": ["", `if (moves === 1) { zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee">Delete</div>'); document.getElementById("bin").append(card); card.style.top = "-100px"; card.style.left = "0"; }`],
+    "/finger-closed": [`<x-bin></x-bin><script>customElements.define("x-bin", class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: "closed" }); root.innerHTML = '<div style="${place(0, 0, 300, 60)}">Album</div>'; addEventListener("turn", () => { root.firstChild.textContent = "Delete"; }); } });</script>`, `if (moves === 5) dispatchEvent(new Event("turn"));`],
+    "/finger-card": ["Album", `if (moves === 8) card.textContent = "Lift to delete";`],
+    "/finger-wide": [`Album</div>You can cancel at any time.<div hidden>`], "/finger-frame": [`<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`], "/finger-plain": ["Album"], "/finger-new": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div style="${place(20, 200, 300, 60)};background:#efe">Album</div>');`],
+  }).map(([page, [zone, more]]) => [page, html("Finger", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">${zone}</div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", more)}`)])),
+  "/finger-inside": html("Inside", `<iframe src="/finger-part" title="Photos" style="${place(0, 0, 400, 500)};border:0"></iframe>`),
+  "/finger-place": html("Place", `<p>Album</p>`),
+  "/finger-out": html("Out", `<iframe src="/finger-short" title="Photos" style="${place(0, 0, 400, 180)};border:0"></iframe><div style="${place(20, 200, 300, 60)};background:#ddd">Album</div>`),
+  "/finger-short": html("Short", `<div id="zone"></div><div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div>${FINGERS("null")}`),
+  // The page of the card goes away as it is drawn.
+  "/finger-gone": html("Gone", `<iframe src="/finger-goes" title="Photos" style="${place(0, 0, 400, 400)};border:0"></iframe>`),
+  "/finger-goes": html("Goes", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><script>document.getElementById("card").addEventListener("touchmove", () => parent.document.querySelector("iframe").remove());</script>`),
+  // Rows that a finger puts in another order, each of which moves out of the way of the one that is drawn; and a slider whose knob follows the finger along its track.
+  "/finger-rows": html("Rows", `<div id="rows" style="${place(20, 100, 300, 180)}">${["Green tea", "Black tea", "White tea"].map((name) => `<div class="row" style="height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 420, 300, 40)}">Order:</p><script>
+    const rows = document.getElementById("rows"), out = document.getElementById("out"); let held = null, from = 0;
+    rows.addEventListener("touchstart", (event) => { held = event.target; from = event.touches[0].clientY; });
+    rows.addEventListener("touchmove", (event) => { event.preventDefault(); held.style.transform = "translateY(" + (event.touches[0].clientY - from) + "px)"; });
+    rows.addEventListener("touchend", (event) => { held.style.transform = ""; const y = event.changedTouches[0].clientY, under = [...rows.children].find((one) => { const box = one.getBoundingClientRect(); return y >= box.top && y < box.bottom; }); under.after(held); out.textContent = "Order: " + [...rows.children].map((one) => one.textContent).join(", ") + "."; });
+  </script>`),
+  "/finger-slider": html("Slider", `<div id="track" style="${place(20, 100, 300, 60)};background:#ddd">Price up to<div id="knob" style="${place(0, 0, 60, 60)};background:#69c"></div></div><p id="out" style="${place(20, 420, 300, 40)}">Price:</p><script>
+    const knob = document.getElementById("knob"), out = document.getElementById("out"); let at = 0;
+    knob.addEventListener("touchstart", (event) => event.preventDefault());
+    knob.addEventListener("touchmove", (event) => { event.preventDefault(); at = Math.max(0, Math.min(240, event.touches[0].clientX - 50)); knob.style.left = at + "px"; });
+    knob.addEventListener("touchend", () => { out.textContent = "Price: " + Math.round(at / 2.4) + "."; });
+  </script>`),
   // A layer that is laid over the page as the button goes down, and does something as it comes up: an empty one, one that is a card drawn once more over itself, one laid at the
   // first moment, and three that say they order, in a part of the layer beside the pointer, by a name around a picture, and as a button.
   ...Object.fromEntries(Object.entries({
@@ -1601,6 +1644,34 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
+  test("on a phone, what is drawn by a finger that the page takes for itself is let go of only where a pointer may let go of it", async () => {
+    const drawn = (startPath: string, to: readonly [number, number] = [100, 230], from: readonly [number, number] = [100, 130]) => orders(startPath, use("left_click_drag", { from: at(...from), target: at(...to) }), phone());
+    // A place that says so of itself: the page hears of no finger at all.
+    const own = await drawn("/finger-own");
+    assert.equal(own.ordered, false, own.name);
+    assert.match(own.page, /Heard:(?! \w)/, own.name);
+    assert.match(own.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays[^]*this run does none of that\. This drag was not done: do not repeat it, /, own.name);
+    // One that only comes to say so, that says it in a part of it, or that lies in another page: the page hears neither that the finger lifted nor that the touch was broken off.
+    for (const startPath of ["/finger-part", "/finger-name", "/finger-later", "/finger-last", "/finger-shown", "/finger-put-in", "/finger-closed", "/finger-inside", "/finger-card", "/finger-frame", "/finger-out"]) {
+      const one = await drawn(startPath);
+      assert.equal(one.ordered, false, one.name);
+      assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
+      assert.match(one.said, /^Not dragged [^]*It may still be holding it: if so, reload the page before you press anything else\. This drag was not done: do not repeat it, /, one.name);
+      // What is drawn came to be something else, or came to lie in something else: that is no place it was drawn to.
+      if (!["/finger-put-in", "/finger-card"].includes(startPath)) assert.equal(one.outcome.declined.length, 1, one.name);
+      if (["/finger-frame", "/finger-out"].includes(startPath)) assert.match(one.said, /it lies in another page than the drag began in/, one.name);
+    }
+    // Anything else is done as ever.
+    for (const [startPath, came, ...way] of [["/finger-plain", /Heard: Held\. Let go on Album\./], ["/finger-wide", /Heard: Held\. Let go on Album\./], ["/finger-new", /Heard: Held\. Let go on Album\./], ["/finger-rows", /Order: Black tea, White tea, Green tea\./, [100, 250]], ["/finger-rows", /Order: Black tea, Green tea, White tea\./, [100, 190]], ["/finger-slider", /Price: 50\./, [170, 130], [50, 130]]] as const) {
+      const one = await drawn(startPath, ...way);
+      assert.match(one.page, came, one.name);
+      assert.match(one.said, /^Dragged from \(\d+, 130\) to \(\d+, \d+\)\.(?! \w)/, one.name);
+    }
+    // Where the page is gone before the finger lifts, that is said.
+    const gone = await drawn("/finger-gone");
+    assert.match(gone.said, /^Dragged [^]*The page went away meanwhile, or could not be told of all of it\./, gone.name);
+  });
+
   test("a place that says of itself that it deletes, pays or the like is refused before anything is held", async () => {
     for (const [startPath, x, y] of [["/board", 280, 130], ["/sorted", 100, 250], ["/into-frame", 280, 260]] as const) {
       const one = await orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(x, y) }));
@@ -1937,12 +2008,13 @@ describe("a test on the devices its brief names", () => {
     }
   });
 
-  test("on a phone, a finger lifts from what it was put on: what has come to be another thing is told that the touch was broken off", async () => {
-    for (const step of [there, "Continue", use("left_click_drag", { from: at(170, 130), target: at(175, 130) })]) {
+  test("on a phone, a finger lifts from what it was put on: what has come to be another thing is told that the touch was broken off, and nothing more where it was drawn", async () => {
+    const short = use("left_click_drag", { from: at(170, 130), target: at(175, 130) });
+    for (const step of [there, "Continue", short]) {
       const one = await orders("/finger-turns", step, phone());
       assert.equal(one.ordered, false, one.name);
       assert.match(one.said, /as it was touched[^]*Place order[^]*not pressed/, one.name);
-      assert.match(one.page, /Heard: touchstart touchcancel(?! \w)/, one.name);
+      assert.match(one.page, step === short ? /Heard: touchstart(?! \w)/ : /Heard: touchstart touchcancel(?! \w)/, one.name);
     }
   });
 
