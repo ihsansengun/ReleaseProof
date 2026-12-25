@@ -488,14 +488,14 @@ const PAGES: Record<string, string> = {
   // Things that only a finger's own events move, as older boards and sliders do. What is drawn follows the finger, and what lies under it gets it, as the finger lifts and as the
   // touch is broken off alike. The place deletes by its own words, by words in a part inside it, or only by the time the finger comes; it shows only once something is held, by
   // itself and with the card put into it; it is in a component that shows nothing of itself; it is another frame, or lies outside the frame the card is in; or the card itself comes
-  // to say so. The last ones are harmless: a place, one on a page that says something of the kind elsewhere, and one that shows only then.
+  // to say so. The last ones are harmless: a place, one that lies over something of the kind, and one that shows only then.
   ...Object.fromEntries(Object.entries({
     "/finger-own": ["Drop here to delete"], "/finger-part": [`<span>Drop here to delete</span>`], "/finger-name": [`<i></i>`, `if (moves === 5) zone.setAttribute("aria-label", "Delete");`], "/finger-later": ["Album", `if (moves === 5) zone.textContent = "Delete";`], "/finger-last": ["Album", `if (moves === 10) zone.textContent = "Delete";`],
     "/finger-shown": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`],
     "/finger-put-in": ["", `if (moves === 1) { zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee">Delete</div>'); document.getElementById("bin").append(card); card.style.top = "-100px"; card.style.left = "0"; }`],
     "/finger-closed": [`<x-bin></x-bin><script>customElements.define("x-bin", class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: "closed" }); root.innerHTML = '<div style="${place(0, 0, 300, 60)}">Album</div>'; addEventListener("turn", () => { root.firstChild.textContent = "Delete"; }); } });</script>`, `if (moves === 5) dispatchEvent(new Event("turn"));`],
     "/finger-card": ["Album", `if (moves === 8) card.textContent = "Lift to delete";`],
-    "/finger-wide": [`Album</div>You can cancel at any time.<div hidden>`], "/finger-frame": [`<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`], "/finger-plain": ["Album"], "/finger-new": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div style="${place(20, 200, 300, 60)};background:#efe">Album</div>');`],
+    "/finger-over": [`Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`], "/finger-frame": [`<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`], "/finger-plain": ["Album"], "/finger-new": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div style="${place(20, 200, 300, 60)};background:#efe">Album</div>');`],
   }).map(([page, [zone, more]]) => [page, html("Finger", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">${zone}</div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", more)}`)])),
   "/finger-inside": html("Inside", `<iframe src="/finger-part" title="Photos" style="${place(0, 0, 400, 500)};border:0"></iframe>`),
   "/finger-place": html("Place", `<p>Album</p>`),
@@ -1662,7 +1662,7 @@ describe("a test on the devices its brief names", () => {
       if (["/finger-frame", "/finger-out"].includes(startPath)) assert.match(one.said, /it lies in another page than the drag began in/, one.name);
     }
     // Anything else is done as ever.
-    for (const [startPath, came, ...way] of [["/finger-plain", /Heard: Held\. Let go on Album\./], ["/finger-wide", /Heard: Held\. Let go on Album\./], ["/finger-new", /Heard: Held\. Let go on Album\./], ["/finger-rows", /Order: Black tea, White tea, Green tea\./, [100, 250]], ["/finger-rows", /Order: Black tea, Green tea, White tea\./, [100, 190]], ["/finger-slider", /Price: 50\./, [170, 130], [50, 130]]] as const) {
+    for (const [startPath, came, ...way] of [["/finger-plain", /Heard: Held\. Let go on Album\./], ["/finger-over", /Heard: Held\. Let go on Album\./], ["/finger-new", /Heard: Held\. Let go on Album\./], ["/finger-rows", /Order: Black tea, White tea, Green tea\./, [100, 250]], ["/finger-rows", /Order: Black tea, Green tea, White tea\./, [100, 190]], ["/finger-slider", /Price: 50\./, [170, 130], [50, 130]]] as const) {
       const one = await drawn(startPath, ...way);
       assert.match(one.page, came, one.name);
       assert.match(one.said, /^Dragged from \(\d+, 130\) to \(\d+, \d+\)\.(?! \w)/, one.name);
