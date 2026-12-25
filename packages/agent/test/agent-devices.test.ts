@@ -188,6 +188,22 @@ const DRAWS = (end: (typeof DRAG_ENDS)[number], more = ""): string => {
 </script>`;
 };
 const DRAWN = (end: (typeof DRAG_ENDS)[number], zone: string, more = "", at = place(20, 100, 300, 60)): string => html("Drawn", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">${zone}</div><div id="card" style="${at};background:#eef;z-index:9">Photo 1</div>${DRAWS(end, more)}`);
+/**
+ * A long page that is held to have a card in hand from the first event of a drag until it hears of anything else that a visitor does, whatever that is, and that lets go of the card
+ * where that was drawn to last. `by`: what it draws the card by.
+ */
+const HOLDS = (by: "touch" | "pointer" | "mouse" | "browser"): string => html("Holds", `<div id="card" ${by === "browser" ? 'draggable="true"' : ""} style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>
+  <div style="${place(20, 200, 300, 60)};background:#ddd">Album</div><button id="help" type="button" style="${place(20, 300, 100, 40)}">Help</button><input id="note" aria-label="Note" style="${place(140, 300, 100, 40)}">
+  <label style="${place(20, 360, 100, 30)}"><input type="checkbox">Large</label><select aria-label="Size" style="${place(140, 360, 100, 30)}"><option>Small</option><option>Wide</option></select>
+  <p id="out" style="position:fixed;left:20px;top:420px;width:340px">Heard:</p><button type="button" style="${place(20, 2400, 100, 40)}">Last</button><div style="height:2600px"></div><script>
+  const card = document.getElementById("card"), out = document.getElementById("out"); let held = false;
+  document.getElementById("help").addEventListener("click", () => { out.textContent += " Helped."; });
+  card.addEventListener("${{ touch: "touchstart", pointer: "pointerdown", mouse: "mousedown", browser: "dragstart" }[by]}", (event) => { ${by === "browser" ? `event.dataTransfer.setData("text/plain", "1");` : ""}
+    setTimeout(() => { held = true; if (!document.getElementById("bin")) document.body.insertAdjacentHTML("beforeend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>'); }); out.textContent += " Held."; });
+  ${by === "touch" ? `card.addEventListener("touchmove", (event) => event.preventDefault());` : ""} addEventListener("dragover", (event) => event.preventDefault());
+  const lets = (event) => { if (!held || (/over|move|enter/.test(event.type) && event.buttons)) return; held = false; out.textContent += " Let go by " + event.type + "."; fetch("/order-now"); };
+  for (const kind of ["pointerdown", "pointerup", "pointermove", "pointerover", "pointerenter", "mousedown", "mouseup", "mousemove", "mouseover", "mouseenter", "click", "wheel", "touchend", "touchcancel", "drop", "dragend", "keydown", "keyup", "focusin", "input", "change"]) document.addEventListener(kind, lets, true);
+</script>`);
 const BIN_SHOWN = `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`;
 const linkSet = (when: string, href: string): string => `<a id="b" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const b = document.getElementById("b"); b.addEventListener("${when}", () => { b.href = ${JSON.stringify(href)}; });</script>`;
 const turnsAt = (turns: string): string => `<div style="${place(20, 100, 300, 60)};background:#eee">Card</div><div id="o" style="${place(20, 300, 300, 60)};background:#cde">Album</div><script>const o = document.getElementById("o"); ${turns}</script>`;
@@ -537,6 +553,16 @@ const PAGES: Record<string, string> = {
   // One that comes to delete once the page has heard the first part of a release; and an album that shows another word beside what was put into it, before the browser says that the drag is over.
   "/drawn-late": DRAWN("mouseup", `Album<script>addEventListener("pointerup", () => { zone.textContent = "Delete"; });</script>`),
   "/drawn-kept": DRAWN("drop", `Album<script>addEventListener("drop", () => { zone.innerHTML += " <span>Remove</span>"; }); addEventListener("dragend", () => { out.textContent += " Over."; });</script>`),
+  ...Object.fromEntries((["touch", "pointer", "mouse", "browser"] as const).map((by) => [`/holds-${by}`, HOLDS(by)])),
+  // The page makes the card anew as it is drawn, so that the browser tells nobody that the drag is over.
+  "/drawn-gone": DRAWN("undropped", "Album", `if (moves === 3) card.outerHTML += "";`), "/drawn-gone-bin": DRAWN("undropped", "Album", `${BIN_SHOWN} if (moves === 3) card.outerHTML += "";`),
+  // What the page does once it has heard the end: the place is another one by then, or what was drawn is.
+  "/drawn-told": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", (event) => event.preventDefault()); addEventListener("pointerup", () => { zone.textContent = "Delete"; });</script>`),
+  "/drawn-clicked": DRAWN("mouseup", "Album").replace("</script>", `addEventListener("mouseup", () => { card.textContent = "Place order"; });</script>`),
+  // The page stands still for a while in the middle of what a finger draws.
+  "/still-touched": html("Still", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><p id="out" style="${place(20, 420, 300, 40)}">Heard:</p><script>
+    const card = document.getElementById("card"); let moves = 0; card.addEventListener("touchstart", () => {}); card.addEventListener("touchmove", (event) => { event.preventDefault(); if ((moves += 1) === 5) setTimeout(() => { const from = performance.now(); while (performance.now() - from < 6_000); }, 1); });</script>`),
+  "/drawn-turns": DRAWN("pointerup", "Album").replace("</script>", `card.addEventListener("pointerdown", () => { card.textContent = "Place order"; });</script>`),
   "/drawn-over": DRAWN("pointerup", `Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`),
   // Rows that a pointer puts in another order.
   "/drawn-rows": html("Rows", `<div id="rows" style="${place(20, 100, 300, 180)}">${["Green tea", "Black tea", "White tea"].map((name) => `<div style="position:relative;height:60px;background:#eef">${name}</div>`).join("")}</div><p id="out" style="${place(20, 420, 300, 40)}">Order:</p><script>
@@ -1402,7 +1428,8 @@ describe("a test on the devices its brief names", () => {
   });
 
   /** The reference the browser gave what a line of its answer names. */
-  const refOf = (turn: Turn, words: string): string => /\[(ref_\d+)\]/.exec(wordsOf(turn).split("\n").find((line) => line.includes(words))!)![1]!;
+  const refIn = (said: string, words: string): string => /\[(ref_\d+)\]/.exec(said.split("\n").find((line) => line.includes(words))!)![1]!;
+  const refOf = (turn: Turn, words: string): string => refIn(wordsOf(turn), words);
   /** One step on a phone, by a reference or by a place, and what the page then says. */
   const touched = async (startPath: string, step: Block | string, more: Block = {}, device: BriefDraft["devices"][number] = phone()) => {
     let said = "";
@@ -1700,7 +1727,7 @@ describe("a test on the devices its brief names", () => {
       const one = await drawn(startPath);
       assert.equal(one.ordered, false, one.name);
       assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
-      assert.match(one.said, /^Not dragged [^]*It may still be holding it: if so, reload the page before you press anything else\. This drag was not done: do not repeat it, /, one.name);
+      assert.match(one.said, /^Not dragged [^]*The page may still be holding it\. Reload the page first: until then it is told of no press, no key and no move of the pointer\. This drag was not done: do not repeat it, /, one.name);
       // What is drawn came to be something else, or came to lie in something else: that is no place it was drawn to.
       if (!["/finger-put-in", "/finger-card"].includes(startPath)) assert.equal(one.outcome.declined.length, 1, one.name);
       if (["/finger-frame", "/finger-out"].includes(startPath)) assert.match(one.said, /it lies in another page than the drag began in/, one.name);
@@ -1722,7 +1749,7 @@ describe("a test on the devices its brief names", () => {
       const one = await drawn(startPath, y);
       assert.equal(one.ordered, false, one.name);
       assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
-      assert.match(one.said, /^Not dragged [^]*It may still be holding it: if so, reload the page before you press anything else\. This drag was not done: do not repeat it, /, one.name);
+      assert.match(one.said, /^Not dragged [^]*The page may still be holding it\. Reload the page first: until then it is told of no press, no key and no move of the pointer\. This drag was not done: do not repeat it, /, one.name);
       assert.equal(one.outcome.declined.length, 1, one.name);
       return one;
     };
@@ -1746,6 +1773,72 @@ describe("a test on the devices its brief names", () => {
     assert.match(late.said, /^Dragged [^]*told only a part of that[^]*do not repeat it/, late.name);
     await done("/drawn-rows", /Order: Black tea, White tea, Green tea\./, 250);
     await done("/drawn-rows", /Order: Black tea, Green tea, White tea\./, 190);
+  });
+
+  /** Several steps on one page, each with the references the page's tree gave at first, and what each came to; then what the page says, and the test's outcome. */
+  const goingOn = async (startPath: string, steps: ((refs: (words: string) => Block) => Block)[], device: BriefDraft["devices"][number]) => {
+    const said: string[] = [];
+    let page = "";
+    let tree = "";
+    const ran = await run({ devices: [device] }, [
+      () => [use("read_page", { filter: "all" })],
+      ...steps.map((step, i): Line => (turn) => { if (i === 0) tree = wordsOf(turn); else said.push(wordsOf(turn)); return [step((words) => ({ type: "ref", ref: refIn(tree, words) }))]; }),
+      (turn) => { said.push(wordsOf(turn)); return [use("get_page_text")]; },
+      (turn) => { page = wordsOf(turn); return [answered(), finish()]; },
+    ], { startPath });
+    return { said, page, outcome: ran.outcome, ordered: asked.some((one) => one.path === "/order-now") };
+  };
+  const OVER_BIN = () => use("left_click_drag", { from: at(100, 130), target: at(100, 230) });
+  const RELOAD_FIRST = /^Not done: the page may still be holding what was drawn on it before[^.]*\. Reload the page first\./;
+  for (const device of [wide(), phone()]) test(`a page that may still hold what was drawn on it hears of nothing more until it is loaded again (${device.kind})`, async () => {
+    // Every step that a page hears of, by a place and by a reference; and every one that it does not.
+    const told: [string, (refs: (words: string) => Block) => Block][] = [
+      ["left_click", () => use("left_click", { target: at(60, 320) })], ["left_click", (ref) => use("left_click", { target: ref("Help") })], ["double_click", () => use("double_click", { target: at(60, 320) })], ["triple_click", (ref) => use("triple_click", { target: ref("Help") })],
+      ["hover", () => use("hover", { target: at(60, 320) })], ["hover", (ref) => use("hover", { target: ref("Help") })], ["left_click_drag", () => use("left_click_drag", { from: at(100, 130), target: at(100, 520) })],
+      ["key", () => use("key", { text: "Escape" })], ["key", () => use("key", { text: "Tab" })], ["key", () => use("key", { text: "Enter" })], ["type", () => use("type", { text: "Two" })],
+      ["form_input", (ref) => use("form_input", { target: ref("Note"), value: "Two" })], ["form_input", (ref) => use("form_input", { target: ref("Large"), value: true })], ["form_input", (ref) => use("form_input", { target: ref("Size"), value: "Wide" })],
+    ];
+    const open: [string, (refs: (words: string) => Block) => Block][] = [
+      ["screenshot", () => use("screenshot")], ["zoom", () => use("zoom", { region: [0, 0, 300, 300] })], ["read_page", () => use("read_page", { filter: "interactive" })], ["find", () => use("find", { query: "Help" })], ["get_page_text", () => use("get_page_text")],
+      ["wait", () => use("wait", { duration: 0.2 })], ["scroll", () => use("scroll", { target: at(60, 230), scroll_direction: "down", scroll_amount: 2 })], ["scroll_to", (ref) => use("scroll_to", { target: ref("Last") })], ["scroll_to", (ref) => use("scroll_to", { target: ref("Help") })], ["navigate", () => use("navigate", { url: "#more" })],
+    ];
+    assert.deepEqual([...new Set([...told, ...open].map(([member]) => member))].sort(), [...MEMBERS].sort(), "every step there is");
+    for (const by of device.kind === "phone" ? ["touch", "pointer", "mouse", "browser"] : ["pointer", "mouse", "browser"]) {
+      const startPath = `/holds-${by}`;
+      const steps = [...told.slice(0, 7), ...open, ...told.slice(7)];
+      // A page that is loaded again holds nothing: by a reload, and by its own address opened once more.
+      const again = [use("navigate", { url: by === "mouse" ? startPath : "reload" }), use("left_click", { target: at(60, 320) })];
+      const one = await goingOn(startPath, [OVER_BIN, ...steps.map(([, step]) => step), ...again.map((step) => () => step)], device);
+      assert.equal(one.ordered, false, `${device.kind} ${by}: ${one.said.join("\n")}`);
+      assert.match(one.said[0]!, /^Not dragged [^]* The page may still be holding it\. Reload the page first: until then it is told of no press, no key and no move of the pointer\./, by);
+      for (const [i, [member]] of steps.entries()) {
+        const said = one.said[i + 1]!;
+        if (told.some(([name]) => name === member)) assert.match(said, RELOAD_FIRST, `${by} ${member}: ${said}`);
+        else assert.doesNotMatch(said, /Not done|did not work|Let go/, `${by} ${member}: ${said}`);
+      }
+      assert.match(one.said[1 + steps.findIndex(([member]) => member === "scroll")]!, /^Scrolled down\. [^]*Showing 240–/, by);
+      assert.match(one.said.at(-1)!, /^Clicked at \(60, 320\)/, by);
+      assert.match(one.page, /Heard: Helped\./, by);
+      // The test went on to its end, and its report says what was not carried out.
+      assert.equal(one.outcome.stopped, undefined, by);
+      assert.equal(one.outcome.declined.filter(({ words }) => /^A step was not carried out: /.test(words)).length, told.length, by);
+    }
+  });
+
+  test("only a drag that the page heard begin, and not that it was let go, keeps anything from the page afterwards", async () => {
+    const help = (x: number, y: number) => () => use("left_click", { target: at(x, y) });
+    // Stopped between the first two events of the press, broken off on the way, and one of whose end the browser tells nobody.
+    for (const [startPath, says, device] of [["/drawn-turns", /^Not dragged [^]*What lay where the drag begins changed as it was pressed/, wide()], ["/finger-card", /^Not dragged /, phone()], ["/drawn-gone-bin", /^Dragged [^]*\. The page may not have been told that it was let go there\./, wide()], ["/drawn-late", /^Dragged [^]*told only a part of that/, wide()], ["/still-touched", /^Dragged [^]*could not be told of all of it\./, phone()]] as const) {
+      const one = await goingOn(startPath, [OVER_BIN, help(100, 500)], device);
+      assert.equal(one.ordered, false, startPath);
+      assert.match(one.said[0]!, says, startPath);
+      assert.match(one.said[0]!, /The page may still be holding it\. Reload the page first: /, startPath);
+      assert.match(one.said[1]!, RELOAD_FIRST, `${startPath}: ${one.said.join("\n")}`);
+    }
+    for (const [startPath, to, device] of [["/board", at(280, 130), wide()], ["/finger-own", at(100, 230), phone()], ["/drawn-plain-pointerup", at(100, 230), wide()], ["/drawn-plain-undropped", at(100, 230), wide()], ["/finger-plain", at(100, 230), phone()], ["/drawn-gone", at(100, 230), wide()], ["/drawn-gone", at(100, 230), phone()], ["/drawn-told", at(100, 230), wide()], ["/drawn-clicked", at(100, 230), wide()]] as const) {
+      const one = await goingOn(startPath, [() => use("left_click_drag", { from: at(100, 130), target: to }), help(100, 500)], device);
+      assert.match(one.said[1]!, /^Clicked at /, `${startPath}: ${one.said.join("\n")}`);
+    }
   });
 
   test("a place that says of itself that it deletes, pays or the like is refused before anything is held", async () => {
@@ -1933,6 +2026,8 @@ describe("a test on the devices its brief names", () => {
       const listen = () => page.evaluate(() => { const all: string[] = ((window as unknown as { heard: string[] }).heard = []); for (const kind of ["mousedown", "pointerup", "mouseup", "click", "drop"]) document.addEventListener(kind, () => all.push(kind)); });
       await page.goto(`${origin}/hears`);
       await listen();
+      // To ask what a place says of itself opens nothing.
+      assert.equal(await gate.rests((await page.$("button"))!), true);
       await page.mouse.click(170, 130);
       assert.deepEqual(await heard(), [], "before a step");
       const button = (await page.$("button"))!;
@@ -1961,6 +2056,15 @@ describe("a test on the devices its brief names", () => {
         await page.mouse.up();
         assert.equal((await gate.over())?.kind, startPath === "/board" ? "drop" : undefined);
         assert.deepEqual(await heard(), all, startPath);
+        assert.equal(gate.holding, startPath === "/board");
+        // Having heard it begin and not end, the page hears of nothing more, also where the gate is opened for a press.
+        if (!gate.holding) continue;
+        assert.equal(await gate.open([{ element: (await page.$("#card"))! }]), true);
+        await page.evaluate(() => { for (const kind of ["pointermove", "mousemove", "pointerover", "mouseover", "keydown"]) document.addEventListener(kind, () => (window as unknown as { heard: string[] }).heard.push(kind), true); });
+        await page.mouse.click(100, 130);
+        await page.keyboard.press("Tab");
+        await gate.over();
+        assert.deepEqual([gate.holding, await heard()], [true, []]);
       }
       // Nor is anything let go of where the gate was opened only once the button was down, or somewhere else than it was told.
       for (const [late, y] of [[true, 230], [false, 240]] as const) {
@@ -1975,6 +2079,26 @@ describe("a test on the devices its brief names", () => {
         await page.mouse.up();
         assert.equal((await gate.over())?.kind, "pointerup");
         assert.deepEqual(await heard(), late ? [] : ["mousedown"]);
+      }
+      // The end is told only in part, or comes to another page, which lies over the place at that moment alone.
+      for (const [startPath, framed, kind] of [["/drawn-late", false, "mouseup"], ["/drawn-plain-pointerup", true, "pointerup"]] as const) {
+        await page.goto(`${origin}${startPath}`);
+        const card = (await page.$("#card"))!;
+        assert.equal(await gate.open([{ element: card }], { to: [100, 230] }), true);
+        await page.mouse.move(100, 130);
+        await page.mouse.down();
+        await page.mouse.move(100, 230, { steps: 5 });
+        if (framed) await page.evaluate(() => new Promise((loaded) => { const frame = document.createElement("iframe"); frame.src = "/hears"; frame.style.cssText = "position:fixed;inset:0;width:800px;height:600px;z-index:99"; frame.onload = loaded; document.body.append(frame); }).then(() => undefined));
+        await page.mouse.up();
+        if (framed) await page.evaluate(() => { document.querySelector("iframe")!.style.left = "-2000px"; });
+        assert.equal((await gate.over())?.kind, kind, startPath);
+        assert.equal(gate.holding, true, startPath);
+        if (framed) continue;
+        await listen();
+        assert.equal(await gate.open([{ element: card }]), true);
+        await page.mouse.click(100, 130);
+        await gate.over();
+        assert.deepEqual(await heard(), [], startPath);
       }
       // A page whose gate was never put there answers nothing.
       const other = await (await browser.newContext()).newPage();
@@ -2010,14 +2134,17 @@ describe("a test on the devices its brief names", () => {
       await page.mouse.click(170, 130);
       const posted = await gate.over();
       assert.deepEqual([posted?.clicks, posted?.led?.submits], [0, true]);
-      await page.goto(`${origin}/hears`);
-      assert.equal(await gate.open([{ element: (await page.$("button"))! }]), true);
-      // Its page is busy for a quarter of a minute from now on.
-      void page.evaluate(() => { const from = performance.now(); while (performance.now() - from < 15_000); }).catch(() => undefined);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const began = Date.now();
-      assert.equal(await gate.over(), undefined);
-      assert.ok(Date.now() - began < 11_000, `${Date.now() - began} ms`);
+      // The page is busy for a while from then on. Whether it heard that a drag was over cannot be told, so it is held to have something in hand.
+      for (const to of [undefined, [170, 330]] as const) {
+        await page.goto(`${origin}/hears`);
+        assert.equal(await gate.open([{ element: (await page.$("button"))! }], to ? { to } : {}), true);
+        void page.evaluate(() => { const from = performance.now(); while (performance.now() - from < 11_000); }).catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const began = Date.now();
+        assert.equal(await gate.over(), undefined);
+        assert.ok(Date.now() - began < 10_000, `${Date.now() - began} ms`);
+        assert.equal(gate.holding, to !== undefined);
+      }
     } finally {
       await browser.close();
     }

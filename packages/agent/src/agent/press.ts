@@ -59,6 +59,8 @@ const gate = (channel: string, bell: string): string => `(() => {
   // nothing of themselves: an event names only the component.
   let step = null, stopped = null, clicks = 0, heard = false, watching = null, again = null, led = null, last = null;
   const closed = new WeakMap();
+  // Whether this document heard a drag begin that was stopped before it heard the end: it may hold what was drawn for as long as it is there.
+  let holding = false;
   const FRAMES = "iframe, frame, fencedframe, object, embed";
 
   /** Which of the things the step was let through on something still reads as, if any. \`anywhere\`: wherever it leads by now. */
@@ -120,9 +122,12 @@ const gate = (channel: string, bell: string): string => `(() => {
     }
   };
   const halt = (event) => { event.stopImmediatePropagation(); event.preventDefault(); };
+  /** Whether the page has heard this step's drag begin, and not yet that it is over. */
+  const drawing = () => !!step?.to && step.begun && !step.done;
+  const cease = (what) => { stopped ??= { led: null, at: Date.now(), ...what }; holding ||= drawing(); };
   /** Where what was pressed led when it was let through, and whether a form is sent by it, then or now: told where nothing but that has changed. */
   const before = (was, now) => was ? { submits: was.submits || now.submits, to: was.to } : null;
-  const stop = (event, on, kind = event.type, led = null) => { stopped ??= { kind, on, led, at: Date.now() }; halt(event); };
+  const stop = (event, on, kind = event.type, led = null) => { cease({ kind, on, led }); halt(event); };
   const forget = () => { if (watching) watching.disconnect(); watching = again = null; };
   /**
    * Once the page has heard of an event, the browser goes where the control leads by then, or sends its form where it is
@@ -156,7 +161,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   /** Whether a drag may not end where this event ends it: then the page does not hear of it. */
   const bars = (event) => {
     const bar = barred([event.clientX, event.clientY]);
-    if (bar) { stopped = { kind: event.type, ...bar, led: null, at: Date.now() }; halt(event); }
+    if (bar) { cease({ kind: event.type, ...bar }); halt(event); }
     return bar !== null;
   };
   /**
@@ -164,12 +169,15 @@ const gate = (channel: string, bell: string): string => `(() => {
    * kept for an element. The page hears neither where the drag was stopped. Where nothing was dropped, the first is the end.
    */
   const ended = (event) => {
-    if (!event.isTrusted || !step?.to) return;
-    if (stopped) halt(event);
-    else if (event.type === "dragend" && !step.dropped) bars(event);
+    if (!event.isTrusted || (!step?.to && !holding)) return;
+    if (stopped || holding) halt(event);
+    else if (event.type === "dragend" && !step.dropped && !bars(event)) step.done = true;
   };
+  /** Where the pointer is, the browser tells by itself as well. A page that may still hold something hears no more of it. */
+  const moved = (event) => { if (event.isTrusted && holding) halt(event); };
   const judge = (event) => {
     if (!event.isTrusted) return;
+    if (holding) return halt(event);
     const key = event.type.startsWith("key");
     // Any other key presses nothing by itself, and a space in a field is a space.
     if (key && event.key !== "Enter" && !(event.key === " " && !takesText(event.composedPath()[0]))) return;
@@ -190,8 +198,10 @@ const gate = (channel: string, bell: string): string => `(() => {
         return after ? halt(event) : stop(event, on, heard && event.type === "pointerdown" ? "next" : event.type, before(fits(now, true)?.leads, now.leads));
       }
       if (ends && bars(event)) return;
-      if (step.to && event.type === "pointerdown") settle();
+      if (step.to && event.type === "pointerdown") { settle(); step.begun = true; step.done = step.finger = false; }
+      if (event.type === "pointerup") step.risen = true;
       if (event.type === "drop") step.dropped = true;
+      if (event.type === "drop" || event.type === "mouseup") step.done = true;
       heard = true;
       if (event.type === "click") clicks += 1;
       if (event.type === "click" || event.type === "keypress") watch(event, on, key, was && now.leads.to !== null ? was.leads : now.leads);
@@ -211,6 +221,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const listen = () => {
     for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick", "contextmenu", "drop", "keydown", "keypress", "keyup"]) addEventListener(kind, judge, { capture: true, passive: false });
     for (const kind of ["dragend", "lostpointercapture"]) addEventListener(kind, ended, true);
+    for (const by of ["pointer", "mouse"]) for (const how of ["over", "enter", "move", "out", "leave"]) addEventListener(by + how, moved, true);
     addEventListener("submit", sending, true);
   };
   listen();
@@ -221,7 +232,7 @@ const gate = (channel: string, bell: string): string => `(() => {
   const answers = {
     // \`to\`: where a drag is to end, if the step is one.
     allow: ({ number, facts, to, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, dropped: false }; stopped = led = last = null; clicks = 0; heard = false; }
+      if (step === null || step.number !== number) { step = { number, to, keys, allowed: [], ground: null, begun: false, done: false, risen: false, dropped: false, finger: false }; stopped = led = last = null; clicks = 0; heard = false; }
       listen();
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
@@ -230,10 +241,11 @@ const gate = (channel: string, bell: string): string => `(() => {
     },
     finger: ({ kind }, on) => {
       const now = look(on, false);
-      if (!stopped && !fits(now)) stopped = { kind: "touch", on, led: before(fits(now, true)?.leads, now.leads), at: Date.now() };
+      if (!stopped && !fits(now)) cease({ kind: "touch", on, led: before(fits(now, true)?.leads, now.leads) });
       if (!stopped && step.to && kind === "touchstart") settle();
       const bar = !stopped && step.to && kind === "touchend" ? barred(step.to) : null;
-      if (bar) stopped = { kind, ...bar, led: null, at: Date.now() };
+      if (bar) cease({ kind, ...bar });
+      if (!stopped) { step.finger = step.begun = true; step.done = kind === "touchend"; }
       return { fits: !stopped };
     },
     // Asked before anything is drawn, only to refuse it: what a place says of itself. It opens nothing, and what is let go of there is judged then, with what lies around it.
@@ -243,7 +255,9 @@ const gate = (channel: string, bell: string): string => `(() => {
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
-      const said = { stopped: was && was.kind, clicks, led: was && was.led, elsewhere: was && was.elsewhere };
+      // Nobody hears the end of a finger that was broken off on its way. Nor does the browser always tell of the end of a drag it made itself: that place is judged now.
+      if (drawing() && !step.risen) holding ||= step.finger || barred(step.to) !== null;
+      const said = { stopped: was && was.kind, clicks, led: was && was.led, elsewhere: was && was.elsewhere, holding, drawing: drawing() };
       forget();
       // Asked once for each thing the step was let through on: the first answer stands.
       if (was) last = was.on;
@@ -367,7 +381,7 @@ function voiced(): Promise<void> {
 export type Stopped = { readonly kind: string; readonly clicks: number; readonly elsewhere: boolean; readonly on?: ElementHandle<Element>; readonly led?: Led };
 type Led = { readonly submits: boolean; readonly to: string | null };
 type Passed = { readonly element: ElementHandle<Element>; readonly facts?: ControlFacts };
-type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean };
+type Said = { answered?: boolean; stopped?: string | null; clicks?: number; led?: Led | null; elsewhere?: boolean | null; rests?: boolean; holding?: boolean; drawing?: boolean };
 
 /** The run's side of the gate. */
 export class PressGate {
@@ -379,6 +393,11 @@ export class PressGate {
   private opened: ElementHandle<Element>[] = [];
   /** Whether the browser made no click of the last press, as far as every page it was opened in could tell. */
   unclicked = false;
+  /** Whether a page heard the last step's drag begin and, as far as can be told, not that it was over: it may still be holding what was drawn. */
+  holding = false;
+  private drawn = false;
+  /** Whether a page that is there did not answer in time. */
+  private silent = false;
 
   constructor(private readonly page: Page) {}
 
@@ -401,6 +420,7 @@ export class PressGate {
    */
   async open(passed: readonly Passed[], { to }: { to?: readonly [number, number] } = {}): Promise<boolean> {
     this.begin();
+    this.drawn = to !== undefined;
     for (const { element, facts } of passed) {
       this.opened.push(element);
       if (!(await this.say(element, { do: "allow", number: this.number, ...(to ? { to } : {}), ...(facts ? { facts } : {}) }))) return false;
@@ -421,6 +441,7 @@ export class PressGate {
     this.number += 1;
     this.began = Date.now();
     this.opened = [];
+    this.drawn = false;
   }
 
   /**
@@ -440,9 +461,13 @@ export class PressGate {
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
   async over(): Promise<Stopped | undefined> {
     this.unclicked = true;
+    this.holding = this.silent = false;
+    let drawing = false;
     const asked = async (by: ElementHandle<Element> | undefined, all = false) => {
       const said = by && (await this.say(by, { do: "over", began: this.began }));
       if (said ? said.clicks : all) this.unclicked = false;
+      if (said ? said.holding : all && this.silent && this.drawn) this.holding = true;
+      drawing ||= said?.drawing === true;
       return by && said?.stopped ? { said, by } : undefined;
     };
     let found: Awaited<ReturnType<typeof asked>>;
@@ -455,6 +480,8 @@ export class PressGate {
     const elsewhere = found === undefined;
     if (elsewhere) found = (await Promise.all(this.page.frames().map(async (frame) => asked(await rootOf(frame))))).find((one) => one !== undefined);
     if (!found) return undefined;
+    // What the page it began in was to hear of the end came to another.
+    this.holding ||= drawing;
     const on = await found.by.$(this.voice({ do: "which" })).catch(() => null);
     return { kind: found.said.stopped!, clicks: found.said.clicks ?? 0, elsewhere: elsewhere || found.said.elsewhere === true, ...(on ? { on } : {}), ...(found.said.led ? { led: found.said.led } : {}) };
   }
@@ -473,7 +500,7 @@ export class PressGate {
       void written?.dispose().catch(() => undefined);
       return said ?? undefined;
     };
-    return soon(answer(), 4_000);
+    return soon(answer(), 4_000, () => (this.silent = true));
   }
 
   private voice(words: Record<string, unknown>, finger?: Finger): string {
@@ -484,8 +511,8 @@ export class PressGate {
 /** The root element of a frame's page, if it answers soon: one that is only being opened may not. Found by the browser library, whatever the page's own script says it is. */
 const rootOf = (frame: Frame): Promise<ElementHandle<Element> | undefined> => soon(frame.$(":root").then((root) => root ?? undefined), 1_000);
 
-/** What comes of it, or undefined where that is not there in time, or is an error. */
-function soon<Of>(coming: Promise<Of | undefined>, ms: number): Promise<Of | undefined> {
+/** What comes of it, or undefined where that is not there in time (`late` is told), or is an error. */
+function soon<Of>(coming: Promise<Of | undefined>, ms: number, late?: () => void): Promise<Of | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([coming.catch(() => undefined), new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ms)))]).finally(() => clearTimeout(timer));
+  return Promise.race([coming.catch(() => undefined), new Promise<undefined>((resolve) => (timer = setTimeout(() => (late?.(), resolve(undefined)), ms)))]).finally(() => clearTimeout(timer));
 }

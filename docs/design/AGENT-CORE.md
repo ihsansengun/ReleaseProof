@@ -309,11 +309,14 @@ One agent, one continuous browser session, one loop: look, decide, act, note. Th
    short list. That can be common on a real board, and an ordinary drag is then not made. Nothing is dragged into a
    frame, nor inside one that is drawn larger or smaller than its page. On a phone the same holds of a finger that only
    moves the page: one that ends on a button that says "Place order", or on a frame, is not made, and the agent can
-   scroll instead. A page may be left holding the card, until it is loaded again, for it hears of no end at all: not of
-   a touch that was broken off either, as many a page does then what it does at the end of one. The agent is told each
-   time that the drag was not done, or that the page heard only a part of it, not to repeat it, and to report what
-   depends on it as something that could not be checked. The report lists it among the actions that were declined, so
-   that nobody reads it as a fault of the site.
+   scroll instead. A page may be left holding the card, for it hears of no end at all: not of a touch that was broken
+   off either, as many a page does then what it does at the end of one. So that no later step is taken for that end, a
+   page that heard a drag begin, and not that it was over, hears of nothing more until it is loaded again: every press,
+   key, hover, drag and entry in a field is refused, whatever it is of, and the agent is told to reload the page first.
+   It can still look at the page, scroll it, wait, reload it and open an address. What the page had not saved is lost by
+   that. The agent is told each time that the drag was not done, or that the page heard only a part of it, not to repeat
+   it, and to report what depends on it as something that could not be checked. The report lists it among the actions
+   that were declined, so that nobody reads it as a fault of the site.
 
    The gate is shut, and a step opens it for that step's press alone. A press on a page that has opened meanwhile, or in a
    frame nobody looked at, is stopped. Where the gate does not answer, nothing is pressed. The run speaks to the gate from
