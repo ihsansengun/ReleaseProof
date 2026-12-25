@@ -153,15 +153,31 @@ const clip = (words: string, most: number): string => (words.length > most ? `${
 
 const listed = (words: readonly string[], last = "and"): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} ${last} ${words.at(-1)}`);
 
-const devicesInWords = ({ brief }: Lane): string => `on ${brief.devices.map(deviceWords).join(" and ")}`;
-const cookiesInWords = ({ brief }: Lane): string => {
-  const answers = [...new Set(brief.cookies?.map((one) => TOLD_TO[one.answer]))];
-  return answers.length === 0 ? "" : `told ${listed(answers)}${answers.length > 1 ? " in turn" : ""}`;
-};
+const onDevices = (devices: readonly Device[]): string => `on ${devices.map(deviceWords).join(" and ")}`;
+const devicesInWords = ({ brief }: Lane): string => onDevices(brief.devices);
+const toldTo = (answers: readonly CookieAnswer["answer"][]): string => (answers.length === 0 ? "" : `told ${listed(answers.map((answer) => TOLD_TO[answer]))}${answers.length > 1 ? " in turn" : ""}`);
+const cookiesInWords = ({ brief }: Lane): string => toldTo([...new Set(brief.cookies?.map((one) => one.answer))]);
+
+/** What is said of each of some devices, once for those of which the same is said. */
+function saidOfEach(devices: readonly Device[], said: (device: Device) => string): { words: string; on: Device[] }[] {
+  const each = new Map<string, Device[]>();
+  for (const device of devices) each.set(said(device), [...(each.get(said(device)) ?? []), device]);
+  return [...each].map(([words, on]) => ({ words, on }));
+}
 
 /** The answers to a cookie notice that a part has to give on one of its devices, and in how many browser sessions it looked at the website there. A notice is answered once in each: with fewer of them than answers, which were given is not known. */
 const answersIn = ({ brief }: Lane, device: string): CookieAnswer["answer"][] => casesOn(brief, device).filter((answer) => answer !== undefined);
 const sessionsOn = ({ devices }: Pick<AgentOutcome, "devices">, device: string): number | undefined => devices.find((one) => one.id === device)?.sessions.length;
+
+/**
+ * The devices of a part, and what it was told to do with a cookie notice there: of each apart, where it is not the same.
+ * One that it was told nothing for comes last, or what was said of another would read as said of both.
+ */
+const devicesAndCookies = (lane: Lane): string =>
+  saidOfEach(lane.brief.devices, ({ id }) => toldTo(answersIn(lane, id)))
+    .sort((one, other) => Number(one.words === "") - Number(other.words === ""))
+    .map(({ words, on }) => [onDevices(on), words].filter(Boolean).join(", "))
+    .join(", and ");
 
 /** What a part has of its devices and its answers to a cookie notice for one check: those the check is asked for on and after. */
 function forCheck({ askedOnly }: Brief["checks"][number], { brief }: Lane): Lane {
@@ -170,13 +186,13 @@ function forCheck({ askedOnly }: Brief["checks"][number], { brief }: Lane): Lane
   return { brief: { ...brief, devices, ...(brief.cookies ? { cookies: brief.cookies.filter((one) => after.includes(one.answer)) } : {}) } };
 }
 
-/** With which of the answers to a cookie notice that a check is asked for after it was given to no part, on the devices of one of those it was given to (`having`): what no part was told to do, in words. "" where there are none. */
-function notGivenWith(check: Brief["checks"][number], whole: Brief, { brief }: Lane, having: readonly Lane[]): string {
-  const left = brief.devices.flatMap(({ id }) => {
+/** Which of the answers to a cookie notice that a check is asked for after were given to no part with it, on the devices of one of the parts that have it (`having`): said of those devices apart where it is not the same. "" where there are none. */
+function notGivenWith(check: Brief["checks"][number], whole: Brief, { brief: { devices } }: Lane, having: readonly Lane[]): string {
+  const left = saidOfEach(devices, ({ id }) => {
     const given = having.flatMap((lane) => (lane.brief.devices.some((one) => one.id === id) ? askedAfter(check, lane.brief.cookies, id) : []));
-    return askedAfter(check, whole.cookies, id).flatMap((answer) => (answer === undefined || given.includes(answer) ? [] : [TOLD_TO[answer]]));
+    return listed(askedAfter(check, whole.cookies, id).flatMap((answer) => (answer === undefined || given.includes(answer) ? [] : [TOLD_TO[answer]])), "or");
   });
-  return listed([...new Set(left)], "or");
+  return left.map(({ words, on }) => (words === "" ? "" : ` No browser ${on.length < devices.length ? `${onDevices(on)} ` : whole.devices.length > 1 ? "there " : ""}was told ${words} for this.`)).join("");
 }
 
 /** What tells each of some parts from the others, in words that follow "the part": its devices, what it was told to do with a cookie notice, and its items where those are alike. */
@@ -184,7 +200,7 @@ function partsInWords(lanes: readonly Lane[]): string[] {
   const devices = lanes.map(devicesInWords);
   const cookies = lanes.map(cookiesInWords);
   const several = (words: readonly string[]): boolean => new Set(words).size > 1;
-  const told = lanes.map((_lane, index) => [several(devices) ? devices[index]! : "", several(cookies) ? cookies[index]! : ""].filter(Boolean).join(", "));
+  const told = several(devices) ? (several(cookies) ? lanes.map(devicesAndCookies) : devices) : several(cookies) ? cookies : lanes.map(() => "");
   return told.map((words, index) => (words === "" || told.filter((one) => one === words).length > 1 ? [words, `for ${lanes[index]!.brief.checks.map((check) => check.id).join(", ")}`].filter(Boolean).join(", ") : words));
 }
 
@@ -276,16 +292,17 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   const several = brief.devices.length > 1;
   /** Where a part looked: on what, and what it was told to do with a cookie notice. Not that, where it is not known to have tried each (`unsure`): on the only device of a test how often it was looked at tells it from the others. */
   const placeOf = (lane: Lane, part: number, unsure: boolean): string => {
+    if (several) return unsure ? devicesInWords(lane) : devicesAndCookies(lane);
     const sessions = sessionsOn(outcomes[part]!, lane.brief.devices[0]!.id) ?? 0;
-    const after = !unsure ? cookiesInWords(lane) : several || sessions === 0 ? "" : `in ${sessions} browser session${sessions === 1 ? "" : "s"}`;
-    return [several ? devicesInWords(lane) : "", after].filter(Boolean).join(", ") || names[part]!;
+    return (!unsure ? cookiesInWords(lane) : sessions === 0 ? "" : `in ${sessions} browser session${sessions === 1 ? "" : "s"}`) || names[part]!;
   };
-  /** What is said of a check on the devices of a part that is not known to have tried each answer to a cookie notice there (`unsure`). "" for none. */
+  /** What is said of a check on the devices of a part that is not known to have tried each answer to a cookie notice there (`unsure`): of each apart where it is not the same. "" for none. */
   const untriedWords = (check: Brief["checks"][number], { brief: { cookies, devices } }: Lane, unsure: readonly Device[]): string => {
-    const after = [...new Set(unsure.flatMap(({ id }) => askedAfter(check, cookies, id)))].flatMap((answer) => (answer === undefined ? [] : [TRYING[answer]]));
-    if (after.length === 0) return "";
-    const where = unsure.length < devices.length ? ` on ${unsure.map(deviceWords).join(" and ")}` : several ? " there" : "";
-    return ` ${capital(listed(after))} ${after.length === 1 ? "is not" : `are not ${after.length === 2 ? "both" : "all"}`} known to have been tried${where}.`;
+    const each = saidOfEach(unsure, ({ id }) => {
+      const after = askedAfter(check, cookies, id).flatMap((answer) => (answer === undefined ? [] : [TRYING[answer]]));
+      return after.length === 0 ? "" : `${capital(listed(after))} ${after.length === 1 ? "is not" : `are not ${after.length === 2 ? "both" : "all"}`} known to have been tried`;
+    });
+    return each.map(({ words, on }) => (words === "" ? "" : ` ${words}${on.length < devices.length ? ` ${onDevices(on)}` : several ? " there" : ""}.`)).join("");
   };
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
   const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)").replace(FOUND_THERE, "(Its answer named no view of a device that this is asked for on: only a finding recorded for it was seen there.)").replace(NOT_SEEN, "(Its answer that it holds named nothing seen on $1.)");
@@ -339,7 +356,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
       .map(({ part, answer, stopped, on, unsure, unseen, some, half }, index) => {
         // An answer that it holds, of some of its devices alone, is one all the same on those it was seen on.
         const how = some && half ? "holds" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` No browser ${several ? "there " : ""}was told ${left[index]} for this.`}${untriedWords(check, on, unsure)}${some ? ` It is not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
+        return { first: answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index]}${untriedWords(check, on, unsure)}${some ? ` It is not said to be seen on ${unseen.map(deviceWords).join(" and ")}.` : ""}`, ...inTwo(part, answer.note), stated: some && half };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
     const room = fairly(pieces.map(({ words }) => words.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));

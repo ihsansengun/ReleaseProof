@@ -916,7 +916,8 @@ and their answers, not by how many browsers there were. An answer that nothing i
 among them. A notice is answered once in each browser session. Where a part had fewer of them on a device than answers to
 give there, a check's row does not name the answers as where it was looked at: it says that not each is known to have been
 tried. What was seen to hold still holds, for a notice does not always come up. No code checks how a notice was answered,
-so a part is named by what it was told to do and not by what it did: "Told to refuse cookies: holds."
+so a part is named by what it was told to do and not by what it did: "Told to refuse cookies: holds." Where a part has
+several devices and it was not told the same for each, that is said of each apart.
 
 *What the parts share.* One budget: a call to the model is made only if its worst case still fits beside the worst
 cases of the calls that are open. One that does not fit only because others are open waits for them. One set of
