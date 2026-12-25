@@ -202,6 +202,8 @@ export type Share = {
   /** What any part has read out of fields that hold a secret. `learned` is told of it, whichever part read it. */
   held: (learned: (values: string[]) => void) => Held;
   views: Views;
+  /** Whether an item's own words ask for something that another part alone has: only then is it left to that part. */
+  asksAnother: (text: string) => boolean;
   /** The parts count their findings together, so that no two of them, and no two pictures, have the same number. */
   nextFinding: () => number;
   mostTurns: () => number;
@@ -486,7 +488,7 @@ export function tokensOf(text: string): number {
 const SHARED_TOOLS = structuredClone(CUSTOM_TOOLS);
 (SHARED_TOOLS.find((tool) => tool.name === "update_checklist")!.input_schema.properties as { items: { items: { properties: Record<string, unknown> } } }).items.items.properties.not_asked_here = {
   type: "boolean",
-  description: "true, with could_not_tell, only where the item asks for this on another device or after another cookie answer than any of your part, so that it is not yours to look at. Say in the note which.",
+  description: "true, with could_not_tell, only where the item's own words ask for this on another device or after another cookie answer than any of your part, so that it is not yours to look at. Say in the note which.",
 };
 
 const OWN_NAMES: ReadonlySet<string> = new Set(CUSTOM_TOOLS.map((tool) => tool.name));
@@ -1162,6 +1164,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const unknown: string[] = [];
       /** The items whose answer names no view, where it could have been seen on more than one device. */
       const unsaid: string[] = [];
+      /** The items said to be another part's whose words do not say so. */
+      const ownAsWell: string[] = [];
       const looked = outcome.devices.filter((one) => one.sessions.length > 0);
       const lookedIn = looked.flatMap((one) => one.sessions);
       for (const item of parsed.data.items) {
@@ -1176,6 +1180,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         check.note = modelsWords(item.note.trim());
         if (share && item.not_asked_here === true && item.status === "could_not_tell") check.notAskedHere = true;
         else delete check.notAskedHere;
+        if (check.notAskedHere && !share!.asksAnother(check.text)) ownAsWell.push(check.id);
         // Left out, the findings an earlier answer named still bear on the item.
         if (item.finding_ids != null) check.findings = item.finding_ids.filter((id) => findings.some((finding) => finding.id === id));
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
@@ -1198,8 +1203,9 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       else delete outcome.sharedSessions;
       const taken = settle(checks, findings);
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
+      const mine = ownAsWell.length > 0 ? ` ${ownAsWell.join(", ")} ${ownAsWell.length === 1 ? "does" : "do"} not name, in ${ownAsWell.length === 1 ? "its" : "their"} own words, a device or a cookie answer that another part alone has: ${ownAsWell.length === 1 ? "it is yours as well, and counts" : "they are yours as well, and count"} as could not tell.` : "";
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
-      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
+      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${mine}${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
       const parsed = FindingInput.safeParse(input);

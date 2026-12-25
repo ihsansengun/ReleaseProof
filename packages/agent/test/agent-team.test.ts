@@ -234,16 +234,46 @@ describe("putting the parts together", () => {
     assert.match(half.note, /On phone, 412×839: not checked, for that part of the test ended early: The page could not be opened: no reason given/);
   });
 
-  test("an item that a part says is another's alone is left to the others, unless it recorded a problem with it", () => {
-    const notHere = check("c1", "could not tell", "Only on the phone.", { devices: ["d1"], notAskedHere: true });
-    const left = merged(notHere, check("c1", "holds", "Opens.", on("d2")));
+  /** The first item, in these words, as the parts of a test leave it together: each part's answer is given by `answer`. */
+  const together = (text: string, brief: Brief, most: number, answer: (lane: Lane) => Partial<Check> & Pick<Check, "status" | "note">, more: Partial<AgentOutcome> = {}): Check => {
+    const worded = { ...brief, checks: brief.checks.map((one, index) => (index === 0 ? { ...one, text } : one)) };
+    return mergeOutcomes(worded, lanesOf(worded, most).map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: [{ ...lane.brief.checks[0]!, findings: [], devices: lane.brief.devices.map((one) => one.id), ...answer(lane) }], ...more }) }))).checks[0]!;
+  };
+
+  test("an item that asks for a device or a cookie answer of another part alone is left to that part, and only where its own words say so", () => {
+    const flagged = { status: "could not tell" as const, note: "I ran out of time for this one.", notAskedHere: true as const };
+    /** What an item comes to where the part on the desktop says that it is not asked there, and the phone's saw it hold. */
+    const onDevices = (text: string) => together(text, two, 2, (lane) => (lane.brief.devices[0]!.id === "d1" ? flagged : { status: "holds", note: "Opens." })).status;
+    for (const text of ["On mobile, the menu opens.", "The menu opens on a phone", "On a mobile phone the menu opens.", "The banner does not cover the menu on mobile.", "The menu opens on mobile devices."]) assert.equal(onDevices(text), "holds", text);
+    for (const text of ["Item 1.", "The Phones category opens.", "The mobile menu opens.", "On mobile the menu opens as on desktop.", "The menu opens on desktop.", "The menu opens everywhere, on mobile too.", "The menu opens, but not on mobile.", "The menu opens on desktop and on mobile.", "The offer on phones shows.", "The offer on the phone page shows.", "The menu opens on a phone and a tablet."]) assert.equal(onDevices(text), "could not tell", text);
+
+    const answers = briefOf(1, 0, { cookies: [said("accept"), said("reject")] });
+    /** The same where the part that refused cookies says so, and the one that accepted them saw it hold. */
+    const onAnswers = (text: string) => together(text, answers, 2, (lane) => (lane.brief.cookies![0]!.answer === "reject" ? flagged : { status: "holds", note: "Plays." })).status;
+    for (const text of ["With cookies accepted, the video plays.", "The video plays after accepting all cookies.", "Once the cookies are accepted the video plays."]) assert.equal(onAnswers(text), "holds", text);
+    for (const text of ["Item 1.", "The video plays after refusing cookies.", "The video plays without accepting cookies.", "The video plays if cookies are not accepted.", "The video plays before cookies are accepted.", "Cookies can be accepted and refused.", "The terms can be accepted.", "The video plays."]) assert.equal(onAnswers(text), "could not tell", text);
+
+    // Of a device and an answer together, a part that lacks one of them is not asked.
+    const four = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
+    assert.equal(together("On mobile, with cookies refused, the video stays away.", four, 4, (lane) => (lane.brief.devices[0]!.id === "d2" && lane.brief.cookies![0]!.answer === "reject" ? { status: "holds", note: "It does." } : flagged)).status, "holds");
+    // And where no part of the test has what the item names, it is nobody's.
+    assert.equal(together("With cookies refused, the menu opens.", two, 2, (lane) => (lane.brief.devices[0]!.id === "d1" ? flagged : { status: "holds", note: "Opens." })).status, "could not tell");
+  });
+
+  test("what stands of an item that was left to another part: that part's answer, why, and never what a part recorded against it unsaid", () => {
+    const mobile = "On mobile, the menu opens.";
+    const answer = (onPhone: Partial<Check> & Pick<Check, "status" | "note">) => (lane: Lane) => (lane.brief.devices[0]!.id === "d1" ? { status: "could not tell" as const, note: "Only on the phone.", notAskedHere: true as const } : onPhone);
+    const left = together(mobile, two, 2, answer({ status: "holds", note: "Opens." }));
     assert.deepEqual([left.status, left.devices, left.otherwiseOn, left.notAskedHere], ["holds", ["d2"], undefined, undefined]);
     assert.match(left.note, /On desktop, 1280×800: not asked there, as its agent read the instructions\. Only on the phone\./);
-    assert.equal(merged(notHere, check("c1", "not checked")).status, "not checked");
-    const nobody = merged(notHere, check("c1", "could not tell", "Only on the desktop.", { devices: ["d2"], notAskedHere: true }));
-    assert.equal(nobody.status, "could not tell");
+    assert.equal(together(mobile, two, 2, answer({ status: "not checked", note: "" })).status, "not checked");
+    assert.equal(together(mobile, two, 2, answer({ status: "could not tell", note: "Only on the desktop.", notAskedHere: true })).status, "could not tell");
     // What it saw against it counts, whatever it calls the item.
-    const against = merged({ ...notHere, findings: [1] }, check("c1", "holds", "Opens.", on("d2")), [{ findings: [finding(1, "Shut", { checkId: "c1" })] }]);
+    const lanesNow = lanesOf({ ...two, checks: two.checks.map((one) => ({ ...one, text: mobile })) }, 2);
+    const against = mergeOutcomes({ ...two, checks: lanesNow[0]!.brief.checks }, [
+      { lane: lanesNow[0]!, outcome: outcomeOf(lanesNow[0]!, { answers: [check("c1", "could not tell", "Only on the phone.", { text: mobile, devices: ["d1"], notAskedHere: true, findings: [1] })], findings: [finding(1, "Shut", { checkId: "c1" })] }) },
+      { lane: lanesNow[1]!, outcome: outcomeOf(lanesNow[1]!, { answers: [check("c1", "holds", "Opens.", { text: mobile, devices: ["d2"] })] }) },
+    ]).checks[0]!;
     assert.equal(against.status, "could not tell");
   });
 
@@ -851,6 +881,22 @@ describe("a test in several browsers at the same time", () => {
     assert.deepEqual([driver.of(ON_DESKTOP).length, driver.of(ON_PHONE).length], [1, 6]);
     assert.match(outcome.stopped!, /^This part of the test reached its limit of 6 turns before its agent finished\. This was the part of the test on phone, 412×839\./);
     assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell"]);
+  });
+
+  test("an item that a part leaves to the others although its words name nothing of theirs is not told, and the agent hears so at once", async () => {
+    const { outcome, driver } = await ran(
+      { checks: [...checksOf(2), { text: "With cookies accepted, the video plays.", kind: "verify" }], cookies: [{ answer: "accept", words: "accept" }, { answer: "reject", words: "refuse" }] },
+      {
+        "with cookies accepted": [() => [answered("c1"), answered("c2"), answered("c3"), finish("All fine.")]],
+        "with cookies refused": [() => [answered("c1", "could_not_tell", { not_asked_here: true, note: "I ran out of time for this one." }), answered("c2")], () => [answered("c3", "could_not_tell", { not_asked_here: true })], () => [finish("The rest is fine.")]],
+      },
+      { browsers: 2 },
+    );
+    assert.deepEqual(outcome.checks.map((one) => one.status), ["could not tell", "holds", "holds"]);
+    assert.match(outcome.checks[0]!.note, /With cookies refused: could not tell\. I ran out of time for this one\./);
+    const [, after, later] = driver.of("with cookies refused").map(lastWords);
+    assert.match(after!, /c1 does not name, in its own words, a device or a cookie answer that another part alone has: it is yours as well, and counts as could not tell\./);
+    assert.doesNotMatch(later!, /it is yours as well/);
   });
 
   test("a fresh session that one part opens is not there for another any more", async () => {
