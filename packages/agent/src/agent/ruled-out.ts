@@ -5,6 +5,7 @@
 // As with the other limits code reads (`brief.ts`), it can only tighten a test, a plain instruction arms it, and where the
 // same instructions ask for the thing somewhere, code arms nothing: what the agent is told then decides. Looking at a
 // thing is not asking for it to be done ("confirm the order summary shows the mug").
+import { mutationsIn } from "../execute/safeguards.ts";
 import { clausesOf, END, NARROWS, RULES_OUT, STARTS, TESTER } from "./brief.ts";
 
 export const RULED_OUT = ["basket", "account", "sign-in", "checkout", "purchase", "message", "newsletter"] as const;
@@ -302,7 +303,7 @@ export function sentFor(method: string, address: string, body: string, out: read
   // A page of the checkout that is opened: that is going there.
   if (reads && from?.opens && out.includes("checkout") && ON_A_SITE.checkout.sent.test(where[0]!)) return "checkout";
   if (reads && !/\b(?:add|buy|order now|place|book now|subscribe|submit|confirm|send)\b/i.test(where.join(" "))) return undefined;
-  const asked = reads ? [] : [...body.matchAll(OPERATION)].map((found) => spaced(found.slice(1).find((one) => one !== undefined)!));
+  const asked = reads ? [] : [...[...body.matchAll(OPERATION)].map((found) => found.slice(1).find((one) => one !== undefined)!), ...mutationsIn(body)].map(spaced);
   return out.find((one) => [...where, ...asked].some((says) => (one === "purchase" ? orders(says, reads, from) : ON_A_SITE[one].sent.test(says))));
 }
 

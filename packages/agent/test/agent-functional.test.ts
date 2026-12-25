@@ -1001,6 +1001,8 @@ test("with the checkout itself ruled out, it is not opened either", async () => 
 });
 
 test("an address says what is done there, and a step on the way or a list of what was ordered is not it", () => {
+  // What a mutation that has no name selects says what it does.
+  for (const [body, does] of [["mutation { basketAdd(id: 1) { id } }", "basket"], ["mutation Go { ok: checkoutComplete(id: 1) { id } }", "purchase"], ["mutation { likeAdd(id: 1) { id } }", undefined], ["query { basketAdded { id } }", undefined]] as const) assert.equal(sentFor("POST", "http://x/graphql", JSON.stringify({ query: body }), ["basket", "purchase"]), does, body);
   const paying = (address: string, from?: Parameters<typeof sentFor>[4], method = "POST", body = "") => sentFor(method, `http://x${address}`, body, ["purchase"], from) !== undefined;
   for (const address of ["/orders", "/api/order", "/checkout/complete", "/checkout/place-order", "/checkout/confirm", "/payments", "/payment-information", "/cart/buy", "/bookings", "/reservations/new"]) assert.equal(paying(address), true, address);
   for (const address of ["/checkout/address", "/checkout/shipping", "/checkout/payment", "/order/delivery", "/payment-intents", "/payment-methods", "/orders/search", "/cart/checkout", "/checkouts", "/checkout/coupon", "/checkout/confirm-address"]) assert.equal(paying(address), false, address);
