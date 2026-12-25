@@ -83,6 +83,15 @@ const TASK_MAX_TOKENS = 32_000;
 const TASK_MIN_TOKENS = 4_000;
 
 /**
+ * The form asked of an answer, as plain JSON, without the helper's own parsing: with it, the client throws on an
+ * answer it cannot parse before the call is counted, and before anything can be made of why the answer ended.
+ */
+export const formatOf = (schema: z.ZodType) => JSON.parse(JSON.stringify(zodOutputFormat(schema))) as { type: "json_schema"; schema: Record<string, unknown> };
+
+/** What an answer came to: the last text of it, for an earlier one can hold JSON that was never finished. */
+export const lastText = (content: readonly { type: string }[]) => (content.filter((block) => block.type === "text").at(-1) as { text?: string } | undefined)?.text ?? "";
+
+/**
  * Calls the model API directly. The client retries rate limits, overload and
  * connection errors with backoff; every response's token usage is charged to
  * the run's budget, and no call is made once the budget is spent.
@@ -131,7 +140,7 @@ export class ApiDriver implements Driver {
         max_tokens: maxTokens,
         system: job.instructions,
         messages: [{ role: "user", content: job.input }],
-        output_config: { effort: agent?.effort ?? this.options.routing.efforts[stage], format: zodOutputFormat(job.schema) },
+        output_config: { effort: agent?.effort ?? this.options.routing.efforts[stage], format: formatOf(job.schema) },
       },
       { timeout: TASK_TIMEOUT_MS },
     );
@@ -147,7 +156,7 @@ export class ApiDriver implements Driver {
     // A reason the client's own list does not hold yet: Claude Sonnet 5.6 and Claude Opus 5.6 give it.
     if ((response.stop_reason as string) === "schema_enforcement_failed") return undefined;
     if (response.stop_reason === "max_tokens") throw new Error(`The ${job.name} output was cut off at the output limit.`);
-    const text = response.content.find((b) => b.type === "text")?.text ?? "";
+    const text = lastText(response.content);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -183,6 +192,9 @@ export class ApiDriver implements Driver {
       });
     budget.timed("model", Date.now() - asked);
     budget.record(response.usage, response.model);
+    // The API may have another model answer a request the one asked for declined. The log says so: a comparison of
+    // two models would otherwise be mixed without anyone knowing.
+    if (!response.model.startsWith(model)) console.log(`driver: ${response.model} answered in place of ${model}`);
     return response;
   }
 

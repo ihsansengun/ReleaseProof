@@ -2,9 +2,9 @@
 // of the page, and the report. It says what the report says; `score.ts` decides what that is worth. Its answers are
 // kept with the results, so that a person can check them.
 import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { Budget, pricesFor } from "../src/budget.ts";
+import { formatOf, lastText } from "../src/drivers/driver.ts";
 import type { Site, TaskKind, Variant } from "./contract.ts";
 import { promptOf, SMOKE_CRITERIA } from "./tasks.ts";
 
@@ -172,7 +172,7 @@ export function modelJudge(options: { model: string; apiKey?: string; spend: Jud
         max_tokens: JUDGE_MAX_TOKENS,
         system: RUBRIC,
         messages: [{ role: "user", content: judgeInput(site, variant, task, report) }],
-        output_config: { effort: "medium", format: zodOutputFormat(Judged) },
+        output_config: { effort: "medium", format: formatOf(Judged) },
       })
       .finalMessage()
       .catch((error: unknown) => {
@@ -188,7 +188,8 @@ export function modelJudge(options: { model: string; apiKey?: string; spend: Jud
     const written = response.usage.cache_creation_input_tokens ?? 0;
     const prices = pricesFor(response.model, response.usage.input_tokens + read + written);
     options.spend.usd += (response.usage.input_tokens * prices.input + read * prices.cacheRead + written * prices.cacheWrite + response.usage.output_tokens * prices.output) / 1_000_000;
-    const text = response.content.find((block) => block.type === "text")?.text ?? "";
-    return completed(Judged.parse(JSON.parse(text)), site, variant);
+    // Any other end leaves a reading that is cut short or does not keep to its form, however it reads.
+    if (response.stop_reason !== "end_turn") throw new Error(`the judge's reading ended early (${response.stop_reason})`);
+    return completed(Judged.parse(JSON.parse(lastText(response.content))), site, variant);
   };
 }

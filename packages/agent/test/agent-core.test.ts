@@ -143,8 +143,11 @@ type Line = (turn: Turn) => Block[] | Error | Promise<Block[] | Error>;
 
 /** How many results marked as errors the scripted model was sent, over the whole file: the rule above is exercised. */
 let errorResultsSeen = 0;
-/** The most parts one conversation had when it was held to what was sent before. */
+/** The most parts one conversation had when it was held to what was sent before, and how often one was not kept to. */
 let longestConversation = 0;
+let conversationsChanged = 0;
+// Asked once more at the end: within a run the agent takes the error above it for a model that could not be asked.
+after(() => assert.equal(conversationsChanged, 0, "no request changed what was sent before it"));
 process.on("exit", () => console.log(`# error results seen by the scripted model: ${errorResultsSeen}; longest conversation: ${longestConversation} parts`));
 
 class Scripted implements Driver {
@@ -181,6 +184,7 @@ class Scripted implements Driver {
     // Nothing said earlier in the conversation is ever changed or left out: the newest models refuse a request that does.
     const now = [turn.system, turn.tools, ...turn.messages].map((part) => JSON.stringify(part));
     const changed = this.sent.findIndex((part, at) => now[at] !== part);
+    if (changed !== -1) conversationsChanged++;
     assert.equal(changed, -1, `what was sent before stays as it was (part ${changed} of ${this.sent.length} differs)`);
     longestConversation = Math.max(longestConversation, now.length);
     const next = this.script.shift();

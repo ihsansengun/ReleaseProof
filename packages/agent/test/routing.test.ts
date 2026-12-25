@@ -6,6 +6,8 @@ import { createServer, type Server } from "node:http";
 import { test } from "node:test";
 import { z } from "zod";
 import { Budget, BudgetExceeded, DEFAULT_PRICES, pricesFor, stageLimitsFromEnv } from "../src/budget.ts";
+import { modelJudge } from "../bench/judge.ts";
+import type { Site } from "../bench/contract.ts";
 import { EXECUTOR_MODELS, tighten } from "../src/ci/run.ts";
 import { ApiDriver } from "../src/drivers/driver.ts";
 import type { Session } from "../src/execute/tools.ts";
@@ -142,9 +144,11 @@ async function fakeApi(responses: unknown[]): Promise<{ server: Server; url: str
       }
       const events: [string, unknown][] = [
         ["message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null } }],
-        ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
-        ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: message.content[0]!.text } }],
-        ["content_block_stop", { type: "content_block_stop", index: 0 }],
+        ...message.content.flatMap((block, index): [string, unknown][] => [
+          ["content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } }],
+          ["content_block_delta", { type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } }],
+          ["content_block_stop", { type: "content_block_stop", index }],
+        ]),
         ["message_delta", { type: "message_delta", delta: { stop_reason: message.stop_reason, stop_sequence: null }, usage: { output_tokens: message.usage.output_tokens } }],
         ["message_stop", { type: "message_stop" }],
       ];
@@ -209,6 +213,82 @@ test("an answer the API could not hold to its schema is not read: the task is as
   const twice = await run([broken(), broken(), reply([{ type: "text", text: '{"n":9}' }], "end_turn", SONNET_NEXT)]);
   assert.match(String(twice.answer), /The plan task's answer did not keep to its form\./);
   assert.deepEqual([twice.asked, twice.calls], [2, 2]);
+  // However little of it there is: cut short, of another shape, or nothing at all.
+  for (const content of [[{ type: "text", text: '{"n":' }], [{ type: "text", text: '{"m":"seven"}' }], []]) {
+    const cut = await run([reply(content, "schema_enforcement_failed", SONNET_NEXT), reply([{ type: "text", text: '{"n":8}' }], "end_turn", SONNET_NEXT)]);
+    assert.deepEqual(cut, { answer: { n: 8 }, asked: 2, calls: 2 }, JSON.stringify(content));
+  }
+  // The second time of asking is held to what the first left of the budget: here, not enough for one more answer.
+  const costly = { ...broken(), usage: { input_tokens: 100, output_tokens: 7_000 } };
+  const spent = await run([costly, reply([{ type: "text", text: '{"n":8}' }], "end_turn", SONNET_NEXT)], 0.1);
+  assert.ok(spent.answer instanceof BudgetExceeded, String(spent.answer));
+  assert.deepEqual([spent.asked, spent.calls], [1, 1]);
+});
+
+test("an answer that cannot be read is paid for all the same, and the task says what was wrong with it", async () => {
+  const schema = z.object({ n: z.number() });
+  const run = async (content: unknown[], stop: string) => {
+    const api = await fakeApi([reply(content, stop, SONNET)]);
+    const budget = new Budget({ maxTokens: 1e9, maxUsd: 2, maxMinutes: 10 }, DEFAULT_PRICES);
+    const driver = new ApiDriver({ routing: DEFAULT_ROUTING, budget, client: { baseURL: api.url, apiKey: "k" } });
+    try {
+      const answer = await driver.task({ name: "plan", instructions: "i", input: "x", schema }).catch((error: Error) => error.message);
+      return { answer, asked: api.seen.length, usd: Number(budget.costUsd().toFixed(6)) };
+    } finally {
+      api.server.close();
+    }
+  };
+  const usd = (100 * 2 + 20 * 10) / 1e6;
+  assert.deepEqual(await run([{ type: "text", text: '{"n":' }], "max_tokens"), { answer: "The plan output was cut off at the output limit.", asked: 1, usd });
+  assert.deepEqual(await run([{ type: "text", text: '{"n":' }], "end_turn"), { answer: "The plan task did not return JSON.", asked: 1, usd });
+  const shape = await run([{ type: "text", text: '{"m":1}' }], "end_turn");
+  assert.match(String(shape.answer), /"n"/);
+  assert.deepEqual([shape.asked, shape.usd], [1, usd]);
+  // Where the model wrote more than once, the last of it is the answer.
+  assert.deepEqual(await run([{ type: "text", text: '{"n":' }, { type: "text", text: '{"n":4}' }], "end_turn"), { answer: { n: 4 }, asked: 1, usd });
+});
+
+test("the benchmark's judge is not believed where its reading did not end as asked, and the reading is counted", async () => {
+  const site = { id: "s", name: "S", truth: { overlays: [], defects: [], artefacts: [] } } as unknown as Site;
+  const reading = { criteria: { loads: "holds", header: "holds", banner: "holds", scroll: "holds" }, interaction: "not-addressed", planted: [], artefacts: [], others: [] };
+  const before = process.env.ANTHROPIC_BASE_URL;
+  const read = async (stop: string, texts: string[]) => {
+    const api = await fakeApi([reply(texts.map((text) => ({ type: "text", text })), stop, SONNET)]);
+    process.env.ANTHROPIC_BASE_URL = api.url;
+    const spend = { calls: 0, inputTokens: 0, outputTokens: 0, usd: 0 };
+    try {
+      const judged = await modelJudge({ model: SONNET, apiKey: "k", spend })({ site, variant: "control", task: "smoke", report: "fine" }).catch((error: Error) => error.message);
+      return { judged, calls: spend.calls, output: spend.outputTokens };
+    } finally {
+      if (before === undefined) delete process.env.ANTHROPIC_BASE_URL;
+      else process.env.ANTHROPIC_BASE_URL = before;
+      api.server.close();
+    }
+  };
+  assert.deepEqual(await read("end_turn", ["{", JSON.stringify(reading)]), { judged: reading, calls: 1, output: 20 });
+  // It reads as if it were whole, and is not used; cut short, it is counted at what it came to, not at the most it could.
+  for (const text of [JSON.stringify(reading), "{"]) {
+    assert.deepEqual(await read("schema_enforcement_failed", [text]), { judged: "the judge's reading ended early (schema_enforcement_failed)", calls: 1, output: 20 });
+  }
+});
+
+test("the log says when another model answered than the one that was asked", async () => {
+  const api = await fakeApi([reply([finish], "tool_use", SONNET_NEXT), reply([finish], "tool_use", SONNET)]);
+  const budget = new Budget({ maxTokens: 1e9, maxUsd: 2, maxMinutes: 10 }, DEFAULT_PRICES);
+  const driver = new ApiDriver({ routing: DEFAULT_ROUTING, agent: { model: SONNET_NEXT, effort: "medium" }, budget, client: { baseURL: api.url, apiKey: "k" } });
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => void said.push(line);
+  try {
+    const turn = { system: "s", tools: [], messages: [{ role: "user" as const, content: "x" }], promptTokens: 10, maxTokens: 1_000 };
+    await driver.converse(turn);
+    assert.deepEqual(said, []);
+    await driver.converse(turn);
+    assert.deepEqual(said, ["driver: claude-sonnet-5-5 answered in place of claude-sonnet-5-6"]);
+  } finally {
+    console.log = log;
+    api.server.close();
+  }
 });
 
 test("a session or task that the remaining budget cannot cover makes no call, and says why", async () => {

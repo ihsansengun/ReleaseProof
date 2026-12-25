@@ -21,7 +21,9 @@ whatever model ran.
 `claude-sonnet-5-6` can be chosen for any stage, and for the agent
 (`RELEASEPROOF_MODEL_AGENT`), at the same prices as `claude-sonnet-5-5`. No
 stage uses it by default: it is to be measured against `claude-sonnet-5-5`
-first. A request cannot choose it.
+first. A request cannot choose it. As every model whose price the engine
+knows, it can also be named to `draft-checks --proposer model --model`, which
+asks for the owner's approval of that exact model.
 
 ## Configuration
 
