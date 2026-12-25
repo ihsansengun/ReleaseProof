@@ -246,14 +246,14 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   const names = partsInWords(parts.map(({ lane }) => lane));
   const sum = (of: (outcome: AgentOutcome) => number | undefined): number => outcomes.reduce((all, outcome) => all + (of(outcome) ?? 0), 0);
 
-  // The steps in the order they were taken, and each number a part gave one as the whole test has it.
+  // The steps as they were taken, one after another, and each number a part gave one as the whole test has it.
   const inTurn = parts.every(({ numbers, outcome }) => numbers !== undefined && numbers.length >= outcome.steps.length);
   const numbers = parts.map(({ numbers: given, outcome }, index) => (inTurn ? given! : outcome.steps.map((_step, at) => outcomes.slice(0, index).reduce((all, one) => all + one.steps.length, 0) + at + 1)));
   /** One past a part's last step was met after it: it stays with that part's last. */
   const stepIn = (part: number, step: number): number => (step <= 0 ? step : (numbers[part]![Math.min(step, outcomes[part]!.steps.length) - 1] ?? 0));
   const sessionIn = (part: number, session: number): number => outcomes.slice(0, part).reduce((all, one) => all + one.sessions, 0) + session;
 
-  // The findings, in the order they were recorded. A part's own numbers lead to those of the whole.
+  // The findings, as they were recorded, one after another. A part's own numbers lead to those of the whole.
   const recorded = outcomes.flatMap((outcome, part) => outcome.findings.map((finding) => ({ finding, part }))).sort((one, other) => one.finding.id - other.finding.id || one.part - other.part);
   const renumbered = parts.map(() => new Map<number, number>());
   const joined: { key: string | undefined; seenBy: { finding: Finding; part: number }[] }[] = [];
@@ -627,7 +627,7 @@ export async function runTeam(options: AgentOptions, begun: Begun, lanes: readon
   const parts = lanes.map(() => ({ ended: false, freshOpened: 0, numbers: [] as number[], outcome: undefined as AgentOutcome | undefined, error: undefined as unknown, failed: false, began: 0, calls: [] as Called[], near: undefined as Limit | undefined }));
   let findings = 0;
   let steps = 0;
-  /** The number a part's step has in the whole test: given as it is first told of, so that the log's own order is that of the numbers. */
+  /** The number a part's step has in the whole test: given as it is first told of, so that the numbers in the log only go up. */
   const numbered = (part: number, step: number): number => {
     const { numbers } = parts[part]!;
     while (numbers.length < step) numbers.push((steps += 1));

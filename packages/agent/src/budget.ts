@@ -114,7 +114,7 @@ export class Budget {
   private apiErrors: { stage: string; error: string }[] = [];
   private timing: Record<string, StageTiming> = {};
   private readonly startedAt = Date.now();
-  /** The calls under way that hold room, and those that wait for it, in the order they asked. */
+  /** The calls under way that hold room, and those that wait for it, the one that asked first in front. */
   private readonly open = new Set<OpenCall>();
   private readonly waiting: { call: OpenCall; begin: (done: () => void) => void; refuse: (error: BudgetExceeded) => void }[] = [];
   private wake: NodeJS.Timeout | undefined;
@@ -261,7 +261,7 @@ export class Budget {
    * the most it can cost counts against every limit. Gives back what ends that, to be called once the bill is recorded.
    *
    * A call that does not fit only because others are open waits for them: a call mostly costs far less than its worst
-   * case, so there may well be room once they are billed. Those that wait are served in the order they asked, so that
+   * case, so there may well be room once they are billed. Those that wait are served first come, first served, so that
    * the longest conversation is not passed over for ever. A call that would not fit with nothing else open is refused
    * (BudgetExceeded) in the words `refuses` has for it, and nobody waits past the run's time limit.
    */
@@ -273,7 +273,7 @@ export class Budget {
     });
   }
 
-  /** Lets in the calls that wait and now fit, and refuses those that no longer can, in the order they asked. */
+  /** Lets in the calls that wait and now fit, and refuses those that no longer can, the one that asked first in front. */
   private admit() {
     clearTimeout(this.wake);
     this.wake = undefined;
