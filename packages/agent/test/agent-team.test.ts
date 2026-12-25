@@ -112,7 +112,7 @@ describe("where each thing is asked for", () => {
     while (before[same] === after[same]) same += 1;
     const added = after.slice(same, same + after.length - before.length);
     assert.equal(after.slice(0, same) + after.slice(same + added.length), before);
-    for (const words of ["checks[].devices", "checks[].cookies", "cookies[].devices", "counted from 1", '{ "position": 2, "kind": "phone" }', '{ "position": 1, "answer": "accept" }', "on mobile too", "regardless of whether cookies are accepted"]) assert.equal(added.includes(words), true, words);
+    for (const words of ["checks[].devices", "checks[].cookies", "cookies[].devices", "counted from 1", '{ "position": 2, "kind": "phone" }', '{ "position": 1, "answer": "accept" }', "on mobile too", "regardless of whether cookies are accepted", '"same as above", "see above" or "as before"', "write out in the check's text"]) assert.equal(added.includes(words), true, words);
     assert.deepEqual([several.asked.input, several.asked.name], [none.asked.input, none.asked.name]);
     // The lists that are pointed into are written before what points into them.
     const keys = Object.keys((several.asked.schema as typeof BriefDraft).shape);
