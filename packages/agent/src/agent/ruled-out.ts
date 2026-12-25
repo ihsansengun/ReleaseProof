@@ -309,9 +309,13 @@ export const pathWords = (address: string): string => (URL.canParse(address) ? s
 const OPERATION = /(?:"(?:operationName|_?action|intent|op|method)"\s*:\s*"([^"]{1,80})"|\b(?:mutation)\s+([A-Za-z_]\w{0,80})|(?:^|&)(?:_?action|intent|op|do)=([^&]{1,80}))/g;
 
 /** On the way to an order, or about one that was made: a step, what is asked for there, a list to look through. */
-const ON_THE_WAY = /\b(?:address(?:es)?|shipping|delivery|shipment|billing|contact|guest|e ?mail|methods?|options?|intents?|coupons?|vouchers?|discounts?|promo|quotes?|totals?|estimates?|validate|search|lookup|track|status|history)\b/i;
+const ON_THE_WAY = /\b(?:address(?:es)?|shipping|delivery|shipment|billing|contact|guest|e ?mail|methods?|options?|intents?|coupons?|vouchers?|discounts?|promo|quotes?|totals?|estimates?|validate|search|lookup|track|status|history|availability|slots?|preview|sessions?)\b/i;
+/** The words by which an address on the way, or behind a button that goes on, orders all the same. */
+const ACTS_THERE = /\b(?:place|complete|capture|charge|pay)\b/i;
 const FINISHES = /\b(?:place|complete|submit|finish|finali[sz]e|capture|charge|pay|buy|purchase|order|process)\b/i;
 /** What a button says that leads on to the next step, or back. */
+const LEADS_ON = /\b(?:continue|next|proceed|go (?:on|to|back)|back)\b/i;
+/** The same, and what a button says that keeps or changes something on the way. */
 const GOES_ON = /\b(?:continue|next|proceed|go (?:on|to|back)|back|save|apply|update|edit|change|select|choose|check ?out)\b/i;
 
 /**
@@ -320,7 +324,13 @@ const GOES_ON = /\b(?:continue|next|proceed|go (?:on|to|back)|back|save|apply|up
  */
 function orders(says: string, reads: boolean, from: From | undefined): boolean {
   const goesOn = from === undefined || from.pressed.length === 0 || from.pressed.some((words) => GOES_ON.test(words));
-  if (!/\bcheck ?outs?\b/i.test(says)) return ON_A_SITE.purchase.sent.test(says) && !ON_THE_WAY.test(says) && !(from !== undefined && goesOn && /\bpayments?$/i.test(says));
+  if (!/\bcheck ?outs?\b/i.test(says)) {
+    if (!ON_A_SITE.purchase.sent.test(says)) return false;
+    if (ACTS_THERE.test(says)) return true;
+    if (ON_THE_WAY.test(says) || (from !== undefined && goesOn && /\bpayments?$/i.test(says))) return false;
+    // Many a shop keeps the order it is still writing under the address of its orders.
+    return !from?.pressed.some((words) => LEADS_ON.test(words)) || /\b(?:confirm|submit|finish|finali[sz]e|process)\b/i.test(says);
+  }
   const beside = says.replace(/\bcheck ?outs?\b/gi, " ");
   if (ON_THE_WAY.test(beside)) return /\b(?:place|complete|capture|charge)\b/i.test(beside);
   if (FINISHES.test(beside) || (!reads && /\bconfirm\b/i.test(beside))) return true;

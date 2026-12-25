@@ -1437,6 +1437,14 @@ test("an address says what is done there, and a step on the way or a list of wha
   assert.equal(paying("/checkout", { ...there, pressed: ["Save and continue"] }), false);
   assert.equal(paying("/checkout", { page: "cart Your cart", opens: false, pressed: ["Go"] }), false, "from the page before it");
   assert.equal(paying("/order/payment", { ...there, pressed: ["Next"] }), false);
+  // A button that goes on orders nothing, unless the address says that it does.
+  const goesOn = { page: "basket Your basket", opens: false, pressed: ["Continue"] };
+  for (const address of ["/orders", "/orders/12", "/bookings", "/api/reservations", "/checkout/payment"]) assert.equal(paying(address, goesOn), false, address);
+  for (const address of ["/orders/12/place", "/orders/12/complete", "/payments/12/capture", "/order/charge", "/orders/pay", "/orders/12/confirm", "/checkout/submit"]) assert.equal(paying(address, goesOn), true, address);
+  for (const pressed of [["Send"], ["Check out"], []]) assert.equal(paying("/orders", { ...goesOn, pressed }), true, `${pressed}`);
+  // What is free on a day and the session a payment begins with are steps on the way, whatever is pressed.
+  for (const address of ["/api/bookings/availability", "/api/payments/session", "/bookings/slots", "/orders/12/preview"]) for (const from of [undefined, { ...there, pressed: ["Send"] }]) assert.equal(paying(address, from), false, address);
+  for (const address of ["/payments/session/complete", "/orders/12/payment_methods/charge"]) assert.equal(paying(address), true, address);
   // Read, an address of it shows a page: the one that asks to confirm among them.
   assert.equal(paying("/checkout/confirm", { ...there, opens: true, pressed: [] }, "GET"), false);
   assert.equal(paying("/buy-now?id=12", { ...there, opens: true, pressed: [] }, "GET"), true);
