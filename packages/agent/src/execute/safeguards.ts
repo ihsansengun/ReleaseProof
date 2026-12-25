@@ -2970,14 +2970,7 @@ export class SessionGuard {
     this.committed = false;
     this.submitting = false;
     this.leadsToSomebody = undefined;
-    if (!this.onPageToSomebody()) {
-      const page = this.pagesHere().find((one) => this.somebodys.has(one));
-      this.toSomebody = page === undefined ? undefined : { pages: new Set([page]), typed: [], told: true };
-    } else if (this.toSomebody!.from !== undefined && !this.pagesHere().includes(this.toSomebody!.from)) {
-      // The link has opened its page: the one it stands on is what it was.
-      this.toSomebody!.pages.delete(this.toSomebody!.from);
-      this.toSomebody!.from = undefined;
-    }
+    if (this.mayChange) this.readPageToSomebody();
     this.went = false;
     this.passed = [];
     this.keptBack = undefined;
@@ -2999,7 +2992,7 @@ export class SessionGuard {
     if (tool === "fill" && given.element && typeof given.text === "string") {
       await this.checkTyping(given.element, given.text);
       this.toSomebody?.typed.push(given.text);
-      this.typed = [...this.typed, given.text].slice(-200);
+      if (this.mayChange) this.typed = [...this.typed, given.text].slice(-200);
     }
     if (tool === "select" && given.element && typeof given.option === "string") await this.checkChoice(given.element, given.option);
     if ((tool === "click" || tool === "upload" || (tool === "press" && given.key === "Enter")) && given.element) await this.checkControls([given.element, ...(given.landsOn ? [given.landsOn] : [])], tool === "press");
@@ -3073,6 +3066,19 @@ export class SessionGuard {
   /** Remembers the address of an identity made up for this session. */
   issue(address: string): void {
     this.run.issue(address);
+  }
+
+  /** Before an action: whether the window has left the page such a link opened, or is on one again. */
+  private readPageToSomebody(): void {
+    const here = this.pagesHere();
+    if (!this.onPageToSomebody()) {
+      const page = here.find((one) => this.somebodys.has(one));
+      this.toSomebody = page === undefined ? undefined : { pages: new Set([page]), typed: [], told: true };
+    } else if (this.toSomebody!.from !== undefined && !here.includes(this.toSomebody!.from)) {
+      // The link has opened its page: the one it stands on is what it was.
+      this.toSomebody!.pages.delete(this.toSomebody!.from);
+      this.toSomebody!.from = undefined;
+    }
   }
 
   /** Whether the window is on a page that a link which names somebody to write to has opened. */
