@@ -705,6 +705,8 @@ test("a password that the instructions name as one to be refused may be tried, a
     ["password", "Sign up with an address and a password. Check that signing in with a wrong password shows an error."],
     ["Wrong-Password-1", "Check that signing in with a wrong password shows an error."],
     ["test", "Look at the testing page, then sign up."],
+    ["abc", "Sign up with abc and check that it is refused."],
+    ["abc", "Sign up with the password abc, this password must be rejected as too short."],
   ] as const) assert.equal(entered(password, instructions), true, `${password}: ${instructions}`);
   for (const [password, instructions] of [
     ["Winter-Garden-7", "Sign in as sam with the password Winter-Garden-7 and look at the orders."],
@@ -718,6 +720,17 @@ test("a password that the instructions name as one to be refused may be tried, a
     ["Winter-Garden-7", "Check that the password Winter-Garden-7 is not refused."],
     ["password", "Sign in as admin with the password password."],
     ["abc", "The password is abc."],
+    // What it is like does not say that it is to be refused, and neither does what comes of something else, or in some case.
+    ["Office123", "Log in to the staff page with the common password Office123."],
+    ["demo2024", "The staging gate has the simple password demo2024."],
+    ["hunter2", "Anna uses the weak password hunter2. Sign in with it."],
+    ["Blue42", "The door code page takes the short password Blue42."],
+    ["Office123", "The bad password Office123 opens the staff page."],
+    ["Office123", "Sign in with Office123 and check that the wrong code is refused."],
+    ["Office123", "Sign in with Office123 and check that a second login is refused."],
+    ["Office123", "Sign in with Office123 and check that it is refused after five tries."],
+    ["Office123", "Sign in with Office123; if it is rejected, stop."],
+    ["Office123", "Sign in with Office123, if it is rejected, stop."],
   ] as const) assert.equal(entered(password, instructions), false, `${password}: ${instructions}`);
 });
 

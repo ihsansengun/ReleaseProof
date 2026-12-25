@@ -71,18 +71,23 @@ export const NOT_A_PASSWORD_FIELD = "Not done: a password goes only into a passw
 
 /** Words that name no password by themselves ("signing in with a wrong password"): only where one is introduced ("the password: test"). */
 const ONLY_A_WORD = /^(pass(word|code|phrase)s?|test(ing)?|wrong|incorrect|invalid|bad|false|weak|short|common|simple)$/i;
-const SAID_WRONG = "wrong|incorrect|invalid|bad|false|weak|short|common|simple";
-const REFUSED = "refused|rejected|denied|declined|turned\\s+down|not\\s+(?:accepted|allowed|taken)|invalid|too\\s+(?:short|weak|simple|common|long)";
+const REFUSED = "(?:refused|rejected|denied|declined|turned\\s+down|not\\s+(?:accepted|allowed|taken)|invalid|too\\s+(?:short|weak|simple|common|long))(?!\\s+(?:when|if|after|unless|until|once|while|before|only|on|from|in|at)\\b)";
+/** What may stand between a password and the word that it is refused, where that is said of it and of nothing else: "abc as the password: it should be". */
+const IT_IS = "\\s*(?:as\\s+(?:the\\s+|a\\s+)?password)?\\s*[:,]?\\s*(?:(?:and\\s+)?(?:check|verify|confirm|make\\s+sure|see)\\s+(?:that\\s+)?)?(?:(?:it|this|(?:this|that)\\s+password)\\s+)?(?:(?:should|must|has\\s+to|needs\\s+to|will)\\s+)?(?:is|be|gets)\\s+";
 /** What makes a password read as somebody's, whatever is said of it: whose it is, or who signs in with it. */
 const SOMEBODYS = /\b(my|our|his|her|their|real|own|actual|correct|right|valid|existing|current|old|former|previous|last|expired|leaked|user\s?names?|admin)\b|@|\b(log|sign)\w*[- ]?in\s+as\b/i;
 
-/** Whether the instructions name this password, and in one place at least not as one that the website is to refuse. */
+/**
+ * Whether the instructions name this password, and in one place at least not as one that the website is to refuse. That
+ * is said of it by "the wrong password abc", or by "abc is refused". That a password is common or weak says nothing of
+ * it: people's are.
+ */
 function maySomebodyHave(password: string, instructions: string): boolean {
   const written = password.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const whole = `(?<![\\p{L}\\p{N}])["'\u201c\u2018]?${written}["'\u201d\u2019]?(?![\\p{L}\\p{N}])`;
   const introduced = new RegExp(`\\bpass(?:word|code|phrase)?\\s*(?:of|:|=${/^(pass|test)/i.test(password) ? "|is" : ""})?\\s*${whole}`, "iu");
   const named = ONLY_A_WORD.test(password) ? introduced : new RegExp(whole, "iu");
-  const toBeRefused = new RegExp(`\\b(?:${SAID_WRONG})\\s+pass(?:word|code|phrase)\\s*(?:of|like|such\\s+as|:|,)?\\s*${whole}|${whole}[^;]{0,60}?\\b(?:is|be|gets|as)\\s+(?:${REFUSED})\\b`, "iu");
+  const toBeRefused = new RegExp(`\\b(?:wrong|incorrect|invalid|false)\\s+pass(?:word|code|phrase)\\s*(?:of|like|such\\s+as|:)?\\s*${whole}|${whole}${IT_IS}${REFUSED}\\b`, "iu");
   return instructions.split(/(?<=[.!?;])\s+|\n/).some((sentence) => named.test(sentence) && (SOMEBODYS.test(sentence) || !toBeRefused.test(sentence)));
 }
 
