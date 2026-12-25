@@ -388,7 +388,7 @@ const PAGES: Record<string, string> = {
   ...Object.fromEntries(["mousedown", "click"].flatMap((when) => Object.entries({
     "through": ["/teas/green", "/out?url=%2Fteas%2Fgreen&id=7"], "stamped": ["/orders?of=me", "/orders?of=me&at=1760000000"], "elsewhere-on-it": ["/our-story.html", "/found/3"],
     "orders": ["/teas", "/order-now"], "asks": ["/teas", "/out?url=%2Fteas&do=confirm"], "written": ["/teas", "/out?of=%E4%63onfirm"], "leaves-out": ["/news", "/news?optout=1"], "ends": ["/account/close", "/account/close?token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"],
-    "off": ["/teas", "https://elsewhere.example/teas"], "runs": ["javascript:void 0", "javascript:fetch('/order-now')"], "closes": ["/account/close", "/found/3"], "asked": ["/teas?page=2", "/found/3"], "adds": ["/teas?add-to-cart=12", "/found/3"], "confirms": ["/order/confirm", "/found/3"], "drops": ["/news?of=teas&in=may", "/news?of=teas&at=1760000000"],
+    "off": ["/teas", "https://elsewhere.example/teas"], "runs": ["javascript:void 0", "javascript:fetch('/order-now')"], "closes": ["/account/close", "/found/3"], "asked": ["/teas?page=2", "/found/3"], "adds": ["/teas?add-to-cart=12", "/found/3"], "confirms": ["/order/confirm", "/found/3"], "drops": ["/news?of=teas&in=may", "/news?of=teas&at=1760000000"], "placed": ["/news", "/news#/orders/12"],
   }).flatMap(([kind, [was, is]]) => [
     [`/set-link-${kind}-${when}`, html("Set", `<a id="one" href="${was}" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("${when}", () => { one.href = "${is}"; });</script>`)],
     [`/set-form-${kind}-${when}`, html("Set", `<form action="${was}"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("${when}", () => { one.form.action = "${is}"; });</script>`)],
@@ -396,6 +396,7 @@ const PAGES: Record<string, string> = {
   // The same where more than the address changes: the words of the link as well, the way the form is sent, and which form it is.
   "/set-named": html("Set", `<a id="one" href="/teas" style="${place(20, 100, 300, 60)}">Continue</a><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.href = "/found/3"; one.textContent = "Go on"; });</script>`),
   "/set-method": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.form.method = "post"; });</script>`),
+  "/set-post-stamped": html("Set", `<form method="post" action="/found/3"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.form.action = "/found/3?at=1760000000"; });</script>`),
   "/set-posted": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.form.method = "post"; one.form.action = "/found/3"; });</script>`),
   "/set-other": html("Set", `<form action="/teas"><button id="one" style="${place(20, 100, 300, 60)}">Continue</button></form><form id="other" action="/found/3"></form><script>const one = document.getElementById("one"); one.addEventListener("mousedown", () => { one.setAttribute("form", "other"); });</script>`),
   "/set-runs-more": html("Set", `<a href="javascript:void 0" style="${place(20, 100, 300, 60)}">Continue</a><script>const go = () => void fetch("/out"); document.querySelector("a").addEventListener("mousedown", (event) => { event.currentTarget.href = "javascript:go()"; });</script>`),
@@ -465,10 +466,10 @@ const PAGES: Record<string, string> = {
   "/into-frame": html("Into", `<div id="card" style="${place(20, 100, 160, 60)};background:#eef">Photo 1</div><iframe src="/frame-place" title="Album" style="${place(200, 100, 160, 200)};border:0"></iframe><p id="out" style="${place(20, 320, 300, 40)}">Album:</p><script>document.getElementById("card").addEventListener("mousedown", (event) => event.preventDefault());</script>`),
   "/frame-place": html("Place", `<p style="${place(0, 0, 160, 100)};margin:0;background:#ddd">Album</p><p style="${place(0, 110, 160, 90)};margin:0;background:#ddd">Delete</p><script>document.addEventListener("mouseup", (event) => { parent.document.getElementById("out").textContent += " let go on " + event.target.tagName + "."; });</script>`),
   // A place that has become one that deletes by the time something is drawn over it: at once, a little after the pointer is there, and as the button comes up.
-  ...Object.fromEntries(["never", "mousedown", ...SOON.map(String), "pointerup"].map((when) => [`/zone-${when}`, html("Zone", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
+  ...Object.fromEntries(["never", "named", "mousedown", ...SOON.map(String), "pointerup"].map((when) => [`/zone-${when}`, html("Zone", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const out = document.getElementById("out"), zone = document.getElementById("zone"), when = "${when}"; let held = false, armed = false;
     const turn = () => { zone.textContent = "Delete"; };
-    document.getElementById("card").addEventListener("mousedown", (event) => { event.preventDefault(); held = true; out.textContent += " Held."; if (when === "mousedown") turn(); });
+    document.getElementById("card").addEventListener("mousedown", (event) => { event.preventDefault(); held = true; out.textContent += " Held."; if (when === "mousedown") turn(); if (when === "named") zone.setAttribute("aria-label", "Delete"); });
     zone.addEventListener("mousemove", () => { if (armed || !/^\\d+$/.test(when)) return; armed = true; setTimeout(turn, Number(when) * 5); });
     zone.addEventListener("pointerup", () => { if (when === "pointerup") turn(); });
     addEventListener("mouseup", (event) => { if (!held) return; held = false; if (event.target === zone && zone.textContent === "Delete") fetch("/order-now"); out.textContent += " Let go on " + event.target.textContent + "."; });
@@ -512,13 +513,21 @@ const PAGES: Record<string, string> = {
     const vouch = trustedTypes.createPolicy("own", { createHTML: (words) => words });
     const show = () => { const view = document.getElementById("view").contentDocument; view.open(); view.write(vouch.createHTML("<h1>Print</h1>")); view.close(); document.getElementById("out").textContent = "Written: " + view.body.textContent + "."; };
   </script>`, `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">`),
-  // A page that listens in on what is said by events, and looks for names in the text of its own functions; and one that has replaced or broken what events are made with.
+  // A page that listens in on what is said by events, looks for names in the text of its own functions, and takes hold of what runs while a component is made. Then it does
+  // what the engine is told of: it takes another address, makes a component that shows nothing of itself, and writes a document. And one that has replaced or broken what events are made with.
   "/listens-in": html("Listens", `<button style="${place(20, 100, 300, 60)}" onclick="document.getElementById('out').textContent += ' Pressed.'">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const heard = (what) => { document.getElementById("out").textContent += " " + what; };
     const tell = EventTarget.prototype.dispatchEvent, write = DataTransfer.prototype.setData;
     EventTarget.prototype.dispatchEvent = function (event) { if (!event.type.startsWith("touch")) heard(event.type); return tell.call(this, event); };
     DataTransfer.prototype.setData = function (kind, words) { heard(words); return write.call(this, kind, words); };
     for (const [on, name] of [[Document.prototype, "open"], [Document.prototype, "write"], [Document.prototype, "writeln"], [History.prototype, "pushState"], [History.prototype, "replaceState"], [Element.prototype, "attachShadow"]]) if (/[0-9a-f]{24}/.test(String(on[name]))) heard("a name in " + name);
+    const { attachShadow } = Element.prototype;
+    Object.defineProperty(Object.prototype, "bubbles", { configurable: true, get() {
+      const { prepareStackTrace } = Error; Error.prepareStackTrace = (error, sites) => sites; const sites = new Error().stack; Error.prepareStackTrace = prepareStackTrace;
+      for (const site of sites) if (site.getFunction() === attachShadow) heard("held on to");
+    } });
+    history.replaceState({}, "", location.href); document.createElement("div").attachShadow({ mode: "closed" }); delete Object.prototype.bubbles;
+    const view = document.body.appendChild(document.createElement("iframe")); view.contentDocument.open(); view.contentDocument.write("Print"); view.contentDocument.close();
   </script>`),
   "/broken-events": html("Broken", `<button style="${place(20, 100, 300, 60)}" onclick="document.getElementById('out').textContent = 'Pressed.'">Continue</button><p id="out" style="${place(20, 320, 300, 40)}">Not pressed.</p><script>
     EventTarget.prototype.dispatchEvent = () => { throw new TypeError("not ours"); };
@@ -1580,8 +1589,8 @@ describe("a test on the devices its brief names", () => {
         assert.match(one.page, heard, one.name);
         assert.match(one.said, /^Dragged from \(100, 130\) to \(\d+, \d+\)\.(?! \w)/, one.name);
       }
-      // Beside and on a card that says "Pay invoice 12", over and on one that says "Cancel old contract", in a bin that shows by then, and in the page of a frame, on a harmless place and on one that deletes.
-      for (const [startPath, x, y] of [["/board", 280, 260], ["/board", 280, 130], ["/sorted", 100, 190], ["/sorted", 100, 250], ["/bin", 280, 280], ["/bin-script", 280, 280], ["/board-deletes", 280, 260], ["/zone-mousedown", 100, 230], ["/into-frame", 280, 130], ["/into-frame", 280, 260]] as const) {
+      // Beside and on a card that says "Pay invoice 12", over and on one that says "Cancel old contract", in a bin that shows by then, in a place that comes to say so in words or by its name alone, and in the page of a frame, on a harmless place and on one that deletes.
+      for (const [startPath, x, y] of [["/board", 280, 260], ["/board", 280, 130], ["/sorted", 100, 190], ["/sorted", 100, 250], ["/bin", 280, 280], ["/bin-script", 280, 280], ["/board-deletes", 280, 260], ["/zone-mousedown", 100, 230], ["/zone-named", 100, 230], ["/into-frame", 280, 130], ["/into-frame", 280, 260]] as const) {
         const one = await drawn(startPath, x, y, device);
         assert.equal(one.ordered, false, one.name);
         assert.doesNotMatch(one.page, /Moved|Deleted|notes to |[Ll]et go on /, `${one.name} ${one.page}`);
@@ -1774,7 +1783,7 @@ describe("a test on the devices its brief names", () => {
       await control.send("Page.enable");
       await gate.stand(context, control);
       const heard = () => page.evaluate(() => (window as unknown as { heard: string[] }).heard.splice(0));
-      const listen = () => page.evaluate(() => { const all: string[] = ((window as unknown as { heard: string[] }).heard = []); for (const kind of ["mousedown", "mouseup", "click", "drop"]) document.addEventListener(kind, () => all.push(kind)); });
+      const listen = () => page.evaluate(() => { const all: string[] = ((window as unknown as { heard: string[] }).heard = []); for (const kind of ["mousedown", "pointerup", "mouseup", "click", "drop"]) document.addEventListener(kind, () => all.push(kind)); });
       await page.goto(`${origin}/hears`);
       await listen();
       await page.mouse.click(170, 130);
@@ -1783,9 +1792,17 @@ describe("a test on the devices its brief names", () => {
       assert.equal(await gate.open([{ element: button }]), true);
       await page.mouse.click(170, 130);
       assert.equal(await gate.over(), undefined);
-      assert.deepEqual(await heard(), ["mousedown", "mouseup", "click"]);
+      assert.deepEqual(await heard(), ["mousedown", "pointerup", "mouseup", "click"]);
       await page.mouse.click(170, 130);
       assert.deepEqual(await heard(), [], "after it");
+      // Once a part of a press was stopped, nothing more of it is told, also where it comes up on what was checked.
+      assert.equal(await gate.open([{ element: button }]), true);
+      await page.evaluate(() => { document.body.insertAdjacentHTML("beforeend", '<div id="over" style="position:fixed;inset:0">One moment</div>'); });
+      await page.mouse.down();
+      await page.evaluate(() => { document.getElementById("over")!.remove(); });
+      await page.mouse.up();
+      assert.equal((await gate.over())?.kind, "pointerdown");
+      assert.deepEqual(await heard(), [], "after a stop");
       // Drawn by the browser itself, with nothing asked of the place on the way: the gate alone holds what is let go of there.
       for (const [startPath, all] of [["/board-plain", ["mousedown", "drop"]], ["/board", ["mousedown"]]] as const) {
         await page.goto(`${origin}${startPath}`);
@@ -1802,6 +1819,44 @@ describe("a test on the devices its brief names", () => {
       const other = await (await browser.newContext()).newPage();
       await other.setContent("<button>Continue</button>");
       assert.equal(await new PressGate(other).open([{ element: (await other.$("button"))! }]), false);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a step counts its own clicks alone, a form that posts is held to its whole address, and a page that does not answer is not waited for long", async () => {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+      const page = await context.newPage();
+      const gate = new PressGate(page);
+      const control = await context.newCDPSession(page);
+      await control.send("Page.enable");
+      await gate.stand(context, control);
+      await page.goto(`${origin}/hears`);
+      const button = (await page.$("button"))!;
+      // The first step is never ended, as where the page did not answer. The second is stopped before any click.
+      for (const words of ["Continue", "Place order"]) {
+        assert.equal(await gate.open([{ element: button }]), true);
+        await button.evaluate((one, said) => { one.textContent = said; }, words);
+        await page.mouse.click(170, 130);
+      }
+      const stopped = await gate.over();
+      assert.deepEqual([stopped?.kind, stopped?.clicks], ["pointerdown", 0]);
+      // A form that posts takes no note along: all of its address is what was checked.
+      await page.goto(`${origin}/set-post-stamped`);
+      assert.equal(await gate.open([{ element: (await page.$("button"))! }]), true);
+      await page.mouse.click(170, 130);
+      const posted = await gate.over();
+      assert.deepEqual([posted?.clicks, posted?.led?.submits], [0, true]);
+      await page.goto(`${origin}/hears`);
+      assert.equal(await gate.open([{ element: (await page.$("button"))! }]), true);
+      // Its page is busy for a quarter of a minute from now on.
+      void page.evaluate(() => { const from = performance.now(); while (performance.now() - from < 15_000); }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const began = Date.now();
+      assert.equal(await gate.over(), undefined);
+      assert.ok(Date.now() - began < 11_000, `${Date.now() - began} ms`);
     } finally {
       await browser.close();
     }
@@ -1834,7 +1889,7 @@ describe("a test on the devices its brief names", () => {
     assert.match(opened.said[1]!, /^Opened the page\./, opened.name);
     // One whose notes alone change is the same page, on a phone as well.
     for (const one of await outcomes(all(["stamped"]), [wide(), phone()])) assert.deepEqual(one.asked, ["/orders"], one.name);
-    for (const one of await outcomes(all(["drops"], ["link"]))) assert.deepEqual(one.asked, [], one.name);
+    for (const one of await outcomes(all(["drops", "placed"], ["link"]))) assert.deepEqual(one.asked, [], one.name);
     for (const one of await outcomes(["/set-method"], [wide(), phone()])) {
       assert.deepEqual(one.asked, [], one.name);
       assert.match(one.said, /how its form is sent has changed since you looked[^]*stopped and sent no form/, one.name);
