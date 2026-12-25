@@ -265,9 +265,12 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
   // where every write may go: with writes "all", to the application's own host when the page is confined, and
   // anywhere when it is not (as before). With any other write policy none is opened, to the application or
   // elsewhere. The policy is read as each socket opens, as the filter reads it per request.
+  // Nor is one opened in an agent's functional test, wherever it leads: what is sent through it could be neither
+  // counted, nor held to the limits, nor told of.
   // Not seen here: a WebSocket a worker opens, whose requests Playwright routes but whose sockets it does not.
   // Closing those is for a filter on the network the browser runs on.
   const host = new URL(manifest.baseUrl).host;
+  const unread = options.guard?.continues === true && options.guard.safeguards.scope === "functional";
   await context.routeWebSocket(/.*/, (socket) => {
     let same = false;
     try {
@@ -275,10 +278,10 @@ export async function openSession(options: SessionOptions): Promise<OpenSession>
     } catch {
       same = false;
     }
-    if (session.writes === "all" && (same || !options.confine)) return void socket.connectToServer();
+    if (!unread && session.writes === "all" && (same || !options.confine)) return void socket.connectToServer();
     // Kept with what the run refused, where a session goes on after a refusal: the page may have waited on it.
     session.guard?.socketClosed(socket.url());
-    void socket.close({ code: 1008, reason: session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
+    void socket.close({ code: 1008, reason: unread ? "not opened in this test" : session.writes === "all" ? "not the application under test" : "not among the writes this run may send" });
   });
 
   // The run's safeguards see each request before the filter above does, and every answer.

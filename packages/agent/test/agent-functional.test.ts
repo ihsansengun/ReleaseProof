@@ -141,3 +141,59 @@ test("a fourth made-up account is refused in the same way, and the test goes on"
     await shop.close();
   }
 });
+
+// ---- live connections, which nothing here can read ----------------------------------------------------------------
+
+/** A page that listens on a live connection, tries again whenever it closes, and has an ordinary button beside it. */
+const LISTENS = `<h1>Scores</h1><p id="state">waiting</p><button onclick="document.getElementById('more').textContent = 'More scores'">Show more</button><p id="more"></p>
+  <script>
+    let tries = 0, opens = 0;
+    const listen = () => {
+      const socket = new WebSocket("ws://" + location.host + "/live");
+      socket.onopen = () => { opens += 1; socket.send("hello"); };
+      socket.onmessage = (event) => { document.getElementById("state").textContent = event.data; };
+      socket.onclose = (event) => { tries += 1; document.getElementById("state").textContent = "closed " + event.code + " after " + opens; if (tries < 8) setTimeout(listen, 60); };
+    };
+    listen();
+  </script>`;
+
+test("a live connection is closed as the page opens it, in an agent's functional test: nothing reaches the website through one, and a page that only listens still works", async () => {
+  const shop = await site((_, response) => page(response, LISTENS));
+  const upgrades: string[] = [];
+  shop.server.on("upgrade", (request, socket) => {
+    upgrades.push(request.url ?? "");
+    socket.destroy();
+  });
+  const at = await browserOn(shop.baseUrl);
+  try {
+    await at.session.page.waitForFunction(() => /closed/.test(document.getElementById("state")!.textContent ?? ""), undefined, { timeout: 5_000 });
+    const pressed = await at.click("Show more");
+    assert.equal(pressed.error, false, wordsOf(pressed));
+    assert.match(wordsOf(await at.browser.run("get_page_text", {})), /More scores/);
+    await at.session.page.waitForTimeout(700);
+    assert.deepEqual(upgrades, [], "no live connection reached the website");
+    const refused = at.session.guard!.refusedRequests();
+    assert.deepEqual(refused.kept.map(({ resourceType, why }) => [resourceType, why]), [["websocket", "not allowed in this run"]], "kept once, however often the page tries again");
+    assert.equal(refused.notKept, 0);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("the pipeline's functional run keeps its live connections to the application", async () => {
+  const shop = await site((_, response) => page(response, LISTENS));
+  const upgrades: string[] = [];
+  shop.server.on("upgrade", (request, socket) => {
+    upgrades.push(request.url ?? "");
+    socket.destroy();
+  });
+  const at = await browserOn(shop.baseUrl, { continues: false });
+  try {
+    await at.session.page.waitForTimeout(500);
+    assert.equal(upgrades.length > 0, true, "the connection was asked of the website");
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});

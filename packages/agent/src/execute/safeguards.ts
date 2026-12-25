@@ -1726,6 +1726,9 @@ export class SessionGuard {
     return this.declined;
   }
 
+  /** Where a live connection was closed (`socketClosed`): an origin and a path, never a query. */
+  private readonly socketsClosed = new Set<string>();
+
   private noteRefused(url: URL, method: string, resourceType: string, why: RefusedRequest["why"]): void {
     if (!this.options.continues) return;
     const refused: RefusedRequest = { step: this.session.steps.length + 1, method, address: this.addressOf(url, REFUSED_ADDRESS), resourceType, ownSite: url.origin === this.origin, unread: UNREAD.has(resourceType), why, on: this.session.page.url() };
@@ -2036,11 +2039,18 @@ export class SessionGuard {
 
   /**
    * A WebSocket the run closed as the page opened it (`openSession`): kept with the requests the run refused, in a
-   * session that goes on after one. A page may have been waiting on what the socket would have brought.
+   * session that goes on after one. A page may have been waiting on what the socket would have brought. In a functional
+   * run one place is kept once: a page that listens tries again and again, often with another query each time.
    */
   socketClosed(address: string): void {
     try {
-      this.noteRefused(new URL(address.replace(/^ws/i, "http")), "GET", "websocket", "not allowed in this run");
+      const url = new URL(address.replace(/^ws/i, "http"));
+      if (this.run.scope === "functional") {
+        const place = `${url.origin}${url.pathname}`;
+        if (this.socketsClosed.has(place)) return;
+        if (this.socketsClosed.size < REFUSED_KEPT) this.socketsClosed.add(place);
+      }
+      this.noteRefused(url, "GET", "websocket", "not allowed in this run");
     } catch {
       // An address that cannot be read names nothing to keep.
     }
