@@ -359,21 +359,14 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   };
 }
 
-const ANSWERING: Record<CookieAnswer["answer"], string> = { accept: "Accepting the cookie notice", reject: "Refusing the cookie notice", manage: "Choosing in the settings of the cookie notice" };
-
 /**
- * What there is to say of the answers to a cookie notice, a sentence or two each: which were read as asked for on one kind
- * of device alone, and which are not known to have been tried. A notice is answered once from a clean start in each
- * browser session, so this goes by the parts, their devices and their answers: two sessions of one part are no sign that
+ * Which of the answers to a cookie notice are not known to have been tried, where there are any. A notice is answered
+ * once from a clean start in each browser session, so this goes by the parts, their devices and their answers: two sessions of one part are no sign that
  * another part's answer was tried. A device that no part looked at anything on is not spoken of here: that is said by itself.
  */
 function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
   const named = [...new Set(brief.cookies?.map((one) => one.answer))];
   const several = brief.devices.length > 1;
-  const asRead = named.flatMap((answer) => {
-    const [on, off] = [true, false].map((given) => brief.devices.filter((device) => answersOn(brief.cookies, device.id).includes(answer) === given));
-    return off!.length === 0 || on!.length === 0 ? [] : [`${ANSWERING[answer]} was read as asked for on a ${on![0]!.kind} alone, so no browser was set aside for it on ${off!.map(deviceWords).join(" or ")}.`];
-  });
   const gaps = brief.devices.flatMap((device) => {
     const where = several ? `on ${deviceWords(device)}, ` : "";
     const had = parts.flatMap(({ lane, outcome }) => {
@@ -393,8 +386,8 @@ function cookiesSaid(brief: Brief, parts: readonly Carried[]): string[] {
     }
     return [...missed];
   });
-  if (gaps.length === 0) return asRead;
-  return [...asRead, `The instructions name ${named.length} ways to answer a cookie notice (${named.map((answer) => COOKIE_WORDS[answer]).join("; ")}). Not each is known to have been tried from a clean start: ${gaps.join("; ")}.`];
+  if (gaps.length === 0) return [];
+  return [`The instructions name ${named.length} ways to answer a cookie notice (${named.map((answer) => COOKIE_WORDS[answer]).join("; ")}). Not each is known to have been tried from a clean start: ${gaps.join("; ")}.`];
 }
 
 /**

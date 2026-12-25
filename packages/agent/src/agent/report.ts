@@ -9,7 +9,7 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
-import { MOST_CHECKS, type CookieAnswer } from "./brief.ts";
+import { answersOn, MOST_CHECKS, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
 import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, PHONE_NAME } from "./device.ts";
@@ -22,9 +22,11 @@ export type AgentSection = {
   /**
    * `checksLeftOut`: things to check the instructions named past the most a test takes; not tested. Absent where none
    * were. `devicesLeftOut`: the same of devices and window sizes. `cookies`: how the instructions say to answer a cookie
-   * notice, as a model read them; absent where they say nothing of it.
+   * notice, as a model read them; absent where they say nothing of it. `placesDropped`: the checks, and those answers,
+   * that were read as asked for in some places alone where that did not fit the test, and so were taken as asked for
+   * everywhere; absent where there are none. Where each check was read as asked for alone is with the check.
    */
-  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[]; cleanEach?: true };
+  brief: { summary: string; stayOnStartPage: boolean; noFormSubmission: boolean; noLookups?: true; otherLimits: string[]; unclear: string[]; checksLeftOut?: number; devicesLeftOut?: number; cookies?: CookieAnswer[]; cleanEach?: true; placesDropped?: Brief["placesDropped"] };
   /** What the test was to look at the website on, each with the browser sessions it was looked at in (`AgentOutcome.devices`). A finding and a check name them by id. */
   devices: AgentOutcome["devices"];
   checks: Check[];
@@ -106,7 +108,45 @@ function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devic
   return untried && `${untried.short[0]!.toUpperCase()}${untried.short.slice(1)}. ${untried.why}`;
 }
 
-/** What the instructions name that the test did not do as they say, in words, a sentence or two each. */
+const AFTER: Record<CookieAnswer["answer"], string> = { accept: "accepting cookies", reject: "refusing cookies", manage: "choosing in the settings of the cookie notice" };
+
+/** The places that something was read as asked for in alone, in words: "on a phone", "on a desktop after accepting cookies". */
+function placeWords({ devices: ids, cookies }: AskedOnly, devices: AgentSection["devices"]): string {
+  const on = devices.filter(({ id }) => ids?.includes(id));
+  const kinds = new Set(on.map(({ kind }) => kind));
+  const wholeKind = kinds.size === 1 && devices.every((one) => !kinds.has(one.kind) || on.includes(one));
+  return [on.length === 0 ? "" : `on ${wholeKind ? `a ${on[0]!.kind}` : on.map(deviceWords).join(" and ")}`, cookies ? `after ${cookies.map((answer) => AFTER[answer]).join(" or ")}` : ""].filter(Boolean).join(" ");
+}
+
+/**
+ * How the instructions were read where they ask for something in some places alone, a sentence each. It is a reading, and
+ * a wrong one leaves something out that nobody looked at: so it is said of every test that has one, whatever came of it.
+ */
+function readingWords({ brief, checks, devices }: { brief: Pick<AgentSection["brief"], "cookies" | "placesDropped">; checks: AgentSection["checks"]; devices: AgentSection["devices"] }): string[] {
+  /** Each place with what is asked for in it alone, in one line. */
+  const byPlace = (some: readonly (readonly [string, string])[]): string => {
+    const places = new Map<string, Set<string>>();
+    for (const [place, what] of some) places.set(place, (places.get(place) ?? new Set()).add(what));
+    return [...places].map(([place, what]) => `${place} alone: ${[...what].join(", ")}`).join("; ");
+  };
+  const only = byPlace(checks.flatMap((check) => (check.askedOnly ? [[placeWords(check.askedOnly, devices), check.id] as const] : [])));
+  // The same answer can be named for several devices, once for each.
+  const ways = byPlace(
+    [...new Set(brief.cookies?.map((one) => one.answer))].flatMap((answer) => {
+      const on = devices.map((one) => one.id).filter((id) => answersOn(brief.cookies, id).includes(answer));
+      return on.length === devices.length ? [] : [[placeWords({ devices: on }, devices), COOKIE_WORDS[answer]] as const];
+    }),
+  );
+  const { checks: lost = [], cookies: lostWays = [] } = brief.placesDropped ?? {};
+  return [
+    only === "" ? "" : `Read from the instructions as asked for ${only}.`,
+    ways === "" ? "" : `Read from the instructions as the way to answer a cookie notice ${ways}.`,
+    lost.length === 0 ? "" : `${lost.join(", ")} ${lost.length === 1 ? "was" : "were"} read as asked for in some places alone, and that reading does not fit the devices and the cookie answers of this test. So ${lost.length === 1 ? "it was" : "they were"} taken as asked for on every device and after every answer.`,
+    lostWays.length === 0 ? "" : `A way to answer a cookie notice was read as asked for on some devices alone, and that reading does not fit the devices of this test: ${lostWays.map((answer) => COOKIE_WORDS[answer]).join("; ")}. So it was taken as asked for on every device.`,
+  ].filter(Boolean);
+}
+
+/** What the instructions name that the test did not do as they say, in words, a sentence or two each, and how they were read where that decided what was done where. */
 function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "browsers" | "sharedSessions" | "untried">): string[] {
   // Of a test on one device it is said by why the test stopped.
   const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
@@ -118,6 +158,7 @@ function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devic
     ...outcome.devices.map(notAsAskedWords),
     outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
     cookiesWords(outcome),
+    ...readingWords(outcome),
     ...(outcome.untried ?? []),
     outcome.sharedSessions ? SHARED_SESSIONS : undefined,
   ].filter((words): words is string => words !== undefined);
@@ -192,7 +233,7 @@ export function agentReport(outcome: AgentOutcome, context: ReportContext): Agen
     ...(context.safeguards ? { safeguards: context.safeguards } : {}),
     agent: {
       instructions: outcome.instructions,
-      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}), ...(outcome.brief.cleanEach ? { cleanEach: true as const } : {}) },
+      brief: { summary: outcome.brief.summary, stayOnStartPage: outcome.brief.stayOnStartPage, noFormSubmission: outcome.brief.noFormSubmission, ...(outcome.brief.noLookups ? { noLookups: true as const } : {}), otherLimits: outcome.brief.otherLimits, unclear: outcome.brief.unclear, ...(leftOut > 0 ? { checksLeftOut: leftOut } : {}), ...(outcome.brief.devicesLeftOut ? { devicesLeftOut: outcome.brief.devicesLeftOut } : {}), ...(outcome.brief.cookies ? { cookies: outcome.brief.cookies } : {}), ...(outcome.brief.cleanEach ? { cleanEach: true as const } : {}), ...(outcome.brief.placesDropped ? { placesDropped: outcome.brief.placesDropped } : {}) },
       devices: outcome.devices,
       checks: outcome.checks,
       findings: outcome.findings,
@@ -344,7 +385,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   const untried = cookiesWords(agent);
   if (untried) lines.push(untried, "");
   // These are code's own words, every one of them: nothing in them is cut.
-  for (const words of agent.untried ?? []) lines.push(line(words, Infinity), "");
+  for (const words of [...readingWords(agent), ...(agent.untried ?? [])]) lines.push(line(words, Infinity), "");
   if (agent.sharedSessions) lines.push(SHARED_SESSIONS, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
@@ -358,7 +399,8 @@ export function renderAgentReport(report: AgentRunReport): string {
     // One browser of several may have met a problem with an item that another was to answer and did not get to.
     const met = agent.browsers ? site.filter((finding) => finding.checkId === check.id || check.findings.includes(finding.id)).map((finding) => finding.id) : [];
     const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
-    lines.push(`| ${check.id} | ${line(check.text, 400)} | ${wordsOf(check)} | ${saw} |`);
+    const read = check.askedOnly ? ` (Read from the instructions as asked for ${placeWords(check.askedOnly, agent.devices)} alone.)` : "";
+    lines.push(`| ${check.id} | ${line(check.text, 400)}${read} | ${wordsOf(check)} | ${saw} |`);
   }
   lines.push("");
 

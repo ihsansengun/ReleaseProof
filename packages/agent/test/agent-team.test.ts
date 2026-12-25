@@ -679,11 +679,8 @@ describe("putting the parts together", () => {
   test("a cookie answer for one device each, done as asked, is not said to be untried: how it was read is said", () => {
     const { untried, reason } = cookiesSaid(briefOf(2, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, { ...said("reject"), devices: ["d2"] }] }), 2, [{ d1: 1 }, { d2: 1 }]);
     assert.doesNotMatch(reason, /not every one was tried|ways to answer/);
-    assert.deepEqual(untried, [
-      "Accepting the cookie notice was read as asked for on a desktop alone, so no browser was set aside for it on phone, 412×839.",
-      "Refusing the cookie notice was read as asked for on a phone alone, so no browser was set aside for it on desktop, 1280×800.",
-    ]);
-    for (const words of untried) assert.equal(reason.includes(words), true, words);
+    assert.deepEqual(untried, []);
+    assert.equal(reason.endsWith(" Read from the instructions as the way to answer a cookie notice on a desktop alone: accept it; on a phone alone: refuse it."), true, reason);
   });
 
   test("every answer tried on every device leaves nothing to say of them", () => {
@@ -793,11 +790,49 @@ describe("the report of a test that several browsers shared", () => {
     assert.equal(reported({ ...outcome, untried: [words] }).text.includes(`\n${words}\n`), true, "whole in the report");
   });
 
+  /** The report of a test in which each part saw every one of its items hold. */
+  const allHold = (whole: Brief, most: number) =>
+    reported(mergeOutcomes(whole, lanesOf(whole, most).map((lane) => ({ lane, outcome: outcomeOf(lane, { devices: lane.brief.devices.map((one, index) => ({ ...one, sessions: [3 * index + 1, 3 * index + 2, 3 * index + 3] })), answers: lane.brief.checks.map((one) => ({ ...one, status: "holds" as const, note: "Fine.", findings: [], devices: lane.brief.devices.map(({ id }) => id).filter((id) => askedAfter(one, lane.brief.cookies, id).length > 0) })) }) }))));
+
+  test("says of each check that was read as asked for in some places alone that it was, in its row, in one sentence with the others, and in the data, also where everything holds", () => {
+    const whole = narrowed(briefOf(7, 0, { on: [wide, phone], cookies: [{ ...said("accept"), devices: ["d1"] }, said("reject"), said("manage")] }), { c2: { devices: ["d2"] }, c5: { devices: ["d2"] }, c3: { cookies: ["reject"] }, c4: { devices: ["d1"], cookies: ["accept"] }, c6: { cookies: ["accept", "manage"] } });
+    for (const most of [2, 4, 8]) {
+      const { report, text } = allHold(whole, most);
+      const { reason } = report.results[0]!;
+      const read = "Read from the instructions as asked for on a phone alone: c2, c5; after refusing cookies alone: c3; on a desktop after accepting cookies alone: c4; after accepting cookies or choosing in the settings of the cookie notice alone: c6.";
+      const ways = "Read from the instructions as the way to answer a cookie notice on a desktop alone: accept it.";
+      for (const words of [read, ways]) assert.deepEqual([reason.split(words).length, text.split(`\n${words}\n`).length], [2, 2], `${words} ${reason}`);
+      assert.equal(reason, `The agent finished. What it reports are AI observations, not independently verified. ${read} ${ways}`);
+      assert.match(rowOf(text, "c2"), /^\| c2 \| Item 2\. \(Read from the instructions as asked for on a phone alone\.\) \| Observed/);
+      assert.match(rowOf(text, "c4"), /^\| c4 \| Item 4\. \(Read from the instructions as asked for on a desktop after accepting cookies alone\.\) \| Observed/);
+      assert.match(rowOf(text, "c1"), /^\| c1 \| Item 1\. \| Observed/);
+      assert.deepEqual(report.agent.checks.map((one) => one.askedOnly), whole.checks.map((one) => one.askedOnly));
+      assert.equal("askedOnly" in report.agent.checks[0]!, false);
+      assert.deepEqual(report.agent.brief.cookies, whole.cookies);
+    }
+  });
+
+  test("names the device itself where it is not every one of its kind", () => {
+    const { report } = allHold(narrowed(briefOf(4, 0, { on: [wide, phone, small] }), { c1: { devices: ["d2", "d3"] }, c2: { devices: ["d3"] }, c3: { devices: ["d1", "d2"] } }), 3);
+    assert.match(report.results[0]!.reason, / Read from the instructions as asked for on a phone alone: c1; on phone, 360×700 alone: c2; on desktop, 1280×800 and phone, 412×839 alone: c3\.$/);
+  });
+
+  test("says of a check whose places did not fit the test that it was taken as asked for everywhere", () => {
+    const { report, text } = allHold({ ...briefOf(3, 0, { on: [wide, phone], cookies: [said("accept")] }), placesDropped: { checks: ["c1", "c3"], cookies: ["accept"] } }, 2);
+    for (const words of [
+      "c1, c3 were read as asked for in some places alone, and that reading does not fit the devices and the cookie answers of this test. So they were taken as asked for on every device and after every answer.",
+      "A way to answer a cookie notice was read as asked for on some devices alone, and that reading does not fit the devices of this test: accept it. So it was taken as asked for on every device.",
+    ]) assert.deepEqual([report.results[0]!.reason.includes(words), text.includes(`\n${words}\n`)], [true, true], `${words} ${report.results[0]!.reason}`);
+    assert.deepEqual(report.agent.brief.placesDropped, { checks: ["c1", "c3"], cookies: ["accept"] });
+    assert.match(allHold({ ...brief, placesDropped: { checks: ["c2"] } }, 2).report.results[0]!.reason, / c2 was read as asked for in some places alone, and that reading does not fit the devices and the cookie answers of this test\. So it was taken as asked for on every device and after every answer\.$/);
+  });
+
   test("of a test with one browser it says nothing of all this", () => {
     const { report, text } = reported(outcomeOf({ brief: briefOf(2) }));
     for (const key of ["browsers", "untried"]) assert.equal(key in report.agent, false, key);
     assert.match(text, /One browser session, kept open for the whole test\./);
-    assert.doesNotMatch(text, /at the same time/);
+    assert.doesNotMatch(text, /at the same time|Read from the instructions/);
+    assert.equal("placesDropped" in report.agent.brief, false);
   });
 });
 
