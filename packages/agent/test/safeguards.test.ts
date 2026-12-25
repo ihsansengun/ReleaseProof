@@ -1143,6 +1143,8 @@ test("a control is judged by every way it says what it is: a note, a picture's n
   const hits: string[] = [];
   const DRAWN = `<svg width="20" height="20"><rect width="20" height="20"/></svg>`;
   const PICTURE = `width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="`;
+  const sign = (word: string) => `<i class="material-icons" style="font-family:'Material Icons';display:inline-block;width:20px;height:20px;overflow:hidden">${word}</i>`;
+  const small = `style="display:inline-block;width:20px;height:20px"`;
   /** What each says of itself, and which rule it falls under. */
   const refused: Record<string, string> = {
     "note": `<button data-testid="note" title="Delete">\u00d7</button>`,
@@ -1166,6 +1168,35 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "sign": `<button data-testid="sign">\u{1F5D1}\uFE0F</button>`,
     "invites": `<button data-testid="invites" title="Invite a friend">+</button>`,
     "pays": `<button data-testid="pays" title="Place order">\u2192</button>`,
+    "font-sign": `<button data-testid="font-sign">${sign("delete_outline")}</button>`,
+    "font-sign-named": `<button data-testid="font-sign-named" aria-label="Album 3">${sign("delete")}</button>`,
+    "plain-font": `<button data-testid="plain-font" aria-label="Album 3" style="font-family:system-ui,'Segoe UI Symbol','Material Icons'">Remove</button>`,
+    "says-less": `<button data-testid="says-less" aria-label="Deletes album 3">Delete</button>`,
+    "says-less-too": `<button data-testid="says-less-too" aria-label="Removes album 3 from the list">Remove</button>`,
+    "bin-other-language": `<button data-testid="bin-other-language" title="L\u00f6schen"><i class="fa fa-trash" ${small}></i></button>`,
+    "bin-of-a-thing": `<button data-testid="bin-of-a-thing" aria-label="Album 3"><i class="bi bi-trash3" ${small}></i></button>`,
+    "bin-beside-words": `<button data-testid="bin-beside-words"><i class="fa fa-trash-o" ${small}></i> Album 3</button>`,
+    "bin-in-a-link": `<a data-testid="bin-in-a-link" href="/album/3/gone"><i class="fa fa-garbage-can" ${small}></i></a>`,
+    "picture-in-a-link": `<a data-testid="picture-in-a-link" href="/album/3/gone"><img alt="Remove" ${PICTURE}></a>`,
+    "sprite-bin": `<button data-testid="sprite-bin"><svg width="20" height="20"><use href="/icons.svg#icon-bin"/><rect width="20" height="20"/></svg></button>`,
+    "file-bin": `<button data-testid="file-bin"><img width="20" height="20" src="/pictures/bin.svg"></button>`,
+    "recycle-bin": `<button data-testid="recycle-bin"><i class="icon-recycle-bin" ${small}></i></button>`,
+    "wastebasket": `<button data-testid="wastebasket"><i class="wastebasket" ${small}></i></button>`,
+    "dustbin": `<button data-testid="dustbin"><i class="dustbin" ${small}></i></button>`,
+    "background": `<button data-testid="background" style="width:30px;height:30px;background:url(/pictures/trash.svg) no-repeat"></button>`,
+    "style-sheet": `<style>.gone::before { content: "Delete" }</style><button data-testid="style-sheet" class="gone"></button>`,
+    "class-in-one": `<button data-testid="class-in-one" class="List_deleteButton__3xK9a">${DRAWN}</button>`,
+    "class-alone": `<button data-testid="class-alone" class="delete">\u00d7</button>`,
+    "note-of-a-library": `<button data-testid="note-of-a-library" data-tippy-content="Delete">${DRAWN}</button>`,
+    "note-of-another": `<button data-testid="note-of-another" uk-tooltip="Delete">${DRAWN}</button>`,
+    "note-described": `<button data-testid="note-described" aria-description="Delete">${DRAWN}</button>`,
+    "two-up": `<span title="Delete"><span><button data-testid="two-up">${DRAWN}</button></span></span>`,
+    "part-of-a-drawing": `<svg data-testid="part-of-a-drawing" width="40" height="40"><g><title>Delete</title><rect width="40" height="40"/></g></svg>`,
+    "part-beside-words": `<button data-testid="part-beside-words">Album 3 <i title="Delete">\u00d7</i></button>`,
+    "style-sheet-sign": `<style>.drawn::before { content: "delete"; font-family: "Material Symbols Outlined" }</style><button data-testid="style-sheet-sign" class="drawn" title="Album 3"></button>`,
+    "background-other-language": `<button data-testid="background-other-language" aria-label="L\u00f6schen" style="width:30px;height:30px;background:url(/pictures/trash.svg) no-repeat"></button>`,
+    "taken-off": `<button data-testid="taken-off" aria-label="Album 3" title="Remove from the list">${DRAWN}</button>`,
+    "named-longer": `<b id="longer">Album 3, delete from the shelf now</b> <button data-testid="named-longer" aria-labelledby="longer">${DRAWN}</button>`,
   };
   /** What a visitor presses all the time, and nothing is taken away by it. */
   const allowed: Record<string, string> = {
@@ -1184,11 +1215,45 @@ test("a control is judged by every way it says what it is: a note, a picture's n
     "field-named-so": `<form data-testid="field-named-so" onclick="event.preventDefault()"><svg width="20" height="20"><rect width="20" height="20"/></svg><input type="hidden" name="children" value="2"></form>`,
     "words-and-class": `<button data-testid="words-and-class" class="btn delete-safe">Save</button>`,
     "described": `<button data-testid="described" aria-describedby="later">Save</button><p id="later">You can delete it later.</p>`,
+    "font-minus": `<button data-testid="font-minus" aria-label="One less">${sign("remove")}</button>`,
+    "font-minus-note": `<button data-testid="font-minus-note" title="One less">${sign("remove")}</button>`,
+    "font-restore": `<button data-testid="font-restore" aria-label="Bring back">${sign("restore_from_trash")}</button>`,
+    "font-cross": `<form method="post" onsubmit="event.preventDefault()"><button data-testid="font-cross" aria-label="Clear search">${sign("cancel")}</button></form>`,
+    "chip-cross": `<button data-testid="chip-cross">Red <svg width="20" height="20"><title>Remove</title><rect width="20" height="20"/></svg></button>`,
+    "chip-link": `<a data-testid="chip-link" href="#red">Red <img alt="Remove" ${PICTURE}></a>`,
+    "chip-icon": `<div role="button" tabindex="0" data-testid="chip-icon">&nbsp;<svg class="Chip-deleteIcon" width="20" height="20"><rect width="20" height="20"/></svg></div>`,
+    "explains": `<button data-testid="explains" aria-label="More information" aria-describedby="more">${DRAWN}</button><p id="more" role="tooltip" hidden>You can change or cancel it until Thursday.</p>`,
+    "explains-beside": `<span class="tooltip"><button data-testid="explains-beside" aria-label="More information">${DRAWN}</button><span style="display:none" class="tooltip-text">Cancel up to 24 hours before.</span></span>`,
+    "explains-unnamed": `<button data-testid="explains-unnamed" aria-describedby="long">${DRAWN}</button><p id="long" role="tooltip" hidden>With this album you can also delete single pictures.</p>`,
+    "explains-as-a-note": `<button data-testid="explains-as-a-note" title="Free for a month, cancel any time">Try it</button>`,
+    "banner": `<a data-testid="banner" href="#join"><img alt="Join today. Cancel any time" ${PICTURE}></a>`,
+    "chip-link-picture": `<a data-testid="chip-link-picture" href="#red"><b style="font-size:4px">Red</b> <img alt="Remove" ${PICTURE.replace('width="20"', 'width="200"')}></a>`,
+    "banner-page": `<a data-testid="banner-page" href="/row"><img alt="Trash cans and bins" ${PICTURE}></a>`,
+    "tile": `<button data-testid="tile"><img alt="Steel trash can, 20 litres" ${PICTURE}> Quick view</button>`,
+    "larger": `<button data-testid="larger" aria-label="Enlarge picture 2"><img alt="Trash can with its lid open" ${PICTURE}></button>`,
+    "link-with-a-bin": `<a data-testid="link-with-a-bin" href="/row"><i class="fa fa-trash" ${small}></i> Recycling guide</a>`,
+    "closes-a-question": `<button data-testid="closes-a-question" class="delete-dialog-close">\u00d7</button>`,
+    "closes-by-name": `<button data-testid="closes-by-name" name="closeDeleteModal">\u00d7</button>`,
+    "closes-a-message": `<div class="notification"><button data-testid="closes-a-message" class="delete is-small">\u00d7</button> It was saved.</div>`,
+    "closes-described": `<button data-testid="closes-described" aria-label="Close" aria-describedby="what">\u00d7</button><p id="what">This will delete the album.</p>`,
+    "clears-a-search": `<button data-testid="clears-a-search" type="button" class="search__delete">${DRAWN}</button>`,
+    "last-digit": `<button data-testid="last-digit" data-action="delete">\u232b</button>`,
+    "key": `<button data-testid="key" class="key key--delete">${DRAWN}</button>`,
+    "asks": `<h2 id="asks">How do I delete my account?</h2><button data-testid="asks" aria-expanded="false" aria-labelledby="asks">${DRAWN}</button>`,
+    "reads-on": `<h2 id="reads-on">How to cancel it</h2><button data-testid="reads-on" id="more-of-it" aria-labelledby="more-of-it reads-on">Read more</button>`,
+    "way-to-pay": `<button data-testid="way-to-pay" type="button" aria-pressed="false"><img alt="Pay by card" ${PICTURE}></button>`,
+    "logo": `<button data-testid="logo" type="button">Learn more <img alt="Pay in 3 parts" ${PICTURE}></button>`,
+    "photo-of-a-bin": `<button data-testid="photo-of-a-bin"><img width="20" height="20" alt="" src="/pictures/trash-cans.jpg"></button>`,
+    "card-with-a-bin": `<a data-testid="card-with-a-bin" href="/row">Album 3 <svg width="20" height="20"><title>Delete</title><rect width="20" height="20"/></svg></a>`,
+    "larger-file": `<button data-testid="larger-file" aria-label="Enlarge picture 2"><img width="20" height="20" alt="" src="/pictures/trash-can-20-litres.svg"></button>`,
+    "written-by-style": `<style>.tip::after { content: "You can cancel or delete it later on" }</style><button data-testid="written-by-style" class="tip"></button>`,
+    "settled": `<button data-testid="settled" aria-label="Clear filters"><i class="fa fa-trash" ${small}></i></button>`,
+    "deletable": `<button data-testid="deletable" class="is-deletable">${DRAWN}</button>`,
     "other-state": `<button data-testid="other-state" title="Edit"><svg style="display:none"><title>Delete</title></svg>${DRAWN}</button>`,
   };
   const app = await site((hit, response) => {
     hits.push(`${hit.method} ${hit.path}`);
-    if (hit.method !== "GET" || /\.svg$/.test(hit.path)) return void response.writeHead(204).end();
+    if (hit.method !== "GET" || /\.(svg|jpg)$/.test(hit.path)) return void response.writeHead(204).end();
     const one = { ...refused, ...allowed }[hit.path.slice(1)] ?? "";
     page(response, `<title>Album</title><h1>Album</h1>${one}<script>const pressed = document.querySelector('[data-testid="' + location.pathname.slice(1) + '"]'); if (pressed) pressed.addEventListener("click", () => fetch("/pressed" + location.pathname, { method: "POST" }));</script>`);
   });
@@ -1204,16 +1269,22 @@ test("a control is judged by every way it says what it is: a note, a picture's n
         await s.close();
       }
     }
-    assert.deepEqual(hits.filter((hit) => /pressed/.test(hit)), [], "none was pressed");
-    const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
-    try {
-      for (const name of Object.keys(allowed)) {
-        await s.run("navigate", { path: `/${name}` });
-        const press = await s.run("click", { element: { by: "testid", value: name } });
-        assert.equal(press.ok, true, `${name}: ${press.output.slice(0, 200)}`);
+    assert.deepEqual(hits.filter((hit) => /pressed|gone/.test(hit)), [], "none was pressed");
+    // A few in each test: one may send no more than 20 things.
+    const names = Object.keys(allowed);
+    for (let from = 0; from < names.length; from += 15) {
+      const s = await open(app.baseUrl, quick("functional"), FUNCTIONAL, {}, [one]);
+      try {
+        for (const name of names.slice(from, from + 15)) {
+          await s.run("navigate", { path: `/${name}` });
+          const before = hits.length;
+          const press = await s.run("click", { element: { by: "testid", value: name } });
+          assert.equal(press.ok, true, `${name}: ${press.output.slice(0, 200)}`);
+          assert.equal(hits.slice(before).some((hit) => hit === `POST /pressed/${name}` || hit === "GET /row"), true, `${name} was pressed`);
+        }
+      } finally {
+        await s.close();
       }
-    } finally {
-      await s.close();
     }
   } finally {
     app.close();

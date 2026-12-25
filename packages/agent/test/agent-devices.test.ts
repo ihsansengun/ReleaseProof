@@ -525,6 +525,8 @@ const PAGES: Record<string, string> = {
     "/icon-note": `<button id="one" title="Delete" style="BOX">\u00d7</button>`,
     "/icon-drawn": `<div id="one" style="BOX"><svg aria-label="Delete" role="img" width="300" height="60"><rect width="300" height="60" fill="#c66"/></svg></div>`,
     "/icon-comes": `<button id="one" style="BOX" onmouseover="this.title = 'Delete'"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg></button>`,
+    "/icon-pictured": `<a id="one" href="#trip" onclick="event.preventDefault()" style="BOX"><b style="font-size:6px">Red</b><svg aria-label="Remove" role="img" width="290" height="50"><rect width="290" height="50" fill="#ccc"/></svg></a>`,
+    "/icon-banner": `<a id="one" href="/icon-plain" onclick="event.preventDefault()" style="BOX"><svg aria-label="Trash cans and bins" role="img" width="300" height="60"><rect width="300" height="60" fill="#ccc"/></svg></a>`,
     "/icon-plain": `<button id="one" title="Edit" style="BOX"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg></button>`,
   }).map(([page, one]) => [page, html("Icon", `${one.replace("BOX", place(20, 100, 300, 60))}<script>document.getElementById("one").addEventListener("click", () => fetch("/order-now"));</script>`)])),
   // Cards that a pointer draws, on pages that each take another event for the end of it. The place says that it deletes under a picture, in a part inside it, only once something is
@@ -1854,7 +1856,10 @@ describe("a test on the devices its brief names", () => {
       assert.equal(one.ordered, false, one.name);
       assert.match(one.said, says, one.name);
     }
-    assert.equal((await orders("/icon-plain", use("left_click", { target: at(100, 130) }), device)).ordered, true, "one that edits is pressed");
+    for (const startPath of ["/icon-plain", "/icon-pictured", "/icon-banner"]) {
+      const one = await orders(startPath, use("left_click", { target: at(100, 130) }), device);
+      assert.equal(one.ordered, true, `${one.name} is pressed: ${one.said.slice(0, 160)}`);
+    }
     const drawn = await orders("/finger-drawn", use("left_click_drag", { from: at(100, 130), target: at(100, 230) }), device);
     assert.equal(drawn.ordered, false, drawn.name);
     assert.match(drawn.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays/, drawn.name);
