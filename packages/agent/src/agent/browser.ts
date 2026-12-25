@@ -2808,7 +2808,7 @@ export class AgentBrowser {
       stopped = await this.gate.over();
     }
     if (back) this.list(DECLINED.drop);
-    const turned = back ? ` By then the place it was drawn to${await this.asNamed(back)} said that it deletes, cancels, pays or sends something to someone.` : "";
+    const turned = back ? ` By then something else was at the place it was drawn to${await this.asNamed(back)}, which was not checked.` : "";
     if (!stopped) return back ? `${turned} So it was drawn back to where it began, and let go there.` : "";
     if (["pointerup", "mouseup", "drop"].includes(stopped.kind)) return `${turned} The page was not told that it was let go${back ? ", there or where it began" : ""}. ${await this.instead(stopped, back ? from : to)}`;
     const words = await this.instead(stopped, from);

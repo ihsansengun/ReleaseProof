@@ -419,6 +419,9 @@ const PAGES: Record<string, string> = {
     document.getElementById("list").addEventListener("mousedown", (event) => { event.preventDefault(); held = event.target; out.textContent += " Held."; });
     addEventListener("mouseup", (event) => { if (!held) return; out.textContent += " " + held.textContent + " to " + event.target.textContent + "."; held = null; });
   </script>`),
+  // A card that is drawn into a page of another frame.
+  "/into-frame": html("Into", `<div id="card" style="${place(20, 100, 160, 60)};background:#eef">Photo 1</div><iframe src="/frame-place" title="Album" style="${place(200, 100, 160, 200)};border:0"></iframe><p id="out" style="${place(20, 320, 300, 40)}">Album:</p><script>document.getElementById("card").addEventListener("mousedown", (event) => event.preventDefault());</script>`),
+  "/frame-place": html("Place", `<p style="${place(0, 0, 160, 100)};margin:0;background:#ddd">Album</p><p style="${place(0, 110, 160, 90)};margin:0;background:#ddd">Delete</p><script>document.addEventListener("mouseup", (event) => { parent.document.getElementById("out").textContent += " let go on " + event.target.tagName + "."; });</script>`),
   // A place that has become one that deletes by the time something is drawn over it: at once, a little after the pointer is there, and as the button comes up.
   ...Object.fromEntries(["mousedown", ...SOON.map(String), "pointerup"].map((when) => [`/zone-${when}`, html("Zone", `<div id="card" style="${place(20, 100, 300, 60)};background:#eef">Photo 1</div><div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">Album</div><p id="out" style="${place(20, 320, 300, 40)}">Heard:</p><script>
     const out = document.getElementById("out"), zone = document.getElementById("zone"), when = "${when}"; let held = false, armed = false;
@@ -1461,6 +1464,9 @@ describe("a test on the devices its brief names", () => {
 
   test("a card is drawn to a place by what that place says of itself, and one that says it pays or deletes is refused before anything is held", async () => {
     const drawn = (startPath: string, x: number, y: number, device: BriefDraft["devices"][number] = wide()) => orders(startPath, use("left_click_drag", { from: at(100, 130), target: at(x, y) }), device);
+    assert.match((await drawn("/into-frame", 280, 130)).page, /Album: let go on P\./);
+    const deletes = await drawn("/into-frame", 280, 260);
+    assert.match(deletes.said, /Not dragged[^]*"Delete"[^]*Nothing was done/, deletes.name);
     // Beside a card that says "Pay invoice 12", and above one that says "Cancel old contract".
     assert.match((await drawn("/board", 280, 260)).page, /Heard: Held\. Moved\. Let go\./);
     assert.match((await drawn("/sorted", 100, 190)).page, /Heard: Held\. Write the notes to Call the vet\./);

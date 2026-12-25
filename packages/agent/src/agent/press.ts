@@ -76,7 +76,7 @@ const gate = (channel: string, bell: string): string => `(() => {
    * come says by itself what a rule speaks of, and not only together with that; and the pointer is not on it.
    */
   const showsMore = (now, was) => {
-    if (!now.thing || now.within !== was.within || now.part !== was.part || now.said.given.join("|") !== was.said.given.join("|")) return false;
+    if (!now.thing || now.thing !== was.thing || now.said.given.join("|") !== was.said.given.join("|")) return false;
     const had = was.said.own.flat(), left = [...had];
     if (!had.length && !was.said.given.join("")) return false;
     const acting = (parts) => alarms({ said: { given: [], own: [parts], around: [] } }).own;
@@ -166,7 +166,7 @@ const gate = (channel: string, bell: string): string => `(() => {
       const now = look(on, key);
       // Held to the rules alone: what a button or a key comes up on, where the page heard it go down, for a click is still judged;
       // where a drag ends, which is no press; and what an arrow key chooses among several.
-      const ruled = up || (step !== null && (step.keys ? !key : step.drawn && event.type === "drop"));
+      const ruled = up || (step !== null && (step.keys ? !key : step.drawn && ["pointerup", "mouseup", "drop"].includes(event.type)));
       const was = fits(now, event.type === "pointerdown" && clicks === 0);
       if (!was && !(ruled && quiet(now))) {
         // These come after the press was made, on whatever is there by then: the page is not told, and there is nothing to say of it.
@@ -201,10 +201,14 @@ const gate = (channel: string, bell: string): string => `(() => {
   visualViewport.addEventListener(bell + "-renamed", () => { if (again) again(); });
   visualViewport.addEventListener(bell + "-closed", (event) => { closed.set(event.relatedTarget.host, event.relatedTarget); });
 
+  /** Opens it for a step, which may let through more than one thing. */
+  const begin = (number, drawn, keys) => {
+    if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; }
+    listen();
+  };
   const answers = {
     allow: ({ number, facts, drawn, keys }, on) => {
-      if (step === null || step.number !== number) { step = { number, drawn, keys, allowed: [] }; stopped = led = last = null; clicks = 0; }
-      listen();
+      begin(number, drawn, keys);
       if (keys) return {};
       for (let root = on.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) closed.set(root.host, root);
       step.allowed.push({ ...look(on, false), ...(facts ? summed(facts) : {}) });
@@ -214,9 +218,11 @@ const gate = (channel: string, bell: string): string => `(() => {
       if (!stopped && !fits(look(on, false))) stopped = { kind: "touch", on, at: Date.now() };
       return { fits: !stopped };
     },
-    rests: (asked, on) => {
+    rests: ({ number }, on) => {
+      // What is drawn may end in another page than it began in: a frame. It is let go of there, and nothing is pressed.
+      begin(number, true);
       const now = look(on, false);
-      return { rests: step !== null && (!!fits(now) || quiet(now)) };
+      return { rests: !!fits(now) || quiet(now) };
     },
     over: ({ began }) => {
       const was = stopped && stopped.at >= began ? stopped : null;
@@ -404,7 +410,8 @@ export class PressGate {
 
   /** Whether what is drawn may be let go of on this, by what it says of itself. No answer is a no. */
   async rests(on: ElementHandle<Element>): Promise<boolean> {
-    return (await this.say(on, { do: "rests" }))?.rests === true;
+    this.opened.push(on);
+    return (await this.say(on, { do: "rests", number: this.number }))?.rests === true;
   }
 
   /** Shuts the gate again. What of the press it stopped, if anything: also on a page that has opened meanwhile, or in another frame. */
