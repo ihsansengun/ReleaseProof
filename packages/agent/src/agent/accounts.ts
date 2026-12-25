@@ -1,0 +1,88 @@
+// The made-up accounts of a functional test. They are made once, for the whole test, so that one signed up in one
+// browser can sign in in the next. The agent is given their placeholders, and never a value: the real one is put in as
+// something is entered into a field, before the safeguards read what the field would hold.
+import type { ElementHandle } from "playwright";
+import { WRITE_LIMITS } from "../execute/safeguards.ts";
+import type { Session } from "../execute/tools.ts";
+import { newIdentity, type NewIdentity } from "../test-accounts.ts";
+
+export type Account = NewIdentity & { readonly alias: string };
+
+/** What a functional test has beside a read-only one's limits: its accounts (none where the manifest allows none), and the person's instructions, for what of them may not be entered. */
+export type Functional = { readonly accounts: readonly Account[]; readonly instructions: string };
+
+/** As many as a run may make. Made whether or not the test comes to use them: an account is one only once a website is given it. */
+export const madeUpAccounts = (count: number = WRITE_LIMITS.accounts): Account[] => Array.from({ length: count }, (_, index) => ({ alias: `account${index + 1}`, ...newIdentity() }));
+
+const FIELDS = ["name", "email", "password"] as const;
+/** The name the agent has for a value of an account. */
+export const placeholderOf = (account: Pick<Account, "alias">, field: (typeof FIELDS)[number]): string => `{{secret:${account.alias}.${field}}}`;
+/** Such a name, wherever it stands in a text. */
+const PLACEHOLDER = /\{\{\s*secret:\s*([^{}]*?)\s*\}\}/g;
+
+/**
+ * Makes the accounts known to a session: its safeguards let their addresses be used, and whatever it tells or records
+ * has their values replaced by their placeholders, an address and a password in each form an address, a page or JSON
+ * writes them.
+ */
+export function handTo(session: Session, accounts: readonly Account[]): void {
+  for (const { alias, name, email, password } of accounts) {
+    session.vault.maskFixtures({ [alias]: { name, email, password } }, { [alias]: ["name", "email"] });
+    // As a page may show them: in every encoding, and in capitals.
+    for (const [field, value] of [["email", email], ["password", password]] as const) for (const form of [value, value.toUpperCase(), value.toLowerCase()]) session.vault.withhold(`${alias}.${field}`, form);
+    session.guard?.issue(email);
+  }
+  if (accounts.length > 0) session.credentialed = true;
+}
+
+/** A text with each placeholder in it replaced by what it stands for. `password`: one of them was a password's. `unknown`: one of them is of no account of this test. */
+export function filled(text: string, accounts: readonly Account[]): { text: string; password: boolean; unknown: boolean } {
+  let password = false;
+  let unknown = false;
+  const real = text.replace(PLACEHOLDER, (whole, named: string) => {
+    const [alias, field, ...more] = named.split(".");
+    const known = FIELDS.find((one) => one === field);
+    const account = accounts.find((one) => one.alias === alias);
+    if (!account || !known || more.length > 0) {
+      unknown = true;
+      return whole;
+    }
+    password ||= known === "password";
+    return account[known];
+  });
+  return { text: real, password, unknown };
+}
+
+const listed = (words: readonly string[]): string => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+/** Said of a placeholder that stands for nothing. */
+export const noSuchValue = (accounts: readonly Account[]): string =>
+  `Not done: this test has no value of that name. Nothing was entered. ${accounts.length === 0 ? "It has no accounts." : `The accounts it has are ${listed(accounts.map(({ alias }) => alias))}, each with a name, an e-mail address and a password.`}`;
+export const NOT_A_PASSWORD_FIELD = "Not done: a password goes only into a password field of the website under test, and this is not one. Nothing was entered. If the page shows what is typed there, have it hide it first.";
+
+/** Why a password the agent did not take from an account of the test's is not entered, or nothing where it may be. */
+export function passwordNotEntered(text: string, { accounts, instructions }: Functional): string | undefined {
+  if (accounts.length === 0) return "Not done: this test has no account of its own, so it enters no password. Nothing was entered.";
+  if (text.trim() !== "" && instructions.includes(text.trim())) return "Not done: that password stands in the instructions, so it may be a real person's, and this test signs in with its own made-up accounts only. Nothing was entered.";
+  return undefined;
+}
+
+/**
+ * Puts a password into a password field of the website, in one go: the field is entered, looked at and filled with
+ * nothing of the page running in between, so that no page can have it land in a field that shows what it holds. False
+ * where it is no such field by then, and nothing was put anywhere.
+ */
+export const putPassword = (element: ElementHandle<Element>, value: string, origin: string): Promise<boolean> =>
+  element.evaluate(
+    (node, { value, origin }) => {
+      // Looked at twice: entering a field is where a page may turn it into another.
+      for (const step of ["enter", "fill"] as const) {
+        if (!(node instanceof HTMLInputElement) || node.type !== "password" || !node.isConnected || node.disabled || node.readOnly || window.origin !== origin) return false;
+        if (step === "enter") node.focus();
+        else Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(node, value);
+      }
+      node.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText" }));
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    },
+    { value, origin },
+  );

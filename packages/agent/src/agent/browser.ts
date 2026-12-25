@@ -12,6 +12,7 @@ import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Route } f
 import { z } from "zod";
 import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
+import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
@@ -154,6 +155,7 @@ const DECLINED = {
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
   drop: "Something was not dragged to where it was to go: that place says that it deletes, cancels, pays or sends something to someone, and this run does none of that.",
+  password: "Something was not entered into a field: a password goes only into a password field, and only a made-up one is ever entered.",
   paste: "A paste from the clipboard was not carried out: what it would have put into the page could not be checked first.",
 } as const;
 
@@ -1362,6 +1364,8 @@ export type BrowserLimits = {
    * for a look over the site.
    */
   noLookups?: boolean;
+  /** Given for a functional test, which may change the site under test: what it has beside these limits (`accounts.ts`). Absent in a read-only one. */
+  functional?: Functional;
 };
 
 /** The route part of a fragment ("#/about", "#!/about"), as single-page sites that route by fragment use it. "" for none, and for the root. */
@@ -2286,11 +2290,13 @@ export class AgentBrowser {
           if (set) throw set.error;
           return this.acted("click", `Set ${target.ref}.`, await this.describe(element));
         }
+        const entered = await this.entered(element, String(value));
         await this.maySend(element, false);
-        await guard?.before("fill", { element, text: String(value) });
+        await guard?.before("fill", { element, text: entered.text });
         this.hold(element);
         this.session.acting = "fill";
-        await field.fill(String(value), { timeout: 4_000 });
+        if (entered.password) await this.password(element, entered.text);
+        else await field.fill(entered.text, { timeout: 4_000 });
         return this.acted("fill", `Entered a value in ${target.ref}.`, await this.describe(element));
       }
       case "read_page": {
@@ -2369,12 +2375,14 @@ export class AgentBrowser {
    * Types text into what holds the focus, as `type` does and as a character sent with `key` does: only into something
    * that takes text and that the run can see, and after the safeguards have read what the field would then hold.
    */
-  private async typed(typed: string, done: string): Promise<Outcome> {
+  private async typed(asked: string, done: string): Promise<Outcome> {
     const guard = this.session.guard;
     const focus = await this.focus();
     if (!focus.element || !focus.editable) throw new Failed("Nothing that takes text is focused, or what is focused lies where this run cannot look (a closed component, a frame that is edited as a whole), so what it would hold could not be checked. Nothing was typed. Click a field first.", "form");
     const element = focus.element;
+    const { text: typed, password } = await this.entered(element, asked);
     const pieces = typed.split(/\r\n|\r|\n/);
+    if (password && pieces.slice(1).some((piece) => piece !== "")) throw new Failed("Not done: a password is typed by itself, with at most a line break after it. Nothing was typed.", "form");
     // The safeguards read what the field would hold once this is typed, not this piece of it alone: an address or
     // a number is refused whole, however many pieces it was typed in.
     const whole = await element
@@ -2394,6 +2402,10 @@ export class AgentBrowser {
       if (index > 0) await this.press(ENTER);
       if (piece === "") continue;
       this.session.acting = "fill";
+      if (password) {
+        await this.password(element, whole.trimEnd());
+        continue;
+      }
       await this.gate.openForKeys([(await element.ownerFrame().catch(() => null)) ?? this.page.mainFrame()]);
       await this.page.keyboard.type(piece, { delay: 8 });
       // A space presses what has come to have the focus meanwhile, where that is no field.
@@ -2401,6 +2413,28 @@ export class AgentBrowser {
       if (stopped) throw new Failed(`Not all of it was typed: something else came to have the focus meanwhile. ${await this.instead(stopped)} See what the field holds, then go on from there.`, "browser");
     }
     return this.acted("fill", done, await this.describe(element));
+  }
+
+  /**
+   * What is really entered for the text the agent gave, in a functional test: a placeholder of one of the test's accounts
+   * stands for its value. A password goes into a password field of the website only, and into such a field goes no
+   * password that may be a real person's. A read-only test has no accounts, and enters what it is given.
+   */
+  private async entered(element: ElementHandle<Element>, given: string): Promise<{ text: string; password: boolean }> {
+    const { functional } = this.limits;
+    if (!functional) return { text: given, password: false };
+    const { text: real, password, unknown } = filled(given, functional.accounts);
+    if (unknown) throw new Failed(noSuchValue(functional.accounts), "form");
+    const field = (await element.getAttribute("type").catch(() => null))?.toLowerCase() === "password";
+    if (password && !field) throw new Failed(NOT_A_PASSWORD_FIELD, "refused", DECLINED.password);
+    const refused = field && !password ? passwordNotEntered(real, functional) : undefined;
+    if (refused !== undefined) throw new Failed(refused, "refused", DECLINED.password);
+    return { text: real, password };
+  }
+
+  /** Enters a password of one of the test's accounts (`entered`), where the field is still one that takes it. */
+  private async password(element: ElementHandle<Element>, value: string): Promise<void> {
+    if (!(await putPassword(element, value, this.origin))) throw new Failed(NOT_A_PASSWORD_FIELD, "refused", DECLINED.password);
   }
 
   /**

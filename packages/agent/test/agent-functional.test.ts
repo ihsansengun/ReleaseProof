@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { handTo, madeUpAccounts, type Account } from "../src/agent/accounts.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
@@ -61,7 +62,7 @@ const NO_LIMITS: BrowserLimits = { stay: false, noSubmit: false };
 const quick = (): Safeguards => new Safeguards("functional", undefined, { pacer: new Pacer(1000, 1000) });
 const wordsOf = (outcome: Outcome): string => outcome.parts.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 
-async function browserOn(baseUrl: string, { safeguards = quick(), limits = NO_LIMITS, continues = true, settings = {} }: { safeguards?: Safeguards; limits?: BrowserLimits; continues?: boolean; settings?: Record<string, unknown> } = {}) {
+async function browserOn(baseUrl: string, { safeguards = quick(), limits = NO_LIMITS, continues = true, accounts = [], settings = {} }: { safeguards?: Safeguards; limits?: BrowserLimits; continues?: boolean; accounts?: Account[]; settings?: Record<string, unknown> } = {}) {
   const manifest = Manifest.parse({ baseUrl, ...FUNCTIONAL, ...settings });
   const opened = await openSession({
     scenario: { id: "agent", title: "t", basis: "exploratory", requirementIds: [], intent: "i", fixtures: {}, assertions: [] },
@@ -71,6 +72,7 @@ async function browserOn(baseUrl: string, { safeguards = quick(), limits = NO_LI
     ...manifestPolicy(manifest),
     guard: { safeguards, attempt: "first", ...(continues ? { continues: true } : {}) },
   });
+  handTo(opened.session, accounts);
   const browser = new AgentBrowser(opened.session, new URL(baseUrl), limits);
   await browser.open();
   const refOf = async (query: string, line: RegExp): Promise<string> => {
@@ -194,6 +196,158 @@ test("the pipeline's functional run keeps its live connections to the applicatio
     assert.equal(upgrades.length > 0, true, "the connection was asked of the website");
   } finally {
     await at.close();
+    await shop.close();
+  }
+});
+
+// ---- made-up accounts ---------------------------------------------------------------------------------------------
+
+/** A website with members: it signs up, signs in and signs out, and greets whoever is signed in by e-mail address. */
+const members = () => {
+  const known = new Map<string, string>();
+  let signedUp = 0;
+  const form = (action: string, name: string) => `<form method="post" action="${action}"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><label>City <input name="city"></label><button>${name}</button></form>`;
+  const answer: Answer = (hit, response) => {
+    const sent = new URLSearchParams(hit.body);
+    const who = /(?:^|; )who=([^;]*)/.exec(String(hit.headers.cookie ?? ""))?.[1];
+    if (hit.method === "POST" && hit.path === "/join") {
+      if (known.has(sent.get("email")!)) return page(response, "<h1>That address is taken</h1>", 409);
+      known.set(sent.get("email")!, sent.get("password")!);
+      signedUp += 1;
+      return sendTo(response, "/", { "set-cookie": `who=${encodeURIComponent(sent.get("email")!)}; Path=/` });
+    }
+    if (hit.method === "POST" && hit.path === "/enter") {
+      if (known.get(sent.get("email")!) !== sent.get("password")) return page(response, `<h1>Wrong password</h1>${form("/enter", "Sign in")}`);
+      return sendTo(response, "/", { "set-cookie": `who=${encodeURIComponent(sent.get("email")!)}; Path=/` });
+    }
+    if (hit.method === "POST" && hit.path === "/leave") return sendTo(response, "/", { "set-cookie": "who=; Path=/; Max-Age=0" });
+    if (hit.path === "/join") return page(response, `<h1>Join</h1>${form("/join", "Sign up")}`);
+    if (hit.path === "/enter") return page(response, `<h1>Sign in</h1>${form("/enter", "Sign in")}`);
+    return page(response, `${who ? `<h1>Hello ${decodeURIComponent(who)}</h1><form method="post" action="/leave"><button>Sign out</button></form>` : "<h1>Hello visitor</h1>"}<a href="/join">Join</a> <a href="/enter">Enter</a>`);
+  };
+  return { answer, known, signedUp: () => signedUp };
+};
+const functional = (accounts: Account[] = madeUpAccounts(), instructions = "Sign up and sign in."): BrowserLimits => ({ ...NO_LIMITS, functional: { accounts, instructions } });
+
+test("an account is given to a page by its placeholders: the website gets the real values, and nothing the agent is told holds them", async () => {
+  const club = members();
+  const shop = await site(club.answer);
+  const accounts = madeUpAccounts();
+  const [one] = accounts;
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
+  const said: string[] = [];
+  const keep = (outcome: Outcome) => (said.push(wordsOf(outcome)), outcome);
+  try {
+    keep(await at.click("Join", "link"));
+    keep(await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf("Email", /textbox "Email"/) }, value: "{{secret:account1.email}}" }));
+    keep(await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf("Password", /textbox "Password"/) }, value: "{{secret:account1.password}}" }));
+    keep(await at.browser.run("read_page", { filter: "all" }));
+    keep(await at.click("Sign up"));
+    const greeted = keep(await at.browser.run("get_page_text", {}));
+    assert.match(wordsOf(greeted), /Hello \{\{secret:account1\.email\}\}/);
+    assert.deepEqual([...club.known], [[one!.email, one!.password]], "the website was given the account itself");
+    // The keys: typed into the field that has the focus, and sent with the line break at the end.
+    keep(await at.click("Sign out"));
+    keep(await at.click("Enter", "link"));
+    keep(await at.click("Email", "textbox"));
+    assert.equal(keep(await at.browser.run("type", { text: "{{secret:account1.email}}" })).error, false);
+    keep(await at.browser.run("key", { text: "Tab" }));
+    const entered = keep(await at.browser.run("type", { text: "{{secret:account1.password}}\n" }));
+    assert.equal(entered.error, false, wordsOf(entered));
+    assert.match(wordsOf(keep(await at.browser.run("get_page_text", {}))), /Hello \{\{secret:account1\.email\}\}/);
+    assert.equal(shop.writes().filter((hit) => hit.path === "/enter").length, 1);
+    for (const value of [one!.email, one!.password, encodeURIComponent(one!.email)]) assert.equal(said.some((words) => words.includes(value)), false, "no result holds a value of the account");
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("a password goes into a password field of the website and nowhere else, whatever the page does as it is put in", async () => {
+  const accounts = madeUpAccounts();
+  const { password, email } = accounts[0]!;
+  const shop = await site((_, response) =>
+    page(response, `<h1>Join</h1><label>Nickname <input id="nick"></label><label>Pass <input id="pass" type="password"></label><label>Turns <input id="turns" type="password" onfocus="this.type = 'text'"></label><label>Jumps <input id="jumps" type="password" onfocus="document.getElementById('nick').focus()"></label><p id="notes" contenteditable="true">Notes</p>
+      <iframe title="inner" sandbox="allow-scripts" srcdoc="<label>Frame pass <input type='password'></label>"></iframe>`),
+  );
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts });
+  const values = () => at.session.page.evaluate(() => Object.fromEntries(["nick", "pass", "turns", "jumps"].map((id) => [id, (document.getElementById(id) as HTMLInputElement).value])));
+  const put = async (label: string, value: string) => at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf(label, new RegExp(`textbox "${label}"`)) }, value });
+  const PASSWORD = "{{secret:account1.password}}";
+  try {
+    const plain = await put("Nickname", PASSWORD);
+    assert.equal(plain.error, true);
+    assert.match(wordsOf(plain), /^Not done: a password goes only into a password field of the website under test, and this is not one\. Nothing was entered\./);
+    // The same by the keys, and in the middle of other words.
+    await at.click("Nickname", "textbox");
+    for (const words of [PASSWORD, `my password is ${PASSWORD}`]) assert.match(wordsOf(await at.browser.run("type", { text: words })), /^Not done: a password goes only into a password field/);
+    await at.session.page.evaluate(() => document.getElementById("notes")!.focus());
+    assert.match(wordsOf(await at.browser.run("type", { text: PASSWORD })), /^Not done: a password goes only into a password field/);
+    // A field that shows what it holds from the moment it is entered, and a frame that is not the website's.
+    for (const label of ["Turns", "Frame pass"]) assert.match(wordsOf(await put(label, PASSWORD)), /^Not done: a password goes only into a password field/, label);
+    // One that sends the pointer elsewhere as it is entered: the password is put into the field that was meant.
+    await put("Jumps", PASSWORD);
+    assert.equal((await put("Pass", PASSWORD)).error, false);
+    assert.deepEqual(await values(), { nick: "", pass: password, turns: "", jumps: password });
+    assert.equal(await at.session.page.evaluate(() => document.getElementById("notes")!.textContent), "Notes");
+    // An address is an ordinary value: it goes into any field.
+    assert.equal((await put("Nickname", "{{secret:account1.email}}")).error, false);
+    assert.equal((await values()).nick, email);
+    // Nothing else is a placeholder of this test's.
+    for (const unknown of ["{{secret:account4.email}}", "{{secret:account1.pin}}", "{{secret:access.cookie}}"]) assert.match(wordsOf(await put("Nickname", unknown)), /^Not done: this test has no value of that name\. Nothing was entered\. The accounts it has are account1, account2 and account3, each with a name, an e-mail address and a password\.$/m, unknown);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+test("no password but a made-up one is entered: one that stands in the instructions may be a real person's", async () => {
+  const shop = await site((_, response) => page(response, `<label>User <input id="user"></label><label>Pass <input id="pass" type="password"></label>`));
+  const accounts = madeUpAccounts();
+  const at = await browserOn(shop.baseUrl, { limits: functional(accounts, "Sign in as sam with the password Winter-Garden-7 and look at the orders."), accounts });
+  const none = await browserOn(shop.baseUrl, { limits: functional([]) });
+  const put = async (on: typeof at, value: string) => on.browser.run("form_input", { target: { type: "ref", ref: await on.refOf("Pass", /textbox "Pass"/) }, value });
+  const held = (on: typeof at) => on.session.page.evaluate(() => (document.getElementById("pass") as HTMLInputElement).value);
+  try {
+    const given = await put(at, "Winter-Garden-7");
+    assert.equal(given.error, true);
+    assert.match(wordsOf(given), /^Not done: that password stands in the instructions, so it may be a real person's, and this test signs in with its own made-up accounts only\. Nothing was entered\.$/m);
+    assert.equal(await held(at), "");
+    // A wrong password, made up by the agent, is one a test may well need.
+    assert.equal((await put(at, "not-the-password")).error, false);
+    // A test that has no accounts enters no password at all.
+    assert.match(wordsOf(await put(none, "anything")), /^Not done: this test has no account of its own, so it enters no password\. Nothing was entered\.$/m);
+    assert.equal(await held(none), "");
+  } finally {
+    await at.close();
+    await none.close();
+    await shop.close();
+  }
+});
+
+test("the accounts are the run's: one signed up in one browser signs in in the next, and counts once", async () => {
+  const club = members();
+  const shop = await site(club.answer);
+  const accounts = madeUpAccounts();
+  const safeguards = quick();
+  const enter = async (path: string, name: string) => {
+    const at = await browserOn(shop.baseUrl, { limits: functional(accounts), accounts, safeguards });
+    try {
+      await at.browser.run("navigate", { url: path });
+      await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf("Email", /textbox "Email"/) }, value: "{{secret:account1.email}}" });
+      await at.browser.run("form_input", { target: { type: "ref", ref: await at.refOf("Password", /textbox "Password"/) }, value: "{{secret:account1.password}}" });
+      await at.click(name);
+      return wordsOf(await at.browser.run("get_page_text", {}));
+    } finally {
+      await at.close();
+    }
+  };
+  try {
+    assert.match(await enter("/join", "Sign up"), /Hello \{\{secret:account1\.email\}\}/);
+    assert.match(await enter("/enter", "Sign in"), /Hello \{\{secret:account1\.email\}\}/);
+    assert.equal(club.signedUp(), 1);
+    assert.deepEqual(safeguards.record.created.accounts.map(({ address }) => address), ["{{secret:account1.email}}"]);
+  } finally {
     await shop.close();
   }
 });
