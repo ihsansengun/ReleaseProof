@@ -389,12 +389,21 @@ describe("putting the parts together", () => {
     }
   });
 
-  test("two findings of one part are never joined, however alike", () => {
-    const outcome = mergeOutcomes(two, [
-      { lane: lanes[0]!, outcome: outcomeOf(lanes[0]!, { findings: [finding(1, "Same"), finding(2, "same")] }) },
-      { lane: lanes[1]!, outcome: outcomeOf(lanes[1]!, { findings: [finding(3, "SAME", { device: "d2" })] }) },
-    ]);
-    assert.deepEqual(outcome.findings.map((one) => [one.id, one.also?.length]), [[1, 1], [2, undefined]]);
+  test("two findings are joined only where both name the item they belong to, and were seen on different devices by different parts", () => {
+    const three = briefOf(6, 0, { on: [wide, phone] });
+    const parts = lanesOf(three, 4);
+    assert.deepEqual(shown(parts), ["d1 | c1 c2 c3", "d1 | c4 c5 c6", "d2 | c1 c2 c3", "d2 | c4 c5 c6"]);
+    const image = (id: number, on: string, more: Partial<Finding> = {}) => finding(id, "Broken image", { kind: "broken image", seen: `The one at ${id}.`, device: on, ...more });
+    const joinedOf = (...found: Finding[][]): (string | number)[][] => mergeOutcomes(three, parts.map((lane, index) => ({ lane, outcome: outcomeOf(lane, { findings: found[index] ?? [] }) }))).findings.map((one) => [one.seen.replace(/ \(.*/, ""), ...(one.also ?? []).map((other) => other.seen)]);
+    // Two broken images of one page have the same title and kind, and nothing here says that they are one.
+    assert.deepEqual(joinedOf([image(1, "d1")], [image(2, "d1")]), [["The one at 1."], ["The one at 2."]], "no item, one device");
+    assert.deepEqual(joinedOf([image(1, "d1")], [], [image(2, "d2")]), [["The one at 1."], ["The one at 2."]], "no item, two devices");
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" })], [image(2, "d1", { checkId: "c1" })]), [["The one at 1."], ["The one at 2."]], "the same item, one device");
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" })], [], [image(2, "d2", { checkId: "c1" })]), [["The one at 1.", "The one at 2."]]);
+    // A third on a device that is there already is a finding of its own, whichever it is like.
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" })], [image(3, "d1", { checkId: "c1" })], [image(2, "d2", { checkId: "c1" })]), [["The one at 1.", "The one at 2."], ["The one at 3."]]);
+    // Two of one part never, however alike.
+    assert.deepEqual(joinedOf([image(1, "d1", { checkId: "c1" }), image(2, "d2", { checkId: "c1" })]), [["The one at 1."], ["The one at 2."]]);
   });
 
   test("what the parts counted is added up, and what one of them says of the test is said of the whole", () => {

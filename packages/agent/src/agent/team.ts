@@ -264,9 +264,10 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   for (const one of recorded) {
     const { finding } = one;
     const page = pageOf(finding.where);
-    // Code joins two only where it can be sure: the same page, kind and title, for the same item, and the same said of whose doing it is.
-    const key = page === undefined ? undefined : JSON.stringify([page, finding.kind, finding.title.toLowerCase().replace(/\s+/g, " ").trim(), finding.checkId ?? "", finding.ownRefusal === true, finding.ownRefusalTied === true]);
-    let same = key === undefined ? undefined : joined.find((other) => other.key === key && other.seenBy.every(({ part }) => part !== one.part));
+    // Code joins two only where it can be sure: the same page, kind and title, for the same item, seen on another device, and
+    // the same said of whose doing it is. Two broken images of one page read alike: with no item, or on one device, nothing says they are one.
+    const key = page === undefined || finding.checkId === undefined ? undefined : JSON.stringify([page, finding.kind, finding.title.toLowerCase().replace(/\s+/g, " ").trim(), finding.checkId, finding.ownRefusal === true, finding.ownRefusalTied === true]);
+    let same = key === undefined ? undefined : joined.find((other) => other.key === key && other.seenBy.every((seen) => seen.part !== one.part && seen.finding.device !== finding.device));
     if (same) same.seenBy.push(one);
     else joined.push((same = { key, seenBy: [one] }));
     renumbered[one.part]!.set(finding.id, joined.indexOf(same) + 1);
