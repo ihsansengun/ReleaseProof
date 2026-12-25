@@ -12,7 +12,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { answersOn, askedAfter, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "../../src/agent/brief.ts";
-import { Budget, DEFAULT_LIMITS, DEFAULT_PRICES } from "../../src/budget.ts";
+import { Budget, BudgetExceeded, DEFAULT_LIMITS, DEFAULT_PRICES } from "../../src/budget.ts";
 import { ApiDriver, type Driver, type TaskJob } from "../../src/drivers/driver.ts";
 import { agentRoutingFromEnv, routingFromEnv } from "../../src/routing.ts";
 
@@ -111,7 +111,15 @@ async function asked(maxUsd: number): Promise<void> {
   const driver = new ApiDriver({ routing: routingFromEnv(process.env), budget, agent: agentRoutingFromEnv(process.env) });
   const counts: Record<Mark, number> = { ok: 0, wider: 0, LOST: 0 };
   for (const row of rows) {
-    const brief = await readBrief(driver, row.instructions, "/", true);
+    let brief: Brief;
+    try {
+      brief = await readBrief(driver, row.instructions, "/", true);
+    } catch (error) {
+      // What was read and paid for so far is still told of.
+      console.log(`not read: ${row.name}\n        ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof BudgetExceeded) break;
+      continue;
+    }
     const { mark, notes } = judged(row, brief);
     counts[mark] += 1;
     console.log(`${mark.padEnd(6)}${row.name}`);
@@ -121,7 +129,7 @@ async function asked(maxUsd: number): Promise<void> {
     if (brief.placesDropped) console.log(`        did not fit the test: ${JSON.stringify(brief.placesDropped)}`);
     for (const point of brief.unclear) console.log(`        unclear: ${point}`);
   }
-  console.log(`\n${rows.length} read: ${counts.ok} as expected, ${counts.wider} wider than asked for, ${counts.LOST} with something lost. About $${budget.costUsd().toFixed(2)} at list prices.`);
+  console.log(`\n${counts.ok + counts.wider + counts.LOST} of ${rows.length} read: ${counts.ok} as expected, ${counts.wider} wider than asked for, ${counts.LOST} with something lost. About $${budget.costUsd().toFixed(2)} at list prices.`);
 }
 
 await (values.ask ? asked(Number(values["max-usd"])) : listed());
