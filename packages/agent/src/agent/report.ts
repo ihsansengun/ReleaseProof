@@ -43,7 +43,7 @@ export type AgentSection = {
   sessions: number;
   /** How many browsers the test was shared out among at the same time (`AgentOutcome.browsers`). Absent where there was one. */
   browsers?: number;
-  /** What such a test did not try as the instructions may mean it, as code knows it of its parts (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
+  /** What the test did not try as the instructions may mean it, as code knows it of what its browsers were given (`AgentOutcome.untried`). Absent where there is nothing of the kind. */
   untried?: string[];
   /** The instructions ask for each check to begin in a browser of its own, and not each is known to have had one (`AgentOutcome.sharedSessions`). Absent otherwise. */
   sharedSessions?: true;
@@ -102,9 +102,9 @@ function notOnEachWords(of: { brief: Pick<AgentSection["brief"], "cookies">; che
   return partly.length === 0 ? undefined : `Not every check is said to have been looked at on every device: ${partly.map((check) => check.id).join(", ")} ${partly.length === 1 ? "is" : "are"} not.`;
 }
 
-/** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. Of one that several browsers shared that is in `untried`: how many sessions they opened together says nothing of it. */
-function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devices: AgentSection["devices"]; turns: number; browsers?: number }): string | undefined {
-  const untried = of.turns > 0 && of.browsers === undefined ? cookiesUntriedWords(of.brief, of.devices) : undefined;
+/** What is said of the ways to answer a cookie notice that no browser was opened to try, of a test that began. Where code knows more of it that is in `untried`: of a test that several browsers shared, how many sessions they opened together says nothing of it, and an answer that nothing is asked for after is not one that a session was missing for. */
+function cookiesWords(of: { brief: Pick<AgentSection["brief"], "cookies">; devices: AgentSection["devices"]; turns: number; browsers?: number; untried?: string[] }): string | undefined {
+  const untried = of.turns > 0 && of.browsers === undefined && of.untried === undefined ? cookiesUntriedWords(of.brief, of.devices) : undefined;
   return untried && `${untried.short[0]!.toUpperCase()}${untried.short.slice(1)}. ${untried.why}`;
 }
 
