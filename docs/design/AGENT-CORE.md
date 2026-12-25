@@ -850,23 +850,23 @@ session, except the last three:
 (`src/agent/team.ts`). With 1, or where a test has nothing to gain from more, it is carried out as described above.
 
 *Where each thing is asked for.* Instructions ask for some things on one device alone, or after one answer to a cookie
-notice alone, and it is often a heading or a column of a table that says so. Only the instructions as a whole tell that, so
-it is read with them, before any browser opens. Where a test may have several browsers the reader says three things more:
-of each check, on which devices and after which answers it is asked for, and of each answer, on which devices. It names
-each place by its position in its own list, counted from 1, and by what stands there (the kind of device, or of answer),
-and an empty list is everywhere. It is told to narrow only what is asked for
-in one place alone, and to leave the list empty in any doubt: what is narrowed by mistake is never tested where it was
-asked for, and what is asked for everywhere by mistake only takes longer. With one browser it is asked none of this, and
-the request is what it was, to the character.
+notice alone, and it is often a heading or a column of a table that says so. Only the instructions as a whole tell that,
+so it is read with them, before any browser opens. Where a test may have several browsers the reader says three things
+more: of each check, on which devices and after which answers it is asked for, and of each answer, on which devices. It
+names each place by its position in its own list, counted from 1, and by what stands there (the kind of device, or of
+answer), and an empty list is everywhere. It is told to narrow only what is asked for in one place alone, and to leave
+the list empty in any doubt: what is narrowed by mistake is never tested where it was asked for, and what is asked for
+everywhere by mistake only takes longer. With one browser it is asked none of this, and the request is what it was, to
+the character.
 
 Code holds that reading to the test. A position that is not in the list, or where something else stands than the reader
 says, a device or an answer that the limits of a test left out, places that leave a check with nowhere to be looked at:
 then the check is asked for everywhere, and the result says so. A position of 0 shows a reader that counted from 0, so
-none of its positions is taken. Code cannot see a narrowing that fits the test and is wrong all the same. So it is said of each check that was narrowed, whatever came of
-it: in its row, in one sentence with the others in the result ("Read from the instructions as asked for on a phone alone:
-c2, c5."), and in `run.json` (`askedOnly` on the check, `devices` on an answer to a cookie notice). Where a check is
-asked for after an answer that is itself asked for on some devices alone, the devices named are those left once both are
-put together, and what fell away is said. How well a model reads
+none of its positions is taken. Code cannot see a narrowing that fits the test and is wrong all the same. So it is said
+of each check that was narrowed, whatever came of it: in its row, in one sentence with the others in the result ("Read
+from the instructions as asked for on a phone alone: c2, c5."), and in `run.json` (`askedOnly` on the check, `devices`
+on an answer to a cookie notice). Where a check is asked for after an answer that is itself asked for on some devices
+alone, the devices named are those left once both are put together, and what fell away is said. How well a model reads
 such wordings can be tried with `test/wordings/places.ts`, which asks a real one and is no part of the tests.
 
 An answer to such a check has to rest on something seen where the check is asked for. One that names nothing seen there is
