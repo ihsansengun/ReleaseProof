@@ -625,6 +625,51 @@ describe("the report of a test that several browsers shared", () => {
     assert.match(text, /^With cookies accepted and refused: one was not tried\.$/m);
   });
 
+  /** The row of an item in the checklist of the report. */
+  const rowOf = (text: string, id: string): string => text.split("\n").find((row) => row.startsWith(`| ${id} |`))!;
+  /** What the parts of a test without devices recorded, six items for two of them: each part's own answers and findings. */
+  const byTwo = (...given: (Partial<AgentOutcome> & { answers?: Check[] })[]) => {
+    const lanesNow = lanesOf(briefOf(6), 2);
+    return reported(mergeOutcomes(briefOf(6), lanesNow.map((lane, part) => ({ lane, outcome: outcomeOf(lane, given[part]!) })))).text;
+  };
+
+  test("names the finding in the row of an item that nobody answered, whichever part recorded it", () => {
+    const text = byTwo({ findings: [finding(2, "Slow", { checkId: "c2" })] }, { findings: [finding(1, "Shut", { checkId: "c1" }), finding(3, "Late", { checkId: "c1" }), finding(4, "Refused", { checkId: "c3", ownRefusal: true })] });
+    assert.equal(rowOf(text, "c1").endsWith("| The agent did not get to this. A problem with it was recorded (finding 1, 3). |"), true, rowOf(text, "c1"));
+    assert.equal(rowOf(text, "c2").endsWith("| The agent did not get to this. A problem with it was recorded (finding 2). |"), true, rowOf(text, "c2"));
+    // One put down to what the run itself refused is no problem with it.
+    for (const id of ["c3", "c4"]) assert.equal(rowOf(text, id).endsWith("| The agent did not get to this. |"), true, rowOf(text, id));
+    // With one browser the row is what it was.
+    const alone = reported(outcomeOf({ brief: briefOf(1) }, { findings: [finding(1, "Shut", { checkId: "c1" })] })).text;
+    assert.equal(rowOf(alone, "c1").endsWith("| The agent did not get to this. |"), true, rowOf(alone, "c1"));
+  });
+
+  test("where words have to be cut they are the agents': the run's own sentences stand whole", () => {
+    const long = `Looked. ${"It led where it said. ".repeat(89)}`.trim();
+    assert.equal(long.length > 1_900, true);
+    // One part's note, with a problem that another part recorded, and one that is more than any note may be.
+    const recorded = Array.from({ length: 30 }, (_one, index) => finding(index + 1, `Shut ${index}`, { checkId: "c1" }));
+    for (const note of [long, "y".repeat(9_000)]) {
+      const row = rowOf(byTwo({ answers: [check("c1", "holds", note)] }, { findings: recorded }), "c1");
+      assert.match(row, /Another part of the test recorded a problem with this: findings 1, 2, [^|]*, 30\. \\?\[Set by the run, not by the agent: [^|]*left as could not tell\.\\?\]/);
+      assert.equal(row.includes(note.slice(0, 1_900)), true, "the agent's words are kept as far as a note goes");
+      assert.equal(row.length < 3_500, true, String(row.length));
+    }
+    // Several parts, each with a sentence of the run's own after its agent's words.
+    const answersNow = briefOf(1, 0, { on: [wide, phone], cookies: [said("accept"), said("reject")] });
+    const each = lanesOf(answersNow, 4);
+    const { text } = reported(mergeOutcomes(answersNow, each.map((lane, part) => ({ lane, outcome: outcomeOf(lane, { answers: [check("c1", "could not tell", `${long} ${part % 2 === 0 ? AT_ODDS : OWN_DOING}`, { devices: [lane.brief.devices[0]!.id] })] }) }))));
+    assert.equal(rowOf(text, "c1").split("(Its agent answered that it holds, and also recorded a problem against it.)").length - 1, 2, rowOf(text, "c1"));
+    assert.equal(rowOf(text, "c1").split("(Its only finding there was put down to a request this run itself refused.)").length - 1, 2, rowOf(text, "c1"));
+    // A bracket that the cut leaves open does not take in what comes after it.
+    const cutIn = `${"y ".repeat(300)}[${"z ".repeat(600)}]`;
+    const halves = mergeOutcomes(brief, lanes.map((lane) => ({ lane, outcome: outcomeOf(lane, { answers: [check("c1", "could not tell", `${cutIn} ${AT_ODDS}`)] }) }))).checks[0]!.note;
+    assert.deepEqual([halves.includes("…"), halves.slice(0, -AT_ODDS.length).includes("[")], [true, false], halves);
+    // What code knows of the parts is all its own words.
+    const words = `Not looked at on desktop: ${Array.from({ length: 200 }, (_one, index) => `c${index + 1}`).join(", ")}. The last of it.`;
+    assert.equal(reported({ ...outcome, untried: [words] }).text.includes(`\n${words}\n`), true, "whole in the report");
+  });
+
   test("of a test with one browser it says nothing of all this", () => {
     const { report, text } = reported(outcomeOf({ brief: briefOf(2) }));
     for (const key of ["browsers", "untried"]) assert.equal(key in report.agent, false, key);

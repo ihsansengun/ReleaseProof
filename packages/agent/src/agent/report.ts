@@ -343,18 +343,21 @@ export function renderAgentReport(report: AgentRunReport): string {
   if (partly) lines.push(partly, "");
   const untried = cookiesWords(agent);
   if (untried) lines.push(untried, "");
-  for (const words of agent.untried ?? []) lines.push(line(words, 600), "");
+  // These are code's own words, every one of them: nothing in them is cut.
+  for (const words of agent.untried ?? []) lines.push(line(words, Infinity), "");
   if (agent.sharedSessions) lines.push(SHARED_SESSIONS, "");
   for (const unclear of agent.brief.unclear) lines.push(`Read one way where the instructions allow more than one: ${line(unclear, 400)}`, "");
 
   lines.push("## Checklist", "");
   if ((agent.brief.checksLeftOut ?? 0) > 0) lines.push(leftOutWords(agent.brief.checksLeftOut ?? 0), "");
-  // What several browsers said of one check stands in one note, and is not cut where the words of one would end.
-  const noteMost = agent.browsers ? 2_400 : 700;
+  // What several browsers said of one check stands in one note. The agents' words in it are cut where it is put together (`mergeOutcomes`), so that no sentence of the run's own is lost here.
+  const noteMost = agent.browsers ? Infinity : 700;
   lines.push("| | Asked | Result | What the agent saw |", "|---|---|---|---|");
   for (const check of agent.checks) {
     const about = check.findings.length > 0 ? ` (finding ${check.findings.join(", ")})` : "";
-    const saw = check.status === "not checked" ? "The agent did not get to this." : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
+    // One browser of several may have met a problem with an item that another was to answer and did not get to.
+    const met = agent.browsers ? site.filter((finding) => finding.checkId === check.id || check.findings.includes(finding.id)).map((finding) => finding.id) : [];
+    const saw = check.status === "not checked" ? `The agent did not get to this.${met.length > 0 ? ` A problem with it was recorded (finding ${met.join(", ")}).` : ""}` : `${line(check.note, noteMost)}${about}${seenOn(check.devices ?? [], agent.devices) ? ` Seen on: ${seenOn(check.devices ?? [], agent.devices)}.` : agent.devices.length > 1 ? " Seen on: not said." : ""}`;
     lines.push(`| ${check.id} | ${line(check.text, 400)} | ${wordsOf(check)} | ${saw} |`);
   }
   lines.push("");

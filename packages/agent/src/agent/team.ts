@@ -226,7 +226,7 @@ export type Limit = "turns" | "cost" | "tokens" | "time";
  */
 export type Carried = { lane: Lane; outcome: AgentOutcome; numbers?: readonly number[]; near?: Limit };
 
-/** The longest a check's note put together of several may be, without a sentence of the run's own after it, and the longest closing words. */
+/** The longest that the agents' words in a check's note may be together, and the longest closing words. */
 const NOTE_MOST = 2_000;
 const SUMMARY_MOST = 4_000;
 
@@ -294,6 +294,11 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   const leftOut = new Map<string, Set<string>>();
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
   const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)");
+  /** A part's note in two: its agent's words, and the sentence of the run's own that code put after them, "" where there is none. What has to be cut is cut from the first alone. */
+  const inTwo = (part: number, note: string): { words: string; own: string } => {
+    const own = [OWN_DOING, AT_ODDS].find((words) => note.endsWith(words)) ?? "";
+    return { words: retold(part, note.slice(0, note.length - own.length).trimEnd()), own };
+  };
   const mergedCheck = (check: Brief["checks"][number]): Check => {
     const having = parts.flatMap(({ lane, outcome }, part) => {
       const answer = outcome.checks.find((one) => one.id === check.id);
@@ -319,7 +324,8 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     if (having.length === 1 && !someLeft) {
       const { part, answer } = having[0]!;
       const { notAskedHere: _own, ...kept } = answer;
-      return told({ ...kept, note: retold(part, answer.note), findings: linked });
+      const { words, own } = inTwo(part, answer.note);
+      return told({ ...kept, note: [clip(words, NOTE_MOST), own].filter(Boolean).join(" "), findings: linked });
     }
     // An item whose own words ask something of another part alone is that part's to answer. Where each says so, nobody could tell.
     for (const { lane, part, elsewhere } of having) if (elsewhere) leftOut.set(placeOf(lane, part), (leftOut.get(placeOf(lane, part)) ?? new Set()).add(check.id));
@@ -337,11 +343,11 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     const pieces = having
       .map(({ part, answer, stopped, elsewhere }, index) => {
         const how = elsewhere ? "not asked there, as its agent read the instructions" : answer.status !== "not checked" ? answer.status : stopped === undefined ? "not checked" : `not checked, for that part of the test ended early: ${clip(stopped, 200)}`;
-        return { first: !elsewhere && answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}`, note: closed(plainly(retold(part, answer.note))) };
+        return { first: !elsewhere && answer.status === status, head: `${capital(labels[index]!)}: ${sentence(how)}${left[index] === "" ? "" : ` Not done ${several ? "there " : ""}${left[index]}.`}`, ...inTwo(part, answer.note) };
       })
       .sort((one, other) => Number(other.first) - Number(one.first));
-    const room = fairly(pieces.map(({ note }) => note.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
-    const note = ownWordsOnly(pieces.map(({ head, note: words }, index) => (words === "" ? head : `${head} ${sentence(clip(words, room[index]!))}`)).join(" "));
+    const room = fairly(pieces.map(({ words }) => words.length), NOTE_MOST - pieces.reduce((all, { head }) => all + head.length + 2, 0));
+    const note = ownWordsOnly(pieces.map(({ head, words, own }, index) => [head, words === "" ? "" : sentence(closed(clip(words, room[index]!))), plainly(own)].filter(Boolean).join(" ")).join(" "));
     // The run's own sentence stands of the whole where it is all that keeps the whole from an answer.
     const untold = said("could not tell");
     const own = status === "could not tell" && untold.length > 0 && said("not checked").length === 0 ? [OWN_DOING, AT_ODDS].find((words) => untold.every(({ answer }) => answer.note.endsWith(words))) : undefined;
