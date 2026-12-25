@@ -569,9 +569,28 @@ export const OWN_DOING = "[Set by the run, not by the agent: the only finding th
 /** The note code puts on a check answered "holds" while a finding about the website is recorded against it. */
 export const AT_ODDS = "[Set by the run, not by the agent: the agent answered that this holds, and also recorded a finding about the website against it. The two are at odds, so it is left as could not tell.]";
 
+/** The note code puts on an answer to a check that is asked for on some devices alone, where nothing says that it was seen on one of them: see `seenWhereAsked`. */
+export const SEEN_ELSEWHERE = "[Set by the run, not by the agent: this was read as asked for on some devices alone, and the agent's answer names nothing it saw on any of them, so it is left as could not tell.]";
+
+/** Every sentence code puts at the end of a check's note. */
+export const RUNS_OWN = [OWN_DOING, AT_ODDS, SEEN_ELSEWHERE];
+
+/**
+ * Whether an answer rests on something seen on a device that the check is asked for on. What one device shows says nothing
+ * of another: neither that it holds there nor that it does not. An answer that it does not hold rests on its findings as
+ * well as on the views it names, and code knows the device of each. Always true where the check is asked for on every
+ * device that this browser has, and so in every test with one browser.
+ */
+function seenWhereAsked(check: Check, { devices, cookies }: Brief, findings: readonly Finding[]): boolean {
+  const asked = check.askedOnly ? devices.filter(({ id }) => askedAfter(check, cookies, id).length > 0) : devices;
+  if (asked.length === devices.length) return true;
+  const seenOn = new Set([...(check.devices ?? []), ...(check.status === "does not hold" ? findings.filter((finding) => check.findings.includes(finding.id) || finding.checkId === check.id).map((finding) => finding.device) : [])]);
+  return asked.some(({ id }) => seenOn.has(id));
+}
+
 /**
  * A passage written in the form of a note of the run's own: the bracket such a note opens with and its first words
- * (`OWN_DOING`, `AT_ODDS`), in any case, however its letters are spaced or broken up, through the bracket that closes
+ * (`OWN_DOING`, `AT_ODDS`, `SEEN_ELSEWHERE`), in any case, however its letters are spaced or broken up, through the bracket that closes
  * it, or to the end where none does. Up to three words may stand between the bracket and those words ("[Also set by
  * the run, …]"): whoever reads such a note takes it for the run's as well.
  */
@@ -584,7 +603,7 @@ const NOT_THE_RUNS = "(Here the agent wrote a passage in the form of a note of t
 
 /**
  * Words of the model's own (a note, a summary, a finding) without any passage in the form the run's own notes have.
- * Only code writes those (`settle`), and whoever reads a note takes them as the run's statement, so what the model
+ * Only code writes those (`RUNS_OWN`), and whoever reads a note takes them as the run's statement, so what the model
  * wrote in that form is taken out, and the place says so. Applied after `plain`, so that a character that is not seen
  * cannot keep the form from being recognised.
  */
@@ -1152,6 +1171,20 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
 
   /** One of the agent's own tools. */
   const namedDevice = (one: Device): string => `${one.id} (${deviceWords(one)})`;
+  /** What the agent is told at once of answers that rest on nothing seen where their items are asked for: what is to be looked at, for each place together. "" for none. */
+  const elsewhereWords = (items: readonly Check[]): string => {
+    const byPlace = new Map<string, Set<string>>();
+    for (const check of items) {
+      const place = brief.devices.filter(({ id }) => askedAfter(check, brief.cookies, id).length > 0).map(namedDevice).join(" and ");
+      byPlace.set(place, (byPlace.get(place) ?? new Set()).add(check.id));
+    }
+    const each = [...byPlace].map(([place, ids]) => {
+      const one = ids.size === 1;
+      return ` ${[...ids].join(" and ")} ${one ? "was" : "were"} read as asked for on ${place} alone, and your ${one ? "answer to it names" : "answers to them name"} nothing you saw there. So ${one ? "it counts" : "they count"} as could_not_tell.`;
+    });
+    if (each.length === 0) return "";
+    return `${each.join("")}${toEnd ? "" : " Look there (open it with fresh_session and its id as device where it is not open), and give each its answer again with the views it rests on."}`;
+  };
   const own = async (name: string, input: unknown): Promise<Outcome> => {
     // Nothing is measured, pictured or looked at again on a page of another website: the window is brought back first.
     // A finding is what the agent saw before: it is kept at once, wherever the window is by then (below).
@@ -1170,6 +1203,8 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const unknown: string[] = [];
       /** The items whose answer names no view, where it could have been seen on more than one device. */
       const unsaid: string[] = [];
+      /** The items whose answer rests on nothing seen where they are asked for. */
+      const elsewhere: Check[] = [];
       const looked = outcome.devices.filter((one) => one.sessions.length > 0);
       const lookedIn = looked.flatMap((one) => one.sessions);
       for (const item of parsed.data.items) {
@@ -1187,9 +1222,13 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
         const seenIn = (Array.isArray(item.views) ? item.views.slice(0, 100) : []).flatMap((one) => views.named(one) ?? []);
         // With no view named it was seen in the one session the website was looked at in, where there is no other.
         restsOn.set(check.id, new Set([...(restsOn.get(check.id) ?? []), ...(seenIn.length === 0 && lookedIn.length === 1 ? lookedIn : seenIn.map((one) => one.session))]));
-        if (seenIn.length === 0 && looked.length > 1) unsaid.push(check.id);
         const seenOn = new Set([...same, ...(seenIn.length > 0 ? seenIn.map((one) => one.device) : brief.devices.length === 1 ? [device.id] : looked.length === 1 ? [looked[0]!.id] : [])]);
         check.devices = brief.devices.map((one) => one.id).filter((id) => seenOn.has(id));
+        if (check.status !== "could not tell" && !seenWhereAsked(check, brief, findings)) {
+          check.status = "could not tell";
+          check.note = `${check.note} ${SEEN_ELSEWHERE}`.trim();
+          elsewhere.push(check);
+        } else if (seenIn.length === 0 && looked.length > 1) unsaid.push(check.id);
         // No comparison is reported to the live log: an answer here is the model's own, and no code compared anything.
       }
       // Each check carried out on a device wants a browser of its own there: with fewer opened by now, some shared one, whatever is opened later.
@@ -1205,7 +1244,7 @@ export async function carryOut(options: AgentOptions, { brief, start, startedAt,
       const taken = settle(checks, findings);
       const left = checks.filter((check) => check.status === "not checked").map((check) => check.id);
       const back = taken.length > 0 ? ` Code changed ${taken.map((check) => check.id).join(", ")} to could_not_tell: the only finding ${taken.length === 1 ? "it rests" : "they rest"} on was caused by a request this run itself refused, which says nothing about the website.` : "";
-      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
+      return { parts: [said(`${unknown.length > 0 ? `No such item: ${unknown.join(", ")}. ` : ""}Recorded.${back}${elsewhereWords(elsewhere.filter((check) => check.note.endsWith(SEEN_ELSEWHERE)))} ${left.length === 0 ? "Every item has an answer." : `Still without an answer: ${left.join(", ")}.`}${unsaid.length > 0 ? ` You have looked at the website on more than one device, and no view was named for ${unsaid.join(", ")}: the report cannot say what ${unsaid.length === 1 ? "it was" : "they were"} seen on. Give ${unsaid.length === 1 ? "it" : "them"} again with the views ${unsaid.length === 1 ? "it rests" : "they rest"} on.` : unplaced.length > 0 ? ` The instructions ask for a browser of its own for each item, and no view was named for ${unplaced.join(", ")}: the report cannot say which ${unplaced.length === 1 ? "it was" : "they were"} seen in. Give ${unplaced.length === 1 ? "it" : "them"} again with the views ${unplaced.length === 1 ? "it rests" : "they rest"} on.` : ""}`)], error: unknown.length === parsed.data.items.length, ...(unknown.length === parsed.data.items.length ? { failure: "form" as const } : {}) };
     }
     if (name === "report_finding") {
       const parsed = FindingInput.safeParse(input);

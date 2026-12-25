@@ -13,7 +13,7 @@ import { LiveLog, type LiveEvent } from "../live.ts";
 import type { Step } from "../schema.ts";
 import { answersOn, askedAfter, casesOn, type Brief, type CookieAnswer } from "./brief.ts";
 import { Held, keptWords, plain } from "./browser.ts";
-import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, scrubbed, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
+import { AT_ODDS, calledFor, carryOut, COOKIE_WORDS, MOST_FRESH, MOST_FRESH_EVER, OWN_DOING, ownWordsOnly, RUNS_OWN, scrubbed, SEEN_ELSEWHERE, wordsOf, type AgentOptions, type AgentOutcome, type Begun, type Check, type Finding, type Share } from "./core.ts";
 import { deviceWords, type Device } from "./device.ts";
 import { MOST_BYTES, Views } from "./views.ts";
 
@@ -246,10 +246,10 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
   /** Where a part looked: on what, and after which answer to a cookie notice. */
   const placeOf = (lane: Lane, part: number): string => [brief.devices.length > 1 ? devicesInWords(lane) : "", cookiesInWords(lane)].filter(Boolean).join(", ") || names[part]!;
   /** What a sentence of the run's own says of one part's answer, where it is not to be read as said of the whole. */
-  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)");
+  const plainly = (note: string): string => note.replace(OWN_DOING, "(Its only finding there was put down to a request this run itself refused.)").replace(AT_ODDS, "(Its agent answered that it holds, and also recorded a problem against it.)").replace(SEEN_ELSEWHERE, "(Its answer named nothing seen on a device that this is asked for on.)");
   /** A part's note in two: its agent's words, and the sentence of the run's own that code put after them, "" where there is none. What has to be cut is cut from the first alone. */
   const inTwo = (part: number, note: string): { words: string; own: string } => {
-    const own = [OWN_DOING, AT_ODDS].find((words) => note.endsWith(words)) ?? "";
+    const own = RUNS_OWN.find((words) => note.endsWith(words)) ?? "";
     return { words: retold(part, note.slice(0, note.length - own.length).trimEnd()), own };
   };
   const mergedCheck = (check: Brief["checks"][number]): Check => {
@@ -298,7 +298,7 @@ export function mergeOutcomes(brief: Brief, parts: readonly Carried[]): AgentOut
     const note = ownWordsOnly(pieces.map(({ head, words, own }, index) => [head, words === "" ? "" : sentence(closed(clip(words, room[index]!))), plainly(own)].filter(Boolean).join(" ")).join(" "));
     // The run's own sentence stands of the whole where it is all that keeps the whole from an answer.
     const untold = said("could not tell");
-    const own = status === "could not tell" && untold.length > 0 && said("not checked").length === 0 ? [OWN_DOING, AT_ODDS].find((words) => untold.every(({ answer }) => answer.note.endsWith(words))) : undefined;
+    const own = status === "could not tell" && untold.length > 0 && said("not checked").length === 0 ? RUNS_OWN.find((words) => untold.every(({ answer }) => answer.note.endsWith(words))) : undefined;
     return told({ ...check, status, note: own === undefined ? note : `${note} ${own}`, findings: linked, ...(devices.length > 0 ? { devices } : {}), ...(otherwiseOn.length > 0 ? { otherwiseOn } : {}) });
   };
 

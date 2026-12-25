@@ -11,7 +11,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { askedAfter, BriefDraft, readBrief, type AskedOnly, type Brief, type CookieAnswer } from "../src/agent/brief.ts";
 import { MEMBERS } from "../src/agent/browser.ts";
-import { AT_ODDS, calledFor, EVIDENCE_DIR, notOnEach, OWN_DOING, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
+import { AT_ODDS, calledFor, EVIDENCE_DIR, notOnEach, OWN_DOING, SEEN_ELSEWHERE, runAgent, type AgentOptions, type AgentOutcome, type Check, type Finding } from "../src/agent/core.ts";
 import { devicesOf } from "../src/agent/device.ts";
 import { agentReport, renderAgentReport } from "../src/agent/report.ts";
 import { aheadOf, freshOf, lanesOf, mergeOutcomes, nearing, type Lane } from "../src/agent/team.ts";
@@ -577,6 +577,11 @@ describe("putting the parts together", () => {
     assert.equal(failed.status, "does not hold");
     assert.equal(failed.note.includes("[Set by the run"), false, failed.note);
     assert.match(failed.note, /Broken picture\. \(Its only finding there was put down to a request this run itself refused\.\)/);
+    const elsewhere = merged(check("c1", "could not tell", `Opens. ${SEEN_ELSEWHERE}`, on("d1")), check("c1", "holds", "Opens.", on("d2")));
+    assert.deepEqual([elsewhere.status, elsewhere.note.endsWith(SEEN_ELSEWHERE), elsewhere.note.split("[Set by the run").length], ["could not tell", true, 2], elsewhere.note);
+    const beside = merged(check("c1", "could not tell", `Opens. ${SEEN_ELSEWHERE}`, on("d1")), check("c1", "does not hold", "Stays shut.", on("d2")));
+    assert.equal(beside.note.includes("[Set by the run"), false, beside.note);
+    assert.match(beside.note, /Opens\. \(Its answer named nothing seen on a device that this is asked for on\.\)/);
   });
 
   test("the words of two parts put together never make a note of the run's own", () => {
@@ -1524,6 +1529,64 @@ describe("a test in several browsers at the same time", () => {
       "The instructions name 2 ways to answer a cookie notice (accept it; refuse it). The website was looked at in 1 browser session on desktop, 1280×800, so not every one was tried from a clean start.",
       "Read from the instructions as asked for on a desktop after accepting cookies alone: c1.",
     ].join(" "));
+  });
+
+  test("a check that is asked for on one device alone is not answered by what another shows, and its agent is told so at once", async () => {
+    /** A part with a desktop and a phone, and another with a second desktop: the first has a check for the phone alone, and one for wherever cookies are accepted, which is the phone alone as well. */
+    const part = async (script: Line[]) => {
+      const { outcome, text, driver } = await ran(
+        { devices: [wide, phone, tablet], cookies: [{ answer: "accept", words: "", devices: [2] }], checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The menu opens.", kind: "verify", devices: [2] }, { text: "The chat appears.", kind: "verify", cookies: [1] }] },
+        { "on desktop, 1280×800 and phone, 412×839, with cookies accepted": script, "on desktop, 800×1000": [() => [answered("c1"), finish()]] },
+        { browsers: 2, live: false },
+      );
+      assert.equal(outcome.stopped, undefined);
+      const row = (id: string): string => text.split("\n").find((line) => line.startsWith(`| ${id} |`))!;
+      return { outcome, row, told: driver.of("on desktop, 1280×800 and phone, 412×839, with cookies accepted").map(lastWords), of: (id: string) => outcome.checks.find((one) => one.id === id)! };
+    };
+    const all = (turn: Turn) => use("update_checklist", { items: ["c1", "c2", "c3"].map((id) => ({ id, status: "holds", note: `Words on ${id}.`, views: [viewIn(turn)] })) });
+    const toPhone = () => use("fresh_session", { reason: "The phone.", device: "d2" });
+
+    // Seen on the desktop, and never answered again: neither stands, and the first, asked for everywhere, does.
+    const left = await part([(turn) => [all(turn), toPhone()], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual(["c1", "c2", "c3"].map((id) => [left.of(id).status, left.of(id).devices]), [["holds", ["d1", "d2", "d3"]], ["could not tell", ["d1"]], ["could not tell", ["d1"]]]);
+    assert.equal(left.of("c2").note, `Words on c2. ${SEEN_ELSEWHERE}`);
+    assert.match(left.row("c2"), /\| Couldn't confirm \|.*Seen on: desktop, 1280×800\./);
+    assert.match(left.told[1]!, /c2 and c3 were read as asked for on d2 \(phone, 412×839\) alone, and your answers to them name nothing you saw there\. So they count as could_not_tell\./);
+    assert.doesNotMatch(left.told[1]!, /c1 was read|c1 and/);
+
+    // Answered again from the phone, it stands, and nothing more is said of it.
+    const again = await part([(turn) => [all(turn), toPhone()], (turn) => [all(turn), answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()]]);
+    assert.deepEqual(["c1", "c2", "c3"].map((id) => [again.of(id).status, again.of(id).devices]), [["holds", ["d1", "d2", "d3"]], ["holds", ["d2"]], ["holds", ["d2"]]]);
+    assert.equal(again.of("c2").note, "Words on c2.");
+    assert.equal(again.told.length, 2);
+
+    // With both looked at and no view named, nothing says that it was seen on the phone.
+    const unnamed = await part([() => [toPhone()], () => [use("update_checklist", { items: ["c1", "c2", "c3"].map((id) => ({ id, status: id === "c3" ? "could_not_tell" : "holds", note: `Words on ${id}.` })) })], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual([unnamed.of("c2").status, unnamed.of("c2").note], ["could not tell", `Words on c2. ${SEEN_ELSEWHERE}`]);
+    assert.equal(unnamed.of("c3").note, "Words on c3.", "an agent that could not tell is not corrected");
+    assert.match(unnamed.told[2]!, /c2 was read as asked for on d2 \(phone, 412×839\) alone, and your answer to it names nothing you saw there\. So it counts as could_not_tell\./);
+    assert.match(unnamed.told[2]!, /no view was named for c1, c3:/, "what is asked for one of them is not asked for twice");
+  });
+
+  test("a problem seen on another device does not fail a check that is asked for on one alone, and stays recorded", async () => {
+    const part = async (script: Line[]) => {
+      const { outcome } = await ran(
+        { devices: [wide, phone, tablet], checks: [{ text: "The logo is visible.", kind: "verify" }, { text: "The menu opens.", kind: "verify", devices: [2] }] },
+        { "on desktop, 1280×800 and phone, 412×839": script, "on desktop, 800×1000": [() => [answered("c1"), finish()]] },
+        { browsers: 2, live: false },
+      );
+      return outcome;
+    };
+    const problem = (turn: Turn) => use("report_finding", { title: "Menu stays shut", what_was_seen: "Nothing opens.", kind: "other", view: viewIn(turn), check_id: "c2" });
+    const numbered = (turn: Turn): number => Number(/Finding (\d+)/.exec(lastWords(turn))![1]);
+    const toPhone = () => use("fresh_session", { reason: "The phone.", device: "d2" });
+    const elsewhere = await part([(turn) => [problem(turn)], (turn) => [answered("c2", "does_not_hold", { views: [viewIn(turn)], finding_ids: [numbered(turn)] }), toPhone()], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    const [, menu] = elsewhere.checks;
+    assert.deepEqual([menu!.status, menu!.note, menu!.findings], ["could not tell", `Words on c2. ${SEEN_ELSEWHERE}`, [1]]);
+    assert.deepEqual(elsewhere.findings.map((one) => [one.title, one.device, one.checkId]), [["Menu stays shut", "d1", "c2"]]);
+    // A finding recorded on the phone is seen there, whatever the answer leaves out.
+    const there = await part([() => [toPhone()], (turn) => [problem(turn)], (turn) => [answered("c2", "does_not_hold", { finding_ids: [numbered(turn)] })], (turn) => [answered("c1", "holds", { views: [1, viewIn(turn)] }), finish()], () => [finish()]]);
+    assert.deepEqual([there.checks[1]!.status, there.checks[1]!.note, there.findings.map((one) => one.device)], ["does not hold", "Words on c2.", ["d2"]]);
   });
 
   test("no agent can say of an item that it is not its own: what it could not tell, nobody could", async () => {
