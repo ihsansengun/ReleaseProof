@@ -111,6 +111,9 @@ export const neverLookedAtWords = (unseen: readonly Pick<Device, "kind" | "width
   why: `The instructions name ${unseen.length === 1 ? "it" : "them"}, and the test ended without looking at the website on ${unseen.length === 1 ? "it" : "them"}.`,
 });
 
+/** Said of those that no check was read as asked for on: the test had nothing to look at there. */
+export const notAskedForWords = (unasked: readonly Pick<Device, "kind" | "width" | "height">[]): { short: string; why: string } => ({ short: neverLookedAtWords(unasked).short, why: "No check of this test was read as asked for there." });
+
 /** Said where the instructions name more devices than a test takes: those were not looked at. */
 export const devicesLeftOutWords = (count: number): string =>
   `The instructions name ${count} more ${count === 1 ? "device or window size" : "devices or window sizes"} than one test takes (${MOST_DEVICES}); ${count === 1 ? "it was" : "they were"} not looked at.`;

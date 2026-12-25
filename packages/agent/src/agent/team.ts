@@ -87,7 +87,8 @@ function sharesOf(verify: Brief["checks"], reports: Brief["checks"], browsers: n
  * check only for the cases it is asked for in, and each of those is one part's. More browsers than that share the checks
  * of one case, and where there are fewer, one takes several devices or answers. A look for any problem is never cut up, for
  * no part of it is the whole: it goes to one browser on each device. Where the instructions ask for a clean browser for
- * each check, one check is enough for a browser. One part, with the brief as it was read, where there is nothing to gain. Pure.
+ * each check, one check is enough for a browser. One part, with the brief as it was read, where there is nothing to gain:
+ * only a device that nothing is asked for on is no part's. Pure.
  */
 export function lanesOf(brief: Brief, most: number): Lane[] {
   const laneOf = (devices: Device[], cases: readonly Case[], asked: Brief["checks"] = cases.flatMap(({ verify, looks }) => [...verify, ...looks])): Lane => {
@@ -122,7 +123,13 @@ export function lanesOf(brief: Brief, most: number): Lane[] {
       return cases.flatMap((one, at) => sharesOf(one.verify, one.looks, each[at]!).map((checks) => laneOf([device], [one], checks)));
     });
   }
-  return lanes.length === 1 ? whole : lanes;
+  if (lanes.length > 1) return lanes;
+  // One browser has the test as it was read, but for a device that nothing is asked for on: it would begin on that one, or be sent there.
+  if (onEach.length === brief.devices.length) return whole;
+  const devices = onEach.map(({ device }) => device);
+  const cookies = brief.cookies?.filter((one) => devices.some(({ id }) => answersOn([one], id).length > 0)) ?? [];
+  const { cookies: _all, ...rest } = brief;
+  return [{ brief: { ...rest, devices, ...(cookies.length > 0 ? { cookies } : {}) } }];
 }
 
 const COOKIES_SAID: Record<CookieAnswer["answer"], string> = { accept: "with cookies accepted", reject: "with cookies refused", manage: "with cookies chosen in the notice's settings" };

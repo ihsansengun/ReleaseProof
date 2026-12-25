@@ -681,7 +681,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentOutcome> {
   try {
     const begun = await begin(options);
     const lanes = "over" in begun ? [] : lanesOf(begun.brief, options.browsers ?? 1);
-    outcome = "over" in begun ? begun.over : lanes.length > 1 ? await runTeam(options, begun, lanes) : await carryOut(options, begun);
+    outcome = "over" in begun ? begun.over : lanes.length > 1 ? await runTeam(options, begun, lanes) : await carryOut(options, { ...begun, brief: lanes[0]!.brief });
+    // What one browser was not given of the test is as much part of what was read, and the report says so.
+    if (!("over" in begun) && lanes.length === 1 && lanes[0]!.brief !== begun.brief) {
+      const had = outcome.devices;
+      outcome = { ...outcome, brief: begun.brief, devices: begun.brief.devices.map((device) => had.find((one) => one.id === device.id) ?? { ...device, sessions: [] }) };
+    }
   } catch (error) {
     // As every run's log ends, also one that failed: with that it did not get to its end.
     options.live?.emit({ kind: "ended", stopped: "The run failed before the test ended." });

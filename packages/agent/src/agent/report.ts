@@ -9,10 +9,10 @@ import type { Budget } from "../budget.ts";
 import { manifestPolicy } from "../execute/run.ts";
 import type { RunSafeguards } from "../execute/safeguards.ts";
 import type { Manifest, PullRequest, RunReport, ScenarioResult } from "../schema.ts";
-import { answersOn, MOST_CHECKS, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
+import { answersOn, casesOn, MOST_CHECKS, type AskedOnly, type Brief, type CookieAnswer } from "./brief.ts";
 import { DIALOG_ANSWERED } from "./browser.ts";
 import { COOKIE_WORDS, cookiesUntriedWords, EVIDENCE_DIR, notOnEach, SCENARIO_ID, type AgentOutcome, type Check, type Finding } from "./core.ts";
-import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, PHONE_NAME } from "./device.ts";
+import { devicesLeftOutWords, deviceWords, neverLookedAtWords, notAsAskedWords, notAskedForWords, PHONE_NAME } from "./device.ts";
 import { REMOVED_FEATURES } from "./probes.ts";
 
 /** The agent core's part of `run.json`. */
@@ -146,14 +146,19 @@ function readingWords({ brief, checks, devices }: { brief: Pick<AgentSection["br
   ].filter(Boolean);
 }
 
+/** What is said of the devices the instructions name that the website was not looked at on: those the test never came to, and those that nothing was read as asked for on. None in a test on one device: there it is said by why the test stopped. */
+function unseenWords({ brief, checks, devices, turns }: { brief: Pick<AgentSection["brief"], "cookies">; checks: AgentSection["checks"]; devices: AgentSection["devices"]; turns: number }): { short: string; why: string }[] {
+  const unseen = turns > 0 && devices.length > 1 ? devices.filter((device) => device.sessions.length === 0) : [];
+  const unasked = unseen.filter(({ id }) => checks.length > 0 && casesOn({ checks, cookies: brief.cookies }, id).length === 0);
+  const missed = unseen.filter((one) => !unasked.includes(one));
+  return [...(missed.length > 0 ? [neverLookedAtWords(missed)] : []), ...(unasked.length > 0 ? [notAskedForWords(unasked)] : [])];
+}
+
 /** What the instructions name that the test did not do as they say, in words, a sentence or two each, and how they were read where that decided what was done where. */
 function notAsInstructed(outcome: Pick<AgentOutcome, "brief" | "checks" | "devices" | "turns" | "browsers" | "sharedSessions" | "untried">): string[] {
-  // Of a test on one device it is said by why the test stopped.
-  const unseen = outcome.turns > 0 && outcome.devices.length > 1 ? outcome.devices.filter((device) => device.sessions.length === 0) : [];
-  const { short, why } = neverLookedAtWords(unseen);
   return [
     (outcome.brief.checksLeftOut ?? 0) > 0 ? leftOutWords(outcome.brief.checksLeftOut!) : undefined,
-    unseen.length > 0 ? `${short} ${why}` : undefined,
+    ...unseenWords(outcome).map(({ short, why }) => `${short} ${why}`),
     notOnEachWords(outcome),
     ...outcome.devices.map(notAsAskedWords),
     outcome.brief.devicesLeftOut ? devicesLeftOutWords(outcome.brief.devicesLeftOut) : undefined,
@@ -362,8 +367,7 @@ export function renderAgentReport(report: AgentRunReport): string {
   }
   lines.push(`Tested: ${report.environment.baseUrl}${report.environment.startPath ?? ""}`, "");
   // A device nothing was looked at on is said before the answers are read: they say nothing of it.
-  const unseen = agent.devices.filter((device) => device.sessions.length === 0);
-  if (began && agent.devices.length > 1 && unseen.length > 0) lines.push(`**${neverLookedAtWords(unseen).short}** ${neverLookedAtWords(unseen).why}`, "");
+  for (const { short, why } of unseenWords(agent)) lines.push(`**${short}** ${why}`, "");
 
   lines.push("## What was asked", "");
   for (const text of agent.instructions.trim().split("\n")) lines.push(`> ${text.replace(/</g, "&lt;")}`);
