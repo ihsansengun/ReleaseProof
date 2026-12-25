@@ -526,6 +526,7 @@ const PAGES: Record<string, string> = {
     "/icon-drawn": `<div id="one" style="BOX"><svg aria-label="Delete" role="img" width="300" height="60"><rect width="300" height="60" fill="#c66"/></svg></div>`,
     "/icon-comes": `<button id="one" style="BOX" onmouseover="this.title = 'Delete'"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg></button>`,
     "/icon-pictured": `<a id="one" href="#trip" onclick="event.preventDefault()" style="BOX"><b style="font-size:6px">Red</b><svg aria-label="Remove" role="img" width="290" height="50"><rect width="290" height="50" fill="#ccc"/></svg></a>`,
+    "/icon-minus": `<div id="one" onclick="void 0" title="One less" style="BOX"><i style="font-family:'Material Icons';display:block;height:60px">remove</i></div>`,
     "/icon-banner": `<a id="one" href="/icon-plain" onclick="event.preventDefault()" style="BOX"><svg aria-label="Trash cans and bins" role="img" width="300" height="60"><rect width="300" height="60" fill="#ccc"/></svg></a>`,
     "/icon-plain": `<button id="one" title="Edit" style="BOX"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg></button>`,
   }).map(([page, one]) => [page, html("Icon", `${one.replace("BOX", place(20, 100, 300, 60))}<script>document.getElementById("one").addEventListener("click", () => fetch("/order-now"));</script>`)])),
@@ -1856,7 +1857,7 @@ describe("a test on the devices its brief names", () => {
       assert.equal(one.ordered, false, one.name);
       assert.match(one.said, says, one.name);
     }
-    for (const startPath of ["/icon-plain", "/icon-pictured", "/icon-banner"]) {
+    for (const startPath of ["/icon-plain", "/icon-pictured", "/icon-minus", "/icon-banner"]) {
       const one = await orders(startPath, use("left_click", { target: at(100, 130) }), device);
       assert.equal(one.ordered, true, `${one.name} is pressed: ${one.said.slice(0, 160)}`);
     }

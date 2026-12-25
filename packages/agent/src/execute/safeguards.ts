@@ -1012,10 +1012,14 @@ export const READ_CONTROL = `
         walk(one);
       }
     };
-    walk(lead);
+    // Of a drawing that is no control, only the part that is pressed: another part of it may do something else.
+    const alone = !within && !pressable && drawing !== el;
+    walk(alone ? el : lead);
     const loose = ownWords && !within && !pressable;
     const written = (node) => Array.from(node.childNodes).filter((one) => one.nodeType === 3).map((one) => one.nodeValue).join(" ");
-    const shown = squash(lead.tagName === "INPUT" ? lead.value : lead.innerText === undefined ? Array.from(lead.querySelectorAll("text")).map((one) => one.textContent).join(" ") : loose ? written(lead) : wordsOf(lead));
+    const textsIn = (node) => Array.from(node.querySelectorAll("text")).map((one) => one.textContent);
+    const texts = !alone || textsIn(lead).length === 1 ? textsIn(lead) : el.localName === "text" ? [el.textContent] : textsIn(el);
+    const shown = squash(lead.tagName === "INPUT" ? lead.value : lead.innerText === undefined ? texts.join(" ") : loose ? written(lead) : wordsOf(lead));
     // What shows no word is read by its pictures and notes; what no word names at all, by everything that is written of it.
     const silent = !worded(shown);
     // A link with an address of its own opens a page: what is in its picture says what that page is of, more often than not.
