@@ -1470,7 +1470,10 @@ describe("a test on the devices its brief names", () => {
     const control = await orders("/layer-control", there);
     assert.match(control.page, /Heard:(?! Next)/, control.name);
     assert.match(control.said, /"Next"[^]*not pressed/, control.name);
-    // Where what is pressed is gone at once, the browser makes no click of it. The first of two was a press all the same, and the second is not made.
+    // Where what is pressed is gone at once, the browser makes no click of it, and that is said. The first of two was a press all the same, and the second is not made.
+    const once = await orders("/card-goes", there);
+    assert.match(once.page, /Heard: down up(?! \w)/, once.name);
+    assert.match(once.said, /^Pressed [^]*heard no click of it/, once.name);
     const twice = await orders("/card-goes", use("double_click", { target: at(170, 130) }));
     assert.match(twice.page, /Heard: down up(?! \w)/, twice.name);
     assert.match(twice.said, /^Pressed [^]*not pressed/, twice.name);
@@ -1736,10 +1739,10 @@ describe("a test on the devices its brief names", () => {
       assert.deepEqual(one.asked.filter((path) => path !== "/favicon.ico"), [], one.name);
       assert.match(one.said, /not checked, so it was not (pressed|followed)/, one.name);
     }
-    // One that is put in the place of the link takes the press for itself in no browser: that no click came of it is said.
+    // Another link that is put in its place is no address of the same one: the button does not come up on it either.
     for (const one of await outcomes(["/set-another"])) {
       assert.deepEqual(one.asked.filter((path) => path !== "/favicon.ico"), [], one.name);
-      assert.match(one.said, /^Pressed [^]*heard no click of it/, one.name);
+      assert.match(one.said, /^Pressed [^]*not checked, so it was not pressed/, one.name);
     }
     for (const one of await outcomes(["/set-twice", "/set-renamed"])) assert.match(one.page, /(?<!Not )[Hh]eard\./, one.name);
   });
