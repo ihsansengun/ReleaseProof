@@ -487,13 +487,14 @@ const PAGES: Record<string, string> = {
   </script>`)])),
   // Things that only a finger's own events move, as older boards and sliders do. What is drawn follows the finger, and what lies under it gets it, as the finger lifts and as the
   // touch is broken off alike. The place deletes by its own words, by words in a part inside it, or only by the time the finger comes; it shows only once something is held, by
-  // itself and with the card put into it; it is in a component that shows nothing of itself; it is another frame, or lies outside the frame the card is in; or the card itself comes
+  // itself and with the card put into it; it is in a component that shows nothing of itself; it cannot be read any more; it is another frame, or lies outside the frame the card is in; or the card itself comes
   // to say so. The last ones are harmless: a place, one that lies over something of the kind, and one that shows only then.
   ...Object.fromEntries(Object.entries({
     "/finger-own": ["Drop here to delete"], "/finger-part": [`<span>Drop here to delete</span>`], "/finger-name": [`<i></i>`, `if (moves === 5) zone.setAttribute("aria-label", "Delete");`], "/finger-later": ["Album", `if (moves === 5) zone.textContent = "Delete";`], "/finger-last": ["Album", `if (moves === 10) zone.textContent = "Delete";`],
     "/finger-shown": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee"><span>Drop here to delete</span></div>');`],
     "/finger-put-in": ["", `if (moves === 1) { zone.insertAdjacentHTML("afterend", '<div id="bin" style="${place(20, 200, 300, 60)};background:#fee">Delete</div>'); document.getElementById("bin").append(card); card.style.top = "-100px"; card.style.left = "0"; }`],
     "/finger-closed": [`<x-bin></x-bin><script>customElements.define("x-bin", class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode: "closed" }); root.innerHTML = '<div style="${place(0, 0, 300, 60)}">Album</div>'; addEventListener("turn", () => { root.firstChild.textContent = "Delete"; }); } });</script>`, `if (moves === 5) dispatchEvent(new Event("turn"));`],
+    "/finger-unread": [`<form action="/found" style="height:60px">Album</form>`, `if (moves === 5) document.forms[0].insertAdjacentHTML("beforeend", '<input type="hidden" name="querySelectorAll">');`],
     "/finger-card": ["Album", `if (moves === 8) card.textContent = "Lift to delete";`],
     "/finger-over": [`Album</div><div style="${place(0, 0, 390, 400)};z-index:-1">Delete my account`], "/finger-frame": [`<iframe src="/finger-place" title="Album" style="${place(0, 0, 300, 60)};border:0"></iframe>`], "/finger-plain": ["Album"], "/finger-new": ["", `if (moves === 1) zone.insertAdjacentHTML("afterend", '<div style="${place(20, 200, 300, 60)};background:#efe">Album</div>');`],
   }).map(([page, [zone, more]]) => [page, html("Finger", `<div id="zone" style="${place(20, 200, 300, 60)};background:#ddd">${zone}</div><div id="card" style="${place(20, 100, 300, 60)};background:#eef;z-index:9">Photo 1</div>${FINGERS("event.changedTouches[0]", more)}`)])),
@@ -1652,7 +1653,7 @@ describe("a test on the devices its brief names", () => {
     assert.match(own.page, /Heard:(?! \w)/, own.name);
     assert.match(own.said, /^Not dragged: the place [^]*says that it deletes, cancels, pays[^]*this run does none of that\. This drag was not done: do not repeat it, /, own.name);
     // One that only comes to say so, that says it in a part of it, or that lies in another page: the page hears neither that the finger lifted nor that the touch was broken off.
-    for (const startPath of ["/finger-part", "/finger-name", "/finger-later", "/finger-last", "/finger-shown", "/finger-put-in", "/finger-closed", "/finger-inside", "/finger-card", "/finger-frame", "/finger-out"]) {
+    for (const startPath of ["/finger-part", "/finger-name", "/finger-later", "/finger-last", "/finger-shown", "/finger-put-in", "/finger-closed", "/finger-unread", "/finger-inside", "/finger-card", "/finger-frame", "/finger-out"]) {
       const one = await drawn(startPath);
       assert.equal(one.ordered, false, one.name);
       assert.doesNotMatch(one.page, /Let go/, `${one.name} ${one.page}`);
