@@ -17,7 +17,7 @@ import { ALARMS, READ_CONTROL, type ControlFacts } from "../execute/safeguards.t
  */
 export const OWN_WORLD = "releaseproof";
 
-/** What an address says that orders, pays, takes away or asks for something to be done: the name or the value of what it asks for ("?add-to-cart=12", "?do=confirm"), or a part of its path. */
+/** What an address says that buys, pays, takes away or asks for something to be done: the name or the value of what it asks for ("?remove=12", "?do=confirm"), or a part of its path. */
 export const ACTS = /order|buy|purchas|pay|check-?out|cart|basket|subscri|delet|remov|cancel|confirm|submit|action|(^|&)(do|op|cmd|act)=/i;
 
 /**
