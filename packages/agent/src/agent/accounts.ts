@@ -5,11 +5,15 @@ import type { ElementHandle } from "playwright";
 import { WRITE_LIMITS } from "../execute/safeguards.ts";
 import type { Session } from "../execute/tools.ts";
 import { newIdentity, type NewIdentity } from "../test-accounts.ts";
+import type { RuledOut } from "./ruled-out.ts";
 
 export type Account = NewIdentity & { readonly alias: string };
 
-/** What a functional test has beside a read-only one's limits: its accounts (none where the manifest allows none), and the person's instructions, for what of them may not be entered. */
-export type Functional = { readonly accounts: readonly Account[]; readonly instructions: string };
+/**
+ * What a functional test has beside a read-only one's limits: its accounts (none where the manifest allows none), the
+ * person's instructions, for what of them may not be entered, and what those rule out of all it could otherwise send.
+ */
+export type Functional = { readonly accounts: readonly Account[]; readonly instructions: string; readonly ruledOut?: readonly RuledOut[] };
 
 /** As many as a run may make. Made whether or not the test comes to use them: an account is one only once a website is given it. */
 export const madeUpAccounts = (count: number = WRITE_LIMITS.accounts): Account[] => Array.from({ length: count }, (_, index) => ({ alias: `account${index + 1}`, ...newIdentity() }));

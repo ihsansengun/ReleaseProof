@@ -10,6 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { handTo, madeUpAccounts, type Account } from "../src/agent/accounts.ts";
 import { AgentBrowser, type BrowserLimits, type Outcome } from "../src/agent/browser.ts";
+import { ruledOutIn } from "../src/agent/ruled-out.ts";
 import { endCapture } from "../src/execute/capture.ts";
 import { manifestPolicy, openSession } from "../src/execute/run.ts";
 import { Pacer, Safeguards, WRITE_LIMITS } from "../src/execute/safeguards.ts";
@@ -430,6 +431,70 @@ test("a form that the website sends on to another of its addresses arrives there
     assert.equal(ordered.error, false, wordsOf(ordered));
     assert.match(wordsOf(await at.browser.run("get_page_text", {})), /Thank you/);
     assert.deepEqual(shop.writes().map(({ path }) => path), ["/inner", "/order", "/order/"]);
+  } finally {
+    await at.close();
+    await shop.close();
+  }
+});
+
+// ---- what the instructions rule out -------------------------------------------------------------------------------
+
+test("what the instructions rule out is read as such, and what they ask for is not", () => {
+  const ruled: [string, string[]][] = [
+    ["Do not add anything to the basket.", ["basket"]],
+    ["Check the menu. Please don't put items in the cart or place an order.", ["basket", "order"]],
+    ["Look at the shop, but do not add products to your basket and do not sign up.", ["basket", "account"]],
+    ["Do not create an account.", ["account"]],
+    ["Never log in.", ["account"]],
+    ["Go to the checkout page without placing an order.", ["order"]],
+    ["Walk through the checkout and stop before paying.", ["order"]],
+    ["Do not buy anything.", ["order"]],
+    ["Fill the basket. No purchases.", ["order"]],
+    ["You must not send any messages.", ["message"]],
+    ["Do not contact support.", ["message"]],
+    ["Do not leave a review.", ["message"]],
+    ["Do not sign up for the newsletter.", ["newsletter"]],
+    ["Do not subscribe.", ["newsletter"]],
+  ];
+  for (const [words, out] of ruled) assert.deepEqual(ruledOutIn(words), out, words);
+  for (const words of [
+    "Add a book to the basket and check the total.",
+    "Sign up, sign out and sign in again.",
+    "Check that the page says 'Do not add this to the basket twice'.",
+    "Do not add it to the basket twice.",
+    "Do not place a real order: use the test card.",
+    "Do not pay with a real card.",
+    "Do not forget to sign up.",
+    "Add a tea to the basket. On the second page do not add anything to the basket.",
+    "Send the contact form, then place an order.",
+    "Check that the basket is empty.",
+  ]) assert.deepEqual(ruledOutIn(words), [], words);
+  // What was read of them beforehand counts in the same way, and is itself held to the same reading.
+  assert.deepEqual(ruledOutIn("Look at the shop.", ["Do not add anything to the basket"]), ["basket"]);
+  assert.deepEqual(ruledOutIn("Look at the shop.", ["Only one item may be added to the basket"]), []);
+});
+
+test("what they rule out is not done by a control, by a script, by an address or by an operation of another name", async () => {
+  const shop = await site((_, response) =>
+    page(response, `<h1>Shop</h1><button onclick="fetch('/api/items', { method: 'POST' })">Add to basket</button><button onclick="fetch('/api/cart/lines', { method: 'POST', body: '{}' })">Plus</button>
+      <button onclick="fetch('/graphql', { method: 'POST', body: JSON.stringify({ operationName: 'cartLinesAdd', query: 'mutation cartLinesAdd { ok }' }) })">Another</button><a href="/?add-to-cart=12">Take it</a>
+      <button onclick="fetch('/wish', { method: 'POST' })">Wish for it</button><a href="/basket">Basket</a><form method="post" action="/order"><button>Send it</button></form>`),
+  );
+  const at = await browserOn(shop.baseUrl, { limits: { ...functional(), functional: { accounts: [], instructions: "", ruledOut: ["basket"] } } });
+  try {
+    const byName = await at.click("Add to basket");
+    assert.match(wordsOf(byName), /^Not clicked: the instructions for this test are to add nothing to the basket\. Nothing was pressed\.$/m);
+    for (const [name, role] of [["Plus", "button"], ["Another", "button"], ["Take it", "link"]] as const) {
+      const pressed = await at.click(name, role);
+      assert.equal(pressed.error, true, name);
+      assert.equal(pressed.declined, "Something was not done or sent: the instructions for this test rule it out.", "listed for the report");
+      assert.match(wordsOf(pressed), /Something was about to be sent that the run stopped: the instructions for this test are to add nothing to the basket\. Nothing was sent\./, name);
+    }
+    assert.deepEqual(shop.writes(), []);
+    assert.equal(shop.hits.some((hit) => hit.query.includes("add-to-cart")), false);
+    // What they did not rule out goes on, the page that shows the basket among it.
+    for (const [name, role] of [["Wish for it", "button"], ["Basket", "link"], ["Send it", "button"]] as const) assert.equal((await at.click(name, role)).error, false, name);
+    assert.deepEqual(shop.writes().map(({ path }) => path), ["/wish", "/order"]);
   } finally {
     await at.close();
     await shop.close();

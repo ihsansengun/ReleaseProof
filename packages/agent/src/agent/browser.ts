@@ -8,11 +8,12 @@
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Route } from "playwright";
+import type { CDPSession, Dialog, ElementHandle, Frame, Locator, Page, Request, Route } from "playwright";
 import { z } from "zod";
 import { modelPicture, SECRET_FIELDS, viewSettled, type Area } from "../execute/capture.ts";
 import { redact } from "../report/diagnostics.ts";
 import { filled, noSuchValue, NOT_A_PASSWORD_FIELD, passwordNotEntered, putPassword, type Functional } from "./accounts.ts";
+import { doneBy, notDoneFor, sentFor } from "./ruled-out.ts";
 import { ACCOUNT_AREA, ActionRefused, actsWhenOpened, DESTRUCTIVE, DESTRUCTIVE_PATH, MARKS, PAYS_WORDS, SafeguardStopped, TO_OTHERS, unwrapped, whole } from "../execute/safeguards.ts";
 import { settlingSince, type Session } from "../execute/tools.ts";
 import type { StepFailure } from "../schema.ts";
@@ -155,6 +156,7 @@ const DECLINED = {
   hidden: "A control was not used: it lies in a part of the page this run cannot look into, so what it does could not be checked first.",
   window: "The page opened another window. Nothing was loaded in it, and it was closed: this test stays in one window.",
   drop: "Something was not dragged to where it was to go: that place says that it deletes, cancels, pays or sends something to someone, and this run does none of that.",
+  ruledOut: "Something was not done or sent: the instructions for this test rule it out.",
   again: "A form was not sent once more: opening the page that answered it again would have sent it a second time.",
   twice: "A control was not pressed: one step presses what may send something once at most.",
   password: "Something was not entered into a field: a password goes only into a password field, and only a made-up one is ever entered.",
@@ -1928,6 +1930,19 @@ export class AgentBrowser {
   private landed?: URL;
 
   /**
+   * Whether a request does what the instructions rule out, in a functional test (`ruled-out.ts`), whichever control or
+   * script sent it: said and listed as what a limit stopped. In a read-only test the scope refuses every write.
+   */
+  private ruledOut(request: Request): boolean {
+    const out = this.limits.functional?.ruledOut ?? [];
+    if (out.length === 0 || !this.onSite(request.url()) || !["document", "fetch", "xhr", "ping", "beacon", "other"].includes(request.resourceType())) return false;
+    const what = sentFor(request.method(), request.url(), request.postDataBuffer()?.toString("latin1") ?? "", out);
+    if (what === undefined) return false;
+    this.stopped(`Something was about to be sent that the run stopped: ${notDoneFor(what)}. Nothing was sent. Do not try that again.`, DECLINED.ruledOut);
+    return true;
+  }
+
+  /**
    * Opens the address the test starts at, behind the gate that holds this test's limits where they take effect: at the
    * request a navigation sends, whatever began it (a click, a key, a label, a script, a choice in a list, a page by
    * itself). The checks made before an action (`mayLeave`, `maySend`) say no sooner and in better words; this is what
@@ -1940,6 +1955,7 @@ export class AgentBrowser {
     // as everything after it. Until the test has a page (`landed`) only the rule to stay on it has nothing to hold to.
     await this.session.context.route("**/*", async (route: Route) => {
       const request = route.request();
+      if (this.ruledOut(request)) return route.abort("aborted").catch(() => undefined);
       if (!request.isNavigationRequest()) return route.fallback();
       let top: boolean;
       let own: boolean;
@@ -2787,6 +2803,11 @@ export class AgentBrowser {
    * what was checked, and there is none.
    */
   private async opened(not: string, how: { drawn?: boolean } = {}, found: readonly ElementHandle<Element>[] = []): Promise<void> {
+    for (const { facts } of this.session.guard?.passed ?? []) {
+      // A plain link opens a page, and what its address would do is judged as it is asked for (`ruledOut`).
+      const what = facts.href !== null && !facts.submits ? undefined : doneBy(facts.name, this.limits.functional?.ruledOut ?? []);
+      if (what !== undefined) throw new Failed(`${not}: ${notDoneFor(what)}. Nothing was pressed.`, "refused", DECLINED.ruledOut);
+    }
     if (await this.gate.open([...(this.session.guard?.passed ?? []), ...found.map((element) => ({ element }))], how)) return;
     await this.gate.over();
     throw new Failed(`${not}: what was checked could not be held to until it was pressed (the page may be changing). Look again, then retry.`, "browser");

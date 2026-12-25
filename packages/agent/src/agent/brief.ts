@@ -155,13 +155,13 @@ const FILL = String.raw`(?: (?:actually|ever|really|yet|try to|attempt to|go on 
 /** After "do not", these say something else than a prohibition of what follows: "do not forget to submit", "do not just stay". */
 const TURNS = String.raw`(?:forget|hesitate|fail|neglect|omit|worry|bother|be afraid|mind|need|have to|stop|skip|wait|just|only|merely|simply)\b`;
 /** Nothing follows that could narrow what was said: the clause ends, or goes on with another verb. */
-const END = String.raw`(?=$| (?:please|at all|at any (?:point|time)|in any case|under any circumstances|during (?:the|this) test)\b)`;
+export const END = String.raw`(?=$| (?:please|at all|at any (?:point|time)|in any case|under any circumstances|during (?:the|this) test)\b)`;
 const START_PAGE = String.raw`(?:home ?page|(?:start(?:ing)?|landing|front|main|first|current|same|one|single|given|tested) page|page(?: under test)?|start(?:ing)? (?:url|address))`;
 /** The start page by a name of its own, for the short forms ("homepage only"). */
 const NAMED_START = String.raw`(?:home ?page|(?:start(?:ing)?|landing|front|main) page|this page|page under test)`;
 const OTHER_PAGES = String.raw`(?:any |the |to )?(?:other|another|further|additional|different|more|sub-?) ?(?:pages?|urls?)`;
 /** What follows narrows a prohibition to a time, a way or a part ("do not submit it yet", "... twice", "... except the search form"): no limit for the whole test. */
-const NARROWS = String.raw`(?! (?:yet|twice|again|more than|a second time|until|before|unless|without|with|if|when|while|except|apart from|other than|besides|but|first|at first|initially|for now|immediately|right away|straight away)\b)`;
+export const NARROWS = String.raw`(?! (?:yet|twice|again|more than|a second time|until|before|unless|without|with|if|when|while|except|apart from|other than|besides|but|first|at first|initially|for now|immediately|right away|straight away)\b)`;
 /** Forms, without a word that narrows the prohibition to some of them. */
 const FORMS = String.raw`(?:(?:any|all|either|both)(?: of)? )?(?:(?:the|a|an|this|that|these|those|its|their|your) )?(?!(?:other|further|additional|more|second|remaining|real|live|production)\b)(?:[a-z-]+ ){0,2}forms?`;
 
@@ -215,8 +215,8 @@ const ASKS_SUBMIT = [
   String.raw`(?:click|press|hit|tap)(?: on)? (?:the |a )?(?:submit|send)(?: button)?(?=$| )`,
 ].map((pattern) => new RegExp(`^(?:${TESTER} (?:should|must|can|may|need to|will) )?(?:also |now )?${pattern}`));
 
-const STARTS = new RegExp(LEAD);
-const RULES_OUT = new RegExp(`^${NOT}${FILL} (?!${TURNS})`);
+export const STARTS = new RegExp(LEAD);
+export const RULES_OUT = new RegExp(`^${NOT}${FILL} (?!${TURNS})`);
 const NEGATED = new RegExp(`^${NOT}\\b`);
 const WITHOUT = /^without(?: ever| actually)? /;
 
@@ -224,7 +224,7 @@ const WITHOUT = /^without(?: ever| actually)? /;
  * The instructions as clauses: what stands in quotation marks taken out (it is what a page says, not what the writer
  * tells the tester), then cut where a sentence, a list item or a clause ends. `opens`: the clause begins a sentence.
  */
-function clausesOf(instructions: string): { words: string; opens: boolean }[] {
+export function clausesOf(instructions: string): { words: string; opens: boolean }[] {
   const words = instructions
     .slice(0, 20_000)
     // Quoted words: between double marks of any kind, and between single marks that stand where a word begins and ends
